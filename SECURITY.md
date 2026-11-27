@@ -37,9 +37,10 @@ Foreground file/tool tasks follow ADR 0032. Their independent draft and reviewed
 catalog use the existing HTTPS provider. Every call is approved, schema-checked,
 bounded and generation-fenced. File IDs resolve only to task-selected temporary
 SAF URIs. Save As accepts a fresh system creation result with a second destination
-review, rejects known/reused targets and never retries uncertain writes. A
-bounded picker handoff suspends dispatch; lock/settings/data revocation cancels
-it. Activity reconstruction can restore a generic interruption status. Task
+review and verifies that the document is empty on a non-truncating descriptor.
+It rejects known/reused targets and never retries uncertain writes. A bounded
+picker handoff suspends dispatch. Lock, settings and data revocation cancel it.
+Task expiry and Activity reconstruction can show a generic interruption status. Task
 contents, approvals and picker grants are revoked with the previous owner.
 Device tasks keep their separate foreground/Stage 6 gate. No permission or
 additional network destination is introduced by E3.
@@ -126,6 +127,7 @@ without retaining context. See ADR 0016/0017 and docs/threat-model.md.
 
 - zero fish input 的设计目标是防止普通应用通过系统剪贴板或导出的 Android 组件读取私有内容。
 - 本地数据使用 Android Keystore 管理的 AES-GCM 密钥加密。
+- 应用进程内串行处理 Keystore 别名首建及删除。密钥不可用或密文认证失败时，存储层报告不含内容的读取错误。
 - 密文读取遇到密钥丢失时直接失败，不自动生成替代密钥。密文篡改、截断、格式错误及文件
   提交/删除失败不能被报告为成功；保险库解析错误不附带正文或底层解析异常。
   一次性授权的有效期最多 30 秒，调用方不能延长，并发消费只能成功一次。

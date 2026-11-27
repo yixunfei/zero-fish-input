@@ -45,7 +45,12 @@ jobs:
           python3 tools/resources/prepare-mini.py
           cp tools/resources/catalog.json /tmp/reviewed-resource-catalog.json
           python3 tools/resources/prepare.py
-          python3 -c "import json; assert json.load(open('tools/resources/catalog.json')) == json.load(open('/tmp/reviewed-resource-catalog.json'))"
+          python3 - <<'PY'
+          import json
+          with open('tools/resources/catalog.json') as generated, open('/tmp/reviewed-resource-catalog.json') as reviewed:
+              if json.load(generated) != json.load(reviewed):
+                  raise SystemExit('Generated catalog does not match the reviewed catalog')
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reviewed-public-resources

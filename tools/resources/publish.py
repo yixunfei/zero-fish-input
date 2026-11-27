@@ -21,9 +21,15 @@ def credentials():
     raise RuntimeError('Set GH_TOKEN or GITHUB_TOKEN explicitly to publish resources')
 
 
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
 def request(token, path, method='GET', data=None, file=None):
     url = path if path.startswith('https://') else f'https://api.github.com/repos/{REPO}/{path}'
-    assert urllib.parse.urlparse(url).hostname in ('api.github.com', 'uploads.github.com')
+    require(urllib.parse.urlparse(url).hostname in ('api.github.com', 'uploads.github.com'),
+            'Unapproved resource publication host')
     headers = {'User-Agent': 'ZeroInput-resource-publisher', 'Authorization': 'Bearer ' + token,
                'Accept': 'application/vnd.github+json'}
     if file:
@@ -59,7 +65,7 @@ def sources(pack):
         }
         for name, checksum in archives.items():
             path = ROOT / 'build/handwriting-stroke-model' / name
-            assert digest(path) == checksum
+            require(digest(path) == checksum, 'Source archive checksum mismatch')
             paths.append(path)
     elif pack['id'] == 'mini-int8':
         paths += [ROOT / 'LICENSES/Apache-2.0.txt', ROOT / 'tools/evaluate-small-model.py',
@@ -99,7 +105,8 @@ def find_release(token, tag):
 
 def publish(token, pack):
     archive = OUT / Path(urllib.parse.urlparse(pack['url']).path).name
-    assert archive.stat().st_size == pack['bytes'] and digest(archive) == pack['sha256']
+    require(archive.stat().st_size == pack['bytes'] and digest(archive) == pack['sha256'],
+            'Resource archive does not match the reviewed catalog')
     tag = 'resources-' + pack['version']
     release = find_release(token, tag)
     if release is None:
@@ -114,19 +121,23 @@ def publish(token, pack):
     if existing_sources:
         # This immutable companion describes the original publication. A later
         # catalog/script change must not replace sources for unchanged data.
-        assert existing_sources.get('state') == 'uploaded' and existing_sources['size'] > 0
+        require(existing_sources.get('state') == 'uploaded' and existing_sources['size'] > 0,
+                'Existing source asset is incomplete')
         checksum = existing_sources.get('digest', '')
-        assert checksum.startswith('sha256:') and len(checksum) == 71
+        require(checksum.startswith('sha256:') and len(checksum) == 71,
+                'Existing source asset has no SHA-256 digest')
     uploads = [archive] if existing_sources else [archive, sources(pack)]
     for file in uploads:
         existing = next((a for a in release['assets'] if a['name'] == file.name), None)
         if existing:
-            assert existing['size'] == file.stat().st_size and existing.get('digest') == 'sha256:' + digest(file)
+            require(existing['size'] == file.stat().st_size and existing.get('digest') == 'sha256:' + digest(file),
+                    'Existing resource asset does not match the local archive')
             continue
         print('Uploading ' + file.name, flush=True)
         url = release['upload_url'].split('{')[0] + '?name=' + urllib.parse.quote(file.name)
         asset = request(token, url, 'POST', file=file)
-        assert asset['size'] == file.stat().st_size and asset['digest'] == 'sha256:' + digest(file)
+        require(asset['size'] == file.stat().st_size and asset['digest'] == 'sha256:' + digest(file),
+                'Uploaded resource asset does not match the local archive')
     if release['draft']:
         release = request(token, 'releases/' + str(release['id']), 'PATCH', {'draft': False, 'make_latest': 'false'})
     print(release['html_url'], flush=True)

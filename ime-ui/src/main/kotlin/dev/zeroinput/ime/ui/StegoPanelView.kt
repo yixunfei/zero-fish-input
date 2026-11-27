@@ -52,7 +52,9 @@ data class StegoUiState(
 )
 
 /** Focus-free controls. Long press emits an intent; only the host can read a source. */
-class StegoPanelView(context: Context) : LinearLayout(context) {
+class StegoPanelView internal constructor(context: Context, private val dockDraft: Boolean) : LinearLayout(context) {
+    constructor(context: Context) : this(context, dockDraft = false)
+
     var onAction: (StegoAction) -> Unit = {}
     var onCaret: (KeyboardAction.MoveDraftCaret) -> Unit = {}
     var onSelectAlgorithm: (Int, Boolean) -> Unit = { _, _ -> }
@@ -63,6 +65,26 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
     private val commands = mutableMapOf<StegoAction, MaterialButton>()
     private val fields = mutableMapOf<StegoField, StegoFieldView>()
     private var activeField = StegoField.COVER
+    private var dockedField: StegoFieldView? = null
+    private val draftLabel = TextView(context).apply {
+        textSize = 13f
+        gravity = Gravity.CENTER_VERTICAL
+        maxWidth = dp(96)
+        setPadding(dp(8), 0, dp(8), 0)
+    }
+    private val draftViewport = ScrollView(context).apply {
+        isSaveEnabled = false
+        isFillViewport = true
+        overScrollMode = OVER_SCROLL_NEVER
+    }
+    internal val keyboardDraft = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
+        visibility = GONE
+        addView(draftLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        addView(draftViewport, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+    }
+    internal val hasKeyboardDraft: Boolean get() = dockedField != null
     private var advanced = false
     private var algorithmExpanded = false
     private var wasEditing = true
@@ -173,6 +195,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         val editing = !value.prepared && !value.hasResult
         val changedField = activeField != value.field
         activeField = value.field
+        if (dockDraft) placeKeyboardDraft(if (editing) fields[activeField] else null)
         fields.forEach { (field, row) ->
             row.visibility = if (editing && when (field) {
                 StegoField.COVER -> !value.naturalWording && (!value.decrypt || value.detachedCiphertext)
@@ -196,6 +219,16 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         renderOutput(value, caret, editing)
         if (editing != wasEditing) scroll.scrollTo(0, 0)
         wasEditing = editing
+    }
+
+    private fun placeKeyboardDraft(field: StegoFieldView?) {
+        if (dockedField === field) return
+        dockedField?.placeBodyIn(null)
+        dockedField = field
+        field?.placeBodyIn(draftViewport)
+        draftLabel.text = field?.title?.text
+        draftViewport.scrollTo(0, 0)
+        keyboardDraft.visibility = if (field == null) GONE else VISIBLE
     }
 
     private fun renderAlgorithms(value: StegoUiState, editing: Boolean) {
@@ -330,12 +363,24 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         }
     }
 
+    fun resetWorkspace() {
+        onAction = {}
+        onCaret = {}
+        onSelectAlgorithm = { _, _ -> }
+        onAlgorithmWidth = {}
+        onAlgorithmEarlier = {}
+        onPasteRequested = {}
+        onKeyBits = {}
+        clear()
+    }
+
     fun clear() {
         draft.text = ""; draft.renderCaret(null); status.text = ""; options.text = ""
         actionNotice.text = ""; actionNotice.visibility = GONE
         algorithmSummary.text = ""; advanced = false; algorithmExpanded = false; wasEditing = true; progress.visibility = GONE
         scroll.scrollTo(0, 0)
         fields.values.forEach { it.clear() }
+        placeKeyboardDraft(null)
     }
     override fun onDetachedFromWindow() { clear(); super.onDetachedFromWindow() }
 
@@ -349,8 +394,9 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 val button = MaterialButton(context, null, style).apply {
                     setText(label)
                     isAllCaps = false
-                    textSize = 13f; letterSpacing = 0f; insetTop = 0; insetBottom = 0
+                    textSize = 13f; letterSpacing = 0f
                     minWidth = 0; minimumWidth = 0
+                    if (style != com.google.android.material.R.attr.materialButtonStyle) styleWorkPanelCommand()
                     setPadding(dp(2), 0, dp(2), 0)
                     maxLines = 2
                     filterTouchesWhenObscured = true
@@ -366,7 +412,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                     }
                 }
                 commands[action] = button
-                addView(button, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
             }
             parent.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }

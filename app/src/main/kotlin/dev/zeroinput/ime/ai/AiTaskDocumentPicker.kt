@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import android.widget.ScrollView
@@ -76,7 +77,14 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
         if (value.epoch != ticket) return
         external = false
         if (!current(value)) { close(); expired(); return }
-        value.uri = uri?.takeIf { it.scheme == "content" }; value.returned = true
+        if (uri != null && value.output != null &&
+            (uri.scheme != "content" || !DocumentsContract.isDocumentUri(activity, uri))) {
+            close()
+            expired()
+            return
+        }
+        value.uri = uri?.takeIf { it.scheme == "content" }
+        value.returned = true
         resume()
     }
     fun resume() {

@@ -23,6 +23,7 @@ class ModelCandidateFixtureTest {
         val fixtures = JSONArray(source)
         check(fixtures.length() in 1..300)
         val result = graph.engineExecutor.submit<String> {
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions())).use { engine ->
                 engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                 val output = JSONArray()

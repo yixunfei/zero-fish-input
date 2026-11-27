@@ -139,7 +139,7 @@ class NativePinyinTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication
         val graph = application.graph
         graph.engineExecutor.submit {
-            check(graph.rime.runtime.isReady) { "Native Rime must be ready for integration tests" }
+            check(graph.rime.warmUp()) { "Native Rime must be ready for integration tests" }
             checkNotNull(graph.rime.createNativeOrNull(options)).use { engine ->
                 engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                 action(engine)

@@ -40,6 +40,7 @@ internal class LocalDraftInput(
         private set
     private var controller: InputSessionController? = null
     private var warmup: EngineWarmupCoordinator? = null
+    private var pendingWarmup: Pair<Long, EngineWarmupRequest>? = null
     private var delivery: EngineWarmupResultDelivery? = null
     private var runtimeObserver: AutoCloseable? = null
     private var generation = 0L
@@ -65,7 +66,10 @@ internal class LocalDraftInput(
         input.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, language,
             PrivacyConfiguration(learningEnabled = false))
         val handoff = EngineWarmupResultDelivery(post, removePosted = removePosted) { result ->
-            if (session == generation) handleWarmupResult(input, result)
+            if (session == generation && pendingWarmup?.first == result.ticket) {
+                pendingWarmup = null
+                handleWarmupResult(input, result)
+            }
         }
         delivery = handoff
         warmup = EngineWarmupCoordinator(owner.engineExecutor, owner::prepareEngine, handoff::offer)
@@ -275,11 +279,20 @@ internal class LocalDraftInput(
     private fun prepare() {
         val state = controller?.state ?: return
         retryWhenIdle = false
+        if (state.language != InputLanguage.CHINESE) {
+            warmup?.cancel()
+            pendingWarmup = null
+            return
+        }
+        if (state.engineDescriptor?.isFallback != true) return
         // A retry must also re-attempt native runtime initialization; without
         // it an unavailable engine can never come back during this session.
-        warmup?.request(EngineWarmupRequest(generation, state.language, null, null, state.privacy,
+        val request = EngineWarmupRequest(generation, state.language, null, null, state.privacy,
             chineseOptions = chineseOptions,
-            retryInitialization = idleRetries > 0))
+            retryInitialization = idleRetries > 0)
+        if (pendingWarmup?.second == request) return
+        graph().requestNativeWarmup(request)
+        pendingWarmup = warmup?.request(request)?.let { it to request }
     }
 
     private fun handleWarmupResult(input: InputSessionController, result: EngineWarmupResult) {
@@ -319,6 +332,7 @@ internal class LocalDraftInput(
         runtimeObserver = null
         warmup?.close()
         warmup = null
+        pendingWarmup = null
         delivery?.close()
         delivery = null
         controller?.close()

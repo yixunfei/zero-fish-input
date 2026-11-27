@@ -131,10 +131,10 @@ class StegoKeyboardIntegrationTest {
                     assertTrue(graph.stegoHandoff.hasPaste())
                     keyboard().onTextStegoRequested()
                     if (target == StegoField.SECRET) {
-                        assertFalse(labels(keyboard().textStegoPanel).contains(cover))
+                        assertFalse(labels(keyboard()).contains(cover))
                         keyboard().textStegoPanel.onAction(StegoAction.REVEAL)
                     }
-                    assertTrue(labels(keyboard().textStegoPanel).contains(cover))
+                    assertTrue(labels(keyboard()).contains(cover))
                     assertFalse(graph.stegoHandoff.hasPaste())
                     assertEquals("", activity.editor.text.toString())
                 }
@@ -142,6 +142,29 @@ class StegoKeyboardIntegrationTest {
         } finally {
             graph.secureClipboard.remove(id, dev.zeroinput.security.AuthenticationGrant.afterSuccessfulSystemAuthentication())
             Device.onMain { graph.stegoHandoff.close(); graph.settings.secureClipboardEnabled = enabled }
+        }
+    }
+
+    @Test fun selectingPinyinByTheKeysUpdatesOnlyTheActiveStegoField() = withEditor { activity ->
+        Device.onMain {
+            val view = keyboard()
+            view.onTextStegoRequested()
+            view.textStegoPanel.onAction(StegoAction.COVER)
+            val language = views(view).filterIsInstance<TextView>().single {
+                it.isShown && it.contentDescription == view.context.getString(R.string.key_language)
+            }
+            if (language.text.toString() == view.context.getString(R.string.language_short_english)) language.performClick()
+            view.dispatchKeyboardAction(KeyboardAction.Text("n"))
+            view.dispatchKeyboardAction(KeyboardAction.Text("i"))
+        }
+        await { onMain { "你" in labels(keyboard()) } }
+        Device.onMain {
+            val candidate = views(keyboard()).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "你" }
+            assertTrue(candidate.getGlobalVisibleRect(android.graphics.Rect()))
+            candidate.performClick()
+            val cover = textsWithHint(R.string.stego_cover_hint).single()
+            assertEquals("你", cover.text.toString())
+            assertEquals("", activity.editor.text.toString())
         }
     }
 
@@ -470,7 +493,7 @@ class StegoKeyboardIntegrationTest {
         }
     }
 
-    private fun textsWithHint(label: Int) = views(keyboard().textStegoPanel).filterIsInstance<TextView>().filter {
+    private fun textsWithHint(label: Int) = views(keyboard()).filterIsInstance<TextView>().filter {
         it.hint?.toString() == it.context.getString(label)
     }
 
@@ -530,11 +553,69 @@ class StegoKeyboardIntegrationTest {
         Device.onMain { assertEquals(encoded, activity.editor.text.toString()) }
     }
 
+    @Test fun editorPrivacyTighteningClosesStegoAndRejectsThePreviousCallback() = withEditor { activity ->
+        val view = onMain { keyboard().also { it.onTextStegoRequested() } }
+        val stale = onMain {
+            assertTrue(view.isTextStegoOpen)
+            view.dispatchKeyboardAction(KeyboardAction.LiteralText("public isolated draft"))
+            view.textStegoPanel.onAction
+        }
+        Device.onMain {
+            activity.editor.imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(activity.editor)
+        }
+        await { onMain { !view.isTextStegoOpen } }
+        Device.onMain {
+            stale(StegoAction.CONFIRM)
+            keyboard().onTextStegoRequested()
+            assertFalse(keyboard().isTextStegoOpen)
+            assertTrue(activity.editor.text.isEmpty())
+        }
+    }
+
+    @Test fun screenLockClearsOpenStegoDraft() = withEditor { activity ->
+        val keyguard = Device.context.getSystemService(android.app.KeyguardManager::class.java)
+        org.junit.Assume.assumeFalse(keyguard.isDeviceSecure)
+        val view = onMain { keyboard().also { it.onTextStegoRequested() } }
+        val fixture = "public lock fixture"
+        onMain {
+            assertTrue(view.isTextStegoOpen)
+            view.dispatchKeyboardAction(KeyboardAction.LiteralText(fixture))
+            assertTrue(labels(view).any { fixture in it })
+        }
+        try {
+            Device.shell("input keyevent KEYCODE_SLEEP")
+            await { onMain { !view.isTextStegoOpen } }
+        } finally {
+            Device.shell("input keyevent KEYCODE_WAKEUP")
+            Device.shell("wm dismiss-keyguard")
+        }
+        Device.showFixtureKeyboard(activity)
+        onMain {
+            val resumed = keyboard()
+            resumed.onTextStegoRequested()
+            assertTrue(resumed.isTextStegoOpen)
+            assertFalse(labels(resumed).any { fixture in it })
+            assertTrue(activity.editor.text.isEmpty())
+        }
+    }
+
     @Test fun passwordAndNoPersonalizationEditorsCannotOpenSteganography() {
         for ((type, flags) in listOf((InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) to 0,
             InputType.TYPE_CLASS_TEXT to android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)) {
             withEditor(type, flags) { _ ->
-                Device.onMain { keyboard().onTextStegoRequested(); assertFalse(keyboard().isTextStegoOpen) }
+                Device.onMain {
+                    val service = service()
+                    service.setInputView(service.onCreateInputView())
+                }
+                Device.onMain {
+                    val view = keyboard()
+                    assertNull(view.existingTextStegoPanel)
+                    view.onTextStegoRequested()
+                    assertFalse(view.isTextStegoOpen)
+                    assertNull(view.existingTextStegoPanel)
+                    assertNull(view.existingTextStegoDraft)
+                }
             }
         }
     }

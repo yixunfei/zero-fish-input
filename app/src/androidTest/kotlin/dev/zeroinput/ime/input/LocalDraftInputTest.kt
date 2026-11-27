@@ -157,9 +157,6 @@ class LocalDraftInputTest {
 
     @Test fun preparedNativeEngineRestoresTheDraftWhilePinyinIsStillComposing() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
-        val deadline = SystemClock.uptimeMillis() + 60_000
-        while (!graph.rime.runtime.isReady && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
-        assertTrue("Real Rime must be ready for this regression", graph.rime.runtime.isReady)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val blocker = graph.engineExecutor.submit { entered.countDown(); check(release.await(30, TimeUnit.SECONDS)) }
@@ -174,11 +171,9 @@ class LocalDraftInputTest {
                 assertTrue(state.engineDescriptor?.isFallback == true)
             }
             release.countDown()
-            graph.engineExecutor.submit {}.get(20, TimeUnit.SECONDS)
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            // READY can post another preparation after the worker barrier. Wait
-            // for adoption, not merely for the first worker task to complete.
-            awaitOnMain { state.engineDescriptor?.id == graph.rime.descriptor.id }
+            // Deployment and session preparation can occupy both queue slots.
+            // Observe the draft's adoption without submitting another worker task.
+            awaitOnMain(timeoutMs = 60_000) { state.engineDescriptor?.id == graph.rime.descriptor.id }
             onMain {
                 assertTrue(state.snapshot.isComposing)
                 assertEquals(graph.rime.descriptor.id, state.engineDescriptor?.id)
@@ -223,6 +218,7 @@ class LocalDraftInputTest {
 
     @Test fun partialSelectionRejectsLossyHandoffAndRetriesAfterClearingComposition() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        assertTrue(graph.engineExecutor.submit<Boolean> { graph.rime.warmUp() }.get(60, TimeUnit.SECONDS))
         val handler = Handler(Looper.getMainLooper())
         var state = InputSessionState()
         val draft = LocalDraftInput({ graph }, handler::post, handler::removeCallbacks, { _, _, next -> state = next }, maxChars = 64)
@@ -395,8 +391,8 @@ class LocalDraftInputTest {
         value.forEach { draft.handle(KeyboardAction.Text(it.toString())) }
     }
 
-    private fun awaitOnMain(condition: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + 20_000
+    private fun awaitOnMain(timeoutMs: Long = 20_000, condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
             var ready = false
             onMain { ready = condition() }

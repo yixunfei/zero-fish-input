@@ -60,7 +60,7 @@ class InputLatencyTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val samples = graph.engineExecutor.submit<List<Long>> {
-            check(graph.rime.runtime.isReady)
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull(options)).use { engine ->
                 engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                 val times = mutableListOf<Long>()

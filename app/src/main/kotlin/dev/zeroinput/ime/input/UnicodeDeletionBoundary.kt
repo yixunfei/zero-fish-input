@@ -14,7 +14,7 @@ internal object UnicodeDeletionBoundary {
     fun prefersEditorDelete(text: CharSequence): Boolean =
         possibleLabel.containsMatchIn(text.takeLast(LOOKBEHIND_LIMIT))
 
-    fun precedingLength(value: CharSequence): Int {
+    fun precedingLength(value: CharSequence, mayBeTruncated: Boolean = false): Int {
         // Only an editor-provided replacement is atomic. Brackets and formatting
         // alone do not authorize deleting a larger piece of ordinary text.
         if (value is android.text.Spanned && value.isNotEmpty()) {
@@ -38,8 +38,16 @@ internal object UnicodeDeletionBoundary {
         val platformLength = if (boundary == BreakIterator.DONE) text.length else text.length - boundary
         // Regional indicators pair from the start of their run. A catalog suffix
         // can otherwise pair the last unpaired indicator with half of the prior flag.
-        if (text.codePointBefore(text.length) in 0x1F1E6..0x1F1FF) return platformLength.coerceAtLeast(1)
+        if (isRegionalIndicator(text.codePointBefore(text.length))) {
+            // The host can end the window inside a run or inside its first surrogate pair.
+            // In that case at most one code point can be removed without risking the previous flag.
+            val start = if (text[0] in '\uDDE6'..'\uDDFF') 1 else 0
+            if (mayBeTruncated && text.codePoints().skip(start.toLong()).allMatch(::isRegionalIndicator)) return 2
+            return platformLength.coerceAtLeast(1)
+        }
         val emojiLength = EmojiCatalog.longestEmojiSuffixLength(text)
         return maxOf(platformLength, emojiLength, 1).coerceAtMost(text.length)
     }
+
+    private fun isRegionalIndicator(codePoint: Int): Boolean = codePoint in 0x1F1E6..0x1F1FF
 }

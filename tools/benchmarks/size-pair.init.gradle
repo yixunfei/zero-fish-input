@@ -1,0 +1,21 @@
+// Keep each package archive and its incremental packaging state independent.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        def variant = project.providers.gradleProperty('resourceBundle').get()
+        if (!(variant in ['full', 'lite'])) {
+            throw new GradleException('Specify the measured resource bundle')
+        }
+        def root = new File(project.providers.gradleProperty('p0OutputDir').get())
+        project.layout.buildDirectory.set(new File(root, 'release-' + variant))
+        project.tasks.matching { it.name == 'prepareStegoPoetry' }.configureEach {
+            // This repository generator writes its verified Java source under app/build.
+            outputs.upToDateWhen { false }
+            doLast {
+                project.copy {
+                    from new File(project.projectDir, 'build/generated/stegoPoetry')
+                    into new File(project.layout.buildDirectory.get().asFile, 'generated/stegoPoetry')
+                }
+            }
+        }
+    }
+}

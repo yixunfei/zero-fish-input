@@ -5,6 +5,7 @@ import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.children
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
@@ -74,11 +75,15 @@ class KeyboardTouchTest {
         val panel = panel(ChineseKeyboardLayout.NINE_KEY)
         val actions = mutableListOf<KeyboardAction>()
         panel.onAction = { actions += it }
-        val bottomRow = panel.getChildAt(3) as ViewGroup
-        bottomRow.getChildAt(0).performClick()
+        fun press(description: CharSequence) {
+            val key = panel.children.filterIsInstance<ViewGroup>().flatMap { it.children }
+                .single { it.contentDescription == description }
+            assertTrue(key.performClick())
+        }
+        press(panel.context.getString(dev.zeroinput.ime.ui.R.string.key_symbols))
+        press(panel.context.getString(dev.zeroinput.ime.ui.R.string.key_more_symbols))
         measure(panel)
-        val digitRow = panel.getChildAt(0) as ViewGroup
-        digitRow.getChildAt(3).performClick()
+        press("4")
         assertEquals(listOf(KeyboardAction.LiteralText("4")), actions)
     }
 

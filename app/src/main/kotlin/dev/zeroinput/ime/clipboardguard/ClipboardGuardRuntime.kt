@@ -45,7 +45,7 @@ internal class ClipboardGuardRuntime(
     private val closed = AtomicBoolean()
     private val listeners = CopyOnWriteArrayList<(ClipboardGuardState) -> Unit>()
     private val notifications = ClipboardGuardNotifications(context)
-    private val overlay = ClipboardGuardOverlay(context) { state }
+    private val overlay = ClipboardGuardOverlay(context, currentState = { state })
     @Volatile private var options = ClipboardGuardOptions()
     @Volatile var state = ClipboardGuardState(options)
         private set
@@ -171,7 +171,7 @@ internal class ClipboardGuardRuntime(
         if (attempt > MAX_REFRESH_RETRIES) {
             refreshQueued.set(false)
             refreshAttempts.set(0)
-            publish(ClipboardGuardState(options, ClipboardGuardStatus.FAILED))
+            publish(ClipboardGuardState(options, ClipboardGuardStatus.FAILED), expected = revision.get())
             return
         }
         main.postDelayed({ if (refreshQueued.get()) enqueueRefresh() }, retryDelay(attempt))
@@ -181,9 +181,9 @@ internal class ClipboardGuardRuntime(
         (REFRESH_RETRY_DELAY_MS shl (attempt - 1).coerceAtMost(4)).coerceAtMost(MAX_REFRESH_RETRY_DELAY_MS)
 
     private fun refresh() {
-        detachPlatform()
-        session = null
         lease = revision.get()
+        session = null
+        detachPlatform()
         notifications.cancel()
         // SharedPreferences can wait for its initial disk load; keep it off the IME thread.
         val current = preferences.options
@@ -219,6 +219,14 @@ internal class ClipboardGuardRuntime(
 
     private fun queueEvent(registeredRevision: Long) {
         if (registeredRevision != revision.get() || !eventQueued.compareAndSet(false, true)) return
+        enqueueEvent(registeredRevision, attempt = 0)
+    }
+
+    private fun enqueueEvent(registeredRevision: Long, attempt: Int) {
+        if (closed.get() || registeredRevision != revision.get()) {
+            eventQueued.set(false)
+            return
+        }
         if (!enqueue {
             eventQueued.set(false)
             // A replacement registration may share this coalesced wake-up.
@@ -228,7 +236,14 @@ internal class ClipboardGuardRuntime(
                     session?.let { publish(it.state) }
                 }
             }
-        }) eventQueued.set(false)
+        }) {
+            if (attempt < MAX_REFRESH_RETRIES) {
+                main.postDelayed({ enqueueEvent(registeredRevision, attempt + 1) }, retryDelay(attempt + 1))
+            } else {
+                eventQueued.set(false)
+                if (registeredRevision == revision.get()) reconfigure()
+            }
+        }
     }
 
     private fun newSession(): ClipboardGuardSession {
@@ -240,8 +255,7 @@ internal class ClipboardGuardRuntime(
 
     private fun mayMonitor(): Boolean = mayAccess() && imeAttached.get() && isDefaultIme()
 
-    private fun publish(next: ClipboardGuardState, announce: Boolean = true) {
-        val expected = lease
+    private fun publish(next: ClipboardGuardState, announce: Boolean = true, expected: Long = lease) {
         if (closed.get() || next.options != options || expected != revision.get()) return
         if (next.ticket != null && !mayAccess()) return
         if (next.ticket != null && !next.ticket.userRequested && !mayMonitor()) return
@@ -279,8 +293,8 @@ internal class ClipboardGuardRuntime(
                     action()
                 } catch (failure: Throwable) {
                     lease = revision.incrementAndGet()
-                    detachPlatform()
                     session = null
+                    recoverable { detachPlatform() }
                     if (failure is InterruptedException) Thread.currentThread().interrupt()
                     if (failure is java.util.concurrent.CancellationException || failure !is RuntimeException) throw failure
                     publish(ClipboardGuardState(options, ClipboardGuardStatus.FAILED))
@@ -288,7 +302,6 @@ internal class ClipboardGuardRuntime(
             }
             true
         } catch (_: RejectedExecutionException) {
-            revision.incrementAndGet()
             false
         }
     }

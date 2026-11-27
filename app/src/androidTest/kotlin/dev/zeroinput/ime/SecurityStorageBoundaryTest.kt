@@ -77,7 +77,7 @@ class SecurityStorageBoundaryTest {
         val envelope = file.readBytes()
         AesGcmKeyStore(alias).deleteKey()
         repeat(2) {
-            assertThrows(GeneralSecurityException::class.java) { store.read() }
+            assertThrows(IOException::class.java) { store.read() }
             assertFalse(keys().containsAlias(alias))
             assertArrayEquals(envelope, file.readBytes())
         }

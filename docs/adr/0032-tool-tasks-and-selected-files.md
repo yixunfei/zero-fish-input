@@ -24,10 +24,13 @@ Read/search accepts bounded UTF-8 text/Markdown/JSON/CSV and returns bounded
 excerpts. Model arguments use local task file IDs, never paths or URIs. Reads
 require explicit disclosure of the selected document and current provider.
 Save As previews content and uses ACTION_CREATE_DOCUMENT; after a fresh picker
-result the user confirms the selected destination before writing. There is no
-arbitrary overwrite, deletion, tree permission, persistent grant or indexing.
-A cancelled creation may leave an empty provider-created document; interrupted
-dispatched writes are uncertain and are never retried automatically.
+result the user confirms the selected destination before writing. The result must
+be a document URI. The write uses a non-truncating descriptor with a confirmed
+zero-length target at offset zero. Providers that do not expose this state are
+rejected. A cancelled creation may leave an empty provider-created document.
+Interrupted dispatched writes are uncertain and are never retried automatically.
+The task deadline revokes approvals and retains only a generic interruption status
+for the current foreground owner.
 
 The private task Activity uses FLAG_SECURE and no saved private view state,
 autofill or content capture. Picker handoffs suspend dispatch and have a bounded

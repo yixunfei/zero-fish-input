@@ -101,10 +101,12 @@ class MainActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed) render()
             }
         }
-        lexiconFailureObserver = graph.userLexicon.addWriteFailureListener {
+        lexiconFailureObserver = graph.userLexicon.addWriteFailureListener { failure ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    Toast.makeText(this, R.string.user_dictionary_write_failed, Toast.LENGTH_LONG).show()
+                    val message = if (failure == dev.zeroinput.userdata.UserDictionaryFailure.CAPACITY_EXCEEDED)
+                        R.string.user_dictionary_full else R.string.user_dictionary_write_failed
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 }
             }
         }

@@ -22,6 +22,7 @@ class PersonalLearningRimeTest {
     @Test fun exhaustedRelatedReadingsKeepTheLastPrimaryCandidatesSelectable() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions()))
         }.get(300, TimeUnit.SECONDS)
         try {
@@ -65,7 +66,7 @@ class PersonalLearningRimeTest {
     private fun verifyRepeatedChoice(options: ChineseInputOptions, code: String, word: String) {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {
-            check(graph.rime.runtime.isReady)
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull(options))
         }.get(300, TimeUnit.SECONDS)
         val worker = Executors.newSingleThreadExecutor()
@@ -132,7 +133,7 @@ class PersonalLearningRimeTest {
     @Test fun repeatedFullPinyinChoicesIncreaseFrequencyAndPromoteBothFullAndInitialInput() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {
-            check(graph.rime.runtime.isReady)
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions()))
         }.get(300, TimeUnit.SECONDS)
         val worker = Executors.newSingleThreadExecutor()

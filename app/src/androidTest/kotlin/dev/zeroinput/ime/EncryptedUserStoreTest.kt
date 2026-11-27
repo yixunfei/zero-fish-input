@@ -8,6 +8,7 @@ import dev.zeroinput.security.EncryptedFileStore
 import dev.zeroinput.userdata.UserLexiconRepository
 import dev.zeroinput.engine.api.InputLanguage
 import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -60,8 +61,8 @@ class EncryptedUserStoreTest {
         val original = file.readBytes()
         cipher.deleteKey()
         val repository = UserLexiconRepository(store)
-        assertThrows(GeneralSecurityException::class.java) { repository.list() }
-        assertThrows(GeneralSecurityException::class.java) {
+        assertThrows(IOException::class.java) { repository.list() }
+        assertThrows(IOException::class.java) {
             repository.addPhrase("extra", "extra", InputLanguage.ENGLISH)
         }
         assertTrue(file.readBytes().contentEquals(original))

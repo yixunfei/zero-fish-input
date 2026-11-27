@@ -748,7 +748,6 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
                 InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             )
-            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
             else -> node.isEditable
         }
     }

@@ -25,6 +25,8 @@ mechanism. Screen-off, permission revocation and entering the app dismiss it.
 Window taps only navigate to the existing confirmation flow. Automatic cleanup
 events receive distinct in-memory identities so successive copies remain visible
 even if their resulting status is identical.
+An event deferred while the app is in the foreground retains its original
+monotonic deadline, including when its status changes before the overlay opens.
 
 An explicit foreground inspection can target existing current content without a
 listener callback. It checks only metadata and issues a new one-use confirmation

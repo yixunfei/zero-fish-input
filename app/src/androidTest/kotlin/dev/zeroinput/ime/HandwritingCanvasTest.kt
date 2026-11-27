@@ -20,6 +20,34 @@ import dev.zeroinput.ime.ui.R as UiR
 class HandwritingCanvasTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun liftingTheWritingFingerCommitsOneStrokeWhileAnotherFingerRemains() = withCanvas { panel, canvas ->
+        var callbacks = 0
+        panel.onHandwritingStrokesChanged = { strokes ->
+            if (strokes.isNotEmpty()) {
+                callbacks++
+                assertEquals(1, strokes.size)
+                assertEquals(.5f, strokes.single()[2], .0001f)
+            }
+        }
+        canvas.layout(0, 0, 400, 200)
+        val time = SystemClock.uptimeMillis()
+        fun event(action: Int, vararg ids: Int) {
+            val properties = Array(ids.size) { index -> MotionEvent.PointerProperties().apply { id = ids[index] } }
+            val coordinates = Array(ids.size) { index -> MotionEvent.PointerCoords().apply {
+                x = if (ids[index] == 0) 200f else 300f
+                y = 100f
+            } }
+            val touch = MotionEvent.obtain(time, time, action, ids.size, properties, coordinates, 0, 0, 1f, 1f, 0, 0,
+                android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { canvas.dispatchTouchEvent(touch) } finally { touch.recycle() }
+        }
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        event(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 0, 1)
+        event(MotionEvent.ACTION_POINTER_UP, 0, 1)
+        event(MotionEvent.ACTION_UP, 1)
+        assertEquals(1, callbacks)
+    }
+
     @Test fun rectangularSurfacePreservesPhysicalAspectAndNewStrokeInvalidatesOldCandidates() = withCanvas { panel, canvas ->
         val callbacks = ArrayList<List<FloatArray>>()
         panel.onHandwritingStrokesChanged = { values -> callbacks.add(values.map(FloatArray::clone)) }

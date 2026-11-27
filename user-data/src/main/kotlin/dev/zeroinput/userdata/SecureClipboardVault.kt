@@ -55,7 +55,7 @@ class SecureClipboardVault private constructor(
         checkOperationActive(expectedGeneration, isActive)
         require(grant.consume()) { "Authentication expired or was already used" }
         val value = if (draftSummaries().any { it.id == id }) draftEntries?.read(id)
-            else load().firstOrNull { it.id == id }?.value
+            else load(onlyId = id).firstOrNull()?.value
         checkOperationActive(expectedGeneration, isActive)
         value
     }
@@ -128,7 +128,11 @@ class SecureClipboardVault private constructor(
         require(entries.size + draftSummaries().size < MAX_ENTRIES) { "Secure clipboard is full" }
         val entry = SecureClipboardEntry(
             id = UUID.randomUUID().toString(),
-            label = validateLabel(label),
+            label = label.trim().also {
+                require(it.length <= MAX_LABEL_LENGTH && StandardCharsets.UTF_8.newEncoder().canEncode(it)) {
+                    "Invalid secure clipboard label"
+                }
+            },
             value = cleanValue,
             updatedAtEpochMillis = System.currentTimeMillis(),
         )
@@ -142,7 +146,8 @@ class SecureClipboardVault private constructor(
     fun addPrivateDraft(value: CharArray, expectedGeneration: Long, isActive: () -> Boolean) = synchronized(lock) {
         val allowed = { privateDraftWritesAllowed() && isActive() }
         checkOperationActive(expectedGeneration, allowed)
-        require(value.size <= MAX_VALUE_LENGTH && value.any { !it.isWhitespace() } && '\u0000' !in value)
+        require(value.size <= MAX_VALUE_LENGTH && value.any { !it.isWhitespace() } && '\u0000' !in value &&
+            StandardCharsets.UTF_8.newEncoder().canEncode(java.nio.CharBuffer.wrap(value))) { "Invalid private draft" }
         if (legacyIndexMissing()) {
             indexNeedsRepair = true
             indexCache = null
@@ -286,7 +291,7 @@ class SecureClipboardVault private constructor(
         }
     }
 
-    private fun load(): List<SecureClipboardEntry> {
+    private fun load(onlyId: String? = null): List<SecureClipboardEntry> {
         checkStorageAvailable()
         val bytes = store.read() ?: return emptyList()
         return try {
@@ -297,7 +302,7 @@ class SecureClipboardVault private constructor(
                 while (reader.hasNext()) {
                     when (reader.nextName()) {
                         "format" -> version = nextCheckedLong(reader)
-                        "entries" -> entries = readEntries(reader)
+                        "entries" -> entries = readEntries(reader, onlyId)
                         else -> invalid()
                     }
                 }
@@ -329,11 +334,12 @@ class SecureClipboardVault private constructor(
         return reader.nextString()
     }
 
-    private fun readEntries(reader: android.util.JsonReader): List<SecureClipboardEntry> {
+    private fun readEntries(reader: android.util.JsonReader, onlyId: String?): List<SecureClipboardEntry> {
         val entries = ArrayList<SecureClipboardEntry>()
+        var count = 0
         reader.beginArray()
         while (reader.hasNext()) {
-            require(entries.size < MAX_ENTRIES) { "Secure clipboard has too many entries" }
+            require(count++ < MAX_ENTRIES) { "Secure clipboard has too many entries" }
             var id: String? = null
             var label: String? = null
             var value: String? = null
@@ -349,12 +355,12 @@ class SecureClipboardVault private constructor(
                 }
             }
             reader.endObject()
-            entries += SecureClipboardEntry(
-                id = validateId(id ?: invalid()),
-                label = validateLabel(label ?: invalid()),
-                value = validateValue(value ?: invalid()),
-                updatedAtEpochMillis = updatedAt.coerceAtLeast(0L),
-            )
+            val entryId = validateId(id ?: invalid())
+            val entryLabel = validateLabel(label ?: invalid())
+            val entryValue = validateValue(value ?: invalid())
+            if (onlyId == null || entryId == onlyId && entries.isEmpty()) {
+                entries += SecureClipboardEntry(entryId, entryLabel, entryValue, updatedAt.coerceAtLeast(0L))
+            }
         }
         reader.endArray()
         return entries
@@ -510,6 +516,7 @@ class SecureClipboardVault private constructor(
     private fun validateValue(value: String): String = value.also {
         require(it.isNotBlank() && it.length <= MAX_VALUE_LENGTH) { "Invalid secure clipboard value" }
         require('\u0000' !in it) { "Secure clipboard value contains a null byte" }
+        require(StandardCharsets.UTF_8.newEncoder().canEncode(it)) { "Invalid secure clipboard text" }
     }
 
     private fun SecureClipboardEntry.toMetadata() = SecureClipboardMetadata(

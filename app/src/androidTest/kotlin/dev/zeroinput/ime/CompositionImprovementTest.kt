@@ -81,7 +81,7 @@ class CompositionImprovementTest {
     private val graph get() = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
     private fun withEngine(options: ChineseInputOptions, action: (InputEngine) -> Unit) {
         val engine = graph.engineExecutor.submit<InputEngine> {
-            check(graph.rime.runtime.isReady)
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull(options))
         }.get(60, TimeUnit.SECONDS)
         engine.use {

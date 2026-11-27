@@ -22,6 +22,7 @@ class MatchingQualityTest {
         val all = clean + typo
         val results = (0..1).map { enabled ->
             graph.engineExecutor.submit<List<Pair<String, Int>>> {
+                check(graph.rime.warmUp())
                 checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions(experimentalTypoCorrection = enabled == 1))).use { engine ->
                     engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                     all.map { (input, expected) ->

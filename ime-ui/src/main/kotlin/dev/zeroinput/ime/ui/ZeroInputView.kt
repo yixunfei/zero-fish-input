@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.MotionEvent
 import android.widget.LinearLayout
 import android.widget.FrameLayout
@@ -62,7 +63,10 @@ class ZeroInputView @JvmOverloads constructor(
     var onTextStegoRequested: () -> Unit = {}
     var onTextStegoVisibilityChanged: (Boolean) -> Unit = {}
     val isTextStegoOpen: Boolean get() = mode == PanelMode.TEXT_STEGO
-    val textStegoPanel = StegoPanelView(context)
+    var existingTextStegoPanel: StegoPanelView? = null
+        private set
+    val existingTextStegoDraft: View? get() = existingTextStegoPanel?.keyboardDraft
+    val textStegoPanel: StegoPanelView get() = checkNotNull(existingTextStegoPanel)
     private var stegoReadOnly = false
     private val isStegoEditing get() = isTextStegoOpen && !stegoReadOnly
     private var stegoSnapshot = EngineSnapshot.Empty
@@ -181,6 +185,7 @@ class ZeroInputView @JvmOverloads constructor(
     private var hostViewportHeight: Int? = null
     private var panelChromeHeight = 0
     private var panelExpansion = PanelExpansion.COMPACT
+    private var workPanelDensity = WorkPanelDensity.STANDARD
     val isPanelExpanded: Boolean get() = panelExpansion != PanelExpansion.COMPACT
     private var lastViewport = -1
     private var viewportPlan = KeyboardViewportPolicy.resolve(0, 0, resources.displayMetrics.density, editing = false)
@@ -248,8 +253,17 @@ class ZeroInputView @JvmOverloads constructor(
     private val commitFailureNotice = CommitFailureNotice(context)
     private var privateSnapshot = EngineSnapshot.Empty
     private val ai = AiWorkbenchPanelView(context)
+    private val workInput = WorkPanelInputView(context).apply {
+        draft.addView(privateDraft.inputRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+    private val keyboardColumn = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(workInput, LayoutParams(LayoutParams.MATCH_PARENT, 0))
+        addView(keyboardContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
     private val content = LinearLayout(context).apply {
         orientation = VERTICAL
+        isBaselineAligned = false
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
     }
@@ -346,9 +360,8 @@ class ZeroInputView @JvmOverloads constructor(
         content.addView(secureClipboard)
         content.addView(shapeLookup)
         content.addView(privateDraft)
-        content.addView(textStegoPanel)
         content.addView(ai)
-        content.addView(keyboardContainer)
+        content.addView(keyboardColumn)
         content.addView(expandedCandidates, LayoutParams(LayoutParams.MATCH_PARENT, dp(214)))
         addView(content)
         bindCallbacks()
@@ -432,6 +445,8 @@ class ZeroInputView @JvmOverloads constructor(
         keyboard.applyAppearance(value)
         expandedCandidates.applyAppearance(value.expandedCandidates)
         shapeLookup.applyAppearance(value.expandedCandidates)
+        workPanelDensity = value.workPanelDensity
+        ai.workPanelDensity = workPanelDensity
         setKeyboardHeight(value.height)
         val surface = resolveColor(com.google.android.material.R.attr.colorSurface, Color.GRAY)
         // Arbitrary user photos/colors must not compromise candidate and toolbar contrast.
@@ -516,8 +531,10 @@ class ZeroInputView @JvmOverloads constructor(
         )
         applyViewportPlan(plan)
         val viewportHeight = hostViewportHeight?.let { (it - insetHeight).coerceAtLeast(0) } ?: contentLimit
-        val limit = if (plan.landscapeKeyboard && panelExpansion != PanelExpansion.FULLSCREEN)
-            minOf(contentLimit, (viewportHeight - dp(48)).coerceAtLeast(0)) else contentLimit
+        val limit = if (plan.landscapeKeyboard && panelExpansion != PanelExpansion.FULLSCREEN) {
+            val typingMinimum = if (workInput.isVisible) keyboard.preferredHeight + dp(144) else 0
+            minOf(contentLimit, maxOf(viewportHeight - dp(48), minOf(typingMinimum, viewportHeight)))
+        } else contentLimit
         val reminder = if (clipboardGuard.isVisible) dp(48) else 0
         val preparationHeight = if (enginePreparation.isVisible) enginePreparation.preferredHeight else 0
         panelChromeHeight = header.layoutParams.height + reminder + preparationHeight
@@ -594,9 +611,12 @@ class ZeroInputView @JvmOverloads constructor(
         onTextStegoRequested = {}
         onTextStegoVisibilityChanged = {}
         stegoSnapshot = EngineSnapshot.Empty
-        textStegoPanel.clear()
-        textStegoPanel.onAction = {}
-        textStegoPanel.onCaret = {}
+        existingTextStegoPanel?.let { panel ->
+            panel.resetWorkspace()
+            workInput.draft.removeView(panel.keyboardDraft)
+            content.removeView(panel)
+        }
+        existingTextStegoPanel = null
         background = null
         emoji.clearSession()
         released = true
@@ -639,35 +659,7 @@ class ZeroInputView @JvmOverloads constructor(
         onPanelExpansionChanged = {}
         onClipboardGuardRequested = {}
         onSecureClipboardManagementRequested = {}
-        onAiSubmit = { _, _, _ -> }
-        onAiCancel = {}
-        onAiInsert = { _, _, _ -> }
-        onAiUseDraftSelection = { _, _, _ -> }
-        onAiCandidateSelected = { _, _ -> }
-        onAiCandidatePageChanged = {}
-        onAiThinkingVisibilityChanged = {}
-        onAiReasoningModeChanged = {}
-        onAiConversationsRequested = {}
-        onAiConversationSelected = {}
-        onAiConversationDeleted = {}
-        onAiNewConversation = {}
-        onAiContextAction = {}
-        onAiPageRequested = {}
-        onAiPageSelected = {}
-        onAiPageCancelled = {}
-        onAiConversationRename = { _, _ -> }
-        onAiRenameCancelled = {}
-        onAiModelSelected = {}
-        onAiVisibilityChanged = {}
-        onAiDraftChanged = {}
-        onAiSettingsRequested = {}
-        onAiAssistantRequested = {}
-        onAiDeviceAgentRequested = {}
-        onAiDeviceAgentDraftChanged = {}
-        onAiDeviceAgentTaskSubmitted = {}
-        onAiAddContentRequested = {}
-        onAiImportContentRequested = {}
-        onAiRemoveAttachment = {}
+        clearAiCallbacks()
         onUserInteraction = {}
         keyboard.onPageChanged = {}
         onTouchStarted = {}
@@ -699,6 +691,38 @@ class ZeroInputView @JvmOverloads constructor(
         aiAvailable = false
         aiButton.renderAiEntryAvailability(false)
         candidateStrip.renderAiEntry(available = false, visible = false)
+    }
+
+    private fun clearAiCallbacks() {
+        onAiSubmit = { _, _, _ -> }
+        onAiCancel = {}
+        onAiInsert = { _, _, _ -> }
+        onAiUseDraftSelection = { _, _, _ -> }
+        onAiCandidateSelected = { _, _ -> }
+        onAiCandidatePageChanged = {}
+        onAiThinkingVisibilityChanged = {}
+        onAiReasoningModeChanged = {}
+        onAiConversationsRequested = {}
+        onAiConversationSelected = {}
+        onAiConversationDeleted = {}
+        onAiNewConversation = {}
+        onAiContextAction = {}
+        onAiPageRequested = {}
+        onAiPageSelected = {}
+        onAiPageCancelled = {}
+        onAiConversationRename = { _, _ -> }
+        onAiRenameCancelled = {}
+        onAiModelSelected = {}
+        onAiVisibilityChanged = {}
+        onAiDraftChanged = {}
+        onAiSettingsRequested = {}
+        onAiAssistantRequested = {}
+        onAiDeviceAgentRequested = {}
+        onAiDeviceAgentDraftChanged = {}
+        onAiDeviceAgentTaskSubmitted = {}
+        onAiAddContentRequested = {}
+        onAiImportContentRequested = {}
+        onAiRemoveAttachment = {}
     }
 
     fun renderExpressions(allowed: Boolean, data: PersonalExpressionsUi, recent: List<String>) {
@@ -736,7 +760,7 @@ class ZeroInputView @JvmOverloads constructor(
         shapeLookup.render(query, seed, choices, loading, failed)
         if (shapeEditing != (seed == null)) {
             shapeEditing = seed == null
-            setPanelVisible(keyboardContainer, shapeEditing)
+            setPanelVisible(keyboardColumn, shapeEditing)
             updatePanelLayout()
         }
     }
@@ -747,14 +771,22 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun openPrivateDraft() = showMode(PanelMode.PRIVATE_DRAFT, userInitiated = false)
-    fun openTextStego() = showMode(PanelMode.TEXT_STEGO, userInitiated = false)
+    fun openTextStego() {
+        if (released) return
+        if (existingTextStegoPanel == null) {
+            val panel = StegoPanelView(context, dockDraft = true).apply { visibility = GONE }
+            workInput.draft.addView(panel.keyboardDraft,
+                FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            content.addView(panel, content.indexOfChild(ai))
+            existingTextStegoPanel = panel
+        }
+        showMode(PanelMode.TEXT_STEGO, userInitiated = false)
+    }
     fun renderTextStegoInput(state: InputSessionState?, readOnly: Boolean = false) {
         if (!isTextStegoOpen) return
-        if (stegoReadOnly != readOnly) {
-            stegoReadOnly = readOnly
-            setPanelVisible(keyboardContainer, isStegoEditing)
-            updatePanelLayout()
-        }
+        stegoReadOnly = readOnly
+        setPanelVisible(keyboardColumn, isStegoEditing)
+        updatePanelLayout()
         commitFailureNotice.render(state)
         stegoSnapshot = state?.snapshot ?: EngineSnapshot.Empty
         candidateStrip.render(stegoSnapshot)
@@ -955,7 +987,10 @@ class ZeroInputView @JvmOverloads constructor(
         keyboard.onGlideRequest = { request, letterCase -> onGlideRequested(request, letterCase) }
         keyboard.onAction = ::dispatchKeyboardAction
         keyboard.onUserInteraction = { onUserInteraction() }
-        keyboard.onPageChanged = { refreshHeader() }
+        keyboard.onPageChanged = {
+            if (workInput.isVisible) updatePanelLayout()
+            refreshHeader()
+        }
         keyboard.onClearComposition = {
             if (mode == PanelMode.EMOJI && emoji.isSearchActive) {
                 onUserInteraction()
@@ -1053,7 +1088,7 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onEditingChanged = {
             if (mode == PanelMode.AI) {
                 if (!it) setAiCandidatesExpanded(false)
-                setPanelVisible(keyboardContainer, it && !aiCandidatesExpanded)
+                setPanelVisible(keyboardColumn, it && !aiCandidatesExpanded)
                 keyboard.startEditor(EditorInputOptions())
                 updateKeyboardLayout()
                 updatePanelLayout()
@@ -1151,13 +1186,13 @@ class ZeroInputView @JvmOverloads constructor(
         }
         if (stegoChanged && !isTextStegoOpen) {
             stegoSnapshot = EngineSnapshot.Empty
-            textStegoPanel.clear()
+            existingTextStegoPanel?.clear()
             keyboard.startEditor(editorOptions)
             candidateStrip.render(currentSnapshot)
         }
         if (privateChanged) updatePrivateDraftLabel()
-        if (privateChanged && android.os.Build.VERSION.SDK_INT >= 34) {
-            candidateStrip.setAccessibilityDataSensitive(if (isPrivateDraftOpen) View.ACCESSIBILITY_DATA_SENSITIVE_YES
+        if ((privateChanged || stegoChanged) && android.os.Build.VERSION.SDK_INT >= 34) {
+            candidateStrip.setAccessibilityDataSensitive(if (isPrivateDraftOpen || isTextStegoOpen) View.ACCESSIBILITY_DATA_SENSITIVE_YES
                 else View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
         }
         if (handwritingChanged) {
@@ -1186,12 +1221,12 @@ class ZeroInputView @JvmOverloads constructor(
         setPanelVisible(secureClipboard, target == PanelMode.SECURE_CLIPBOARD)
         setPanelVisible(shapeLookup, isShapeLookupOpen)
         setPanelVisible(privateDraft, isPrivateDraftOpen)
-        setPanelVisible(textStegoPanel, isTextStegoOpen)
+        existingTextStegoPanel?.let { setPanelVisible(it, isTextStegoOpen) }
         setPanelVisible(ai, target == PanelMode.AI && aiAvailable)
         setPanelVisible(emoji, target == PanelMode.EMOJI)
         setPanelVisible(handwriting, target == PanelMode.HANDWRITING)
         setPanelVisible(
-            keyboardContainer,
+            keyboardColumn,
             target == PanelMode.KEYBOARD || emoji.isSearchActive && target == PanelMode.EMOJI ||
                 target == PanelMode.AI && ai.editing || isShapeLookupOpen && shapeEditing || isPrivateDraftOpen || isStegoEditing,
         )
@@ -1209,7 +1244,7 @@ class ZeroInputView @JvmOverloads constructor(
         ai.setCandidatesExpanded(aiCandidatesExpanded)
         setPanelVisible(expandedCandidates, aiCandidatesExpanded)
         setPanelVisible(ai, !aiCandidatesExpanded)
-        setPanelVisible(keyboardContainer, !aiCandidatesExpanded && ai.editing)
+        setPanelVisible(keyboardColumn, !aiCandidatesExpanded && ai.editing)
         if (aiCandidatesExpanded) expandedCandidates.render(aiSnapshot) else expandedCandidates.clear()
         updatePanelLayout()
         refreshHeader()
@@ -1221,7 +1256,7 @@ class ZeroInputView @JvmOverloads constructor(
         candidateStrip.setExpanded(searchCandidatesExpanded)
         setPanelVisible(expandedCandidates, searchCandidatesExpanded)
         setPanelVisible(emoji, !searchCandidatesExpanded)
-        setPanelVisible(keyboardContainer, !searchCandidatesExpanded)
+        setPanelVisible(keyboardColumn, !searchCandidatesExpanded)
         if (searchCandidatesExpanded) expandedCandidates.render(searchSnapshot) else expandedCandidates.clear()
         updatePanelLayout()
         refreshHeader()
@@ -1273,7 +1308,7 @@ class ZeroInputView @JvmOverloads constructor(
         hideKeyboardButton.visibility = if (mode == PanelMode.KEYBOARD || isPrivateDraftOpen) VISIBLE else GONE
         val reservedEnd = dp(48)
         updateHeaderMargin(toolbar, reservedEnd)
-        updateHeaderMargin(candidateStrip, reservedEnd)
+        if (candidateStrip.parent === header) updateHeaderMargin(candidateStrip, reservedEnd)
         updateHeaderMargin(glideSuggestions, reservedEnd)
         aiButton.renderAiEntryAvailability(aiAvailable)
         reconvertButton.visibility = if (manualTools && canReconvert && mode == PanelMode.KEYBOARD) VISIBLE else GONE
@@ -1299,7 +1334,7 @@ class ZeroInputView @JvmOverloads constructor(
             PanelMode.SECURE_CLIPBOARD, PanelMode.HANDWRITING, PanelMode.SHAPE_LOOKUP -> false
         }
         candidateStrip.visibility = if (showCandidates) VISIBLE else GONE
-        toolbar.visibility = if (showCandidates) GONE else VISIBLE
+        toolbar.visibility = if (showCandidates && candidateStrip.parent === header) GONE else VISIBLE
         glideSuggestions.visibility = if (glideSuggestionsActive && mode == PanelMode.KEYBOARD) VISIBLE else GONE
         if (glideSuggestions.isVisible) { candidateStrip.visibility = GONE; toolbar.visibility = GONE }
         applyHeaderHeight()
@@ -1332,7 +1367,7 @@ class ZeroInputView @JvmOverloads constructor(
 
     private fun updateEmojiSearchLayout(searchActive: Boolean) {
         if (mode != PanelMode.EMOJI) return
-        setPanelVisible(keyboardContainer, searchActive)
+        setPanelVisible(keyboardColumn, searchActive)
         setPanelVisible(expandedCandidates, false)
         setPanelVisible(emoji, true)
         candidateStrip.setExpanded(false)
@@ -1355,44 +1390,102 @@ class ZeroInputView @JvmOverloads constructor(
         val aiEditing = mode == PanelMode.AI && ai.editing && !aiCandidatesExpanded
         val searchActive = isSearchEditing && !searchCandidatesExpanded
         val shapeTyping = isShapeLookupOpen && shapeEditing
-        val editing = searchActive || aiEditing || shapeTyping || isPrivateDraftOpen || isStegoEditing
-        val splitSearch = editing && viewportPlan.splitDetailPanel
+        val work = layoutWorkPanelInput(aiEditing)
+        val editing = searchActive || shapeTyping || isStegoEditing || work != null
+        val split = editing && viewportPlan.splitDetailPanel
         // AI keeps three primary commands visible; reserve their width in a short landscape window.
         val detailWeight = if (aiEditing) 5f * resources.configuration.fontScale.coerceIn(1f, 1.5f) else 1f
         val keyboardWeight = if (aiEditing) 7f else 2f
         val compactPanel = dp(if (viewportPlan.candidateInline) EMOJI_SEARCH_HEIGHT_DP else PANEL_HEIGHT_DP)
-        val defaultHeight = when {
-            editing && !splitSearch -> keyboard.preferredHeight + dp(when {
+        val compactWork = workPanelDensity == WorkPanelDensity.COMPACT
+        val defaultHeight = work?.preferredHeight(split) ?: when {
+            editing && !split -> keyboard.preferredHeight + dp(when {
                 shapeTyping -> 192
-                isPrivateDraftOpen -> 96
-                isTextStegoOpen -> 320
-                searchActive -> 224
-                else -> ai.editingHeightDp
+                isTextStegoOpen -> if (compactWork) 256 else 320
+                else -> 224
             })
-            isTextStegoOpen && stegoReadOnly -> dp(320)
+            isTextStegoOpen && stegoReadOnly -> dp(if (compactWork) 256 else 320)
             mode == PanelMode.CANDIDATES || aiCandidatesExpanded || searchCandidatesExpanded -> keyboard.preferredHeight
-            mode == PanelMode.AI && !editing -> dp(360)
+            mode == PanelMode.AI && !editing -> dp(if (compactWork) 300 else 360)
             else -> compactPanel
         }
         val viewport = availablePanelHeight.takeIf { it > 0 } ?: naturalViewportHeight()
-        val body = PanelSizePolicy.bodyHeight(panelExpansion, viewport, panelChromeHeight, defaultHeight)
-        val detailHeight = if (editing && !splitSearch) (body - keyboard.preferredHeight).coerceAtLeast(0) else body
-        content.orientation = if (splitSearch) HORIZONTAL else VERTICAL
-        emoji.layoutParams = if (splitSearch) LayoutParams(0, body, 1f)
-            else LayoutParams(LayoutParams.MATCH_PARENT, if (searchActive) detailHeight else body)
-        keyboardContainer.layoutParams = if (splitSearch) LayoutParams(0, LayoutParams.WRAP_CONTENT, keyboardWeight)
-            else LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        secureClipboard.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, body)
-        shapeLookup.layoutParams = if (splitSearch && shapeTyping) LayoutParams(0, body, 2f)
-            else LayoutParams(LayoutParams.MATCH_PARENT, if (shapeTyping) detailHeight else body)
-        privateDraft.layoutParams = if (splitSearch && isPrivateDraftOpen) LayoutParams(0, body, 2f)
-            else LayoutParams(LayoutParams.MATCH_PARENT, if (isPrivateDraftOpen) detailHeight else body)
-        textStegoPanel.layoutParams = if (splitSearch && isTextStegoOpen) LayoutParams(0, body, 2f)
-            else LayoutParams(LayoutParams.MATCH_PARENT, if (isStegoEditing) detailHeight else body)
-        handwriting.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, body)
-        ai.layoutParams = if (splitSearch) LayoutParams(0, body, detailWeight)
-            else LayoutParams(LayoutParams.MATCH_PARENT, if (aiEditing) detailHeight else body)
-        expandedCandidates.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, body)
+        val extra = if (isWorkPanelOpen && !aiCandidatesExpanded) dp(if (compactWork) 48 else 64) else 0
+        val body = PanelSizePolicy.bodyHeight(panelExpansion, viewport, panelChromeHeight, defaultHeight, extra)
+        val workHeights = work?.fit(body, split)
+        val detailHeight = workHeights?.detail ?: if (editing && !split)
+            (body - keyboard.preferredHeight).coerceAtLeast(0) else body
+        content.orientation = if (split) HORIZONTAL else VERTICAL
+        fun sizeDetail(view: View, active: Boolean, weight: Float) {
+            if (split && active) {
+                val height = when (view) {
+                    privateDraft -> minOf(body, dp(if (body >= dp(144)) 144 else 48))
+                    ai -> minOf(body, dp(ai.keyboardControlsHeightDp))
+                    else -> body
+                }
+                sizePanel(view, height, width = 0, weight = weight, gravity = if (work == null) -1 else Gravity.BOTTOM,
+                    endMargin = if (work == null) 0 else dp(4))
+            } else sizePanel(view, if (active) detailHeight else body)
+        }
+        sizeDetail(emoji, searchActive, 1f)
+        sizeDetail(shapeLookup, shapeTyping, 2f)
+        sizeDetail(privateDraft, isPrivateDraftOpen, 2f)
+        existingTextStegoPanel?.let { sizeDetail(it, isStegoEditing, 2f) }
+        sizeDetail(ai, aiEditing, detailWeight)
+        privateDraft.setSideBySideLayout(split && body >= dp(144))
+        sizePanel(workInput, workHeights?.input ?: 0)
+        sizePanel(keyboardContainer, workHeights?.keys ?: LayoutParams.WRAP_CONTENT)
+        sizePanel(readings, if (work != null) LayoutParams.MATCH_PARENT else keyboard.preferredHeight, width = dp(60))
+        sizePanel(keyboardColumn, LayoutParams.WRAP_CONTENT, if (split) 0 else LayoutParams.MATCH_PARENT,
+            if (split) keyboardWeight else 0f, if (split && work != null) Gravity.BOTTOM else -1)
+        sizePanel(secureClipboard, body)
+        sizePanel(handwriting, body)
+        sizePanel(expandedCandidates, body)
+    }
+
+    private fun layoutWorkPanelInput(aiEditing: Boolean): WorkPanelSize? {
+        val stegoEditing = isStegoEditing && existingTextStegoPanel?.hasKeyboardDraft == true
+        val localDraft = isPrivateDraftOpen || stegoEditing
+        val candidateHost = if (localDraft) workInput.candidates else header
+        if (candidateStrip.parent !== candidateHost) {
+            (candidateStrip.parent as? ViewGroup)?.removeView(candidateStrip)
+            if (localDraft) candidateHost.addView(candidateStrip, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+            else header.addView(candidateStrip, header.indexOfChild(glideSuggestions),
+                FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { marginEnd = dp(48) })
+        }
+        candidateStrip.applyViewport(viewportPlan, inline = localDraft || viewportPlan.candidateInline)
+        ai.setKeyboardInputHost(if (aiEditing) workInput else null)
+        setPanelVisible(privateDraft.inputRow, isPrivateDraftOpen)
+        existingTextStegoDraft?.let { setPanelVisible(it, stegoEditing) }
+        setPanelVisible(workInput, localDraft || aiEditing)
+        if (!workInput.isVisible) return null
+        val compact = workPanelDensity == WorkPanelDensity.COMPACT
+        val detail = when {
+            isPrivateDraftOpen -> 48
+            stegoEditing -> if (compact) 176 else 224
+            else -> ai.keyboardControlsHeightDp
+        }
+        val minimumDetail = when {
+            isPrivateDraftOpen || ai.isDeviceAgentMode -> 48
+            stegoEditing -> 144
+            else -> 96
+        }
+        return WorkPanelSize(dp(detail), dp(minimumDetail), dp(if (compact) 48 else 72), dp(48), keyboard.preferredHeight)
+    }
+
+    private fun sizePanel(
+        view: View, height: Int, width: Int = LayoutParams.MATCH_PARENT, weight: Float = 0f,
+        gravity: Int = -1, endMargin: Int = 0,
+    ) {
+        val params = view.layoutParams as LayoutParams
+        if (params.height == height && params.width == width && params.weight == weight &&
+            params.gravity == gravity && params.marginEnd == endMargin) return
+        params.height = height
+        params.width = width
+        params.weight = weight
+        params.gravity = gravity
+        params.marginEnd = endMargin
+        view.layoutParams = params
     }
 
     private fun isDetailEditing(): Boolean =
@@ -1404,16 +1497,16 @@ class ZeroInputView @JvmOverloads constructor(
         if (viewportPlan == plan) return
         viewportPlan = plan
         applyHeaderHeight()
-        candidateStrip.applyViewport(plan)
         keyboard.setViewportLayout(plan.compactKeyboard, plan.landscapeKeyboard)
-        readings.layoutParams = LayoutParams(dp(60), keyboard.preferredHeight)
         updatePanelLayout()
     }
+
+    private val isWorkPanelOpen get() = isPrivateDraftOpen || isTextStegoOpen || isAiOpen
 
     private fun applyHeaderHeight() {
         // Candidate arrival and tool navigation must not move the key rows.
         // Only an actual viewport change may select the compact header budget.
-        val heightPx = dp(viewportPlan.headerHeightDp)
+        val heightPx = dp(if (isWorkPanelOpen) KeyboardViewportPolicy.INLINE_HEADER_HEIGHT_DP else viewportPlan.headerHeightDp)
         val params = header.layoutParams
         if (params.height != heightPx) {
             params.height = heightPx

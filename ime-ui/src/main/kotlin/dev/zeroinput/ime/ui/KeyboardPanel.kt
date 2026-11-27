@@ -449,15 +449,19 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                 })
             }
         }
-        val shown = PopupWindow(row, ViewGroup.LayoutParams.WRAP_CONTENT, dp(56), true).apply {
+        val height = dp(56)
+        val shown = PopupWindow(row, ViewGroup.LayoutParams.WRAP_CONTENT, height, false).apply {
             elevation = dp(8).toFloat()
-            setBackgroundDrawable(Color.WHITE.toDrawable())
+            setBackgroundDrawable(surfaceColor.toDrawable())
             isOutsideTouchable = true
         }
         popup = shown
         alternativesPopup = shown
         shown.setOnDismissListener { if (alternativesPopup === shown) alternativesPopup = null }
-        shown.showAsDropDown(anchor, 0, -anchor.height - dp(64))
+        val available = Rect().also(anchor::getWindowVisibleDisplayFrame)
+        val location = IntArray(2).also(anchor::getLocationOnScreen)
+        val spaceAbove = location[1] - available.top
+        shown.showAsDropDown(anchor, 0, if (spaceAbove >= height + dp(8)) -anchor.height - height - dp(8) else 0)
     }
 
     private fun bind(view: KeyboardKeyView, original: KeySpec, preserveCaseGesture: Boolean = false) {

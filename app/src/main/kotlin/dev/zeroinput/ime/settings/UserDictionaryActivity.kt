@@ -297,6 +297,8 @@ class UserDictionaryActivity : AppCompatActivity() {
                 adapter.submit(it.items)
                 hasMore = it.hasMore
                 status.show(when {
+                    graph.userLexicon.lastWriteFailure() == UserDictionaryFailure.CAPACITY_EXCEEDED ->
+                        getString(R.string.user_dictionary_full)
                     it.items.isNotEmpty() -> getString(R.string.user_dictionary_page_range, offset + 1, offset + it.items.size)
                     offset > 0 -> getString(R.string.user_dictionary_page_empty)
                     prefix.isNotBlank() -> getString(R.string.user_dictionary_no_matches)

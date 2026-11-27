@@ -108,19 +108,17 @@ internal object UserLexiconFormat {
     // temporary String is not retained; token Strings also remain JVM-managed.
     fun serialize(values: List<UserTerm>): JSONObject = JSONObject().apply {
         put("format", FORMAT_VERSION)
-        put("terms", JSONArray().apply {
-            values.forEach { term ->
-                put(JSONObject().apply {
-                    put("id", term.id)
-                    put("shortcut", term.shortcut)
-                    put("value", term.value)
-                    put("language", term.language.name)
-                    put("frequency", term.frequency)
-                    put("lastUsed", term.lastUsedEpochMillis)
-                })
-            }
-        })
+        put("terms", JSONArray().apply { values.forEach { put(termObject(it)) } })
     }
+
+    fun serializedTermBytes(term: UserTerm): Int {
+        val bytes = termObject(term).toString().toByteArray(StandardCharsets.UTF_8)
+        return try { bytes.size } finally { bytes.fill(0) }
+    }
+
+    private fun termObject(term: UserTerm): JSONObject = JSONObject()
+        .put("id", term.id).put("shortcut", term.shortcut).put("value", term.value)
+        .put("language", term.language.name).put("frequency", term.frequency).put("lastUsed", term.lastUsedEpochMillis)
 
     fun validateShortcut(value: String): String = validateText(value, MAX_SHORTCUT_LENGTH)
     fun validateValue(value: String): String = validateText(value, MAX_VALUE_LENGTH)

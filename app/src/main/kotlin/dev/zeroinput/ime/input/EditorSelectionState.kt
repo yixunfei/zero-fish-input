@@ -99,6 +99,10 @@ internal class EditorSelectionState(start: Int, end: Int) {
         pending.isEmpty() && it == predicted && it.start >= 0 && it.end >= 0 && it.start != it.end
     }?.let { kotlin.math.abs(it.end - it.start) }
 
+    fun acknowledgedCursor(): Int? = observed.start.takeIf {
+        pending.isEmpty() && observed == predicted && it >= 0 && it == observed.end
+    }
+
     fun reopened(range: CommitRange) {
         committed = null
         predicted = Selection(range.end, range.end, range.start, range.end)

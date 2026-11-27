@@ -13,6 +13,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.HorizontalScrollView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -81,6 +82,14 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     val isDeviceAgentMode: Boolean get() = deviceAgentMode
     val editingHeightDp: Int get() = 248 + (if (attachmentRow.isNotEmpty()) 48 else 0) +
         (if (hasCandidates) 48 else 0)
+
+    internal var workPanelDensity = WorkPanelDensity.STANDARD
+    private var inputHost: WorkPanelInputView? = null
+    private val showDockedInputStatus: Boolean get() =
+        workPanelDensity == WorkPanelDensity.STANDARD || streaming || renaming || deviceAgentMode
+    internal val keyboardControlsHeightDp: Int get() =
+        (if (deviceAgentMode) 48 else 144 + if (attachmentRow.isNotEmpty()) 48 else 0) +
+            (if (showDockedInputStatus) 32 else 0)
 
     private val inputStatus = textView().apply { textSize = 12f; gravity = Gravity.CENTER_VERTICAL }
     private val model: MaterialButton = button(R.string.ai_switch_model) { modelMenu.show() }.apply {
@@ -186,10 +195,10 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         if (detailMode == DetailMode.PAGE) { onPageCancelled(); clearPage() }
         else setEditing(!editing)
     }
-    private val submit = button(R.string.ai_submit) { submit() }
+    private val submit = button(R.string.ai_submit, primary = true) { submit() }
     private val deviceCancel = button(R.string.ai_device_agent_cancel) { onCancel() }
     private val cancel = button(R.string.ai_cancel) { onCancel() }
-    private val insert = button(R.string.ai_insert_all) {
+    private val insert = button(R.string.ai_insert_all, primary = true) {
         if (completedResult) onInsert(result.text.toString(), false,
             if (showingSections) resultSections.selection else null)
     }.apply {
@@ -243,6 +252,11 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private lateinit var headerRow: LinearLayout
     private lateinit var controlsRow: View
     private lateinit var attachmentViewport: HorizontalScrollView
+    private val controls = LinearLayout(context).apply { orientation = VERTICAL }
+    private val controlsViewport = ScrollView(context).apply {
+        isSaveEnabled = false
+        addView(controls)
+    }
 
     init {
         orientation = VERTICAL
@@ -256,21 +270,22 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
             addView(newConversation, LayoutParams(dp((88 * resources.configuration.fontScale.coerceAtLeast(1f)).toInt()), dp(48)))
             addView(thinking, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)))
         }
-        addView(headerRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        controls.addView(headerRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         controlsRow = scrollRow(listOf(pageButton, contextButton, conversationsButton, answerButton, deviceAgent, renameCancel, sectionMode) +
             actions.values + target + reasoning)
-        addView(controlsRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
-        addView(inputStatus, LayoutParams(LayoutParams.MATCH_PARENT, dp(32)))
-        addView(draftViewport, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
-        addView(candidates, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        controls.addView(controlsRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        controls.addView(inputStatus, LayoutParams(LayoutParams.MATCH_PARENT, dp(32)))
+        controls.addView(draftViewport, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
+        controls.addView(candidates, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         attachmentViewport = HorizontalScrollView(context).apply { addView(attachmentRow) }
-        addView(attachmentViewport)
+        controls.addView(attachmentViewport)
+        addView(controlsViewport, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(detail, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
             isBaselineAligned = false
             listOf(submit, deviceCancel, edit, insert).forEach {
-                addView(it, LayoutParams(0, dp(48), if (it === insert) 1.5f else 1f))
+                addView(it, LayoutParams(0, dp(48), if (it === insert) 1.5f else 1f).apply { marginEnd = dp(2) })
             }
             addView(more, LayoutParams(dp(48), dp(48)))
         }, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
@@ -342,7 +357,39 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun setCandidatesExpanded(value: Boolean) = candidates.setExpanded(value)
 
+    internal fun setKeyboardInputHost(host: WorkPanelInputView?) {
+        val previous = inputHost
+        if (previous === host) return
+        inputHost = host
+        if (previous == null) {
+            controls.removeView(draftViewport)
+            controls.removeView(candidates)
+        } else {
+            previous.draft.removeView(draftViewport)
+            previous.candidates.removeView(candidates)
+        }
+        if (host == null) {
+            val index = controls.indexOfChild(attachmentViewport)
+            controls.addView(draftViewport, index, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
+            controls.addView(candidates, index + 1, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+            controlsViewport.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        } else {
+            host.draft.addView(draftViewport, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            host.candidates.addView(candidates, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+            // Keep the main actions visible while supplementary controls can scroll.
+            controlsViewport.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            draftViewport.visibility = VISIBLE
+        }
+        draft.minHeight = dp(if (host == null) 72 else 48)
+        draft.renderCaret(draftCaret, (draft.length() - committedDraftLength).coerceAtLeast(0))
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (inputHost != null) {
+            inputStatus.visibility = if (showDockedInputStatus) VISIBLE else GONE
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
         // Short landscape panels must leave a scrollable reading area below the controls.
         val compactReading = !editing && (detailMode != DetailMode.RESULT ||
             MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && MeasureSpec.getSize(heightMeasureSpec) < dp(320))
@@ -751,7 +798,15 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     private fun scrollRow(views: Collection<View>) = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
-        addView(LinearLayout(context).apply { orientation = HORIZONTAL; views.forEach { addView(it) } })
+        addView(LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            isBaselineAligned = false
+            views.forEach {
+                val params = it.layoutParams as LayoutParams
+                params.marginEnd = dp(4)
+                addView(it, params)
+            }
+        })
     }
 
     private fun textView() = TextView(context).apply {
@@ -762,13 +817,18 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         setTextIsSelectable(false)
     }
 
-    private fun button(label: Int, action: () -> Unit) = buttonText(context.getString(label), action)
+    private fun button(label: Int, primary: Boolean = false, action: () -> Unit) =
+        buttonText(context.getString(label), primary, action)
 
-    private fun buttonText(label: String, action: () -> Unit) = MaterialButton(context).apply {
+    private fun buttonText(label: String, primary: Boolean = false, action: () -> Unit) = MaterialButton(
+        context, null, if (primary) com.google.android.material.R.attr.materialButtonStyle
+        else com.google.android.material.R.attr.borderlessButtonStyle,
+    ).apply {
         text = label
         isAllCaps = false
         letterSpacing = 0f
         cornerRadius = dp(4)
+        if (!primary) styleWorkPanelCommand()
         minWidth = 0
         minimumWidth = 0
         setPadding(dp(8), paddingTop, dp(8), paddingBottom)

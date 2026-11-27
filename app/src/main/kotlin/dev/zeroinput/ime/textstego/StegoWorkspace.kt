@@ -78,6 +78,7 @@ internal class StegoWorkspace(
 
     fun open(language: InputLanguage, chinese: ChineseInputOptions, carrier: String? = null, file: ByteArray? = null,
              localNote: Boolean = false, wording: StegoWordingProfile? = null, fileUse: StegoWordingFile? = null) {
+        val panel = view.textStegoPanel
         close()
         gate.open()
         valid.set(true)
@@ -99,23 +100,23 @@ internal class StegoWorkspace(
             if (file != null && naturalWordingSelected) StegoField.CARRIER else StegoField.CREDENTIAL
         } else if (naturalWordingSelected) StegoField.SECRET else StegoField.COVER
         val generation = workspaceGeneration
-        view.textStegoPanel.onAction = { if (generation == workspaceGeneration) act(it) }
-        view.textStegoPanel.onCaret = { if (generation == workspaceGeneration) type(it) }
-        view.textStegoPanel.onSelectAlgorithm = { id, selected ->
+        panel.onAction = { if (generation == workspaceGeneration) act(it) }
+        panel.onCaret = { if (generation == workspaceGeneration) type(it) }
+        panel.onSelectAlgorithm = { id, selected ->
             if (generation == workspaceGeneration) updateAlgorithm(id) { options.select(it, selected) }
         }
-        view.textStegoPanel.onAlgorithmWidth = { id ->
+        panel.onAlgorithmWidth = { id ->
             if (generation == workspaceGeneration) updateAlgorithm(id) {
                 options.cycleWidth(it); randomStageWidths = false
             }
         }
-        view.textStegoPanel.onAlgorithmEarlier = { id ->
+        panel.onAlgorithmEarlier = { id ->
             if (generation == workspaceGeneration) updateAlgorithm(id, options::moveEarlier)
         }
-        view.textStegoPanel.onPasteRequested = { target ->
+        panel.onPasteRequested = { target ->
             if (generation == workspaceGeneration) pasteMenu(target)
         }
-        view.textStegoPanel.onKeyBits = { bits ->
+        panel.onKeyBits = { bits ->
             if (generation == workspaceGeneration && editable() && !decrypt && isRandomMode()) {
                 touch(); keyBits = bits.toString(); replaceBits = true; render()
             }
@@ -288,7 +289,7 @@ internal class StegoWorkspace(
 
     private fun acceptSystemPaste(lease: StegoCryptoOperation, target: StegoField, value: String?) {
         if (pending !== lease) { lease.close(); return }
-        if (!current() || !gate.accepts(lease.token)) { lease.close(); return }
+        if (!current() || !gate.accepts(lease.token)) { closeInactiveWorkspace(); return }
         val timely = lease.current()
         pending = null; gate.fail(lease.token); lease.close()
         when {
@@ -840,14 +841,20 @@ internal class StegoWorkspace(
         if (target == null || text == null) { notify(R.string.stego_commit_unavailable); render(); return }
         if (!gate.consume(if (plaintext) Phase.RESULT else Phase.PREVIEW)) return
         // Consume before calling an external editor: an uncertain commit is never retried.
-        val accepted = target(text)
-        close()
-        view.returnToKeyboard()
+        val accepted = try {
+            target(text)
+        } catch (_: RuntimeException) {
+            false
+        } finally {
+            close()
+            view.returnToKeyboard()
+        }
         if (!accepted) notify(R.string.stego_commit_failed)
     }
 
     private fun render() {
         if (!gate.current() || !view.isTextStegoOpen) return
+        val panel = view.existingTextStegoPanel ?: return
         val busy = gate.phase == Phase.WORKING
         val preview = gate.phase == Phase.PREVIEW
         val hasResult = gate.phase == Phase.RESULT
@@ -878,7 +885,7 @@ internal class StegoWorkspace(
         val pinNotice = decrypt || naturalWordingSelected || notice == R.string.stego_system_paste_no_text
         val actionNotice = if (pinNotice && !busy && !preview && !hasResult)
             notice?.let(view.context::getString).orEmpty() else ""
-        view.textStegoPanel.render(StegoUiState(decrypt, field, text, busy, preview, reveal, hasResult,
+        panel.render(StegoUiState(decrypt, field, text, busy, preview, reveal, hasResult,
             isKeyboard, if (detached && !hasResult && !busy && notice == null) view.context.getString(R.string.stego_detached_hint) else status,
             if (decrypt) view.context.getString(R.string.stego_decrypt_options_fixed)
                 else options.summary(view, factor != null, wordingProfile?.label ?: options.transportLabel),
@@ -975,10 +982,6 @@ internal class StegoWorkspace(
         gate.close(); pending?.close(); pending = null; main.removeCallbacks(expire)
         dialogs.close(); clearCredential(); factor?.fill(0); factor = null; clearPrepared()
         drafts.values.forEach(LocalDraftInput::close); drafts.clear(); states.clear(); carets.clear()
-        view.textStegoPanel.clear()
-        view.textStegoPanel.onAction = {}; view.textStegoPanel.onCaret = {}
-        view.textStegoPanel.onSelectAlgorithm = { _, _ -> }; view.textStegoPanel.onAlgorithmWidth = {}
-        view.textStegoPanel.onAlgorithmEarlier = {}
-        view.textStegoPanel.onPasteRequested = {}; view.textStegoPanel.onKeyBits = {}
+        view.existingTextStegoPanel?.resetWorkspace()
     }
 }

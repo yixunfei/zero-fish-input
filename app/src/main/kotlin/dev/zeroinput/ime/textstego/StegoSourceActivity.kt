@@ -61,7 +61,13 @@ class StegoSourceActivity : AppCompatActivity() {
     private val fileRead = AtomicReference<StegoKeyFileRead?>()
     private val fileWrite = AtomicReference<StegoKeyFileWrite?>()
     private var timeoutMessage = R.string.stego_expired
-    private val expire = Runnable { message(timeoutMessage); discard() }
+    private val expire = Runnable {
+        val write = fileWrite.getAndSet(null)
+        write?.close()
+        val outcome = if (write?.hasDispatched == true) R.string.stego_export_key_failed else timeoutMessage
+        message(outcome)
+        discard()
+    }
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { discard() }
     }
@@ -144,7 +150,9 @@ class StegoSourceActivity : AppCompatActivity() {
 
     private fun launchWorkspace(file: ByteArray? = null) {
         workspace?.close(); keyboard?.release(); dialog?.close()
-        val view = ZeroInputView(this)
+        val view = ZeroInputView(this).apply {
+            applyAppearance(dev.zeroinput.ime.ui.KeyboardAppearance(workPanelDensity = graph.settings.keyboardAppearance.workPanelDensity))
+        }
         keyboard = view
         val controller = StegoWorkspace({ graph }, main, view, ::current, { null }, ::message,
             onSource = { action ->
@@ -411,7 +419,7 @@ class StegoSourceActivity : AppCompatActivity() {
         val uri = selectedUri ?: return
         selectedUri = null
         val expected = ++operation
-        resetDeadline(30_000, R.string.stego_export_key_failed)
+        resetDeadline(30_000, R.string.stego_export_key_not_written)
         val writeDeadline = deadline
         showBusy()
         val context = applicationContext
@@ -423,17 +431,21 @@ class StegoSourceActivity : AppCompatActivity() {
         val write = StegoKeyFileWrite()
         fileWrite.getAndSet(write)?.close()
         enqueue {
-            val success = write.write(context.contentResolver, uri) {
+            val outcome = write.write(context.contentResolver, uri) {
                 alive.get() && SystemClock.elapsedRealtime() < writeDeadline &&
                     expectedGeneration == vault.captureGeneration() && isPrivateDraftDeviceAvailable(context)
             }
-            handler.post { owner.get()?.completeKeyFileExport(expected, success) }
+            handler.post { owner.get()?.completeKeyFileExport(expected, outcome) }
         }
     }
 
-    private fun completeKeyFileExport(expected: Long, success: Boolean) {
+    private fun completeKeyFileExport(expected: Long, outcome: StegoKeyFileWriteResult) {
         if (!current() || expected != operation) return
-        message(if (success) R.string.stego_export_key_done else R.string.stego_export_key_failed)
+        message(when (outcome) {
+            StegoKeyFileWriteResult.WRITTEN -> R.string.stego_export_key_done
+            StegoKeyFileWriteResult.NOT_WRITTEN -> R.string.stego_export_key_not_written
+            StegoKeyFileWriteResult.UNCERTAIN -> R.string.stego_export_key_failed
+        })
         discard()
     }
 

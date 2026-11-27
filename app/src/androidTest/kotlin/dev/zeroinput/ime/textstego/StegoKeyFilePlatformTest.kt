@@ -32,13 +32,13 @@ class StegoKeyFilePlatformTest {
         val file = File.createTempFile("message-public-export-", ".zikey", Device.context.cacheDir)
         try {
             val resolver = ContentResolver.wrap(PublicProvider(file))
-            assertFalse(StegoKeyFileWrite().write(resolver, URI) { false })
+            assertEquals(StegoKeyFileWriteResult.NOT_WRITTEN, StegoKeyFileWrite().write(resolver, URI) { false })
             assertEquals(0, file.length())
-            assertTrue(StegoKeyFileWrite().write(resolver, URI) { true })
+            assertEquals(StegoKeyFileWriteResult.WRITTEN, StegoKeyFileWrite().write(resolver, URI) { true })
             assertEquals(32, file.length())
             val factor = requireNotNull(StegoKeyFileRead().read(resolver, URI) { true })
             try {
-                assertFalse(StegoKeyFileWrite().write(resolver, URI) { true })
+                assertEquals(StegoKeyFileWriteResult.NOT_WRITTEN, StegoKeyFileWrite().write(resolver, URI) { true })
                 assertArrayEquals(factor, StegoKeyFileRead().read(resolver, URI) { true })
                 val sample = "办公记录\r\n只用于公开回归。".toCharArray()
                 val stages = listOf(MessageStage(MessageCipher.CAMELLIA, 192), MessageStage(MessageCipher.XCHACHA20))
@@ -51,6 +51,16 @@ class StegoKeyFilePlatformTest {
                     assertArrayEquals(sample, opened)
                 }
             } finally { factor.fill(0) }
+        } finally { assertTrue(file.delete()) }
+    }
+
+    @Test fun losingContextAfterDispatchReportsAnUncertainWrite() {
+        val file = File.createTempFile("message-public-export-", ".zikey", Device.context.cacheDir)
+        try {
+            val operation = StegoKeyFileWrite()
+            val result = operation.write(ContentResolver.wrap(PublicProvider(file)), URI) { !operation.hasDispatched }
+            assertEquals(StegoKeyFileWriteResult.UNCERTAIN, result)
+            assertEquals(32L, file.length())
         } finally { assertTrue(file.delete()) }
     }
 

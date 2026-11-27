@@ -30,7 +30,8 @@ class StegoDefaultsPlatformTest {
         val expected = original.copy(masterBits = 1024,
             stages = listOf(MessageStage(MessageCipher.SM4), MessageStage(MessageCipher.AES, 192)))
         Device.onMain { settings.stegoDefaults = expected }
-        withWorkspace { panel, workspace ->
+        withWorkspace { keyboard, workspace ->
+            val panel = keyboard.textStegoPanel
             val checks = nodes(panel).filterIsInstance<CheckBox>()
             assertTrue(checks.none { it.isShown })
             assertEquals(listOf("1. SM4-GCM", "2. AES-GCM"), checks.filter { it.isChecked }.map { it.text.toString() }.sorted())
@@ -46,9 +47,10 @@ class StegoDefaultsPlatformTest {
 
     @Test fun secretLongPressOffersOnlyEnabledSourcesAndNeverCredentialPaste() = withDefaults { original ->
         Device.onMain { settings.stegoDefaults = original.copy(vaultPaste = true, systemPaste = false) }
-        withWorkspace { panel, workspace ->
+        withWorkspace { keyboard, workspace ->
+            val panel = keyboard.textStegoPanel
             workspace.pasteText(StegoField.SECRET, "public fixture")
-            val body = nodes(panel).filterIsInstance<TextView>().single {
+            val body = nodes(keyboard).filterIsInstance<TextView>().single {
                 it.isShown && it.hint?.toString() == it.context.getString(dev.zeroinput.ime.ui.R.string.stego_secret_hint)
             }
             assertTrue(body.performLongClick())
@@ -58,7 +60,7 @@ class StegoDefaultsPlatformTest {
             assertTrue(Device.context.getString(R.string.stego_paste_vault) in sources)
             assertFalse(Device.context.getString(R.string.stego_paste_system) in sources)
             (workspace.javaClass.getDeclaredField("dialogs").apply { isAccessible = true }.get(workspace) as StegoOptionsDialog).close()
-            assertFalse(nodes(panel).filterIsInstance<TextView>().single {
+            assertFalse(nodes(keyboard).filterIsInstance<TextView>().single {
                 it.isShown && it.hint?.toString() == it.context.getString(dev.zeroinput.ime.ui.R.string.stego_credential_hint)
             }.isLongClickable)
             settings.stegoDefaults = original.copy(vaultPaste = false, systemPaste = false)
@@ -151,13 +153,13 @@ class StegoDefaultsPlatformTest {
             action(original)
         } finally { Device.onMain { settings.stegoDefaults = original; settings.secureClipboardEnabled = enabled } }
     }
-    private fun withWorkspace(action: (StegoPanelView, StegoWorkspace) -> Unit) {
+    private fun withWorkspace(action: (ZeroInputView, StegoWorkspace) -> Unit) {
         ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario -> scenario.onActivity { activity ->
             val keyboard = activity.keyboard
             val graph = (activity.application as ZeroInputApplication).graph
             val workspace = StegoWorkspace({ graph }, Handler(Looper.getMainLooper()), keyboard, { true }, { null }, {}, {}, {})
-            try { keyboard.openTextStego(); workspace.open(InputLanguage.ENGLISH, ChineseInputOptions()); action(keyboard.textStegoPanel, workspace) }
+            try { keyboard.openTextStego(); workspace.open(InputLanguage.ENGLISH, ChineseInputOptions()); action(keyboard, workspace) }
             finally { workspace.close(); keyboard.release() }
         } }
     }

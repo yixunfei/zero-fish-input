@@ -19,6 +19,22 @@ class UserLexiconRepositoryTest {
         assertEquals(3, repository.suggestionsFor("c", InputLanguage.CHINESE, 8).single().frequency)
     }
 
+    @Test fun `wide prefix pages preserve exact match priority and global rank`() {
+        val repository = UserLexiconRepository(MemoryStore())
+        for (index in 40 downTo 1) {
+            repository.addPhrase("c$index", "公开$index", InputLanguage.CHINESE, index)
+        }
+        repository.addPhrase("c", "精确", InputLanguage.CHINESE, 1)
+        val first = repository.suggestionPage("c", InputLanguage.CHINESE, 0, 3)
+        val second = repository.suggestionPage("c", InputLanguage.CHINESE, 3, 3)
+        val last = repository.suggestionPage("c", InputLanguage.CHINESE, 40, 3)
+
+        assertEquals(listOf("精确", "公开40", "公开39"), first.items.map { it.text })
+        assertEquals(listOf("公开38", "公开37", "公开36"), second.items.map { it.text })
+        assertEquals(listOf("公开1"), last.items.map { it.text })
+        assertTrue(first.hasMore && second.hasMore && !last.hasMore)
+    }
+
     @Test fun `management pages cover every matching identity without exposing the entire list`() {
         val repository = UserLexiconRepository(MemoryStore(), readingMatches = { text, query ->
             text == "测试" && query == "ceshi"

@@ -89,9 +89,9 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         renderStatus(InputEngineStatus.HIDDEN)
     }
 
-    internal fun applyViewport(plan: KeyboardViewportPlan) {
-        if (candidateInline == plan.candidateInline && actionDensity == plan.candidateActions) return
-        candidateInline = plan.candidateInline
+    internal fun applyViewport(plan: KeyboardViewportPlan, inline: Boolean = plan.candidateInline) {
+        if (candidateInline == inline && actionDensity == plan.candidateActions) return
+        candidateInline = inline
         actionDensity = plan.candidateActions
         buttons.forEach { it.setCompactLayout(actionDensity != CandidateActionDensity.FULL) }
         updateViewportLayout()

@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.ai.device
 
+import dev.zeroinput.ime.ai.AiJsonResponse
 import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ai.api.AiProtocol
 import dev.zeroinput.ai.api.AiProviderError
@@ -51,12 +52,15 @@ internal object DeviceAgentProtocolCodec {
                     put("max_tokens", 2_048)
                 }
             }
-        }.toString().also { require(it.length <= DeviceAgentLimits.MAX_REQUEST_BYTES) { "Device agent request is too large" } }
+        }.toString().also {
+            // Reject impossible sizes before the transport materializes and checks the UTF-8 body.
+            require(it.length <= DeviceAgentLimits.MAX_REQUEST_BYTES) { "Device agent request is too large" }
+        }
     }
 
     fun decode(raw: String, protocol: AiProtocol): DeviceAgentModelResponse = try {
         require(raw.length <= AiLimits.MAX_STREAM_CHARS)
-        decode(JSONObject(raw), protocol)
+        decode(AiJsonResponse.objectValue(raw), protocol)
     } catch (error: AiProviderError) {
         throw error
     } catch (_: Exception) {
@@ -357,7 +361,7 @@ internal object DeviceAgentProtocolCodec {
 
     private fun parseCall(id: String, name: String, arguments: String): DeviceActionCall {
         require(id.isNotBlank() && name.isNotBlank())
-        val value = JSONObject(arguments)
+        val value = AiJsonResponse.objectValue(arguments)
         return parseArguments(id, name, value)
     }
 

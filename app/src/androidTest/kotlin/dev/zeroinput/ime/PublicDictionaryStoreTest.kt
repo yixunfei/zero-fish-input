@@ -11,6 +11,28 @@ import java.io.File
 import java.util.concurrent.CancellationException
 
 class PublicDictionaryStoreTest {
+    @Test fun corruptBlobDoesNotDisableOtherDictionariesAndCanBeReinstalled() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "public-store-${java.util.UUID.randomUUID()}")
+        val fixture = object : ContextWrapper(context) { override fun getNoBackupFilesDir() = root }
+        val store = PublicDictionaryStore(fixture)
+        fun install(id: String) = store.install(id, id, "ICE", "test",
+            "---\nname: fixture\n...\n测试\tce shi\t1\n".byteInputStream(), RimeTextDictionaryParser())
+        try {
+            val broken = install("broken")
+            val healthy = install("healthy")
+            val blob = root.resolve("public-dictionaries/${broken.sha256}.dict.yaml")
+            blob.writeText("invalid")
+            assertEquals(listOf(healthy.id), store.enabledFiles().map { it.id })
+            assertEquals(setOf(broken.id, healthy.id), store.list().map { it.id }.toSet())
+            assertEquals(broken, install("broken"))
+            assertEquals(setOf(broken.id, healthy.id), store.enabledFiles().map { it.id }.toSet())
+            assertTrue(blob.delete())
+            store.remove(broken.id)
+            assertEquals(listOf(healthy), store.list())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun failedOrCancelledReplacementRetainsPublishedDataAndSignalsOnlyCommits() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "public-store-test")

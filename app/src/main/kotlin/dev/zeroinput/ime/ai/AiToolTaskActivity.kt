@@ -65,9 +65,15 @@ class AiToolTaskActivity : AppCompatActivity() {
             if (visible()) { panel.event(event, run.snapshot); refresh() }
             else if (event.state in setOf(AiToolRunState.COMPLETED, AiToolRunState.FAILED, AiToolRunState.STOPPED)) panel.clear()
         }
-        override fun cleared(wasRunning: Boolean) {
+        override fun cleared(interruption: AiTaskInterruption?) {
             if (!::panel.isInitialized) return
-            if (wasRunning) { clearBindings(); panel.clear() } else panel.clearHistory()
+            if (interruption != null) {
+                val outcome = if (picker.hasPendingDestination) AiTaskInterruption.STOPPED else interruption
+                picker.close()
+                clearBindings()
+                panel.clear()
+                if (visible()) panel.event(outcome.event())
+            } else panel.clearHistory()
             refresh()
         }
     }
@@ -257,12 +263,13 @@ class AiToolTaskActivity : AppCompatActivity() {
     private fun revoke() {
         if (!::panel.isInitialized) return
         virtualDialog?.close(); virtualDialog = null
+        panel.clear()
         run.revoke(); picker.close()
         contextDialog?.close(); contextDialog = null; skillsDialog?.close(); skillsDialog = null
         connectionsDialog?.close(); connectionsDialog = null
         navigationDialog?.dismiss(); navigationDialog = null
         clearBindings()
-        panel.clear(); refresh()
+        refresh()
     }
     private fun clearBindings() {
         remote?.close(); remote = null; connectionRevision = -1

@@ -26,6 +26,10 @@ enum class KeyboardBackground(val label: Int) {
     TEXTURE(R.string.background_texture), IMAGE(R.string.background_image),
 }
 
+enum class WorkPanelDensity(val label: Int) {
+    STANDARD(R.string.work_panel_standard), COMPACT(R.string.work_panel_compact),
+}
+
 data class KeyboardAppearance(
     val theme: KeyboardTheme = KeyboardTheme.CLASSIC,
     val height: KeyboardHeight = KeyboardHeight.STANDARD,
@@ -40,6 +44,7 @@ data class KeyboardAppearance(
     val backgroundBlur: Int = 0,
     val imageRevision: String = "",
     val expandedCandidates: ExpandedCandidateAppearance = ExpandedCandidateAppearance(),
+    val workPanelDensity: WorkPanelDensity = WorkPanelDensity.STANDARD,
 ) {
     fun sanitized(): KeyboardAppearance = copy(
         cornerRadius = cornerRadius.coerceIn(0, 20), keySpacing = keySpacing.coerceIn(0, 6),

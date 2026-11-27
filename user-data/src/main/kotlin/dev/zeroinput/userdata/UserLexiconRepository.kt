@@ -38,7 +38,8 @@ class UserLexiconRepository(
     private val lock = Any()
     private val generation = AtomicLong(0L)
     private var terms: List<UserTerm>? = null
-    private var prefixIndex: Map<IndexKey, List<UserTerm>> = emptyMap()
+    private var shortcutIndex: Map<InputLanguage, List<IndexedTerm>> = emptyMap()
+    private var persistedSize: Int? = null
     private var frequencyLookup: PersonalFrequencyLookup? = null
     private var listIndex: Map<InputLanguage, List<UserTerm>> = emptyMap()
     private var allListIndex: List<UserTerm> = emptyList()
@@ -63,12 +64,22 @@ class UserLexiconRepository(
             loadTerms()
             val normalized = prefix.trim().lowercase(Locale.ROOT)
             if (normalized.isEmpty() || limit == 0) return@synchronized PersonalSuggestionPage()
-            val indexed = prefixIndex[IndexKey(language, normalized)].orEmpty()
-            val exact = indexed.asSequence().filter { it.shortcut.equals(normalized, ignoreCase = true) }
-            val remainder = indexed.asSequence().filterNot { it.shortcut.equals(normalized, ignoreCase = true) }
-            val values = exact.plus(remainder)
-                .drop(offset)
-                .take(limit + 1)
+            val indexed = shortcutIndex[language].orEmpty()
+            val start = firstShortcutAtLeast(indexed, normalized)
+            val rank = compareByDescending<UserTerm> { it.shortcut.equals(normalized, ignoreCase = true) }.then(termRank)
+            val requested = offset + limit + 1
+            val best = java.util.PriorityQueue(rank.reversed())
+            for (position in start until indexed.size) {
+                val entry = indexed[position]
+                if (!entry.shortcut.startsWith(normalized)) break
+                if (best.size < requested) {
+                    best.add(entry.term)
+                } else if (rank.compare(entry.term, best.element()) < 0) {
+                    best.remove()
+                    best.add(entry.term)
+                }
+            }
+            val values = best.sortedWith(rank).asSequence().drop(offset)
                 .map { PersonalSuggestion(it.id, it.value, it.frequency, it.shortcut) }
                 .toList()
             PersonalSuggestionPage(values.take(limit), values.size > limit)
@@ -186,17 +197,17 @@ class UserLexiconRepository(
             val current = loadTerms().toMutableList()
             val index = findPhrase(current, cleanShortcut, cleanValue, language)
             val now = System.currentTimeMillis()
-            if (index >= 0) {
-                val old = current[index]
-                current[index] = old.copy(frequency = (old.frequency + 1).coerceAtMost(MAX_FREQUENCY), lastUsedEpochMillis = now)
-            } else {
-                current += UserTerm(UUID.randomUUID().toString(), cleanShortcut, cleanValue, language, 1, now)
-            }
+            val old = current.getOrNull(index)
+            val term = old?.copy(frequency = (old.frequency + 1).coerceAtMost(MAX_FREQUENCY), lastUsedEpochMillis = now)
+                ?: UserTerm(UUID.randomUUID().toString(), cleanShortcut, cleanValue, language, 1, now)
+            if (index >= 0) current[index] = term else current += term
+            var removed = old
             if (current.size > MAX_TERMS) {
                 current.sortWith(compareByDescending<UserTerm> { it.frequency }.thenByDescending { it.lastUsedEpochMillis })
-                current.subList(MAX_TERMS, current.size).clear()
+                removed = current.removeAt(current.lastIndex)
+                if (removed === term) return
             }
-            persist(current, expected)
+            persistLearning(current, expected, removed, term)
         }
     }
 
@@ -213,7 +224,7 @@ class UserLexiconRepository(
                 frequency = (old.frequency + 1).coerceAtMost(MAX_FREQUENCY),
                 lastUsedEpochMillis = System.currentTimeMillis(),
             )
-            persist(current, expected)
+            persistLearning(current, expected, old, current[index])
         }
     }
 
@@ -233,6 +244,7 @@ class UserLexiconRepository(
         generation.incrementAndGet()
         synchronized(lock) {
             publishTerms(emptyList())
+            persistedSize = null
             deletionPending = true
             var failure: Throwable? = null
             try {
@@ -360,6 +372,7 @@ class UserLexiconRepository(
                 throw error
             }
             writeFailure = null
+            persistedSize = bytes.size
         } finally {
             bytes.fill(0)
         }
@@ -379,19 +392,35 @@ class UserLexiconRepository(
 
     private fun capacityExceeded(): Nothing = throw UserDictionaryException(UserDictionaryFailure.CAPACITY_EXCEEDED)
 
+    private fun persistLearning(values: List<UserTerm>, expected: Long, removed: UserTerm?, added: UserTerm) {
+        try {
+            val previousSize = persistedSize
+            if (previousSize != null) {
+                val addedSize = UserLexiconFormat.serializedTermBytes(added)
+                val removedSize = removed?.let(UserLexiconFormat::serializedTermBytes) ?: 0
+                val separator = if (removed == null && values.size > 1) 1 else 0
+                if (previousSize + addedSize - removedSize + separator > UserLexiconFormat.MAX_IMPORT_BYTES) capacityExceeded()
+            }
+            persist(values, expected)
+        } catch (failure: UserDictionaryException) {
+            if (failure.failure != UserDictionaryFailure.CAPACITY_EXCEEDED) throw failure
+            if (persistedSize == null) {
+                val bytes = UserLexiconFormat.serialize(loadTerms()).toString().toByteArray(StandardCharsets.UTF_8)
+                try { persistedSize = bytes.size } finally { bytes.fill(0) }
+            }
+            if (writeFailure != failure.failure) {
+                writeFailure = failure.failure
+                writeFailureListeners.forEach { listener -> runCatching { listener(failure) } }
+            }
+        }
+    }
+
     private fun publishTerms(values: List<UserTerm>) {
         val snapshot = values.toList()
         terms = snapshot
-        val byPrefix = HashMap<IndexKey, MutableList<UserTerm>>()
-        snapshot.forEach { term ->
-            val shortcut = term.shortcut.lowercase(Locale.ROOT)
-            for (length in 1..shortcut.length) {
-                byPrefix.getOrPut(IndexKey(term.language, shortcut.substring(0, length))) { ArrayList() } += term
-            }
+        shortcutIndex = snapshot.groupBy { it.language }.mapValues { (_, languageTerms) ->
+            languageTerms.map { IndexedTerm(it.shortcut.lowercase(Locale.ROOT), it) }.sortedBy { it.shortcut }
         }
-        val rank = compareByDescending<UserTerm> { it.frequency }
-            .thenByDescending { it.lastUsedEpochMillis }.thenBy { it.id }
-        prefixIndex = byPrefix.mapValues { (_, valuesForPrefix) -> valuesForPrefix.sortedWith(rank) }
         frequencyLookup = buildFrequencyLookup(snapshot)
         listIndex = snapshot.groupBy { it.language }.mapValues { (_, languageTerms) ->
             languageTerms.sortedWith(compareByDescending<UserTerm> { it.lastUsedEpochMillis }.thenBy { it.value })
@@ -423,10 +452,22 @@ class UserLexiconRepository(
     private fun frequencyKey(value: String, language: InputLanguage): String =
         if (language == InputLanguage.ENGLISH) value.lowercase(Locale.ROOT) else value
 
-    private data class IndexKey(val language: InputLanguage, val prefix: String)
+    private fun firstShortcutAtLeast(index: List<IndexedTerm>, prefix: String): Int {
+        var low = 0
+        var high = index.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (index[middle].shortcut < prefix) low = middle + 1 else high = middle
+        }
+        return low
+    }
+
+    private data class IndexedTerm(val shortcut: String, val term: UserTerm)
 
     private companion object {
         const val MAX_SUGGESTION_LIMIT = 50
+        val termRank = compareByDescending<UserTerm> { it.frequency }
+            .thenByDescending { it.lastUsedEpochMillis }.thenBy { it.id }
         val EXPORT_ASSOCIATED_DATA = "zeroinput:user-lexicon-export:v1".toByteArray(StandardCharsets.UTF_8)
     }
 }

@@ -48,6 +48,9 @@ language-pack -> engine-dictionary
 
 ## Runtime boundaries
 
+Panel insertions share the bound editor's selection tracking. Private panel
+content is excluded from ranking, automatic announcements and reconversion.
+
 Rejected engine commits are owned by one bounded, session-local PendingEngineCommit.
 It retains the immutable EngineUpdate and the prior visible composition while the
 already-advanced engine is frozen. Candidate/Space/Enter explicitly retry the same
@@ -239,6 +242,9 @@ not regroup an unpaired final indicator with half of the preceding flag.
    会话初始语言优先读取 `InputMethodManager` 提供的当前 ZeroInput 子类型（`zh-CN`/`en-US`），
    再回退到本地设置；这样即使 Android 调整 subtype 回调时序，系统选择也不会被旧设置覆盖。
    键盘上的中英文切换同时更新 Android 当前子类型，避免旋转或切换输入框时恢复旧语言。
+   中文软键盘首次绘制、隐藏键盘时真正收到的硬件字母键，以及隔离中文草稿分别触发原生准备。
+   首次准备由应用级有界工作队列合并，编辑器切换只撤销对应的引擎会话请求。
+   选中的语言包由需要它的会话发现，通用设置仍为自己的语言包列表读取安装快照。
   `EngineWarmupCoordinator` 在共享的有界单线程队列中创建并启动目标引擎，结果携带会话令牌、
   编辑器包名、语言包键和完整隐私快照；结果只有仍处于同一编辑器时才可转移所有权。无组合文本可
   直接交接；内置轻量拼音降级引擎的纯拼音组合可由准备好的全拼引擎恢复后受限接管，任何恢复失败、
@@ -492,9 +498,10 @@ failure state retains the retry control. No native progress percentage is invent
 
 `NextWordPredictor` is an independent memory-only port in `engine-api`.
 `engine-dictionary/WordAssociationIndex` loads bounded, project-authored public
-phrase pairs on the existing engine worker. A volatile immutable provider is
-published once; there are no asynchronous private-context tasks or delivery
-callbacks. Queries before readiness return no candidates.
+phrase pairs on a separate worker when a visible input view is eligible to
+offer associations. A volatile immutable provider is published once. Queries
+before readiness return no candidates. The loader receives neither editor
+context nor private data.
 
 The public corpus currently has 2,002 pairs and 843 distinct language/prefix
 keys. A query still performs at most 32 suffix probes and returns at most eight
@@ -555,6 +562,9 @@ connection and interaction sequence. The unused grant expires within 30 seconds;
 settings/default-IME changes cancel it. Leaving or editing after return binding
 also cancels. Programmatic panel resets and background engine adoption do not
 count as new user confirmation, and never cause a paste. See ADR 0012.
+Whole-vault purge advances the deletion generation on the storage worker.
+The coordinator cancels the revoked consent on the main thread. A paste UI
+observer cannot prevent the worker from purging the vault.
 
 AI history persistence is owned by the serial configuration storage worker. Saving
 is explicit; writing a configuration with history disabled clears the encrypted
@@ -595,8 +605,10 @@ the existing key creation policy, aliases, AAD and envelope layout.
 authentication broker. A caller may shorten, but cannot extend, its 30-second limit.
 
 `EncryptedFileStore` distinguishes a missing file from an unreadable existing
-path, checks AtomicFile commit/delete postconditions and wipes owned temporary
-buffers. A failed file deletion still attempts dedicated key deletion. These
+path, bounds the ciphertext before allocation, checks AtomicFile commit/delete
+postconditions and wipes owned temporary buffers. The shared limit accommodates
+the 12 MiB keyboard image budget and format 1 envelope overhead. A failed file
+deletion still attempts dedicated key deletion. These
 checks detect silent rename/delete failures; they do not prove power-loss
 durability. Vault body and index remain independently atomic files. Repair and
 deletion-pending flags are process-local, not a persisted transaction journal:
@@ -679,6 +691,11 @@ composition/status area and candidates share a 48dp row, keyboard rows use at le
 visible without stretching the input view to the application window.
 
 ## User lexicon persistence and transfer
+
+Personal suggestions locate the matching range in per-language shortcut order,
+then rank that range. A known committed JSON size lets the learning path reject
+over-budget deltas before serializing the document. Settings exposes capacity
+failures so the user can decide what to remove.
 
 `UserLexiconRepository` depends on the small `security/EncryptedStore` port;
 production still uses `EncryptedFileStore`, Android Keystore and the existing
@@ -844,6 +861,12 @@ There is no application-wide decoded-image cache. Appearance changes keep the ex
 session/authentication invalidation. The nonexported secure appearance Activity previews
 the real keyboard without editor, engine or personal-data callbacks. No theme downloads,
 new permissions or exported components are introduced.
+
+Keyboard AI, steganography and private input place their draft and candidate row
+with the key area. In wide windows the controls and editor can sit side by side.
+The candidate row uses space already budgeted for the draft, so showing or
+clearing candidates preserves the key position. The work panel density preference
+changes those budgets. The appearance preview uses a synthetic private draft.
 
 Keyboard rows and keys are reused while their weight geometry is unchanged.
 One-shot Shift resets after a letter; a timed hold locks case. Binding revisions,

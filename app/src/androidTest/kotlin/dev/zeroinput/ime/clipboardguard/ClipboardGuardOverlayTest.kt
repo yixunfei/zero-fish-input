@@ -20,6 +20,44 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ClipboardGuardOverlayTest {
+    @Test fun eventSuppressedByOwnActivityShowsOnceWhenLeavingIt() {
+        var current = ClipboardGuardState()
+        withOverlay(currentState = { current }) { overlay, options ->
+            lateinit var activity: android.app.Activity
+            Device.onMain {
+                activity = android.app.Activity()
+                overlay.onActivityStarted(activity)
+                current = ClipboardGuardState(options, ClipboardGuardStatus.CHANGED, eventId = "deferred")
+                overlay.render(current, true)
+            }
+            assertTrue(Device.overlayWindows().isEmpty())
+            Device.onMain { overlay.onActivityStopped(activity) }
+            Device.await { Device.overlayWindows().size == 1 }
+            Device.onMain { overlay.hide(); overlay.render(current, true) }
+            assertTrue(Device.overlayWindows().isEmpty())
+        }
+    }
+
+    @Test fun statusChangeDoesNotExtendADeferredEventsDeadline() {
+        var now = 0L
+        var current = ClipboardGuardState()
+        withOverlay(currentState = { current }, now = { now }) { overlay, options ->
+            Device.onMain {
+                val activity = android.app.Activity()
+                overlay.onActivityStarted(activity)
+                current = ClipboardGuardState(options, ClipboardGuardStatus.CHANGED, eventId = "deferred")
+                overlay.render(current, true)
+                now = 2_900L
+                current = current.copy(status = ClipboardGuardStatus.CLEARED)
+                overlay.render(current, true)
+                now = 3_001L
+                overlay.onActivityStopped(activity)
+                overlay.render(current, true)
+            }
+            assertTrue(Device.overlayWindows().isEmpty())
+        }
+    }
+
     @Test
     fun permissionExplanationPrecedesSettingsAndCancellationDoesNotEnableTheOverlay() = Device.withOverlayPermission(false) {
         val graph = (Device.context.applicationContext as ZeroInputApplication).graph
@@ -137,9 +175,13 @@ class ClipboardGuardOverlayTest {
         } finally { Device.onMain { overlay.close() } }
     }
 
-    private fun withOverlay(test: (ClipboardGuardOverlay, ClipboardGuardOptions) -> Unit) = Device.withOverlayPermission(true) {
+    private fun withOverlay(
+        currentState: () -> ClipboardGuardState = { ClipboardGuardState() },
+        now: () -> Long = android.os.SystemClock::elapsedRealtime,
+        test: (ClipboardGuardOverlay, ClipboardGuardOptions) -> Unit,
+    ) = Device.withOverlayPermission(true) {
         Device.startSource()
-        val overlay = createOverlay()
+        val overlay = createOverlay(currentState, now)
         try {
             test(overlay, ClipboardGuardOptions(listening = true, overlayReminder = true, overlaySeconds = 3))
         } finally {
@@ -148,9 +190,12 @@ class ClipboardGuardOverlayTest {
         }
     }
 
-    private fun createOverlay(): ClipboardGuardOverlay {
+    private fun createOverlay(
+        currentState: () -> ClipboardGuardState = { ClipboardGuardState() },
+        now: () -> Long = android.os.SystemClock::elapsedRealtime,
+    ): ClipboardGuardOverlay {
         var overlay: ClipboardGuardOverlay? = null
-        Device.onMain { overlay = ClipboardGuardOverlay(Device.context) { ClipboardGuardState() } }
+        Device.onMain { overlay = ClipboardGuardOverlay(Device.context, currentState, now) }
         return checkNotNull(overlay)
     }
 

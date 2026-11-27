@@ -40,4 +40,9 @@
     <string name="appearance_remove_title">删除背景图片？</string>
     <string name="appearance_remove_message">将删除本应用保存的图片副本，并切换为纯色背景。</string>
     <string name="appearance_classic_hint">经典样式使用直角、无间距的按键，可单独开关边框。</string>
+    <string name="work_panel_appearance">工作面板</string>
+    <string name="work_panel_density">面板密度</string>
+    <string name="work_panel_standard">标准</string>
+    <string name="work_panel_compact">紧凑</string>
+    <string name="work_panel_density_hint">适用于隐写、私密输入和键盘内 AI。紧凑样式为原应用留出更多空间。</string>
 </resources>

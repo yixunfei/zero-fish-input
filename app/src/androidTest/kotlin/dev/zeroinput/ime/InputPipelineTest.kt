@@ -2,6 +2,7 @@ package dev.zeroinput.ime
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Debug
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
@@ -123,13 +124,20 @@ class InputPipelineTest {
             val dispatch = mutableListOf<Long>()
             val editorTimes = mutableListOf<Long>()
             val frames = mutableListOf<Long>()
-            repeat(3) {
-                for (key in "nihaozhongguoshijie") measureKey(panel, activity, key.toString(), dispatch, editorTimes, frames)
+            val arguments = InstrumentationRegistry.getArguments()
+            val dispatchCpu = if (arguments.getString("publicKeyCpuProbe") == "true") mutableListOf<Long>() else null
+            val rounds = arguments.getString("publicKeyRounds")
+                ?.toInt()?.also { require(it in 1..100) } ?: 3
+            repeat(rounds) {
+                for (key in "nihaozhongguoshijie") {
+                    measureKey(panel, activity, key.toString(), dispatch, editorTimes, frames, dispatchCpu)
+                }
                 onMain { panel.onClearCompositionRequested() }
             }
             report("dispatch", dispatch)
             report("editor", editorTimes)
             report("frame", frames)
+            dispatchCpu?.let { report("dispatch_cpu", it) }
             verifyBurst(panel, activity, "nihao".map(Char::toString), "rime-full", KeyboardAction.Space, "你好")
             verifyBurst(panel, activity, "da".map(Char::toString), "rime-raw", KeyboardAction.Enter, "da")
             verifyReconversion(panel, activity)
@@ -150,7 +158,8 @@ class InputPipelineTest {
     }
 
     private fun measureKey(panel: ZeroInputView, activity: InputFixtureActivity, label: String,
-        dispatch: MutableList<Long>, editors: MutableList<Long>, frames: MutableList<Long>) {
+        dispatch: MutableList<Long>, editors: MutableList<Long>, frames: MutableList<Long>,
+        dispatchCpu: MutableList<Long>?) {
         val edited = CountDownLatch(1)
         val framed = CountDownLatch(1)
         val start = AtomicLong()
@@ -165,9 +174,11 @@ class InputPipelineTest {
         }
         onMain {
             activity.editor.addTextChangedListener(watcher)
+            val cpuStart = if (dispatchCpu != null) Debug.threadCpuTimeNanos() else 0L
             start.set(System.nanoTime())
             sendKey(panel, label)
             dispatch += System.nanoTime() - start.get()
+            if (dispatchCpu != null) dispatchCpu += Debug.threadCpuTimeNanos() - cpuStart
             Choreographer.getInstance().postFrameCallback {
                 frames += System.nanoTime() - start.get()
                 framed.countDown()
@@ -330,6 +341,13 @@ class InputPipelineTest {
 
     private fun report(prefix: String, samples: List<Long>) {
         val values = samples.sorted()
+        if (InstrumentationRegistry.getArguments().containsKey("publicKeyRounds")) {
+            samples.chunked(100).forEach { batch ->
+                instrumentation.sendStatus(0, Bundle().apply {
+                    putString("${prefix}_samples_us", batch.joinToString(",") { (it / 1000).toString() })
+                })
+            }
+        }
         instrumentation.sendStatus(0, Bundle().apply {
             putString("${prefix}_p50_us", (values[values.size / 2] / 1000).toString())
             putString("${prefix}_p95_us", (values[values.size * 95 / 100] / 1000).toString())

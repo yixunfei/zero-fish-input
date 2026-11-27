@@ -46,6 +46,7 @@ class StegoPanelPlatformTest {
         ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
             scenario.onActivity { activity ->
+                activity.keyboard.openTextStego()
                 val panel = activity.keyboard.textStegoPanel
                 try {
                     panel.render(StegoUiState(prepared = true, canInsert = true), null)

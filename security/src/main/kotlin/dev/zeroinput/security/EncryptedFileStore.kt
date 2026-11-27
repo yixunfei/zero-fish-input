@@ -2,10 +2,12 @@ package dev.zeroinput.security
 
 import android.content.Context
 import androidx.core.util.AtomicFile
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
 
 class EncryptedFileStore(
     context: Context,
@@ -24,17 +26,26 @@ class EncryptedFileStore(
 
     override fun read(): ByteArray? = synchronized(lock) {
         try {
-            val encrypted = atomicFile.readFully()
-            try {
-                cipher.decrypt(encrypted, associatedData)
-            } finally {
-                encrypted.fill(0)
+            atomicFile.openRead().use { fileInput ->
+                val size = fileInput.channel.size()
+                if (size !in 1L..MAX_ENVELOPE_BYTES.toLong()) throw IOException("Invalid encrypted data size")
+                val encrypted = ByteArray(size.toInt())
+                try {
+                    val input = DataInputStream(fileInput)
+                    input.readFully(encrypted)
+                    if (input.read() != -1) throw IOException("Encrypted data size changed during read")
+                    cipher.decrypt(encrypted, associatedData)
+                } finally {
+                    encrypted.fill(0)
+                }
             }
         } catch (_: FileNotFoundException) {
             if (file.exists() || File(file.path + ".bak").exists()) {
                 throw IOException("Encrypted data could not be read")
             }
             null
+        } catch (_: GeneralSecurityException) {
+            throw IOException("Encrypted data could not be authenticated or decrypted")
         }
     }
 
@@ -45,6 +56,7 @@ class EncryptedFileStore(
         var encrypted: ByteArray? = null
         var output: java.io.FileOutputStream? = null
         try {
+            if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Encrypted data exceeds the size limit")
             file.parentFile?.mkdirs()
             encrypted = cipher.encrypt(plaintext, associatedData, allowKeyCreation)
             output = atomicFile.startWrite()
@@ -70,5 +82,11 @@ class EncryptedFileStore(
         if (listOf(file, File(file.path + ".bak"), File(file.path + ".new")).any(File::exists)) {
             throw IOException("Encrypted data deletion is incomplete")
         }
+    }
+
+    private companion object {
+        // The largest current payload is the keyboard background image.
+        const val MAX_PLAINTEXT_BYTES = 12 * 1024 * 1024
+        const val MAX_ENVELOPE_BYTES = MAX_PLAINTEXT_BYTES + AesGcmEnvelope.MAX_OVERHEAD
     }
 }

@@ -58,8 +58,8 @@ internal class AiToolRun(
     }
     fun interruption(): AiTaskInterruption? = synchronized(lock) { active?.interruption() }
 
-    fun stop(): Unit = synchronized(lock) {
-        active?.let { it.end(it.interruption().event()) } ?: generation.incrementAndGet()
+    fun stop(report: Boolean = true): Unit = synchronized(lock) {
+        active?.let { it.end(it.interruption().event(), report) } ?: generation.incrementAndGet()
         Unit
     }
     override fun close() = synchronized(lock) { stop(); closed = true; generation.incrementAndGet(); Unit }
@@ -185,7 +185,7 @@ internal class AiToolRun(
             if (!accepted) fail(AiToolRunFailure.UNAVAILABLE)
         }
         fun fail(reason: AiToolRunFailure) = end(AiToolRunEvent(AiToolRunState.FAILED, failure = reason))
-        fun end(event: AiToolRunEvent) {
+        fun end(event: AiToolRunEvent, report: Boolean = true) {
             if (active !== this) return
             active = null; serial++; state = event.state
             runCatching { deadline?.close() }; deadline = null
@@ -195,7 +195,9 @@ internal class AiToolRun(
             // Invalidate executors via active/serial before cancellation can deliver a callback.
             val endedGeneration = generation.incrementAndGet()
             runCatching { oldHandle?.cancel() }
-            post { synchronized(lock) { if (generation.get() == endedGeneration && !closed) changed(event) } }
+            if (report) {
+                post { synchronized(lock) { if (generation.get() == endedGeneration && !closed) changed(event) } }
+            }
         }
     }
 }

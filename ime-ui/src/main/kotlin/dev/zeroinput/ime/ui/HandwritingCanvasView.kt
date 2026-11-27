@@ -96,21 +96,22 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
                 }
                 addPoint(event.getX(pointer), event.getY(pointer))
             }
-            MotionEvent.ACTION_UP -> {
-                if (event.getPointerId(0) != activePointer || currentSize == 0) return true
-                addPoint(event.x, event.y)
-                strokes.add(current.copyOf(currentSize))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val pointer = event.actionIndex
+                if (event.getPointerId(pointer) != activePointer) return true
+                addPoint(event.getX(pointer), event.getY(pointer))
+                if (currentSize > 0) strokes.add(current.copyOf(currentSize))
                 clearCurrent()
                 notifyStrokes()
                 parent?.requestDisallowInterceptTouchEvent(false)
                 performClick()
             }
-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+            MotionEvent.ACTION_CANCEL -> {
                 clearCurrent()
                 notifyStrokes()
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
-            MotionEvent.ACTION_POINTER_UP -> return true
+            MotionEvent.ACTION_POINTER_DOWN -> return true
             else -> return false
         }
         invalidate()

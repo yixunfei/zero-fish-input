@@ -12,7 +12,7 @@ import java.lang.ref.WeakReference
 
 internal interface AiTaskObserver {
     fun event(value: AiToolRunEvent)
-    fun cleared(wasRunning: Boolean)
+    fun cleared(interruption: AiTaskInterruption?)
 }
 internal class AiTaskSnapshot(val request: AiToolRequest, val labels: Map<String, String>, val model: String)
 
@@ -154,8 +154,12 @@ internal class AiTaskRuntime(private val context: Context, private val configura
     }
     fun revoke() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { revoke() }; return }
-        val wasRunning = running
-        lease.revoke(); run.stop(); clearState(); if (foreground) observer.get()?.cleared(wasRunning)
+        val interruption = run.interruption() ?: AiTaskInterruption.STOPPED.takeIf { pending != null }
+        lease.revoke()
+        // The runtime reports the generic interruption after clearing private state.
+        run.stop(report = false)
+        clearState()
+        if (foreground) observer.get()?.cleared(interruption)
     }
     private fun clearState() {
         main.removeCallbacks(expiry); main.removeCallbacks(serviceDeadline)

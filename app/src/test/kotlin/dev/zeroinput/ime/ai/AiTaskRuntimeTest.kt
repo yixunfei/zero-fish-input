@@ -81,6 +81,27 @@ class AiTaskRuntimeTest {
             mapOf(AiFileTools.SAVE to Executor), emptyMap(), "Public model", null, true, true))
         assertFalse(runtime.running)
     }
+    @Test fun foregroundDeadlineKeepsOnlyGenericUncertainWriteFeedback() = fixture { runtime, provider, _, _ ->
+        val observer = Observer()
+        runtime.attach("owner", observer)
+        val executors = mapOf(AiFileTools.SAVE to object : AiToolExecutor {
+            override fun execute(call: AiToolCall, current: () -> Boolean, completed: (AiToolResult) -> Unit) =
+                object : AiRequestHandle { override fun cancel() = Unit }
+        })
+        val request = AiToolRequest("Public fixture", AiFileTools.definitions(emptyList()))
+        assertTrue(runtime.start("owner", request, executors, emptyMap(), "Public model", null, false, false))
+        drain()
+        provider.reply(Result.success(AiToolResponse("", AiToolCall("save", AiFileTools.SAVE,
+            """{"name":"Public.txt","content":"Public output"}"""))))
+        drain()
+        assertTrue(runtime.approve("owner", checkNotNull(runtime.events.last().approval), true))
+        drain()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(301))
+        assertEquals(AiTaskInterruption.UNCERTAIN, observer.interruption)
+        assertFalse(runtime.running)
+        assertNull(runtime.snapshot)
+        assertTrue(runtime.events.isEmpty())
+    }
     private fun start(runtime: AiTaskRuntime, owner: String, background: Boolean = false) =
         runtime.start(owner, request(), executors(), mapOf("file1" to "file1: Public.txt"), "Public model", null, background, background)
     private fun request() = AiToolRequest("Public task", AiFileTools.definitions(listOf("file1")).filter { it.name == AiFileTools.READ })
@@ -96,8 +117,9 @@ class AiTaskRuntimeTest {
         try { test(runtime, provider, data, app) } finally { runtime.close(); drain() }
     }
     private class Observer : AiTaskObserver {
+        var interruption: AiTaskInterruption? = null
         override fun event(value: AiToolRunEvent) = Unit
-        override fun cleared(wasRunning: Boolean) = Unit
+        override fun cleared(interruption: AiTaskInterruption?) { this.interruption = interruption }
     }
     private class Provider : AiToolProvider {
         var requests = 0; var cancellations = 0; lateinit var reply: (Result<AiToolResponse>) -> Unit

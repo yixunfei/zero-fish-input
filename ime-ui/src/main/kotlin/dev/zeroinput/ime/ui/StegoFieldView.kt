@@ -4,7 +4,10 @@ import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
@@ -14,11 +17,14 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
     private var expandedText = false
     private var fullyRevealed = false
     private var activeField = false
+    private val revealCaret = Runnable { body.bringPointIntoView(dockCaretOffset) }
+    private var dockCaretOffset = 0
     private val selectedBackground by lazy { fieldBackground(true) }
     private val idleBackground by lazy { fieldBackground(false) }
     val title = MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
         setText(label); isAllCaps = false; minWidth = 0; minimumWidth = 0
-        textSize = 13f; letterSpacing = 0f; insetTop = 0; insetBottom = 0
+        textSize = 13f; letterSpacing = 0f
+        styleWorkPanelCommand()
         maxLines = 2; gravity = Gravity.START or Gravity.CENTER_VERTICAL
         setPadding(dp(4), 0, dp(4), 0); filterTouchesWhenObscured = true
     }
@@ -28,14 +34,14 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
     }
     private val expand = MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
         minWidth = 0; minimumWidth = 0; isAllCaps = false; textSize = 12f
-        letterSpacing = 0f; insetTop = 0; insetBottom = 0; setPadding(0, 0, 0, 0)
+        letterSpacing = 0f; styleWorkPanelCommand(); setPadding(0, 0, 0, 0)
         filterTouchesWhenObscured = true; visibility = GONE
         setOnClickListener { expandedText = !expandedText; renderExpansion() }
     }
     val body = DraftTextView(context).apply {
-        textSize = 16f; minHeight = dp(64); maxLines = 3
+        textSize = 16f; minHeight = dp(48); maxLines = 3
         gravity = Gravity.TOP or Gravity.START
-        setPadding(dp(12), dp(10), dp(12), dp(10))
+        setPadding(dp(12), dp(4), dp(12), dp(4))
         setHint(hint)
         isClickable = true; isFocusable = false; isSaveEnabled = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -66,6 +72,20 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
         val background = if (active) selectedBackground else idleBackground
         if (body.background !== background) body.background = background
         body.renderCaret(if (active && enabled) value?.caret else null, value?.preeditLength ?: 0)
+        body.removeCallbacks(revealCaret)
+        if (active && enabled && body.parent !== this) value?.caret?.let {
+            dockCaretOffset = (it.offset + value.preeditLength).coerceIn(0, body.length())
+            body.post(revealCaret)
+        }
+    }
+
+    fun placeBodyIn(viewport: ScrollView?) {
+        val destination = viewport ?: this
+        if (body.parent === destination) return
+        body.removeCallbacks(revealCaret)
+        (body.parent as ViewGroup).removeView(body)
+        if (viewport == null) addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        else viewport.addView(body, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun fieldBackground(active: Boolean) = GradientDrawable().apply {
@@ -82,6 +102,9 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
             title.text)
     }
 
-    fun clear() { body.text = ""; body.renderCaret(null); expandedText = false; expand.visibility = GONE }
+    fun clear() {
+        body.removeCallbacks(revealCaret)
+        body.text = ""; body.renderCaret(null); expandedText = false; expand.visibility = GONE
+    }
     private fun dp(value: Int) = (resources.displayMetrics.density * value).toInt()
 }

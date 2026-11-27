@@ -34,6 +34,10 @@ unreferenced blobs are collected on subsequent resource mutations. Rime changes
 only with no active editor engine. Handwriting resource revisions cancel stale
 results and recreate the recognizer on its worker. No resource I/O is added to
 the key event path, and no downloaded data enters private user stores.
+Rime can initialize with the verified core vocabulary when optional grammar is
+unavailable. If deploy or verification of new dictionaries falls back to the last
+verified generation, the requested revision stays pending. The engine retries
+on a later idle preparation after a ten-second cooldown for that revision.
 
 The full APK supplies the Mini resource contract through its assets. A bundled
 resource and identical downloaded resource share the same extracted content.

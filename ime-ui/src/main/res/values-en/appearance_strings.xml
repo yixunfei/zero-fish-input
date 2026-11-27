@@ -40,4 +40,9 @@
     <string name="appearance_remove_title">Delete background image?</string>
     <string name="appearance_remove_message">Delete the copy saved by this app and switch to a solid background.</string>
     <string name="appearance_classic_hint">Classic uses square keys without gaps. Borders can be switched independently.</string>
+    <string name="work_panel_appearance">Work panels</string>
+    <string name="work_panel_density">Panel density</string>
+    <string name="work_panel_standard">Standard</string>
+    <string name="work_panel_compact">Compact</string>
+    <string name="work_panel_density_hint">Applies to steganography, private input, and keyboard AI. Compact panels leave more room for the current app.</string>
 </resources>

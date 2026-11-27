@@ -7,6 +7,7 @@ import dev.zeroinput.ime.ui.KeyboardBackground
 import dev.zeroinput.ime.ui.KeyboardHeight
 import dev.zeroinput.ime.ui.KeyboardMaterial
 import dev.zeroinput.ime.ui.KeyboardTheme
+import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateAppearance
 import dev.zeroinput.ime.ui.ExpandedCandidateDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateLayout
@@ -29,6 +30,7 @@ internal class AppearancePreferences(private val preferences: SharedPreferences)
             textSize = number("candidates.text-size", 18),
             separators = preferences.getBoolean("keyboard.candidates.separators", true),
         ),
+        workPanelDensity = enumValue("work-panel-density", WorkPanelDensity.STANDARD),
     ).sanitized()
 
     fun write(appearance: KeyboardAppearance) {
@@ -50,6 +52,7 @@ internal class AppearancePreferences(private val preferences: SharedPreferences)
             putString("keyboard.candidates.density", value.expandedCandidates.density.name)
             putInt("keyboard.candidates.text-size", value.expandedCandidates.textSize)
             putBoolean("keyboard.candidates.separators", value.expandedCandidates.separators)
+            putString("keyboard.work-panel-density", value.workPanelDensity.name)
         }
     }
 

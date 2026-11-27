@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="ai_context_history_retention">对话最多保留最近 %1$d 条消息。</string>
     <string name="ai_queue_interrupt">中断发送</string>
     <string name="ai_queue_send">加入待发</string>
     <string name="ai_queue_full">待发最多 4 条，合计长度已满；请编辑或移除待发消息。</string>

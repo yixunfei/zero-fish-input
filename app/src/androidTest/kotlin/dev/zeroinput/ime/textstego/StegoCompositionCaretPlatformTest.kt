@@ -18,16 +18,16 @@ class StegoCompositionCaretPlatformTest {
         ActivityScenario.launch<KeyboardPreviewFixtureActivity>(fixtureIntent()).use { scenario ->
             scenario.onActivity { activity ->
                 val keyboard = activity.keyboard
-                val panel = keyboard.textStegoPanel
                 try {
                     keyboard.openTextStego()
+                    val panel = keyboard.textStegoPanel
                     val moves = mutableListOf<KeyboardAction.MoveDraftCaret>()
                     panel.onCaret = { moves += it }
                     val field = StegoFieldUi("Ani hao😀B", DraftCaretUi(1, 71), 6)
                     val state = StegoUiState(fields = mapOf(StegoField.COVER to field))
                     panel.render(state, field.caret)
                     layout(keyboard)
-                    val body = nodes(panel).filterIsInstance<TextView>().single { it.text.toString() == field.text }
+                    val body = nodes(keyboard).filterIsInstance<TextView>().single { it.text.toString() == field.text }
                     for ((display, committed) in listOf(0 to 0, 1 to 1, 3 to 1, 9 to 3, 10 to 4)) {
                         tap(body, display)
                         assertEquals(KeyboardAction.MoveDraftCaret(committed, 71), moves.last())
@@ -40,7 +40,7 @@ class StegoCompositionCaretPlatformTest {
                     panel.render(StegoUiState(field = StegoField.SECRET,
                         fields = mapOf(StegoField.SECRET to StegoFieldUi("••"))), null)
                     layout(keyboard)
-                    val hidden = nodes(panel).filterIsInstance<TextView>().single { it.text.toString() == "••" }
+                    val hidden = nodes(keyboard).filterIsInstance<TextView>().single { it.text.toString() == "••" }
                     tap(hidden, 0)
                     assertEquals(count, moves.size)
                 } finally { keyboard.release() }
@@ -64,10 +64,10 @@ class StegoCompositionCaretPlatformTest {
                     val draft = drafts.getValue(StegoField.COVER)
                     draft.replaceCommittedText("A😀B")
                     layout(keyboard)
-                    tap(nodes(keyboard.textStegoPanel).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "A😀B" }, 1)
+                    tap(nodes(keyboard).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "A😀B" }, 1)
                     workspace.type(KeyboardAction.Text("x"))
                     layout(keyboard)
-                    val body = nodes(keyboard.textStegoPanel).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "Ax😀B" }
+                    val body = nodes(keyboard).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "Ax😀B" }
                     tap(body, body.text.length)
                     // Moving completes the English candidate, whose word boundary includes a space.
                     assertEquals("Ax 😀B", draft.committedText())

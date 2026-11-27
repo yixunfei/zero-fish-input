@@ -34,5 +34,13 @@ class UserLexiconCapacityTest {
         assertNull(repository.lastWriteFailure())
         assertEquals(0, failures)
         assertEquals(terms.size, repository.list().size)
+
+        val notices = mutableListOf<UserDictionaryFailure>()
+        repository.addWriteFailureListener { notices += it }.use {
+            repeat(3) { repository.learn("public", "公开样例", InputLanguage.CHINESE, learningAllowed = true) }
+        }
+        assertEquals(listOf(UserDictionaryFailure.CAPACITY_EXCEEDED), notices)
+        assertEquals(UserDictionaryFailure.CAPACITY_EXCEEDED, repository.lastWriteFailure())
+        assertEquals(terms.size, repository.list().size)
     }
 }

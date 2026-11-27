@@ -24,6 +24,7 @@ class ChineseOptionsTest {
     fun configurationDeploymentDoesNotInvalidateALiveEngineAndReleasesUnusedIndexes() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         graph.engineExecutor.submit {
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull()).use { active ->
                 active.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                 val replacement = graph.rime.createNativeOrNull(ChineseInputOptions(abbreviatedPinyin = false))
@@ -181,7 +182,7 @@ class ChineseOptionsTest {
     private fun withEngine(options: ChineseInputOptions, action: (InputEngine) -> Unit) {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         graph.engineExecutor.submit {
-            check(graph.rime.runtime.isReady) { "Native runtime must be ready" }
+            check(graph.rime.warmUp()) { "Native runtime must be ready" }
             checkNotNull(graph.rime.createNativeOrNull(options)) { "Configured engine must be available" }.use { engine ->
                 engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                 action(engine)

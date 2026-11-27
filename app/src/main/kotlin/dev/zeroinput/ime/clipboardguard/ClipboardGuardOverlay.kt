@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -26,6 +27,7 @@ import java.util.WeakHashMap
 internal class ClipboardGuardOverlay(
     private val context: Context,
     private val currentState: () -> ClipboardGuardState,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : Application.ActivityLifecycleCallbacks, AutoCloseable {
     private val application = context.applicationContext as Application
     private val main = Handler(Looper.getMainLooper())
@@ -34,6 +36,7 @@ internal class ClipboardGuardOverlay(
     private var window: ClipboardGuardOverlayView? = null
     private var lastEvent: String? = null
     private var lastStatus: ClipboardGuardStatus? = null
+    private var deferred: DeferredEvent? = null
     private val startedActivities = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
     private var receiverRegistered = false
     private var appOpsWatching = false
@@ -60,18 +63,32 @@ internal class ClipboardGuardOverlay(
             lastStatus = state.status
             return
         }
-        lastEvent = event
-        lastStatus = state.status
-        if (startedActivities.any { !it.isFinishing && !it.isDestroyed }) { hide(); return }
-        show(state.options, state.statusText(), event, preview = false)
+        val deadline = deferred?.takeIf { it.state.eventId == event }?.deadline
+            ?: (now() + state.options.overlaySeconds * 1_000L)
+        if (deadline <= now()) {
+            hide()
+            lastEvent = event
+            lastStatus = state.status
+            return
+        }
+        if (hasOwnActivity()) {
+            hideWindow()
+            deferred = DeferredEvent(state, deadline)
+            return
+        }
+        if (show(state.options, state.statusText(), event, preview = false, deadline = deadline)) {
+            lastEvent = event
+            lastStatus = state.status
+        }
     }
 
     fun preview(options: ClipboardGuardOptions): Boolean =
         options.overlayReminder && show(options, R.string.clipboard_guard_overlay_preview_message, null, preview = true)
 
-    private fun show(options: ClipboardGuardOptions, message: Int, event: String?, preview: Boolean): Boolean {
+    private fun show(options: ClipboardGuardOptions, message: Int, event: String?, preview: Boolean,
+        deadline: Long = now() + options.overlaySeconds * 1_000L): Boolean {
         hide()
-        if (closed || !permitted() || !interactive()) return false
+        if (closed || deadline <= now() || !permitted() || !interactive()) return false
         val state = currentState()
         val canClear = !preview && state.ticket != null && state.options.clearMode != ClipboardClearMode.NONE
         val themed = ContextThemeWrapper(context, R.style.Theme_ZeroInput)
@@ -93,7 +110,7 @@ internal class ClipboardGuardOverlay(
             receiverRegistered = true
             appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, context.packageName, permissionChanged)
             appOpsWatching = true
-            main.postDelayed(expire, options.overlaySeconds * 1_000L)
+            main.postDelayed(expire, (deadline - now()).coerceAtLeast(0L))
             true
         } catch (_: RuntimeException) { hide(); false }
     }
@@ -115,6 +132,11 @@ internal class ClipboardGuardOverlay(
     }
 
     fun hide() {
+        deferred = null
+        hideWindow()
+    }
+
+    private fun hideWindow() {
         main.removeCallbacks(expire)
         window?.let { runCatching { manager.removeViewImmediate(it) } }
         window = null
@@ -139,13 +161,25 @@ internal class ClipboardGuardOverlay(
         startedActivities.clear()
     }
 
-    override fun onActivityStarted(activity: Activity) { startedActivities.add(activity); hide() }
-    override fun onActivityStopped(activity: Activity) { startedActivities.remove(activity) }
+    private fun hasOwnActivity() = startedActivities.any { !it.isFinishing && !it.isDestroyed }
+
+    override fun onActivityStarted(activity: Activity) { startedActivities.add(activity); hideWindow() }
+
+    override fun onActivityStopped(activity: Activity) {
+        startedActivities.remove(activity)
+        if (hasOwnActivity()) return
+        val event = deferred ?: return
+        if (event.state == currentState()) {
+            render(event.state, announce = true)
+        } else deferred = null
+    }
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
     override fun onActivityResumed(activity: Activity) = Unit
     override fun onActivityPaused(activity: Activity) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
     override fun onActivityDestroyed(activity: Activity) { startedActivities.remove(activity) }
+
+    private data class DeferredEvent(val state: ClipboardGuardState, val deadline: Long)
 
     private companion object {
         val EVENT_STATES = setOf(ClipboardGuardStatus.CHANGED, ClipboardGuardStatus.CLEARED, ClipboardGuardStatus.BLOCKED, ClipboardGuardStatus.FAILED)

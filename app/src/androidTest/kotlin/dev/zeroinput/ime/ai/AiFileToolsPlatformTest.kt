@@ -120,7 +120,7 @@ class AiFileToolsPlatformTest {
         executor.execute(AiToolCall("big", AiFileTools.READ, """{"file":"file1","offset":0,"length":6}"""), { true }, results::add)
         work.removeFirst().run(); assertEquals(AiToolResultStatus.FAILED, results.last().status)
     }
-    @Test fun saveAsRequiresDestinationConfirmationAndNeverRetriesUncertainWrites() = fixture { provider, resolver ->
+    @Test fun saveAsRequiresConfirmationAndRejectsNonemptyDestinationsWithoutTruncatingThem() = fixture { provider, resolver ->
         val work = ArrayDeque<Runnable>(); val results = mutableListOf<AiToolResult>()
         var selected: ((Uri?) -> Unit)? = null
         val executor = AiSaveAsToolExecutor(resolver, Executor { work.add(it) }, { output, completed ->
@@ -136,9 +136,15 @@ class AiFileToolsPlatformTest {
         cancelled.cancel(); selected!!(URI); assertTrue(work.isEmpty())
         executor.execute(call, { true }, results::add); selected!!(URI); work.removeFirst().run()
         assertEquals(AiToolResultStatus.FAILED, results.last().status); assertEquals(1, provider.opens)
-        provider.failOpen = true
         executor.execute(call, { true }, results::add); selected!!(OTHER_URI); work.removeFirst().run()
-        assertEquals(AiToolResultStatus.UNKNOWN, results.last().status); assertTrue(work.isEmpty()); assertEquals(2, provider.opens)
+        assertEquals(AiToolResultStatus.FAILED, results.last().status); assertEquals(2, provider.opens)
+        assertEquals("Public output", provider.file.readText())
+        provider.failOpen = true
+        val another = AiSaveAsToolExecutor(resolver, Executor { work.add(it) }, { _, completed ->
+            selected = completed; AutoCloseable {}
+        })
+        another.execute(call, { true }, results::add); selected!!(OTHER_URI); work.removeFirst().run()
+        assertEquals(AiToolResultStatus.FAILED, results.last().status); assertTrue(work.isEmpty()); assertEquals(3, provider.opens)
     }
     @Test fun privateTaskEntryDropsIncomingDataAndClearsDraftOnFinish() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -175,8 +181,12 @@ class AiFileToolsPlatformTest {
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
         override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor {
             opens++; check(uri == URI || uri == OTHER_URI); if (failOpen) throw SecurityException("Fixture denied")
-            return AssetFileDescriptor(ParcelFileDescriptor.open(file, if (mode == "r") ParcelFileDescriptor.MODE_READ_ONLY
-                else ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+            val flags = when (mode) {
+                "r" -> ParcelFileDescriptor.MODE_READ_ONLY
+                "rw" -> ParcelFileDescriptor.MODE_READ_WRITE
+                else -> error("Unexpected fixture access mode")
+            }
+            return AssetFileDescriptor(ParcelFileDescriptor.open(file, flags), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
         }
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0

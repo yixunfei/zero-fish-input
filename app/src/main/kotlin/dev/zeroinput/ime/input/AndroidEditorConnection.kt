@@ -61,7 +61,12 @@ class AndroidEditorConnection(
 
     override fun commitText(text: String): Boolean = commitTextResult(text) == CommitTextResult.ACCEPTED
 
-    override fun commitTextResult(text: String): CommitTextResult {
+    override fun commitTextResult(text: String): CommitTextResult = commit(text, trackContext = true)
+
+    /** Track the cursor without forwarding private panel values to ranking or announcements. */
+    fun commitPanelText(text: String): Boolean = commit(text, trackContext = false) == CommitTextResult.ACCEPTED
+
+    private fun commit(text: String, trackContext: Boolean): CommitTextResult {
         val connection = current()
         committedConnection = null
         // As with pre-edit updates, reserve the resulting cursor before the
@@ -70,12 +75,14 @@ class AndroidEditorConnection(
         selection.replaced(text.length, composing = false)
         val result = platformCall { connection?.commitText(text, 1) }
         if (result == true) {
-            committedConnection = connection
-            onCommitted(text)
+            if (trackContext) {
+                committedConnection = connection
+                onCommitted(text)
+            }
             return CommitTextResult.ACCEPTED
         }
         invalidateContext()
-        onCommitted(null)
+        if (trackContext) onCommitted(null)
         return if (result == false) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }
 
@@ -152,6 +159,7 @@ class AndroidEditorConnection(
 
     override fun deleteBeforeCursor() {
         val hasSelection = selection.selectedLength() != null
+        val cursor = selection.acknowledgedCursor()
         onContextInvalidated()
         selection.unknown()
         val connection = current() ?: return
@@ -176,7 +184,8 @@ class AndroidEditorConnection(
             sendKey(connection, KeyEvent.KEYCODE_DEL)
             return
         }
-        val deleteLength = UnicodeDeletionBoundary.precedingLength(before)
+        val deleteLength = UnicodeDeletionBoundary.precedingLength(before,
+            mayBeTruncated = cursor == null || cursor > before.length)
         if (deleteLength == 1 && UnicodeDeletionBoundary.prefersEditorDelete(before)) {
             // A true result (or exception after an uncertain edit) must not be
             // followed by a second deletion. Only explicit rejection falls back.
@@ -190,18 +199,24 @@ class AndroidEditorConnection(
         }
     }
 
-    override fun performEditorAction(actionId: Int): Boolean {
+    override fun performEditorAction(actionId: Int): Boolean =
+        performEditorActionResult(actionId) == CommitTextResult.ACCEPTED
+
+    override fun performEditorActionResult(actionId: Int): CommitTextResult {
+        val connection = current()
         onContextInvalidated()
         selection.invalidate()
-        val accepted = platformCall { current()?.performEditorAction(actionId) } == true
-        if (!accepted) invalidateContext()
-        return accepted
+        val result = platformCall { connection?.takeIf { it === current() }?.performEditorAction(actionId) }
+        if (result == true) return CommitTextResult.ACCEPTED
+        invalidateContext()
+        return if (result == false && current() === connection) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }
 
     override fun sendEnterKey() {
+        val connection = current()
         onContextInvalidated()
         selection.unknown()
-        current()?.let { sendKey(it, KeyEvent.KEYCODE_ENTER) }
+        if (connection != null && current() === connection) sendKey(connection, KeyEvent.KEYCODE_ENTER)
     }
 
     private fun sendKey(connection: InputConnection, keyCode: Int): Boolean? {

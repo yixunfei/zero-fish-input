@@ -13,6 +13,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class SecureClipboardIndexTest {
+    @Test fun singleEntryReadWipesPlaintextAndRejectsAnInvalidLaterRecord() {
+        val body = Store()
+        val vault = SecureClipboardVault(body, Store())
+        val requested = vault.add("", "first fixture", grant())
+        vault.add("", "second fixture", grant())
+        assertEquals("first fixture", vault.read(requested.id, grant()))
+        assertTrue(checkNotNull(body.lastRead).all { it == 0.toByte() })
+
+        val valid = checkNotNull(body.bytes).decodeToString()
+        val invalid = valid.replace("\"second fixture\"", "false")
+        assertNotEquals(valid, invalid)
+        body.bytes = invalid.toByteArray()
+        assertThrows(IOException::class.java) { vault.read(requested.id, grant()) }
+        assertTrue(checkNotNull(body.lastRead).all { it == 0.toByte() })
+    }
+
+    @Test fun invalidLabelAndMalformedTextDoNotOverwriteTheExistingVault() {
+        val body = Store()
+        val vault = SecureClipboardVault(body, Store())
+        val item = vault.add("fixture", "first fixture", grant())
+        val writes = body.writes
+        assertThrows(IllegalArgumentException::class.java) {
+            vault.add("a".repeat(SecureClipboardVault.MAX_LABEL_LENGTH + 1), "fixture", grant())
+        }
+        assertThrows(IllegalArgumentException::class.java) { vault.add("fixture", "\uD800", grant()) }
+        assertEquals(writes, body.writes)
+        assertEquals("first fixture", vault.read(item.id, grant()))
+    }
+
     @Test fun healthyMetadataReadsDoNotRewriteIndexEvenAfterRestart() {
         val body = Store()
         val index = Store()

@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import dev.zeroinput.ime.ZeroInputService
 import dev.zeroinput.ime.auth.AuthenticationBroker
+import dev.zeroinput.ime.concurrency.recoverable
 import dev.zeroinput.ime.settings.SettingsRepository
 import dev.zeroinput.security.AuthenticationGrant
 import dev.zeroinput.userdata.SecureClipboardVault
@@ -44,21 +45,23 @@ internal class SecurePasteCoordinator(
         if (!settings.secureClipboardEnabled || !selectedIme()) return
         val consent = SecurePasteConsent(id, source, vault.captureGeneration(), SystemClock::elapsedRealtime)
         pending = consent
-        context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
-            false, defaultImeObserver)
-        observingIme = true
-        main.postDelayed(expire, 30_000L)
-        authentication = AuthenticationBroker.requestCancellable(context) { grant ->
-            if (pending === consent) {
-                authentication = null
-                if (!allowed(consent) || !consent.authorize(grant)) cancel()
-                else {
-                    main.removeCallbacks(expire)
-                    main.postDelayed(expire, 30_000L)
-                    listeners.forEach { it() }
+        recoverable {
+            observingIme = true
+            context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
+                false, defaultImeObserver)
+            main.postDelayed(expire, 30_000L)
+            authentication = AuthenticationBroker.requestCancellable(context) { grant ->
+                if (pending === consent) {
+                    authentication = null
+                    if (!allowed(consent) || !consent.authorize(grant)) cancel()
+                    else {
+                        main.removeCallbacks(expire)
+                        main.postDelayed(expire, 30_000L)
+                        notifyListeners()
+                    }
                 }
             }
-        }
+        }.onFailure { cancel() }
     }
 
     fun observe(listener: () -> Unit): AutoCloseable {
@@ -89,6 +92,14 @@ internal class SecurePasteCoordinator(
         if (pending?.editorChanged(identity) == false) cancel()
     }
 
+    /** Purge advances the vault generation on its worker before touching storage. */
+    fun cancelRevoked() {
+        main.post {
+            val consent = pending ?: return@post
+            if (consent.generation != vault.captureGeneration()) cancel()
+        }
+    }
+
     fun cancel() {
         val changed = pending != null
         pending?.close()
@@ -97,10 +108,14 @@ internal class SecurePasteCoordinator(
         authentication = null
         main.removeCallbacks(expire)
         if (observingIme) {
-            context.contentResolver.unregisterContentObserver(defaultImeObserver)
             observingIme = false
+            recoverable { context.contentResolver.unregisterContentObserver(defaultImeObserver) }
         }
-        if (changed) listeners.forEach { it() }
+        if (changed) notifyListeners()
+    }
+
+    private fun notifyListeners() {
+        listeners.forEach { listener -> recoverable(listener) }
     }
 
     private fun allowed(consent: SecurePasteConsent): Boolean = settings.secureClipboardEnabled &&

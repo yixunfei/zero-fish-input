@@ -22,6 +22,7 @@ class ReconversionTest {
     @Test fun nativeCommitCanBeReopenedAndReselectedWithoutDuplicatingOrDeletingSurroundingText() {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull())
         }.get(60, TimeUnit.SECONDS)
         onMain {

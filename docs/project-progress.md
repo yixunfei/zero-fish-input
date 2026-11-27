@@ -1,6 +1,93 @@
 # Project status
 
-Updated 2026-11-23.
+Updated 2026-11-27.
+
+## P1 on-demand stego panel (2026-11-27)
+
+The dedicated Android 10 AVD `ZeroInput_P0_P1_20261127` was verified
+offline with the accepted real-Rime APK. Its display, CPU,
+memory and guest disk configuration match P0. The accepted APK and
+original input fixture are copied to the before archive. The opening
+fixture collected 20 new-view and 20 same-view opens on that APK. The
+eager panel was attached before every first open. Before memory, input
+and four-entry baselines are complete. The patch creates the form and
+draft on explicit open and reuses them until input-view release. Build,
+privacy and Android 37 functional tests passed, including credential
+return. Paired opening timings are complete. At the checkpoint, after
+performance capture had 13 of 20 rounds per cold/hot entry and one of
+five memory rounds. The after 1,140-key run had not started. Complete
+performance acceptance before starting the idle device-agent batch. [Stego benchmark report](benchmarks/2026-11-27-emulator-p1-stego-lazy.md)
+
+## P1 entry-specific warmup (2026-11-27)
+
+The working tree prepares Rime on Chinese IME or isolated draft demand and
+loads the public association index from an eligible input view. Settings
+and standalone AI exercise zero Rime deployment and zero association load
+submissions, with the fresh Rime directory absent. Cold Chinese input and
+draft handoff, Rime and pack platform cases, Gradle tests, privacyCheck,
+Debug lint, and the real-Rime Debug build passed. The original P0 deployment
+endpoint and its raw data remain available for historical comparison.
+
+Performance acceptance passed. The first-frame correction met the IME
+window P95 gate in the targeted rerun. Two complete exclusive replays with
+opposite APK orders yielded 2,280 native-ready keys per build. Combined P95
+fell 20.3% for dispatch, 5.7% for editor callbacks and 14.9% for next-frame
+callbacks. The 6.5% editor increase in the first exclusive run did not recur
+in the reverse run. The accepted APK and its fixture hashes are recorded in
+`.tmp-evidence/p1-entry-warmup-20261127/accepted/apks.json`. The stego panel
+batch uses that APK as its direct baseline. The before timings were
+collected before the application code changes.
+[Benchmark report and sample links](benchmarks/2026-11-27-emulator-p1-entry-warmup.md) ·
+[Implementation plan](optimization-plan-2026-11-27.md)
+
+## P0 constrained-emulator baseline (2026-11-27)
+
+The [benchmark report](benchmarks/2026-11-27-emulator-p0.md) and
+[samples](benchmarks/2026-11-27-emulator-p0-samples.json) cover five clean
+installs, 160 cold/hot entries, 1,140 real IME key dispatches, component
+timings and five-minute same-process idle accounting on a two-vCPU API 29
+AVD. Fresh launch to verified Rime took a median 7.027 s. Same-source full
+and lite ARM64 unsigned Releases measured 84,193,926 and 72,173,893 bytes.
+Both resource checks passed. Only lite met the 80 MB target. The emulator
+scope requested for P0 is complete. Physical ARM power and performance remain
+unmeasured. Entry-specific initialization is the first implementation task.
+
+## Resource, power and AI tooling proposal (2026-11-27)
+
+The [specialist optimization plan](optimization-plan-2026-11-27.md) records
+startup work by entry point, idle accessibility events, input latency probes
+and a staged proposal for local programs and foreground workflows. The archived
+full ARM64 Release measures 84,179,738 bytes. A host dictionary experiment
+preserved all sixteen original hashes and saved 863,668 payload bytes.
+The subsequent P0 milestone delivered a same-source full/lite comparison and
+the requested constrained-emulator baseline. Physical-device energy
+measurements and the new AI execution boundary remain pending.
+
+## Code audit follow-up (2026-11-27)
+
+The [November 26 audit follow-up](audits/2026-11-26-code-audit-follow-up.md)
+records the fixes to all nine confirmed defects and the mitigations for SAF
+Save As, personal-prefix queries, and encrypted file reads. The legacy vault
+format and public dictionary registry recovery still require storage decisions.
+
+The real-Rime x86_64 Debug and instrumentation APKs, unit suites, privacyCheck,
+Debug lint, merged manifests, and 37 Python tool tests passed. API 37 passed 107
+distinct targeted tests, with four opt-in cases skipped. Physical devices and
+the full Release build remain unverified for this change.
+
+## Code audit follow-up (2026-11-24)
+
+The [audit follow-up](audits/2026-11-24-code-audit-follow-up.md) records the disposition
+of the 30 numbered findings and the verification command. It covers clipboard
+failure handling, panel commits, bounded AI parsing, dictionary recovery and
+capacity, and Android Keystore first-write concurrency. Per-entry encryption for
+the existing clipboard vault and recovery of an unreadable public dictionary
+registry remain separate storage decisions.
+
+The real-Rime x86_64 Debug and instrumentation APKs built successfully. Debug
+unit tests, JVM module tests, privacyCheck, Debug lint and both merged manifests
+passed. API 37 passed 84 targeted instrumentation tests. Physical-device and
+performance validation remain open.
 
 ## Comprehensive review follow-up (2026-11-23)
 
@@ -18,6 +105,48 @@ selection. Physical-device and live-provider validation remain open.
 
 ```powershell
 ./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest privacyCheck :app:lintDebug :app:processReleaseMainManifest -PrequireRime=true "-Pandroid.injected.build.abi=x86_64"
+```
+
+## Work panel visual follow-up (2026-11-23)
+
+The input area now has a dedicated surface and divider above the keys. Wide
+layouts leave a gutter beside it and size the AI and private command groups
+to their visible rows. Outlined secondary commands and smaller field padding
+clarify the tap targets in all three panels.
+
+The real-Rime x86_64 Debug build, Debug unit suite, privacyCheck and Debug lint
+passed. API 37 instrumentation passed 34 cases covering layout, candidate
+selection, command reachability and draft handling. The steganography form
+also passed at 480x854, 200 dpi and 1.3 font scale in dark mode.
+
+The [ARM64 Debug APK](../app/build/outputs/test-apk/20261123-102016/zero-fish-input-0.7.8-debug-arm64-v8a.apk)
+passed the packaging checks. Its size is 97,792,350 bytes. Physical ARM64 device
+validation remains open.
+
+## Work panel layout (2026-11-23)
+
+Steganography, private input and keyboard AI now place the current field or
+draft and its candidates directly above the keys. In wide layouts the same
+column holds all three. Candidate visibility uses the fixed draft budget and
+keeps the key rows in place. Keyboard Appearance offers Standard and Compact
+work panels with an immediate preview based on a public sample.
+
+The real-Rime x86_64 Debug APK, Debug unit suite, privacyCheck and Debug lint
+passed. API 37 instrumentation passed 68 cases with three opt-in authentication
+cases skipped. Real steganography candidate selection also passed at 480x854,
+200 dpi and 1.3 font scale in dark portrait and landscape. Physical ARM64 device
+validation remains open.
+
+The full [ARM64 Debug test APK](../app/build/outputs/test-apk/20261123-095327/zero-fish-input-0.7.8-debug-arm64-v8a.apk)
+is 97,791,206 bytes. The packaging workflow passed unit tests, privacyCheck,
+Debug lint, resource, signature, ABI and permission checks. All three hashes
+match the [checksum manifest](../app/build/outputs/test-apk/20261123-095327/SHA256SUMS.txt).
+Rebuild with `./tools/package-test-apk.ps1 -Abi arm64-v8a -MaxApkBytes 180000000`.
+
+```powershell
+./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest privacyCheck :app:lintDebug -PrequireRime=true "-Pandroid.injected.build.abi=x86_64"
+# After installing the Debug and instrumentation APKs on the test emulator
+adb -s $serial shell am instrument -w -e class "dev.zeroinput.ime.WorkPanelLayoutTest,dev.zeroinput.ime.AppearanceNavigationTest,dev.zeroinput.ime.textstego.StegoKeyboardIntegrationTest" dev.zeroinput.ime.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ## v0.7.8 testing prerelease

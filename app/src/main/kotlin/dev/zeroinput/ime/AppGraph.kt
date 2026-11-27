@@ -8,8 +8,11 @@ import dev.zeroinput.ime.clipboardguard.ClipboardGuardRuntime
 import dev.zeroinput.engine.api.InputEngine
 import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.engine.api.NextWordPredictor
+import dev.zeroinput.engine.dictionary.WordAssociationIndex
 import dev.zeroinput.engine.english.EnglishEngineFactory
 import dev.zeroinput.engine.rime.RimeEngineFactory
+import dev.zeroinput.engine.rime.RimeRuntimeState
 import dev.zeroinput.ime.personalization.QueuedPersonalizationStore
 import dev.zeroinput.ime.settings.SettingsRepository
 import dev.zeroinput.ime.concurrency.BoundedExecutors
@@ -22,6 +25,8 @@ import dev.zeroinput.userdata.UserLexiconRepository
 import dev.zeroinput.userdata.AiConfiguration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import dev.zeroinput.ime.ai.AiCoordinator
 import dev.zeroinput.ime.ai.AiDataGeneration
 import dev.zeroinput.ime.ai.OpenAiCompatibleProvider
@@ -47,9 +52,8 @@ class AppGraph(context: Context) : AutoCloseable {
         queueCapacity = 2,
     )
     /**
-     * Optional index and pack discovery must not delay creation of the first
-     * native session. Native runtime work remains serialized on
-     * [engineExecutor].
+     * The optional public association index must not delay creation of the
+     * first native session.
      */
     private val engineMaintenanceExecutor: ExecutorService = BoundedExecutors.singleThread(
         name = "zeroinput-engine-maintenance",
@@ -235,8 +239,11 @@ class AppGraph(context: Context) : AutoCloseable {
                     completed(true)
                 }
                 dev.zeroinput.ime.settings.SettingsDeletion.SECURE_CLIPBOARD -> {
-                    securePaste.cancel()
-                    secureClipboard.purge()
+                    try {
+                        secureClipboard.purge()
+                    } finally {
+                        securePaste.cancelRevoked()
+                    }
                     completed(true)
                 }
                 dev.zeroinput.ime.settings.SettingsDeletion.AI -> clearAiData(completed)
@@ -315,14 +322,28 @@ class AppGraph(context: Context) : AutoCloseable {
             dictionaryEdits.onPublished = { dictionaryDataChanged() }
             publicResources.onPublished = { factory.runtime.dictionariesChanged() }
         }
-    @Volatile private var associationPredictor: dev.zeroinput.engine.api.NextWordPredictor =
-        dev.zeroinput.engine.api.NextWordPredictor.Empty
-    val nextWordPredictor = dev.zeroinput.engine.api.NextWordPredictor { language, context, limit ->
+    private val rimeWarmupQueued = AtomicBoolean()
+    private val associationWarmupQueued = AtomicBoolean()
+    internal val associationWarmupRequested: Boolean get() = associationWarmupQueued.get()
+    @Volatile private var associationPredictor = NextWordPredictor.Empty
+    val nextWordPredictor = NextWordPredictor { language, context, limit ->
         associationPredictor.suggest(language, context, limit)
     }
 
-    /** Starts private-frequency preparation after a permitted session requests it. */
-    fun warmPersonalizationForAssociations() = queuedPersonalization.warmFrequencyLookup()
+    /** Called only when the visible editor may show next-word candidates. */
+    internal fun requestAssociationWarmup() {
+        if (associationWarmupQueued.compareAndSet(false, true)) {
+            try {
+                engineMaintenanceExecutor.execute {
+                    associationPredictor = runCatching { WordAssociationIndex.loadBundled() }
+                        .getOrDefault(NextWordPredictor.Empty)
+                }
+            } catch (_: RejectedExecutionException) {
+                associationWarmupQueued.set(false)
+            }
+        }
+        queuedPersonalization.warmFrequencyLookup()
+    }
 
     // Personal suggestions are merged once by the controller, under the shared threshold policy.
     private val english = EnglishEngineFactory()
@@ -341,25 +362,24 @@ class AppGraph(context: Context) : AutoCloseable {
 
     init {
         readAiConfiguration {}
-        // Start the native runtime before any optional data work. Prepared
-        // session creation shares this queue and therefore cannot be delayed
-        // by word-association or language-pack discovery.
-        runCatching {
+    }
+
+    internal fun requestNativeWarmup(request: EngineWarmupRequest) {
+        if (!request.privacy.suggestionsAllowed || request.language != InputLanguage.CHINESE ||
+            request.languagePackKey != null || rime.runtime.state != RimeRuntimeState.NOT_INITIALIZED ||
+            !rimeWarmupQueued.compareAndSet(false, true)) return
+        try {
+            // Public runtime preparation belongs to the process. Switching
+            // editors cancels the session ticket without interrupting deployment.
             engineExecutor.execute {
-                runCatching { rime.warmUp() }
+                try {
+                    if (rime.runtime.state == RimeRuntimeState.NOT_INITIALIZED) runCatching { rime.warmUp() }
+                } finally {
+                    rimeWarmupQueued.set(false)
+                }
             }
-        }
-        // These reads are independent of native runtime transitions. Keep
-        // their bounded queue separate so a slow optional index cannot delay
-        // the first Chinese composition.
-        runCatching {
-            engineMaintenanceExecutor.execute {
-                associationPredictor = runCatching { dev.zeroinput.engine.dictionary.WordAssociationIndex.loadBundled() }
-                    .getOrDefault(dev.zeroinput.engine.api.NextWordPredictor.Empty)
-                // A broken optional language pack must not prevent the core Rime
-                // runtime from publishing its terminal READY/FAILED state.
-                runCatching { refreshLanguagePacks() }
-            }
+        } catch (_: RejectedExecutionException) {
+            rimeWarmupQueued.set(false)
         }
     }
 
@@ -403,6 +423,7 @@ class AppGraph(context: Context) : AutoCloseable {
         if (request.retryInitialization && request.language == InputLanguage.CHINESE &&
             request.languagePackKey == null && !rime.runtime.isReady) rime.warmUp()
         val candidate = if (request.languagePackKey != null) {
+            if (!languagePackDiscoveryComplete) refreshLanguagePacks(force = false)
             createLanguagePackEngine(request.languagePackKey)
         } else {
             when (request.language) {
@@ -420,8 +441,11 @@ class AppGraph(context: Context) : AutoCloseable {
 
     fun createLanguagePackEngine(packKey: String): InputEngine? = languagePackRegistry.create(packKey)
 
-    fun refreshLanguagePacks() {
+    fun refreshLanguagePacks() = refreshLanguagePacks(force = true)
+
+    private fun refreshLanguagePacks(force: Boolean) {
         val listeners = synchronized(languagePackRefreshLock) {
+            if (!force && languagePackDiscoveryComplete) return
             // Keep discovery failures isolated from the core engine.  The
             // previous verified registry remains usable when a filesystem scan
             // is interrupted, while listeners still receive a terminal

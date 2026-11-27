@@ -83,6 +83,7 @@
     <string name="stego_export_key_write">Write key file</string>
     <string name="stego_export_key_done">Key file saved. Select it in the Steganography panel to use it.</string>
     <string name="stego_export_key_failed">The write could not be confirmed. Check the selected location before generating another file.</string>
+    <string name="stego_export_key_not_written">The key was not written. Choose a new empty document.</string>
     <string name="stego_no_entries">The private vault is disabled or empty</string>
     <string name="stego_shared_ready">Encoded text received. Enter the credential and explicitly decrypt. No text is returned to the source app.</string>
     <string name="stego_file_imported">Key file ready. Choose the required credential mode and enter text again.</string>

@@ -735,9 +735,10 @@ class InputSessionController(
 
     private fun performEnterAction() {
         val action = editorInfo.imeOptions and EditorInfo.IME_MASK_ACTION
-        val handled = EditorInputOptions.enterAction(editorInfo) != EnterAction.NEW_LINE &&
-            connection.performEditorAction(action)
-        if (!handled) connection.sendEnterKey()
+        if (EditorInputOptions.enterAction(editorInfo) == EnterAction.NEW_LINE ||
+            connection.performEditorActionResult(action) == CommitTextResult.REJECTED) {
+            connection.sendEnterKey()
+        }
     }
 
     private fun selectCandidate(activeEngine: InputEngine, visibleIndex: Int, learn: Boolean) {

@@ -45,6 +45,18 @@ class DeviceAgentProtocolCodecTest {
         tools = DeviceActionCatalog.definitions,
     )
 
+    @Test fun nestedResponseAndEncodedArgumentsShareTheParserDepthLimit() {
+        val nested = "[".repeat(33) + "0" + "]".repeat(33)
+        val arguments = """{"element_ref":$nested}"""
+        val chat = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[
+            {"id":"call-1","type":"function","function":{"name":"click","arguments":${JSONObject.quote(arguments)}}}
+        ]}}]}"""
+        val cases = listOf("""{"content":$nested}""" to AiProtocol.ANTHROPIC_MESSAGES, chat to AiProtocol.CHAT_COMPLETIONS)
+        cases.forEach { (response, protocol) ->
+            assertThrows(AiProviderError.Response::class.java) { DeviceAgentProtocolCodec.decode(response, protocol) }
+        }
+    }
+
     @Test
     fun encodingUsesProtocolSpecificToolsAndNoProviderState() {
         for (protocol in AiProtocol.entries) {

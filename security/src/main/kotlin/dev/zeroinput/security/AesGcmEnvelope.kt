@@ -14,6 +14,7 @@ internal object AesGcmEnvelope {
     private const val TAG_SIZE_BYTES = TAG_SIZE_BITS / Byte.SIZE_BITS
     private const val MIN_IV_SIZE = 12
     private const val MAX_IV_SIZE = 32
+    const val MAX_OVERHEAD = HEADER_SIZE + MAX_IV_SIZE + TAG_SIZE_BYTES
 
     fun encrypt(plaintext: ByteArray, associatedData: ByteArray, key: SecretKey): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)

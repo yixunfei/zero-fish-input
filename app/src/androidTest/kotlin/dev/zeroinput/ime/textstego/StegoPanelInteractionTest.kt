@@ -19,8 +19,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StegoPanelInteractionTest {
-    @Test fun randomPoetryFillsAndExtendsOnlyThePublicCover() = withWorkspace { panel, workspace ->
-        val cover = nodes(panel).filterIsInstance<TextView>().single {
+    @Test fun randomPoetryFillsAndExtendsOnlyThePublicCover() = withWorkspace { keyboard, workspace ->
+        val panel = keyboard.textStegoPanel
+        val cover = nodes(keyboard).filterIsInstance<TextView>().single {
             it.hint?.toString() == panel.context.getString(R.string.stego_cover_hint)
         }
         val poetry = button(panel, R.string.stego_random_poetry)
@@ -37,7 +38,8 @@ class StegoPanelInteractionTest {
         assertEquals(extended, cover.text.toString())
     }
 
-    @Test fun disclosuresKeepDraftsAndSelectionAcrossTypingAndResetWhenReopened() = withWorkspace { panel, workspace ->
+    @Test fun disclosuresKeepDraftsAndSelectionAcrossTypingAndResetWhenReopened() = withWorkspace { keyboard, workspace ->
+        val panel = keyboard.textStegoPanel
         val layers = button(panel, R.string.stego_layers_short)
         val more = button(panel, R.string.stego_advanced)
         assertTrue(nodes(panel).filterIsInstance<CheckBox>().none { it.isShown })
@@ -52,15 +54,16 @@ class StegoPanelInteractionTest {
         assertTrue(layers.isSelected && more.isSelected)
         layers.performClick()
         assertTrue(nodes(panel).filterIsInstance<CheckBox>().none { it.isShown })
-        assertTrue(nodes(panel).filterIsInstance<TextView>().any { it.text.toString() == "public cover!" })
+        assertTrue(nodes(keyboard).filterIsInstance<TextView>().any { it.text.toString() == "public cover!" })
         assertTrue(nodes(panel).filterIsInstance<CheckBox>().first().isChecked)
         workspace.close(); workspace.open(InputLanguage.ENGLISH, ChineseInputOptions())
         assertFalse(layers.isSelected || more.isSelected)
-        assertFalse(nodes(panel).filterIsInstance<TextView>().any { "public cover" in it.text })
+        assertFalse(nodes(keyboard).filterIsInstance<TextView>().any { "public cover" in it.text })
     }
 
-    @Test fun emptyFieldsUseHintsAndPublicBodiesStayWideWithoutTakingInputFocus() = withWorkspace { panel, workspace ->
-        val cover = nodes(panel).filterIsInstance<TextView>().single {
+    @Test fun emptyFieldsUseHintsAndPublicBodiesStayWideWithoutTakingInputFocus() = withWorkspace { keyboard, workspace ->
+        val panel = keyboard.textStegoPanel
+        val cover = nodes(keyboard).filterIsInstance<TextView>().single {
             it.hint?.toString() == it.context.getString(R.string.stego_cover_hint)
         }
         assertEquals("", cover.text.toString())
@@ -70,7 +73,7 @@ class StegoPanelInteractionTest {
         assertEquals("public fixture", cover.text.toString())
         button(panel, R.string.stego_secret).performClick()
         workspace.type(KeyboardAction.LiteralText("public secret fixture"))
-        assertFalse(nodes(panel).filterIsInstance<TextView>().any { "public secret fixture" in it.text })
+        assertFalse(nodes(keyboard).filterIsInstance<TextView>().any { "public secret fixture" in it.text })
         val labels = nodes(panel).filterIsInstance<TextView>().filter {
             it.text.toString() == it.context.getString(R.string.stego_editing) && it.visibility == View.VISIBLE
         }
@@ -82,7 +85,8 @@ class StegoPanelInteractionTest {
         assertTrue("Input uses the full available column", cover.width > width * 0.85)
     }
 
-    @Test fun workingAndResultStatesPreventEditingAndHideUnrelatedControls() = withWorkspace { panel, _ ->
+    @Test fun workingAndResultStatesPreventEditingAndHideUnrelatedControls() = withWorkspace { keyboard, _ ->
+        val panel = keyboard.textStegoPanel
         panel.render(StegoUiState(busy = true, canInsert = true), null)
         nodes(panel).filterIsInstance<MaterialButton>().filter { it.isShown }.forEach {
             assertEquals(it.text.toString() == it.context.getString(R.string.stego_close), it.isEnabled)
@@ -97,10 +101,11 @@ class StegoPanelInteractionTest {
         assertFalse(button(panel, R.string.stego_credential).isShown)
     }
 
-    @Test fun expandingLongPublicTextDoesNotChangeTheDraftOrRevealTheSecret() = withWorkspace { panel, workspace ->
+    @Test fun expandingLongPublicTextDoesNotChangeTheDraftOrRevealTheSecret() = withWorkspace { keyboard, workspace ->
+        val panel = keyboard.textStegoPanel
         val text = "public cover line\n".repeat(12)
         workspace.type(KeyboardAction.LiteralText(text))
-        val body = nodes(panel).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == text }
+        val body = nodes(keyboard).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == text }
         assertEquals(5, body.maxLines)
         nodes(panel).filterIsInstance<MaterialButton>().single {
             it.isShown && it.text.toString() == it.context.getString(R.string.stego_expand_text)
@@ -118,7 +123,7 @@ class StegoPanelInteractionTest {
         assertEquals(5, body.maxLines)
     }
 
-    private fun withWorkspace(action: (StegoPanelView, StegoWorkspace) -> Unit) {
+    private fun withWorkspace(action: (ZeroInputView, StegoWorkspace) -> Unit) {
         ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
             scenario.onActivity { activity ->
@@ -127,7 +132,7 @@ class StegoPanelInteractionTest {
                 val workspace = StegoWorkspace({ graph }, Handler(Looper.getMainLooper()), keyboard, { true }, { null }, {}, {}, {})
                 try {
                     keyboard.openTextStego(); workspace.open(InputLanguage.ENGLISH, ChineseInputOptions())
-                    action(keyboard.textStegoPanel, workspace)
+                    action(keyboard, workspace)
                 } finally { workspace.close(); keyboard.release() }
             }
         }

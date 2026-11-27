@@ -1,6 +1,7 @@
 package dev.zeroinput.engine.rime
 
 import android.content.Context
+import android.os.SystemClock
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
 import dev.zeroinput.engine.api.DoublePinyinScheme
@@ -21,6 +22,8 @@ class RimeRuntime(context: Context,
     private var initializationGeneration = 0L
     private val dictionaryRevision = java.util.concurrent.atomic.AtomicLong()
     private var preparedDictionaryRevision = -1L
+    private var fallbackDictionaryRevision = -1L
+    private var retryDictionariesAt = 0L
     private var workingDirectories: RimeAssetInstaller.Directories? = null
     private var resourceLease: dev.zeroinput.engine.api.PublicResourceLease? = null
 
@@ -32,7 +35,8 @@ class RimeRuntime(context: Context,
         val requestedRevision = dictionaryRevision.get()
         val shouldCheck = synchronized(lock) {
             preparedDictionaryRevision != requestedRevision && activeEngines.get() == 0 &&
-                initializationInFlightGeneration == null
+                initializationInFlightGeneration == null &&
+                (fallbackDictionaryRevision != requestedRevision || SystemClock.elapsedRealtime() >= retryDictionariesAt)
         }
         if (!shouldCheck) return
         if (!isReady) {
@@ -57,7 +61,7 @@ class RimeRuntime(context: Context,
     }
 
     private fun resolveAssetDirectories(): RimeAssetInstaller.Directories {
-        val candidateLease = resources?.acquire("wanxiang-lts")
+        val candidateLease = acquireOptionalGrammar()
         return try {
             RimeAssetInstaller(applicationContext, dictionaries,
                 resources != null || !applicationContext.assets.list("rime").orEmpty()
@@ -68,6 +72,10 @@ class RimeRuntime(context: Context,
             candidateLease?.close()
         }
     }
+
+    private fun acquireOptionalGrammar() =
+        recoverable { resources?.acquire("wanxiang-lts") }.getOrNull()
+
     /** Keeps a cancelled worker as the sole owner until its native work returns. */
     private var initializationInFlightGeneration: Long? = null
     private var finalizeWhenIdle = false
@@ -136,11 +144,12 @@ class RimeRuntime(context: Context,
         return try {
             // Asset deployment and native verification may perform substantial I/O.
             // Keep them outside the runtime monitor so input callbacks can fail fast.
-            val candidateLease = resources?.acquire("wanxiang-lts")
+            val candidateLease = acquireOptionalGrammar()
             val assets = RimeAssetInstaller(applicationContext, dictionaries,
                 resources != null || !applicationContext.assets.list("rime").orEmpty().contains("wanxiang-lts-zh-hans.gram"),
                 candidateLease?.files?.get("rime/wanxiang-lts-zh-hans.gram"))
             val previous = workingDirectories ?: assets.lastVerified()
+            var usingFallback = false
             val directories = try {
                 assets.install().also {
                     try { verifyDirectories(it, generation) }
@@ -156,6 +165,7 @@ class RimeRuntime(context: Context,
                 if (previous == null) throw error
                 // A failed extension must not retire the last verified public vocabulary.
                 verifyDirectories(previous, generation)
+                usingFallback = true
                 previous
             }
             val installer = RimeConfigurationInstaller(directories, publicSyllables)
@@ -170,7 +180,13 @@ class RimeRuntime(context: Context,
                 }
                 configurationInstaller = installer
                 workingDirectories = directories
-                preparedDictionaryRevision = requestedDictionaryRevision
+                if (usingFallback) {
+                    fallbackDictionaryRevision = requestedDictionaryRevision
+                    retryDictionariesAt = SystemClock.elapsedRealtime() + DICTIONARY_RETRY_DELAY_MS
+                } else {
+                    preparedDictionaryRevision = requestedDictionaryRevision
+                    fallbackDictionaryRevision = -1L
+                }
                 runtimeVersion = version
                 initializationError = null
                 preparedSchemaId = "zeroinput_pinyin"
@@ -364,6 +380,10 @@ class RimeRuntime(context: Context,
         stateListeners.forEach { listener ->
             recoverable { listener(value) }
         }
+    }
+
+    private companion object {
+        const val DICTIONARY_RETRY_DELAY_MS = 10_000L
     }
 }
 

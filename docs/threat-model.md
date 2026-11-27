@@ -74,9 +74,12 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   IDs bind only selected SAF URIs; no model path or URI is accepted. Display
   names stay in the local task snapshot. Approval quotes names and search terms
   and escapes formatting controls. An unresolved read or search target can
-  only be declined. Save As uses
-  fresh creation and destination review, rejects known/reused URI targets and
-  treats dispatch errors as uncertain without retry. Metadata/read/write work is
+  only be declined. Save As requires a fresh document URI and destination
+  review, rejects known/reused URI targets, and verifies a zero-length file
+  on the non-truncating descriptor before writing. A provider that cannot
+  confirm the file size is rejected. Failures after dispatch are uncertain
+  and are never retried. Expiring tasks retain only an interruption status for
+  the current foreground owner. Metadata/read/write work is
   off the main thread. Picker cancellation, timeout, screen-off and recreation
   release pending state; no model request proceeds while awaiting the picker.
   Document providers can still misrepresent files or perform their own network
@@ -273,6 +276,14 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
 
 ## Encrypted storage failure boundaries
 
+- First creation and deletion of Android Keystore aliases are serialized within
+  the app process. An existing alias with no usable AES key is a storage failure.
+  File decryption and authentication failures surface as content-free I/O errors.
+- Authenticated single-item reads of the existing shared clipboard envelope
+  retain only the requested row after validating the bounded document. That
+  envelope still decrypts as a unit. Independent private drafts already use
+  separate encrypted files.
+
 - AI configuration and conversation readers reject duplicate object fields and
   missing required current-format fields. Invalid data cannot silently become
   default configuration or empty message history and is never rewritten on read.
@@ -299,6 +310,9 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   commit and deletion results are checked for surviving base/backup/new files as
   appropriate. Failed file deletion still attempts key deletion; no error claims
   a successful erase. Owned plaintext and intermediate byte buffers are wiped.
+  The storage primitive bounds the ciphertext before allocating a read buffer
+  and rejects a file whose length changes during the read. The envelope budget
+  covers the largest existing 12 MiB payload plus format 1 overhead.
 - An unreadable independent private draft contributes only its opaque ID and
   timestamp to the authenticated management list. Its content remains unavailable.
   Removing that row still requires a fresh authentication grant, and healthy
@@ -1048,6 +1062,8 @@ and its licence/hash are added.
   and deletes the body/index and their separate keys on a background worker. Old
   generations are invalidated before lock acquisition. Both deletions are attempted;
   failures block in-process access until retry and are surfaced without contents.
+  Revoked paste consent is cancelled on the main thread independently of the
+  storage result. The delayed cleanup leaves any newer-generation consent alone.
   Disabling the feature preserves encrypted data; personalization clear does not
   broaden its documented scope. Deletion-pending state is still process-local,
   and physical flash erasure is not guaranteed. See ADR 0002.
@@ -1326,6 +1342,10 @@ and the existing approval overlay still apply, including Stage 6 one-use consent
 
 ## AI device agent boundary (2026-10-19)
 
+Tool argument strings pass through the same JSON nesting limit as provider
+responses before recursive parsing. Editable nodes with non-text input types
+are protected in both snapshot collection and live action validation.
+
 The accepted 2026-11-01 interaction follow-up adds a bounded memory-only queue
 to ordinary standalone chat. Pending text is user-authored, never persisted as
 drafts or copied from an editor/clipboard. Four pending messages share the existing
@@ -1510,6 +1530,10 @@ Device regressions cover mask/reveal, busy and stale touches, replacement drafts
 grapheme boundaries and capacity failure. See
 [ADR 0037](adr/0037-isolated-draft-caret.md).
 Private candidates skip automatic accessibility announcements.
+The shared draft and candidate area above the keys excludes saved view state,
+autofill and content capture. Steganography moves the existing field view and
+keeps its field-specific masking, accessibility and gesture handling. The
+appearance preview uses public sample content and has no draft controller.
 Locking, switching editors, leaving the panel or changing settings retires the
 buffer and cancels pending writes. The draft never reads the external editor,
 clipboard or AI data. Only the authenticated default setting and explicit finish
@@ -1687,6 +1711,7 @@ Explicit warnings explain this; no new retention/export/credential-paste path ex
 | Private candidates reappear after closing the mode | Replace the shared strip with the external editor snapshot before status rendering; clear the stego snapshot on close/release and retain no extra panel text-state object |
 | Malicious external Intent or AI crossover | Existing bounded plain-text-only gateway, explicit local branch and denied AI permission for carrier markers; private nonexported host returns no plaintext |
 | Key file changed, truncated, misreported or slow | Actual streamed 32-byte..1-MiB budget, length-delimited digest, exact factors, bounded deadline and temporary single-URI grant; no persisted path/permission |
+| Key export is interrupted | The writer distinguishes rejection before dispatch from an uncertain dispatched write. The expiry path revokes the writer before reporting the outcome. The generic notice asks the user to check the selected destination when the outcome is uncertain |
 | Slow authentication exhausts a save buffer before confirmation | Private-host draft has a 120-second pre-authentication budget; starting authentication renews an independent 30-second budget matching the broker; successful authentication starts a new at-most-30-second confirmation window. The one-use write buffer is created only on the foreground confirmation click. Cancellation returns to a fresh 120-second foreground draft budget; expiry clears with a phase-specific notice |
 | Internal source Activity cannot launch | Discard the matching opaque handoff immediately and wipe its owned text; a failed old launch cannot clear a newer handoff |
 | Delayed source launch replays an older or missing token | Reject without touching the current handoff; only its matching token can consume it. Expiry, screen-off, settings and deletion-generation revocation still clear the owned draft |

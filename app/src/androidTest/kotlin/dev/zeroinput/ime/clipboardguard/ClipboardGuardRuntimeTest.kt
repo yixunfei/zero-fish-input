@@ -203,6 +203,38 @@ class ClipboardGuardRuntimeTest {
         assertEquals(0, fixture.port.clears.get())
     }
 
+    @Test fun observerCleanupFailurePublishesFailedAndAllowsAnExplicitRetry() = withFixture { fixture ->
+        fixture.start(ClipboardClearMode.CONFIRM)
+        val observed = AtomicReference<ClipboardGuardState>()
+        fixture.runtime.observe(observed::set).use {
+            fixture.failUnregister.set(true)
+            fixture.runtime.retryMonitoring()
+            await { observed.get()?.status == ClipboardGuardStatus.FAILED }
+            assertEquals(null, fixture.port.listener.get())
+            fixture.failUnregister.set(false)
+            fixture.runtime.retryMonitoring()
+            await { observed.get()?.status == ClipboardGuardStatus.WAITING && fixture.port.listener.get() != null }
+        }
+    }
+
+    @Test fun saturatedWorkerRetriesOneClipboardEventOffTheMainThread() = withFixture { fixture ->
+        fixture.start(ClipboardClearMode.CONFIRM)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture.worker.execute { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        fixture.worker.execute { }
+        try {
+            instrumentation.runOnMainSync {
+                fixture.port.stamp = 42
+                repeat(10) { fixture.port.notifyChanged() }
+                assertEquals(ClipboardGuardStatus.WAITING, fixture.runtime.state.status)
+            }
+        } finally { release.countDown() }
+        await { fixture.runtime.state.status == ClipboardGuardStatus.CHANGED }
+        assertTrue(fixture.runtime.state.ticket != null)
+    }
+
     @Test
     fun cancellingAnInspectionWhileThePlatformIsBlockedCannotIssueATicket() = withFixture { fixture ->
         fixture.start(ClipboardClearMode.CONFIRM)
@@ -239,10 +271,12 @@ class ClipboardGuardRuntimeTest {
         val selected = AtomicBoolean(true)
         val created = AtomicInteger()
         val failCreation = AtomicBoolean()
+        val failUnregister = AtomicBoolean()
         val worker = BoundedExecutors.singleThread("guard-runtime-test", 1)
         val runtime = ClipboardGuardRuntime(instrumentation.targetContext, preferences,
             createClipboard = { check(!failCreation.get()); created.incrementAndGet(); port }, isDefaultIme = selected::get,
-            worker = worker)
+            worker = worker, registerDefaultImeObserver = {},
+            unregisterDefaultImeObserver = { check(!failUnregister.get()) })
 
         fun configure(options: ClipboardGuardOptions) {
             instrumentation.runOnMainSync { preferences.options = options }

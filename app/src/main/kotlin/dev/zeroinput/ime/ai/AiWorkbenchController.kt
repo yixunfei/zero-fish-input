@@ -367,8 +367,8 @@ internal class AiWorkbenchController(
         token: Long, data: Long, save: Boolean) {
         result = text
         resultDataGeneration = data
-        // Network context has a smaller budget than stored conversation history.
-        // Appending to that projection would silently discard earlier messages.
+        // Append to the conversation before applying its retention limit. The request
+        // contains only the user-selected subset of that conversation.
         val history = (previous?.messages.orEmpty() + AiMessage(AiRole.USER, request.input) + AiMessage(AiRole.ASSISTANT, text))
             .takeLast(AiLimits.MAX_HISTORY_MESSAGES)
         val conversation = if (previous == null) {

@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 
@@ -28,10 +29,8 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
     fun list(): List<InstalledPublicDictionary> = synchronized(lock) { readState() }
 
     override fun enabledFiles(): List<PublicDictionaryFile> = synchronized(lock) {
-        readState().filter { it.enabled }.map {
-            val file = File(root, "${it.sha256}.dict.yaml")
-            require(file.isFile && file.length() == it.bytes && sha256(file) == it.sha256)
-            PublicDictionaryFile(it.id, file.absolutePath, it.sha256)
+        readState().filter { it.enabled }.mapNotNull { item ->
+            verifiedFile(item)?.let { PublicDictionaryFile(item.id, it.absolutePath, item.sha256) }
         }
     }
 
@@ -62,7 +61,7 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
                 existing.firstOrNull { it.id == id }?.enabled ?: true)
             checkCancelled()
             val target = File(root, "$hash.dict.yaml")
-            if (target.exists()) require(sha256(target) == hash) else check(temporary.renameTo(target))
+            if (verifiedFile(item) == null) check(temporary.renameTo(target))
             checkCancelled()
             writeState(existing.filter { it.id != id } + item)
             cleanUnusedBlobs()
@@ -91,10 +90,16 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
 
     /** Public content only, protected against removal for the duration of a settings search. */
     fun <T> withDictionaryInput(id: String, consume: (InputStream) -> T): T = synchronized(lock) {
-        val item = readState().single { it.id == id }
-        val file = File(root, "${item.sha256}.dict.yaml")
-        require(file.isFile && file.length() == item.bytes && sha256(file) == item.sha256)
+        val item = readState().firstOrNull { it.id == id } ?: throw IOException("Dictionary is unavailable")
+        val file = verifiedFile(item) ?: throw IOException("Dictionary could not be verified")
         file.inputStream().use(consume)
+    }
+
+    private fun verifiedFile(item: InstalledPublicDictionary): File? {
+        val file = File(root, "${item.sha256}.dict.yaml")
+        return try {
+            file.takeIf { it.isFile && it.length() == item.bytes && sha256(it) == item.sha256 }
+        } catch (_: IOException) { null }
     }
 
     private fun cleanUnusedBlobs() {

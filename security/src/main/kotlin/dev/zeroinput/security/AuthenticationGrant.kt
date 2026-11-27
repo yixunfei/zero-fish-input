@@ -29,6 +29,7 @@ internal class AuthenticationLifetime(private val issuedAtMillis: Long) {
 
     @Synchronized fun consume(nowMillis: Long, maxAgeMillis: Long = MAX_AGE_MILLIS): Boolean {
         val available = !consumed
+        // A rejected use also revokes the grant, including a caller's shorter deadline.
         consumed = true
         if (!available || issuedAtMillis < 0 || nowMillis < issuedAtMillis) return false
         return nowMillis - issuedAtMillis in 0..minOf(maxAgeMillis, MAX_AGE_MILLIS)

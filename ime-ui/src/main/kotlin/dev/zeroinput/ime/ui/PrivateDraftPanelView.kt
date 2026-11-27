@@ -4,13 +4,14 @@ import android.content.Context
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.google.android.material.button.MaterialButton
 
 enum class PrivateDraftAction { SAVE_AND_CLOSE, SAVE_AND_SUBMIT, SUBMIT_ONLY }
 
-internal class PrivateDraftPanelView(context: Context) : ScrollView(context) {
+internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
     var onPreview: () -> Unit = {}
     var onFinish: (PrivateDraftAction) -> Unit = {}
     var onCaretRequested: (KeyboardAction.MoveDraftCaret) -> Unit = {}
@@ -28,7 +29,8 @@ internal class PrivateDraftPanelView(context: Context) : ScrollView(context) {
     }
     private val draftScroll = ScrollView(context).apply {
         isSaveEnabled = false
-        addView(draft, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        isFillViewport = true
+        addView(draft, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
     private val scrollToDraftCaret = Runnable {
         val offset = caret?.offset ?: draft.text.length
@@ -39,6 +41,13 @@ internal class PrivateDraftPanelView(context: Context) : ScrollView(context) {
     private val save = command(R.string.private_draft_save_close) { onFinish(PrivateDraftAction.SAVE_AND_CLOSE) }
     private val submit = command(R.string.private_draft_save_submit) { onFinish(PrivateDraftAction.SAVE_AND_SUBMIT) }
     private val submitOnly = command(R.string.private_draft_submit_only) { onFinish(PrivateDraftAction.SUBMIT_ONLY) }
+    private val commands = listOf(save, submit, submitOnly)
+    val inputRow = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
+        addView(draftScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        addView(preview, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)))
+    }
 
     init {
         isSaveFromParentEnabled = false
@@ -46,20 +55,25 @@ internal class PrivateDraftPanelView(context: Context) : ScrollView(context) {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(LinearLayout(context).apply {
-                addView(draftScroll, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(preview, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)))
-            })
-            addView(LinearLayout(context).apply {
-                addView(save, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(submit, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(submitOnly, LinearLayout.LayoutParams(0, dp(48), 1f))
-            })
-        })
+        isBaselineAligned = false
+        gravity = Gravity.BOTTOM
+        commands.forEach { addView(it, commandLayout(sideBySide = false)) }
         render("", hasInput = false, busy = false, showFull = false)
     }
+
+    fun setSideBySideLayout(sideBySide: Boolean) {
+        val direction = if (sideBySide) VERTICAL else HORIZONTAL
+        if (orientation == direction) return
+        orientation = direction
+        gravity = if (sideBySide) Gravity.CENTER_VERTICAL else Gravity.BOTTOM
+        commands.forEach { it.layoutParams = commandLayout(sideBySide) }
+    }
+
+    private fun commandLayout(sideBySide: Boolean) =
+        (if (sideBySide) LayoutParams(LayoutParams.MATCH_PARENT, dp(48)) else LayoutParams(0, dp(48), 1f)).apply {
+            marginStart = dp(2)
+            marginEnd = dp(2)
+        }
 
     fun render(value: String, hasInput: Boolean, busy: Boolean, showFull: Boolean) {
         preview.setText(if (showFull) R.string.private_draft_mask else R.string.private_draft_preview)
@@ -97,6 +111,7 @@ internal class PrivateDraftPanelView(context: Context) : ScrollView(context) {
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
+            styleWorkPanelCommand()
             setPadding(dp(2), 0, dp(2), 0)
             maxLines = 2
             filterTouchesWhenObscured = true

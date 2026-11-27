@@ -13,6 +13,7 @@ import dev.zeroinput.ime.ui.KeyboardBackground
 import dev.zeroinput.ime.ui.KeyboardHeight
 import dev.zeroinput.ime.ui.KeyboardMaterial
 import dev.zeroinput.ime.ui.KeyboardTheme
+import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateLayout
 import dev.zeroinput.ime.ui.R
@@ -74,6 +75,7 @@ internal class AppearanceOptionsView(
             AppearanceSection.KEYS -> keyOptions(value)
             AppearanceSection.CANDIDATES -> candidateOptions(value)
             AppearanceSection.BACKGROUND -> backgroundOptions(value)
+            AppearanceSection.WORK_PANELS -> workPanelOptions()
         }
         button(R.string.appearance_reset, reset)
     }
@@ -206,6 +208,13 @@ internal class AppearanceOptionsView(
         })
     }
 
+    private fun workPanelOptions() {
+        description(R.string.work_panel_density_hint)
+        group(R.string.work_panel_density, WorkPanelDensity.entries.map { it.label }, value.workPanelDensity.ordinal) {
+            update(value.copy(workPanelDensity = WorkPanelDensity.entries[it]))
+        }
+    }
+
     private fun group(title: Int, labels: List<Int>, selected: Int, onSelected: (Int) -> Unit) {
         heading(title)
         val buttons = mutableListOf<MaterialButton>()
@@ -275,5 +284,6 @@ enum class AppearanceSection(val label: Int) {
     STYLE(dev.zeroinput.ime.R.string.appearance_section_style),
     KEYS(dev.zeroinput.ime.R.string.appearance_section_keys),
     CANDIDATES(R.string.expanded_candidates_heading),
+    WORK_PANELS(R.string.work_panel_appearance),
     BACKGROUND(R.string.appearance_background),
 }

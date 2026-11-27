@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.textstego
 
 import android.content.Intent
+import android.content.ClipData
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -23,6 +24,14 @@ import dev.zeroinput.ime.R
 
 @RunWith(AndroidJUnit4::class)
 class StegoPastePanelTest {
+    @Test fun explicitPlainTextIsRequiredEvenWhenAnHtmlItemHasATextFallback() {
+        val htmlOnly = ClipData("public", arrayOf("text/html"), ClipData.Item("fixture", "<b>fixture</b>"))
+        assertNull(StegoSystemPaste.plainText(htmlOnly, StegoField.COVER))
+        val plain = ClipData.newPlainText("public", "fixture")
+        assertEquals("fixture", StegoSystemPaste.plainText(plain, StegoField.COVER))
+        assertNull(StegoSystemPaste.plainText(plain, StegoField.CREDENTIAL))
+    }
+
     private var enabled = false
     @Before fun enableVaultMenuFixture() = Device.onMain {
         val settings = (Device.context.applicationContext as ZeroInputApplication).graph.settings
@@ -66,10 +75,10 @@ class StegoPastePanelTest {
                     scenario.onActivity {
                         val raw = workspace.javaClass.getDeclaredField("credential").apply { isAccessible = true }.get(workspace) as StringBuilder
                         assertEquals(bits / 8, java.util.Base64.getUrlDecoder().decode(raw.toString()).size)
-                        assertFalse(nodes(view.textStegoPanel).filterIsInstance<TextView>().any { raw.toString() in it.text })
+                        assertFalse(nodes(view).filterIsInstance<TextView>().any { raw.toString() in it.text })
                         if (bits == 4096) {
                             view.textStegoPanel.onAction(StegoAction.REVEAL)
-                            val body = nodes(view.textStegoPanel).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == raw.toString() }
+                            val body = nodes(view).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == raw.toString() }
                             assertEquals(Int.MAX_VALUE, body.maxLines)
                             view.textStegoPanel.onAction(StegoAction.REVEAL)
                         }
@@ -94,14 +103,15 @@ class StegoPastePanelTest {
             scenario.onActivity { activity ->
                 val graph = (Device.context.applicationContext as ZeroInputApplication).graph
                 val view = activity.keyboard
-                panel = view.textStegoPanel
                 workspace = StegoWorkspace({ graph }, Handler(Looper.getMainLooper()), view, { true }, { null }, {},
                     { sources = sources + it }, {})
-                view.openTextStego(); workspace?.open(InputLanguage.ENGLISH, ChineseInputOptions())
+                view.openTextStego()
+                panel = view.textStegoPanel
+                workspace?.open(InputLanguage.ENGLISH, ChineseInputOptions())
                 assertTrue(workspace?.pasteText(StegoField.COVER, "public replacement") == true)
                 assertTrue(workspace?.pasteText(StegoField.SECRET, "public secret") == true)
-                assertFalse(nodes(panel).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "public secret" })
-                val body = nodes(panel).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "public replacement" }
+                assertFalse(nodes(view).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "public secret" })
+                val body = nodes(view).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "public replacement" }
                 assertTrue(body.performLongClick())
                 stale = panel.onPasteRequested
             }

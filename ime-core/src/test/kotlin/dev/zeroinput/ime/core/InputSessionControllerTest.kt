@@ -942,6 +942,23 @@ class InputSessionControllerTest {
     }
 
     @Test
+    fun `uncertain editor action is not followed by a synthetic enter key`() {
+        val recorded = RecordingConnection()
+        val connection = object : EditorConnection by recorded {
+            override fun performEditorActionResult(actionId: Int): CommitTextResult {
+                recorded.performEditorAction(actionId)
+                return CommitTextResult.UNKNOWN
+            }
+        }
+        val controller = InputSessionController(connection, { TestEngine() }, RecordingPersonalization())
+        controller.start(textEditor().apply { imeOptions = EditorInfo.IME_ACTION_SEND }, InputLanguage.CHINESE, PrivacyConfiguration())
+        controller.handle(InputCommand.Enter)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), recorded.editorActions)
+        assertEquals(0, recorded.enterKeys)
+        controller.close()
+    }
+
+    @Test
     fun `enter commits unknown composition and only the next enter reaches the editor`() {
         val connection = RecordingConnection()
         val engine = UnconsumingEngine(composition = "qz")

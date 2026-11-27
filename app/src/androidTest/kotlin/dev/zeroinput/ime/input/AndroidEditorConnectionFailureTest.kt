@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.zeroinput.ime.core.CommitTextResult
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +39,47 @@ class AndroidEditorConnectionFailureTest {
         assertEquals(1, connection.commits)
         assertEquals(listOf<String?>(null), commits)
         assertFalse(adapter.reopenCommittedText("fixture"))
+    }
+
+    @Test fun editorActionExceptionOrRebindIsNotAnExplicitRejection() {
+        val throwing = Fixture("action")
+        assertEquals(CommitTextResult.UNKNOWN, AndroidEditorConnection { throwing }.performEditorActionResult(1))
+        var current: InputConnection? = null
+        val declined = object : Fixture("") {
+            override fun performEditorAction(editorAction: Int): Boolean {
+                current = throwing
+                return false
+            }
+        }
+        current = declined
+        assertEquals(CommitTextResult.UNKNOWN, AndroidEditorConnection { current }.performEditorActionResult(1))
+        assertEquals(CommitTextResult.REJECTED, AndroidEditorConnection { declined }.performEditorActionResult(1))
+    }
+
+    @Test fun enterKeyDoesNotCrossARebindDuringLocalInvalidation() {
+        val old = Fixture("")
+        val replacement = Fixture("")
+        var current = old
+        AndroidEditorConnection(onContextInvalidated = { current = replacement }) { current }.sendEnterKey()
+        assertEquals(0, old.keys)
+        assertEquals(0, replacement.keys)
+    }
+
+    @Test fun truncatedRegionalIndicatorRunDoesNotEraseHalfOfThePreviousFlag() {
+        val connection = object : Fixture("") {
+            override fun getTextBeforeCursor(length: Int, flags: Int) = "🇨".repeat(32)
+        }
+        var length = 0
+        val editor = object : InputConnectionWrapper(connection, false) {
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                length = beforeLength
+                return true
+            }
+        }
+        AndroidEditorConnection(66, 66) { editor }.deleteBeforeCursor()
+        assertEquals(2, length)
+        AndroidEditorConnection(64, 64) { editor }.deleteBeforeCursor()
+        assertEquals(4, length)
     }
 
     @Test fun throwingCursorPlacementKeepsTheAcceptedPairAndInvalidatesItsContext() {

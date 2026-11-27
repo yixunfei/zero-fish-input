@@ -90,6 +90,7 @@ class NineKeyPinyinTest {
     private fun withEngine(action: (InputEngine) -> Unit) {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         graph.engineExecutor.submit {
+            check(graph.rime.warmUp())
             val options = ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY)
             try {
                 checkNotNull(graph.rime.createNativeOrNull(options)).use { engine ->

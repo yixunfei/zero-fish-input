@@ -29,6 +29,7 @@ class ModelNativeRankingTest {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         for (command in listOf(InputCommand.SelectCandidate(0), InputCommand.Space, InputCommand.Enter, InputCommand.LiteralText("。"))) {
             val engine = graph.engineExecutor.submit<InputEngine> {
+                check(graph.rime.warmUp())
                 checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions()))
             }.get(60, TimeUnit.SECONDS)
             var controller: InputSessionController? = null

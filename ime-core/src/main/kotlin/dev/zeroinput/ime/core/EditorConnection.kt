@@ -37,6 +37,10 @@ interface EditorConnection {
 
     fun performEditorAction(actionId: Int): Boolean
 
+    /** Only an explicit rejection permits a subsequent Enter key. */
+    fun performEditorActionResult(actionId: Int): CommitTextResult =
+        if (performEditorAction(actionId)) CommitTextResult.ACCEPTED else CommitTextResult.REJECTED
+
     fun sendEnterKey()
 }
 

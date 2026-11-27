@@ -44,6 +44,12 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
     private var restoredScroll: Int? = null
     private var candidatePreviewSwitch: SwitchMaterial? = null
     private var previewTheme: dev.zeroinput.ime.ui.KeyboardTheme? = null
+    private val previewSession by lazy {
+        InputSessionState(snapshot = EngineSnapshot("nihao", "nihao",
+            resources.getStringArray(UiR.array.expanded_candidates_preview_words).mapIndexed { index, text ->
+                Candidate("preview:$index", text)
+            }))
+    }
     private val picker = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
         override fun createIntent(context: android.content.Context, input: Array<String>): Intent =
             super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
@@ -112,7 +118,15 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         addView(LinearLayout(context).apply {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            preview = FrameLayout(context).apply {
+            preview = object : FrameLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val limit = if (!landscape && selectedSection == AppearanceSection.WORK_PANELS &&
+                        MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST
+                    ) MeasureSpec.makeMeasureSpec((MeasureSpec.getSize(heightMeasureSpec) - dp(144)).coerceAtLeast(0),
+                        MeasureSpec.AT_MOST) else heightMeasureSpec
+                    super.onMeasure(widthMeasureSpec, limit)
+                }
+            }.apply {
                 contentDescription = getString(R.string.keyboard_preview)
                 visibility = View.INVISIBLE
             }
@@ -148,6 +162,7 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
             addView(AppearanceOptionsView(context, selected, ::select, ::chooseImage,
                 { confirmReset(false) }, { confirmReset(true) }, selectedSection, ::showDialog) { section ->
                     selectedSection = section
+                    updatePreview()
                     options.post { options.scrollTo(0, 0) }
                 })
         })
@@ -168,27 +183,32 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
 
     private fun updatePreview() {
         if (!visible) return
+        val workPanel = selectedSection == AppearanceSection.WORK_PANELS
+        candidatePreviewSwitch?.visibility = if (workPanel) View.GONE else View.VISIBLE
         if (keyboard == null || previewTheme != selected.theme) {
             keyboard?.release()
             preview.removeAllViews()
             keyboard = ZeroInputView(KeyboardThemeContext.create(this, selected.theme)).apply {
                 // No editor, engine or personal-data callbacks exist in the preview.
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                renderSession(InputSessionState(snapshot = EngineSnapshot("nihao", "nihao",
-                    resources.getStringArray(UiR.array.expanded_candidates_preview_words).mapIndexed { index, text ->
-                        Candidate("preview:$index", text)
-                    })))
-                setCandidatesExpanded(previewExpanded)
             }.also { preview.addView(it) }
             previewTheme = selected.theme
         }
         keyboard?.let { view ->
-            binding.apply(view, selected) { success ->
+            if (workPanel) {
+                if (!view.isPrivateDraftOpen) view.openPrivateDraft()
+                view.renderPrivateDraft("••••", hasInput = true, previewSession, busy = false, showFull = false)
+            } else {
+                if (view.isPrivateDraftOpen) view.closeAuxiliaryInput()
+                view.renderSession(previewSession)
                 view.setCandidatesExpanded(previewExpanded)
+            }
+            binding.apply(view, selected) { success ->
                 if (visible) preview.visibility = View.VISIBLE
                 if (!success) message(UiR.string.appearance_image_missing)
             }
         }
+        preview.requestLayout()
     }
 
     private fun chooseImage() {

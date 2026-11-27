@@ -19,7 +19,7 @@ class AesGcmKeyStore(
     private fun existingKey(): SecretKey = loadKeyStore().getKey(alias, null) as? SecretKey
         ?: throw UnrecoverableKeyException("Encryption key is unavailable")
 
-    fun deleteKey() {
+    fun deleteKey() = synchronized(keyMutationLock) {
         val keyStore = loadKeyStore()
         if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
     }
@@ -27,9 +27,10 @@ class AesGcmKeyStore(
     /** Provider failures must remain distinguishable from an absent key during data deletion. */
     fun hasKey(): Boolean = loadKeyStore().containsAlias(alias)
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(): SecretKey = synchronized(keyMutationLock) {
         val keyStore = loadKeyStore()
-        (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(alias, null) as? SecretKey)?.let { return@synchronized it }
+        if (keyStore.containsAlias(alias)) throw UnrecoverableKeyException("Encryption key is unavailable")
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
         val specification = KeyGenParameterSpec.Builder(
@@ -42,7 +43,7 @@ class AesGcmKeyStore(
             .setRandomizedEncryptionRequired(true)
             .build()
         generator.init(specification)
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     private fun loadKeyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply {
@@ -50,6 +51,7 @@ class AesGcmKeyStore(
     }
 
     private companion object {
+        val keyMutationLock = Any()
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
         const val KEY_SIZE_BITS = 256
     }

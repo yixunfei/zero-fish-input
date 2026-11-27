@@ -7,6 +7,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.EngineKey
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.engine.api.PublicDictionarySnapshot
+import dev.zeroinput.engine.api.PublicDictionarySource
 import dev.zeroinput.engine.api.PublicResourceLease
 import dev.zeroinput.engine.api.PublicResourceSource
 import dev.zeroinput.engine.rime.RimeEngineFactory
@@ -161,7 +163,46 @@ class RimeReadinessTest {
         requireNotNull(factory.createNativeOrNull()).close()
     }
 
-    private fun withFixture(test: (RimeEngineFactory, File) -> Unit) {
+    @Test fun unavailableOptionalGrammarLeavesNativeCoreReady() =
+        withFixture(acquireOptional = { throw IllegalStateException("Public grammar fixture is unavailable") }) { factory, _ ->
+            assertTrue(factory.warmUp())
+            requireNotNull(factory.createNativeOrNull()).close()
+        }
+
+    @Test fun aFallbackRevisionRetriesAfterTheCooldownWithoutAnotherPublication() {
+        var unavailable = false
+        var attempts = 0
+        val dictionaries = object : PublicDictionarySource {
+            override fun enabledFiles() = emptyList<dev.zeroinput.engine.api.PublicDictionaryFile>()
+            override fun <T> withSnapshot(consume: (PublicDictionarySnapshot) -> T): T {
+                attempts++
+                check(!unavailable) { "Public dictionary fixture is unavailable" }
+                return consume(PublicDictionarySnapshot(emptyList()))
+            }
+        }
+        withFixture(dictionaries = dictionaries) { factory, _ ->
+            assertTrue(factory.warmUp())
+            unavailable = true
+            factory.runtime.dictionariesChanged()
+            factory.runtime.prepareDictionariesIfIdle()
+            assertTrue(factory.runtime.isReady)
+            val attemptsAfterFallback = attempts
+            unavailable = false
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(attemptsAfterFallback, attempts)
+            android.os.SystemClock.sleep(10_050L)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(attemptsAfterFallback + 1, attempts)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(attemptsAfterFallback + 1, attempts)
+        }
+    }
+
+    private fun withFixture(
+        dictionaries: PublicDictionarySource = PublicDictionarySource.Empty,
+        acquireOptional: () -> PublicResourceLease? = { null },
+        test: (RimeEngineFactory, File) -> Unit,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val graph = (context.applicationContext as ZeroInputApplication).graph
@@ -170,10 +211,10 @@ class RimeReadinessTest {
         val fixture = FixtureContext(context, root)
         val noOptionalData = object : PublicResourceSource {
             override val revision = 0L
-            override fun acquire(id: String): PublicResourceLease? = null
+            override fun acquire(id: String): PublicResourceLease? = acquireOptional()
         }
         try {
-            RimeEngineFactory(fixture, graph.engineExecutor, resources = noOptionalData).use { factory ->
+            RimeEngineFactory(fixture, graph.engineExecutor, dictionaries, noOptionalData).use { factory ->
                 graph.engineExecutor.submit { test(factory, root) }.get(180, TimeUnit.SECONDS)
             }
         } finally {

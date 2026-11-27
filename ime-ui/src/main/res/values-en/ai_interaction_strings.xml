@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="ai_context_history_retention">The conversation keeps up to the latest %1$d messages.</string>
     <string name="ai_queue_interrupt">Interrupt</string>
     <string name="ai_queue_send">Queue</string>
     <string name="ai_queue_full">Queue limit reached: up to 4 messages within the total text budget.</string>

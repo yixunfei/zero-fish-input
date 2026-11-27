@@ -14,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.Toast
 import androidx.core.view.WindowCompat
+import androidx.core.view.doOnPreDraw
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
@@ -62,6 +63,8 @@ class ZeroInputService : InputMethodService() {
 
     private var inputView: ZeroInputView? = null
     private var inputViewActive = false
+    private var hardwareEngineDemand = false
+    private var pendingVisibleWarmup: Runnable? = null
     private var currentAppearance: dev.zeroinput.ime.ui.KeyboardAppearance? = null
     private val appearanceBinding by lazy { dev.zeroinput.ime.settings.KeyboardAppearanceBinding(graph.keyboardBackgrounds) }
     private var controller: InputSessionController? = null
@@ -415,6 +418,7 @@ class ZeroInputService : InputMethodService() {
             updateScreenCapturePolicy()
             val session = activeSession ?: return@post
             syncSessionPrivacy()
+            if (pendingVisibleWarmup == null) session.controller.requestAssociationWarmup()
             reconcileChineseOptions()
             scheduleEngineWarmup(session)
             if (session.controller.state.language != configuredLanguage ||
@@ -445,6 +449,7 @@ class ZeroInputService : InputMethodService() {
         view.configureGlide(graph.settings.glideTypingEnabled)
         currentInputEditorInfo?.let { view.startEditor(dev.zeroinput.ime.core.EditorInputOptions.from(it)) }
         inputView = view
+        if (pendingVisibleWarmup != null && inputViewActive) deferVisibleWarmup()
         updateScreenCapturePolicy()
         bindView(view)
         renderLocalPanels(view)
@@ -522,7 +527,7 @@ class ZeroInputService : InputMethodService() {
             deferHeavyEngineCreation = true,
             nextWordPredictor = graph.nextWordPredictor,
             kaomojiCandidates = kaomojiCandidates,
-            onAssociationWarmup = graph::warmPersonalizationForAssociations,
+            onAssociationWarmup = graph::requestAssociationWarmup,
             wordAssociationsEnabled = { inputViewActive && configuredWordAssociations &&
                 configuredPrivacy.learningEnabled && !configuredPrivacy.incognitoMode &&
                 activeSession?.token == token && connectionBinding.resolve(currentInputConnection) != null },
@@ -539,6 +544,7 @@ class ZeroInputService : InputMethodService() {
             privacyConfiguration = configuredPrivacy,
             languagePackKey = initialPackKey,
         )
+        if (pendingVisibleWarmup == null) newController.requestAssociationWarmup()
         scheduleEngineWarmup(session, force = true)
         inputView?.let(::renderLocalPanels)
     }
@@ -549,6 +555,7 @@ class ZeroInputService : InputMethodService() {
         inputViewActive = true
         inputView?.closeHandwriting()
         refreshKeyboardAppearance()
+        deferVisibleWarmup()
         inputView?.let { appearanceBinding.apply(it, graph.settings.keyboardAppearance) }
         if (graph.clipboardGuard.state.status in setOf(
                 dev.zeroinput.ime.clipboardguard.ClipboardGuardStatus.UNAVAILABLE,
@@ -557,12 +564,27 @@ class ZeroInputService : InputMethodService() {
             )) graph.clipboardGuard.retryMonitoring()
         updateNavigationBarAppearance()
         syncSessionPrivacy()
-        controller?.requestAssociationWarmup()
-        activeSession?.let { scheduleEngineWarmup(it) }
         inputView?.let(::renderLocalPanels)
         bindPasteConsent()
         bindCopyConfirmation()
         openDefaultPrivateDraft()
+    }
+
+    private fun deferVisibleWarmup() {
+        val view = inputView
+        val request = object : Runnable {
+            override fun run() {
+                if (pendingVisibleWarmup !== this || !inputViewActive || view !== inputView) return
+                pendingVisibleWarmup = null
+                controller?.requestAssociationWarmup()
+                activeSession?.let { scheduleEngineWarmup(it) }
+            }
+        }
+        pendingVisibleWarmup = request
+        // The visible keyboard already accepts keys on its in-memory engine.
+        // Let its first traversal finish before background preparation competes for CPU.
+        if (view == null) mainHandler.post(request)
+        else view.doOnPreDraw { mainHandler.post(request) }
     }
 
     private fun updateNavigationBarAppearance() {
@@ -596,6 +618,7 @@ class ZeroInputService : InputMethodService() {
         controller?.invalidateReconversion()
         inputView?.cancelPendingGestures()
         inputViewActive = false
+        pendingVisibleWarmup = null
         inputView?.closeAuxiliaryInput()
         aiDraft.close()
         deviceAgentDraft.close()
@@ -702,12 +725,16 @@ class ZeroInputService : InputMethodService() {
         // Hardware keyboards deliver the same key path as touch keys. Keep
         // repeat events in the composition so held backspace and key repeat
         // remain useful instead of falling through to the system editor.
-        if (activeSession != null && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+        val session = activeSession
+        if (session?.connectionBinding?.resolve(currentInputConnection) != null &&
+            !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
             val action = when (keyCode) {
                 android.view.KeyEvent.KEYCODE_DEL -> KeyboardAction.Backspace
                 android.view.KeyEvent.KEYCODE_ENTER -> KeyboardAction.Enter
                 android.view.KeyEvent.KEYCODE_SPACE -> KeyboardAction.Space
-                else -> event.unicodeChar.takeIf { it > 0 && !Character.isISOControl(it) }?.let {
+                else -> event.unicodeChar.takeIf {
+                    Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF && !Character.isISOControl(it)
+                }?.let {
                     val value = String(Character.toChars(it))
                     if (value.length == 1 && value[0].isLetter()) KeyboardAction.Text(value)
                     else KeyboardAction.LiteralText(value)
@@ -715,7 +742,16 @@ class ZeroInputService : InputMethodService() {
             }
             if (action != null) {
                 val view = inputView?.takeIf { inputViewActive && isInputViewShown }
-                if (view != null) view.dispatchKeyboardAction(action) else handleKeyboardAction(action)
+                if (view != null) {
+                    view.dispatchKeyboardAction(action)
+                } else {
+                    if (action is KeyboardAction.Text && !hardwareEngineDemand) {
+                        hardwareEngineDemand = true
+                        syncSessionPrivacy()
+                        scheduleEngineWarmup(session)
+                    }
+                    handleKeyboardAction(action)
+                }
                 return true
             }
         }
@@ -1175,7 +1211,7 @@ class ZeroInputService : InputMethodService() {
         registerInteraction()
         session.controller.reset()
         if (!isSessionActive(session, connection) || view !== inputView || !view.isHandwritingOpen) return false
-        val committed = connection.commitText(value, 1)
+        val committed = editorConnection?.commitPanelText(value) == true
         if (committed) view.clearHandwriting()
         return committed
     }
@@ -1191,7 +1227,7 @@ class ZeroInputService : InputMethodService() {
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return false
         registerInteraction()
         return isSessionActive(session, connection) &&
-            runCatching { connection.commitText(value, 1) }.getOrDefault(false)
+            editorConnection?.commitPanelText(value) == true
     }
 
     private fun eligibleForPrivateDraft(view: ZeroInputView): Boolean {
@@ -1262,7 +1298,7 @@ class ZeroInputService : InputMethodService() {
         val interaction = interactionSequence
         return { value -> view.isTextStegoOpen && eligibleForPrivateDraft(view) && isDeviceUnlocked() &&
             interaction == interactionSequence && isSessionActive(session, connection) &&
-            runCatching { connection.commitText(value, 1) }.getOrDefault(false) }
+            editorConnection?.commitPanelText(value) == true }
     }
 
     private fun readStegoSelection(view: ZeroInputView) {
@@ -1341,7 +1377,7 @@ class ZeroInputService : InputMethodService() {
         val interaction = interactionSequence
         return { value ->
             canUsePrivateDraft(view) && isDeviceUnlocked() && interaction == interactionSequence && isSessionActive(session, connection) &&
-                runCatching { connection.commitText(value, 1) }.getOrDefault(false)
+                editorConnection?.commitPanelText(value) == true
         }
     }
 
@@ -1524,12 +1560,7 @@ class ZeroInputService : InputMethodService() {
             registerInteraction()
             session.controller.reset()
             if (!isSessionActive(session, connection)) return@consumeResult false
-            try {
-                connection.commitText(text, 1)
-            } catch (_: RuntimeException) {
-                // A broken editor connection cannot confirm whether it applied the text.
-                false
-            }
+            editorConnection?.commitPanelText(text) == true
         }
         if (activeSession !== session || inputView?.isAiOpen != true) return
         if (inserted != null) inputView?.returnToKeyboard()
@@ -1664,7 +1695,7 @@ class ZeroInputService : InputMethodService() {
         val writeGeneration = personalizationWriteGeneration.get()
         session.controller.reset()
         if (!isSessionActive(session, boundConnection)) return
-        if (!boundConnection.commitText(value, 1)) return
+        if (editorConnection?.commitPanelText(value) != true) return
         if (personalizationAllowed) {
             // Recording history is encrypted I/O and must not delay the key
             // event that just committed the emoji.
@@ -1807,8 +1838,9 @@ class ZeroInputService : InputMethodService() {
                     if (value == null) Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
                     else {
                         session.controller.reset()
-                        if (isSessionActive(session, connection)) connection.commitText(value, 1)
-                        inputView?.returnToKeyboard()
+                        if (!isSessionActive(session, connection)) return@post
+                        if (editorConnection?.commitPanelText(value) == true) inputView?.returnToKeyboard()
+                        else Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1972,7 +2004,8 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun scheduleEngineWarmup(session: InputSession, force: Boolean = false) {
-        if (activeSession !== session) return
+        if (activeSession !== session ||
+            (!hardwareEngineDemand && (!inputViewActive || pendingVisibleWarmup != null))) return
         reconcileChineseOptions()
         if (!session.controller.state.privacy.suggestionsAllowed) {
             cancelEngineWarmup(clearInstalled = true)
@@ -1992,6 +2025,7 @@ class ZeroInputService : InputMethodService() {
         engineWarmupRetry = false
         engineWarmupContext = request
         engineWarmupInFlight = true
+        graph.requestNativeWarmup(request)
         val ticket = engineWarmupCoordinator?.request(request)
         if (ticket == null) {
             engineWarmupInFlight = false
@@ -2093,6 +2127,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun endInputSession(reset: Boolean) {
+        hardwareEngineDemand = false
         textStego?.close()
         graph.stegoHandoff.leavePasteEditor()
         inputView?.closeAuxiliaryInput()

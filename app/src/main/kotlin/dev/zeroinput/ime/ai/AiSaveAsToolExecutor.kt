@@ -48,14 +48,18 @@ internal class AiSaveAsToolExecutor(private val resolver: ContentResolver, priva
                     require(uri.scheme == ContentResolver.SCHEME_CONTENT && bytes.size in 1..65_536)
                     check(current()); signal.throwIfCanceled()
                     synchronized(destinations) { require(destinations.size < 48 && destinations.add(uri)) }
-                    // Opening in write mode may already change the document; any later failure is uncertain.
-                    dispatched = true
-                    val descriptor = resolver.openAssetFileDescriptor(uri, "w", signal) ?: error("Document unavailable")
+                    // "rw" does not truncate. Validate the same descriptor that will receive the text.
+                    val descriptor = resolver.openAssetFileDescriptor(uri, "rw", signal) ?: error("Document unavailable")
                     signal.setOnCancelListener { runCatching { descriptor.close() } }
-                    descriptor.use { asset -> asset.createOutputStream().use { stream ->
-                        check(current()); signal.throwIfCanceled()
-                        stream.write(bytes); stream.flush()
-                    } }
+                    descriptor.use { asset ->
+                        require(asset.startOffset == 0L && asset.parcelFileDescriptor.statSize == 0L)
+                        asset.createOutputStream().use { stream ->
+                            check(current()); signal.throwIfCanceled()
+                            dispatched = true
+                            stream.write(bytes)
+                            stream.flush()
+                        }
+                    }
                     check(current()); signal.throwIfCanceled()
                     AiToolResult(callId, AiToolResultStatus.SUCCESS, "The selected new document was written.")
                 } catch (_: Exception) {

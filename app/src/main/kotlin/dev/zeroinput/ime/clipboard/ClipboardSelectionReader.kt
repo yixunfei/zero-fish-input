@@ -8,7 +8,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 
-/** Main-thread owner with one bounded, cancellable editor read off the input thread. */
+/** Main-thread owner with one bounded, cancellable read through Android's editor proxy. */
 internal class ClipboardSelectionReader(
     private val post: (() -> Unit) -> Unit,
     private val worker: ExecutorService = BoundedExecutors.singleThread("zeroinput-copy-selection", 1),
@@ -26,6 +26,8 @@ internal class ClipboardSelectionReader(
         pending = request
         try {
             request.task = worker.submit {
+                // The main owner revokes this lease on editor, selection and interaction changes.
+                // Only the delivery callback consults the main-thread editor and view state.
                 if (request.cancelled) return@submit
                 val value = try {
                     selectedText()?.takeIf { it.length == length }?.let { value ->

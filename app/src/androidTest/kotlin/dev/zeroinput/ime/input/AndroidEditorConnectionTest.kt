@@ -11,6 +11,17 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun privatePanelCommitTracksCursorWithoutNotifyingContextConsumers() = onMain {
+        val editor = editor("before after")
+        editor.setSelection(7)
+        val connection = checkNotNull(editor.onCreateInputConnection(EditorInfo()))
+        val adapter = AndroidEditorConnection(7, 7, onCommitted = { error("Panel text reached context consumers") }) { connection }
+        org.junit.Assert.assertTrue(adapter.commitPanelText("fixture "))
+        assertEquals("before fixture after", editor.text.toString())
+        org.junit.Assert.assertFalse(adapter.updateSelection(15, 15, previousStart = 7, previousEnd = 7))
+        org.junit.Assert.assertFalse(adapter.reopenCommittedText("fixture "))
+    }
+
     @Test fun backspaceDeletesAnEditorProvidedImageSpanAsOneUnit() = onMain {
         val drawable = android.graphics.drawable.ColorDrawable(android.graphics.Color.BLUE).apply { setBounds(0, 0, 20, 20) }
         for (prefix in listOf("", "a")) {

@@ -20,6 +20,7 @@ class InputResourceTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val report = graph.engineExecutor.submit<Bundle> {
+            check(graph.rime.warmUp())
             val start = System.nanoTime()
             checkNotNull(graph.rime.createNativeOrNull(options)).use { engine ->
                 val prepared = System.nanoTime() - start

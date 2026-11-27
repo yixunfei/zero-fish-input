@@ -90,6 +90,7 @@ class CompositionEditingRegressionTest {
     private fun withEngine(action: (InputEngine) -> Unit) {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         graph.engineExecutor.submit {
+            check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull()).use { engine ->
                 engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                 action(engine)
