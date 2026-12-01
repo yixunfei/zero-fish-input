@@ -176,23 +176,26 @@ class StegoKeyboardIntegrationTest {
     private fun insertAndOpen(mapped: Boolean) = withEditor { activity ->
         val cover = "公开掩护文本 🌏"
         val secret = "公开测试秘密 中文"
-        val passphrase = "public fixture passphrase"
+        val passphrase = if (mapped) "短钥" else "public fixture passphrase"
         Device.onMain {
             val view = keyboard()
             view.onTextStegoRequested()
-            view.dispatchKeyboardAction(KeyboardAction.LiteralText(cover))
+            if (!mapped) view.dispatchKeyboardAction(KeyboardAction.LiteralText(cover))
         }
         if (mapped) {
             Device.onMain { keyboard().textStegoPanel.onAction(StegoAction.TRANSPORT) }
             Device.click(Device.context.getString(dev.zeroinput.ime.R.string.stego_mapping))
             Device.click(Device.context.resources.getStringArray(dev.zeroinput.ime.R.array.stego_mapping_names).first())
         }
-        tapLabel(dev.zeroinput.ime.ui.R.string.stego_secret)
+        if (mapped) Device.onMain {
+            assertFalse(keyboard().context.getString(dev.zeroinput.ime.ui.R.string.stego_cover) in labels(keyboard()))
+        } else tapLabel(dev.zeroinput.ime.ui.R.string.stego_secret_hint, byHint = true)
         Device.onMain { keyboard().dispatchKeyboardAction(KeyboardAction.LiteralText(secret)) }
-        tapLabel(dev.zeroinput.ime.ui.R.string.stego_credential)
+        if (mapped) tapLabel(dev.zeroinput.ime.ui.R.string.stego_next) else tapLabel(dev.zeroinput.ime.ui.R.string.stego_credential)
         Device.onMain {
             val view = keyboard()
             view.dispatchKeyboardAction(KeyboardAction.LiteralText(passphrase))
+            if (mapped) assertTrue(view.context.getString(dev.zeroinput.ime.R.string.stego_weak_passphrase) in labels(view))
             val algorithms = views(view.textStegoPanel).filterIsInstance<StegoAlgorithmView>().single()
             val checks = views(algorithms).filterIsInstance<android.widget.CheckBox>()
             assertEquals(6, checks.size)
@@ -214,7 +217,7 @@ class StegoKeyboardIntegrationTest {
         }
         carrier.envelope.fill(0)
         Device.onMain {
-            assertEquals(cover, carrier.cover)
+            if (mapped) assertTrue(encoded.substringBefore(']').endsWith(":0")) else assertEquals(cover, carrier.cover)
             assertFalse(keyboard().isTextStegoOpen)
             assertTrue(activity.editorActions.isEmpty())
             assertEquals(encoded, activity.editor.text.toString())
@@ -246,11 +249,11 @@ class StegoKeyboardIntegrationTest {
         Device.onMain { assertEquals("public untouched editor", activity.editor.text.toString()) }
     }
 
-    private fun tapLabel(label: Int) {
+    private fun tapLabel(label: Int, byHint: Boolean = false) {
         lateinit var button: TextView
         Device.onMain {
             button = views(keyboard().textStegoPanel).filterIsInstance<TextView>().single {
-                it.isShown && it.text.toString() == it.context.getString(label)
+                it.isShown && (if (byHint) it.hint else it.text)?.toString() == it.context.getString(label)
             }
             button.requestRectangleOnScreen(android.graphics.Rect(0, 0, button.width, button.height), true)
         }
@@ -518,13 +521,21 @@ class StegoKeyboardIntegrationTest {
         return editor?.selectedLength()
     }
 
-    @Test fun selectionDecryptIsMaskedLocalAndSessionChangesRevokePreparedOutput() = withEditor { activity ->
+    @Test fun selectionDecryptIsMaskedLocalAndSessionChangesRevokePreparedOutput() = decryptSelection(false)
+
+    @Test fun coverlessMappedSelectionOpensInTheWorkspace() = decryptSelection(true)
+
+    private fun decryptSelection(mapped: Boolean) = withEditor { activity ->
         val secret = "public decrypted fixture"
         val passphrase = "public fixture passphrase"
+        val mapping = if (mapped) LanguageMapping(listOf("呜", "嗷", "汪", "～")) else null
+        val cover = mapping?.binding ?: "public cover"
         val envelope = MessageCredential(MessageCredentialMode.PASSPHRASE, passphrase.toCharArray()).use {
-            MessageEnvelope().seal("public cover".toCharArray(), secret.toCharArray(), it)
+            MessageEnvelope().seal(cover.toCharArray(), secret.toCharArray(), it)
         }
-        val encoded = StegoCarrierCodec.encode("public cover", envelope, dev.zeroinput.ime.core.stego.StegoTransport.DENSE_UNICODE)
+        val encoded = mapping?.encode("", envelope) ?: StegoCarrierCodec.encode(cover, envelope,
+            dev.zeroinput.ime.core.stego.StegoTransport.DENSE_UNICODE)
+        envelope.fill(0)
         Device.onMain { activity.editor.setText(encoded); activity.editor.selectAll() }
         Device.instrumentation.waitForIdleSync()
         // waitForIdleSync does not drain the editor-to-IME Binder selection update.

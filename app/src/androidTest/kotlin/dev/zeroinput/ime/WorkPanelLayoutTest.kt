@@ -51,7 +51,7 @@ class WorkPanelLayoutTest {
         }
     }
 
-    @Test fun stegoFieldFollowsTheKeysWhenSwitchedInCompactLandscape() = instrumentation.runOnMainSync {
+    @Test fun stegoFieldsStayInTheFormAndCandidatesRemainAboveTheLandscapeKeys() = instrumentation.runOnMainSync {
         val panel = ZeroInputView(styledContext(night = true, landscape = true))
         try {
             panel.applyAppearance(KeyboardAppearance(workPanelDensity = WorkPanelDensity.COMPACT))
@@ -61,11 +61,15 @@ class WorkPanelLayoutTest {
             panel.textStegoPanel.render(StegoUiState(fields = fields), null)
             panel.renderTextStegoInput(InputSessionState(snapshot = snapshot))
             layout(panel, 640, 320)
-            assertDraftAboveCandidates(panel, assertCandidateAboveKeys(panel), cover)
+            assertCandidateAboveKeys(panel)
+            val coverBody = visible(panel.textStegoPanel).filterIsInstance<TextView>().single { it.text.toString() == cover && it.hint != null }
+            val originalParent = coverBody.parent
             val previous = keyBounds(panel)
             panel.textStegoPanel.render(StegoUiState(field = StegoField.SECRET, fields = fields), null)
             layout(panel, 640, 320)
-            val body = assertDraftAboveCandidates(panel, assertCandidateAboveKeys(panel), "••")
+            assertCandidateAboveKeys(panel)
+            assertEquals(originalParent, coverBody.parent)
+            val body = visible(panel.textStegoPanel).filterIsInstance<TextView>().single { it.text.toString() == "••" && it.hint != null }
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, body.importantForAccessibility)
             assertEquals(previous, keyBounds(panel))
         } finally {

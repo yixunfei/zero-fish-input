@@ -143,16 +143,17 @@ internal class StegoCryptoTask(
                 val opened = crypto.open(coverChars, parsed.envelope, key) { it == kdf }
                 delivery.result = opened
                 val complete = if (received.startsWith(LanguageMapping.START)) received else StegoCarrierCodec.encode(parsed.cover, parsed.envelope, parsed.transport)
-                delivery.outputs = StegoOutputs(coverChars, opened, parsed.envelope, complete)
+                delivery.outputs = if (received.startsWith(LanguageMapping.START) && received.substringBefore(']').endsWith(":0"))
+                    StegoOutputs(null, opened, null, complete) else StegoOutputs(coverChars, opened, parsed.envelope, complete)
             } finally { parsed.envelope.fill(0); coverChars.fill('\u0000') }
         } else {
             val envelope = crypto.seal(cover, secret, key, stages, kdf)
-            delivery.encoded = try { (mapping?.encode(String(cover), envelope) ?: StegoCarrierCodec.encode(String(cover), envelope, transport)).also {
+            delivery.encoded = try { (mapping?.encode("", envelope) ?: StegoCarrierCodec.encode(String(cover), envelope, transport)).also {
                 val extracted = StegoCarrierCodec.decode(LanguageMapping.standard(it, dictionaries))
                 try {
                     if (!envelope.contentEquals(extracted.envelope) || extracted.cover != String(cover)) throw MessageFailure()
                 } finally { extracted.envelope.fill(0) }
-                delivery.outputs = StegoOutputs(cover, secret, envelope, it)
+                delivery.outputs = if (mapping == null) StegoOutputs(cover, secret, envelope, it) else StegoOutputs(null, secret, null, it)
             } } finally { envelope.fill(0) }
         }
     }

@@ -20,6 +20,17 @@ class LanguageMappingTest {
         }
     }
 
+    @Test fun coverlessFrameContainsOnlyMappedBytesAfterItsHeader() {
+        val bytes = byteArrayOf(0x1b, 0)
+        val mapped = digits.encode("", bytes)
+        assertTrue(mapped.substringBefore(']').endsWith(":0"))
+        assertEquals("01230000", mapped.substringAfter(']'))
+        val frame = StegoCarrierCodec.decode(LanguageMapping.standard(mapped, listOf(tags, digits)))
+        assertEquals(digits.binding, frame.cover)
+        assertArrayEquals(bytes, frame.envelope)
+        assertThrows(StegoFormatFailure::class.java) { LanguageMapping.standard(mapped.replace(":0]", ":00]"), listOf(digits)) }
+    }
+
     @Test fun incompleteUnknownOversizeAndAmbiguousInputIsRejected() {
         val text = digits.encode("public", byteArrayOf(7))
         for (bad in listOf(text.dropLast(1), text + "?", text.replace(":6]", ":06]"), text + "0".repeat(8192))) {

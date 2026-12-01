@@ -19,11 +19,21 @@ class StegoDefaultsTest {
     private val preferences get() = context.getSharedPreferences("zeroinput-settings", Context.MODE_PRIVATE)
     @Before fun reset() { preferences.edit().clear().commit() }
 
-    @Test fun defaultsAllowVaultButRequireExplicitSystemOptIn() {
+    @Test fun pasteSourcesDefaultOnAndExplicitSystemOptOutPersists() {
         val value = SettingsRepository(context).stegoDefaults
         assertEquals(256, value.masterBits)
         assertEquals(listOf(MessageStage(MessageCipher.AES)), value.stages)
-        assertTrue(value.vaultPaste); assertFalse(value.systemPaste)
+        assertTrue(value.vaultPaste); assertTrue(value.systemPaste)
+        SettingsRepository(context).stegoDefaults = value.copy(systemPaste = false)
+        assertFalse(SettingsRepository(context).stegoDefaults.systemPaste)
+    }
+
+    @Test fun nonemptyShortOrPredictablePassphrasesProduceAnAdvisory() {
+        for (value in listOf("短", "🐟".repeat(8), "abc".repeat(5), "password12345", "abcdefghijklm", "987654321098")) {
+            assertTrue(weakStegoPassphrase(value))
+        }
+        assertFalse(weakStegoPassphrase(""))
+        assertFalse(weakStegoPassphrase("forest violin 麦田 07"))
     }
 
     @Test fun selectedWidthsAndOrderSurviveRepositoryRecreationWithoutSavingCredentials() {

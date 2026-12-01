@@ -11,7 +11,7 @@ data class StegoDefaults(
     val masterBits: Int = 256,
     val stages: List<MessageStage> = listOf(MessageStage(MessageCipher.AES)),
     val vaultPaste: Boolean = true,
-    val systemPaste: Boolean = false,
+    val systemPaste: Boolean = true,
     val mappings: List<NamedMapping> = emptyList(),
 )
 
@@ -32,7 +32,7 @@ internal class StegoPreferences(private val preferences: SharedPreferences) {
         masterBits = try { preferences.getInt(BITS, 256).takeIf(MessageRandomKey::validBits) ?: 256 }
             catch (_: ClassCastException) { 256 },
         stages = decodeStages(try { preferences.getString(STAGES, null) } catch (_: ClassCastException) { null }),
-        mappings = mappings(), vaultPaste = boolean(VAULT, true), systemPaste = boolean(SYSTEM, false),
+        mappings = mappings(), vaultPaste = boolean(VAULT, true), systemPaste = boolean(SYSTEM, true),
     )
 
     fun write(value: StegoDefaults) {

@@ -2,6 +2,12 @@
 
 Updated 2026-12-01.
 
+## Steganography input and coverless mappings (2026-12-01)
+
+Outgoing language mappings take the secret and selected credential directly. Each form field stays in place while typing. Next follows the visible fields and remains beside the primary action. Explicit system paste is enabled by default and respects a saved opt-out. A short or predictable nonempty passphrase produces an advisory.
+
+API 37 instrumentation passed 28 checks, including tapping a field body, moving to the credential with Next, inserting a coverless mapped message with a short passphrase, opening it from a selection, paste controls, and compact portrait and dark landscape layouts. Debug and Release unit tests, privacyCheck, Debug Lint, and signature, permissions and asset checks passed. The full ARM64 testing APK is 98,390,918 bytes (SHA-256 `608e06e971f7fbb8aea9ef953c46660ce600aebf55706c36cbaff0d1d89d6945`). Rebuild with `./tools/package-test-apk.ps1 -Abi arm64-v8a -MaxApkBytes 180000000`.
+
 ## Shape lookup, mapped ciphertext and IME picker (post-v0.7.9)
 
 The shape index now contains 41,876 characters, uncapped readings from the pinned Unihan sources, English definitions where available, and word readings from the approved Wanxiang tables. Long press opens details without selecting a result. The encrypted workspace supports six token dictionaries and up to twelve named local dictionaries. The system subtypes now include the product name.

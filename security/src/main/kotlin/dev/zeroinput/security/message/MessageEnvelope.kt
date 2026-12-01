@@ -247,7 +247,7 @@ internal class MessageBinding(
     val version: Byte,
     val digest: ByteArray,
     val wrappedKeys: Boolean = false,
-    val minimumPasswordPoints: Int = 12,
+    val minimumPasswordPoints: Int = 1,
 ) : AutoCloseable {
     override fun close() { digest.fill(0) }
 }

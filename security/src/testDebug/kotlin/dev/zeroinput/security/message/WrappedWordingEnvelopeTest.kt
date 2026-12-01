@@ -98,13 +98,11 @@ class WrappedWordingEnvelopeTest {
         }
     }
 
-    @Test fun emptyPassphraseIsRejectedAndExactTextRetainsItsMinimum() {
+    @Test fun emptyPassphraseIsRejectedForBothEnvelopeFormats() {
         val cover = "public cover".toCharArray()
         val body = "test".toCharArray()
-        MessageCredential(MessageCredentialMode.PASSPHRASE, charArrayOf('a')).use { key ->
-            assertThrows(MessageFailure::class.java) { MessageEnvelope().seal(cover, body, key) }
-        }
         MessageCredential(MessageCredentialMode.PASSPHRASE, charArrayOf()).use { key ->
+            assertThrows(MessageFailure::class.java) { MessageEnvelope().seal(cover, body, key) }
             assertThrows(MessageFailure::class.java) {
                 WrappedWordingEnvelope.seal(profile, byteArrayOf(1), key, stages, MessageKdf.STANDARD)
             }

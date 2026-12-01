@@ -12,6 +12,7 @@ import com.google.android.material.color.MaterialColors
 internal class WorkPanelInputView(context: Context) : LinearLayout(context) {
     val draft = FrameLayout(context)
     val candidates = FrameLayout(context)
+    val dividerHeight = resources.displayMetrics.density.toInt().coerceAtLeast(1)
 
     init {
         orientation = VERTICAL
@@ -28,7 +29,7 @@ internal class WorkPanelInputView(context: Context) : LinearLayout(context) {
         addView(View(context).apply {
             setBackgroundColor(outline)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(LayoutParams.MATCH_PARENT, resources.displayMetrics.density.toInt().coerceAtLeast(1)))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, dividerHeight))
         addView(draft, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         // Without candidates the draft can use the entire height. Key rows stay in place.
         addView(candidates, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))

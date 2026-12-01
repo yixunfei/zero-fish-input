@@ -12,7 +12,7 @@
     <string name="stego_settings_paste">长按粘贴来源</string>
     <string name="stego_settings_vault">允许从安全剪贴板粘贴</string>
     <string name="stego_settings_system">允许从系统剪贴板粘贴</string>
-    <string name="stego_settings_paste_help">适用于公开文本、秘密正文和待解密文本，替换该字段内容；密钥／口令不支持粘贴。安全剪贴板每次读取仍需认证并确认，跳转会清除原草稿。系统来源默认关闭，开启后也仅在主动选择时读取一个纯文本条目，不自动采集或保存。</string>
+    <string name="stego_settings_paste_help">适用于公开文本、秘密正文和待解密文本，替换该字段内容；密钥／口令不支持粘贴。安全剪贴板每次读取仍需认证并确认，跳转会清除原草稿。系统来源默认开启，可在此关闭。仅在主动选择时读取一个纯文本条目，不自动采集或保存。</string>
     <string name="stego_unavailable">此输入框或当前设备状态不能使用隐写模式</string>
     <string name="stego_intro">填写文本和凭据后加密；使用密钥文件时请先选文件。离开、移动外部光标或空闲 2 分钟会清除草稿。长按文本框可选择粘贴来源。隐写字符可能被检测或移除。</string>
     <string name="stego_options_summary">%1$s\n%2$s · %3$s · %4$s</string>
@@ -100,7 +100,8 @@
     <string name="stego_commit_unavailable">当前输入框不可提交，请回到原输入框重新开始</string>
     <string name="stego_cover_required">请填写公开掩护文本</string>
     <string name="stego_secret_required">请填写要加密的秘密正文</string>
-    <string name="stego_passphrase_required">口令至少需要 12 个字符</string>
+    <string name="stego_passphrase_required">请输入口令</string>
+    <string name="stego_weak_passphrase">口令较短或容易猜测。可以继续，也可以换成长一些、不易猜测的口令。</string>
     <string name="stego_paste_title">粘贴到此项（替换现有内容）</string>
     <string name="stego_paste_system">从系统剪贴板粘贴</string>
     <string name="stego_paste_vault">从安全剪贴板粘贴</string>

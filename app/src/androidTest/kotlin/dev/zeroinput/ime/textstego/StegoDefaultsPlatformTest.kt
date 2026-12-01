@@ -76,7 +76,7 @@ class StegoDefaultsPlatformTest {
     }
 
     @Test fun settingsPageSavesCascadeAndSwitchesAndDefaultLengthThroughRealControls() = withDefaults { original ->
-        Device.onMain { settings.stegoDefaults = StegoDefaults() }
+        Device.onMain { settings.stegoDefaults = StegoDefaults(systemPaste = false) }
         ActivityScenario.launch<MainActivity>(Intent(Device.context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
             scenario.onActivity { activity ->
@@ -146,7 +146,7 @@ class StegoDefaultsPlatformTest {
     }
 
     @Test fun namedDictionaryCanBeCreatedInSettingsAndRecognizedAfterRecreation() = withDefaults {
-        Device.onMain { settings.stegoDefaults = StegoDefaults() }
+        Device.onMain { settings.stegoDefaults = StegoDefaults(systemPaste = false) }
         ActivityScenario.launch<MainActivity>(Intent(Device.context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
             scenario.onActivity { activity ->

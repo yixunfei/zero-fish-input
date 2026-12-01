@@ -34,8 +34,8 @@ reads are the supported import sources. Existing uncommitted audit work is retai
   encrypted in the chosen order and decrypted in reverse. Every layer authenticates;
   there is no partial success, trial-decrypt fallback or algorithm substitution.
 - Credentials are transient: passphrase, canonical unpadded Base64url 32-byte random
-  key, file only, passphrase plus file, or random key plus file. Creation requires
-  a passphrase of at least 12 Unicode code points. Exact UTF-8 is used without
+  key, file only, passphrase plus file, or random key plus file. Creation with a password factor requires a nonempty passphrase. Following the
+  2026-12-01 decision, short or predictable passphrases receive an advisory. Exact UTF-8 is used without
   normalization. A key-file factor requires the same 32-byte..1-MiB file contents;
   names, URIs and permissions are not persisted. Predictable files add no entropy.
 - Argon2id v19 profiles are (64 MiB, 3), (128 MiB, 3), (256 MiB, 4), all p=1 and

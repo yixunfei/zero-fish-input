@@ -57,6 +57,8 @@ internal class StegoWorkspace(
         private set
     private var randomStageWidths = false
     val naturalWordingSelected get() = wordingProfile != null
+    private val mappedSend get() = !decrypt && selectedMapping != null
+    private val firstSendField get() = if (naturalWordingSelected || selectedMapping != null) StegoField.SECRET else StegoField.COVER
     private val mode get() = options.mode
     val localNoteSelected: Boolean get() = mode == MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD
     private val canChooseWording get() = StegoWordingCodec.available && !localNoteSelected
@@ -102,7 +104,7 @@ internal class StegoWorkspace(
         if (file != null) options.mode = fileUse?.mode ?: MessageCredentialMode.KEY_FILE
         field = if (decrypt) {
             if (file != null && naturalWordingSelected) StegoField.CARRIER else StegoField.CREDENTIAL
-        } else if (naturalWordingSelected) StegoField.SECRET else StegoField.COVER
+        } else firstSendField
         val generation = workspaceGeneration
         view.textStegoPanel.onAction = { if (generation == workspaceGeneration) act(it) }
         view.textStegoPanel.onCaret = { if (generation == workspaceGeneration) type(it) }
@@ -305,7 +307,7 @@ internal class StegoWorkspace(
     }
 
     private fun pasteTargetAllowed(target: StegoField): Boolean = when (target) {
-        StegoField.COVER -> !naturalWordingSelected &&
+        StegoField.COVER -> !mappedSend && !naturalWordingSelected &&
             (!decrypt || StegoCarrierCodec.isDetached(drafts[StegoField.CARRIER]?.committedText().orEmpty()))
         StegoField.CARRIER -> decrypt
         StegoField.SECRET -> !decrypt
@@ -443,11 +445,11 @@ internal class StegoWorkspace(
             StegoAction.ENCRYPT, StegoAction.DECRYPT -> {
                 if (decrypt == (action == StegoAction.DECRYPT)) return
                 decrypt = action == StegoAction.DECRYPT
-                field = if (decrypt) StegoField.CARRIER else if (naturalWordingSelected) StegoField.SECRET else StegoField.COVER
+                field = if (decrypt) StegoField.CARRIER else firstSendField
                 clearSensitive()
             }
-            StegoAction.COVER -> if (!naturalWordingSelected) field = StegoField.COVER
-            StegoAction.RANDOM_POETRY -> if (!decrypt && field == StegoField.COVER) {
+            StegoAction.COVER -> if (!mappedSend && !naturalWordingSelected) field = StegoField.COVER
+            StegoAction.RANDOM_POETRY -> if (!mappedSend && !decrypt && field == StegoField.COVER) {
                 val draft = drafts[field] ?: return
                 if (states[field]?.snapshot?.isComposing == true) notify(R.string.stego_composition_unfinished)
                 else if (!draft.replaceCommittedText(StegoPoetry.extend(draft.committedText())))
@@ -460,7 +462,7 @@ internal class StegoWorkspace(
             StegoAction.CREDENTIAL_MODE -> if (!decrypt) dialogs.mode(options, portableOnly = naturalWordingSelected) {
                 clearCredential()
                 field = if (mode != MessageCredentialMode.KEY_FILE) StegoField.CREDENTIAL
-                    else if (naturalWordingSelected) StegoField.SECRET else StegoField.COVER
+                    else firstSendField
                 render()
             }
             StegoAction.CARRIER -> field = StegoField.CARRIER
@@ -470,7 +472,7 @@ internal class StegoWorkspace(
             } else dialogs.show(options, decrypt, ::chooseCarrier, ::render) {
                 clearCredential()
                 if (mode == MessageCredentialMode.KEY_FILE && field == StegoField.CREDENTIAL)
-                    field = if (decrypt) StegoField.CARRIER else StegoField.COVER
+                    field = if (decrypt) StegoField.CARRIER else firstSendField
                 notify(R.string.stego_credentials_changed)
             }
             StegoAction.RANDOM_STAGE_WIDTHS -> if (naturalWordingSelected && !decrypt) randomStageWidths = !randomStageWidths
@@ -506,11 +508,13 @@ internal class StegoWorkspace(
                     setWording(null)
                     touch()
                     selectedMapping = mappingChoices[i]
+                    field = StegoField.SECRET
                     render()
                 }
                 R.string.stego_wording_category -> chooseWordingProfile()
                 else -> {
                     setWording(null)
+                    if (mappedSend) field = StegoField.COVER
                     selectedMapping = null
                     if (!decrypt) options.transport = if (label == R.string.stego_dense) StegoTransport.DENSE_UNICODE
                         else StegoTransport.VISIBLE_BASE64
@@ -578,14 +582,13 @@ internal class StegoWorkspace(
     }
 
     private fun nextField() {
-        if (naturalWordingSelected) {
-            if (decrypt && field == StegoField.CARRIER && (drafts[field]?.length ?: 0) > 0) {
+        if (decrypt && naturalWordingSelected) {
+            if (field == StegoField.CARRIER && (drafts[field]?.length ?: 0) > 0) {
                 inspectWordingDraft()
                 return
             }
-            field = if (field == StegoField.CREDENTIAL || mode == MessageCredentialMode.KEY_FILE) {
-                if (decrypt) StegoField.CARRIER else StegoField.SECRET
-            } else StegoField.CREDENTIAL
+            field = if (field == StegoField.CREDENTIAL || mode == MessageCredentialMode.KEY_FILE) StegoField.CARRIER
+                else StegoField.CREDENTIAL
             return
         }
         if (decrypt && field == StegoField.CARRIER) {
@@ -605,9 +608,11 @@ internal class StegoWorkspace(
             }
         } else when (field) {
             StegoField.COVER -> StegoField.SECRET
-            StegoField.SECRET -> if (options.mode == MessageCredentialMode.KEY_FILE) StegoField.COVER else StegoField.CREDENTIAL
-            else -> StegoField.COVER
+            StegoField.SECRET -> if (options.mode == MessageCredentialMode.KEY_FILE) firstSendField else StegoField.CREDENTIAL
+            StegoField.CREDENTIAL -> if (isRandomMode()) StegoField.KEY_BITS else firstSendField
+            else -> firstSendField
         }
+        if (field == StegoField.KEY_BITS) replaceBits = true
     }
 
     private fun save(kind: StegoOutput) {
@@ -731,11 +736,15 @@ internal class StegoWorkspace(
 
     private fun enqueue(kdf: MessageKdf, insert: Boolean, mac: javax.crypto.Mac? = null, inspectWording: Boolean = false) {
         if (!editable()) return
-        val cover = if (naturalWordingSelected) CharArray(0) else submittedField(StegoField.COVER) ?: return
-        val secret = (if (naturalWordingSelected && decrypt) CharArray(0) else submittedField(StegoField.SECRET)) ?: run {
+        val cover = when {
+            naturalWordingSelected || decrypt && !pasteTargetAllowed(StegoField.COVER) -> CharArray(0)
+            mappedSend -> requireNotNull(selectedMapping).second.binding.toCharArray()
+            else -> submittedField(StegoField.COVER) ?: return
+        }
+        val secret = (if (decrypt) CharArray(0) else submittedField(StegoField.SECRET)) ?: run {
             cover.fill('\u0000'); return
         }
-        val carrier = (if (naturalWordingSelected && !decrypt) CharArray(0) else submittedField(StegoField.CARRIER)) ?: run {
+        val carrier = (if (!decrypt) CharArray(0) else submittedField(StegoField.CARRIER)) ?: run {
             cover.fill('\u0000'); secret.fill('\u0000'); return
         }
         val invalid = when {
@@ -743,7 +752,7 @@ internal class StegoWorkspace(
             !decrypt && secret.isEmpty() -> R.string.stego_secret_required
             decrypt && naturalWordingSelected && carrier.isEmpty() -> R.string.stego_wording_carrier_required
             !decrypt && !naturalWordingSelected && mode.password &&
-                Character.codePointCount(credential, 0, credential.length) < 12 -> R.string.stego_passphrase_required
+                credential.isEmpty() -> R.string.stego_passphrase_required
             else -> null
         }
         if (invalid != null) {
@@ -880,6 +889,7 @@ internal class StegoWorkspace(
         val hidden = hasResult || field == StegoField.SECRET || field == StegoField.CREDENTIAL
         val text = when {
             hasResult -> if (reveal) result?.let(::String).orEmpty() else "•".repeat((result?.size ?: 0).coerceAtMost(32))
+            preview && mappedSend -> ""
             preview -> wordingPreview?.text ?: drafts[StegoField.COVER]?.committedText().orEmpty()
             field == StegoField.CREDENTIAL -> if (reveal) credential.toString() else "•".repeat(credential.length.coerceAtMost(32))
             hidden && !reveal -> "•".repeat((drafts[field]?.length ?: 0).coerceAtMost(32))
@@ -905,7 +915,9 @@ internal class StegoWorkspace(
         }
         val detached = decrypt && !naturalWordingSelected && StegoCarrierCodec.isDetached(drafts[StegoField.CARRIER]?.committedText().orEmpty())
         val pinNotice = decrypt || naturalWordingSelected || notice == R.string.stego_system_paste_no_text
-        val actionNotice = if (pinNotice && !busy && !preview && !hasResult)
+        val weakPassword = !decrypt && !busy && !preview && !hasResult && mode.password && weakStegoPassphrase(credential)
+        val actionNotice = if (weakPassword && notice == null) view.context.getString(R.string.stego_weak_passphrase)
+        else if (pinNotice && !busy && !preview && !hasResult)
             notice?.let(view.context::getString).orEmpty() else ""
         view.textStegoPanel.render(StegoUiState(decrypt, field, text, busy, preview, reveal, hasResult,
             isKeyboard, if (detached && !hasResult && !busy && notice == null) view.context.getString(R.string.stego_detached_hint) else status,
@@ -918,6 +930,7 @@ internal class StegoWorkspace(
             randomKey = isRandomMode(), credentialMode = view.context.getString(StegoOptions.MODE_LABELS[mode.ordinal]),
             canPaste = graph().settings.stegoDefaults.let { it.vaultPaste && graph().settings.secureClipboardEnabled || it.systemPaste },
             canVaultPaste = graph().settings.stegoDefaults.vaultPaste && graph().settings.secureClipboardEnabled,
+            mappedSend = mappedSend, outputHasCover = outputs?.hasCover ?: true,
             naturalWording = naturalWordingSelected,
             wordingPassword = mode.password, randomStageWidths = randomStageWidths,
             carrierChoice = if (decrypt && !canChooseWording) "" else if (decrypt) carrierLabel() else selectedMapping?.first ?: carrierLabel(),

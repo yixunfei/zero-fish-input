@@ -152,7 +152,7 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   用户信息和重定向，并限制请求、超时、SSE 单行及整体响应大小。远程工具仅由
   `AiRemoteHttpsTransport` 按 ADR 0033 校验实际连接 DNS、禁代理/重定向/重试；公开词库仅由
   `DictionaryDownloadTransport` 按来源白名单和固定资源校验执行，二者的获批查询参数不扩大模型端点规则。系统剪贴板
-  正文读取仅新增 ADR 0039 的隐写三字段显式粘贴例外，系统来源默认关闭；专用防护适配器可在用户开启后监听、检查时间戳和清理。AndroidX 文本控件
+  正文读取仅新增 ADR 0039 的隐写三字段显式粘贴例外，系统粘贴入口默认开启且可关闭；专用防护适配器可在用户开启后监听、检查时间戳和清理。AndroidX 文本控件
   只可能在用户明确执行标准粘贴操作时进入系统编辑路径。
 - 除启动页、输入法服务和只接收待确认文本的剪贴板导入页外，Android 组件均不导出；输入法服务只使用系统要求的绑定权限。导入页不能查询或返回私有库内容。
 - `allowBackup=false` 且不启用数据提取规则。
@@ -1838,7 +1838,7 @@ IDs accept only the fixed cipher registry; empty selection is rejected before KD
 ## Explicit two-field paste and variable master material (2026-11-19)
 
 The user's subsequent three-field approval adds SECRET without granting access
-to CREDENTIAL/KEY_BITS. System paste is now independently default-off and checked
+to CREDENTIAL/KEY_BITS. System paste is now independently configurable and default-on and checked
 before acquisition and publication; vault paste is independently configurable.
 Both sources reject invalid UTF-8/NUL and field-specific character/byte overflow
 without truncation. Secret paste is bounded to 2048 UTF-8 bytes, stays masked and
@@ -1850,7 +1850,7 @@ or key material; invalid stored descriptors cannot authorize unsupported ciphers
 
 | Attack or failure | Control |
 | --- | --- |
-| Hidden system collection or paste into a credential | Exact adapter allowlist; default-off setting and only COVER/SECRET/CARRIER explicit source-menu selection can begin one read; no listener, write, coercion or AI access |
+| Hidden system collection or paste into a credential | Exact adapter allowlist; user-controlled setting and only COVER/SECRET/CARRIER explicit source-menu selection can begin one read; no listener, write, coercion or AI access |
 | URI/Intent/multiple/oversized/NUL/malformed system text | Reject without provider access or truncation; preserve exact characters for accepted plain text |
 | Session/lock/settings change during source read | Revocable one-use worker lease, device check before/after read, main-thread workspace/editor/deletion-generation checks before use |
 | Vault authentication loses original workspace | Wipe all secret drafts/credentials; retain only target/editor and validated detached ciphertext; fresh auth plus foreground confirmation reads one entry |
@@ -1943,4 +1943,4 @@ components and destination apps retaining a message are outside this boundary.
 
 ## Mapped carrier validation
 
-Dictionary order and symbols are public configuration. The receiver bounds the full text, requires an exact dictionary identifier and canonical cover length, and rejects ambiguous prefixes, unknown tokens, incomplete groups and oversized decoded envelopes. The existing envelope verifier authenticates the recovered bytes and exact cover before returning plaintext. Share imports reserve the ZIM1 marker for encrypted content. A transport that strips tags can make a message unrecoverable.
+Dictionary order and symbols are public configuration. The receiver bounds the full text, requires an exact dictionary identifier and canonical cover length, and rejects ambiguous prefixes, unknown tokens, incomplete groups and oversized decoded envelopes. The envelope verifier authenticates the recovered bytes against the dictionary-specific context for coverless messages, or against the exact public cover for older mapped messages. Short or predictable passphrases remain vulnerable to offline guessing. The sender sees an advisory and can continue with any nonempty passphrase within the existing input limits. Share imports reserve the ZIM1 marker for encrypted content. A transport that strips tags can make a message unrecoverable.

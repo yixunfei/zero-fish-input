@@ -4,10 +4,7 @@ import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
@@ -17,8 +14,8 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
     private var expandedText = false
     private var fullyRevealed = false
     private var activeField = false
-    private val revealCaret = Runnable { body.bringPointIntoView(dockCaretOffset) }
-    private var dockCaretOffset = 0
+    private val revealCaret = Runnable { body.bringPointIntoView(caretOffset) }
+    private var caretOffset = 0
     private val selectedBackground by lazy { fieldBackground(true) }
     private val idleBackground by lazy { fieldBackground(false) }
     val title = MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
@@ -62,7 +59,9 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
 
     fun render(value: StegoFieldUi?, active: Boolean, enabled: Boolean, expanded: Boolean) {
         val text = value?.text.orEmpty()
-        if (body.text.toString() != text) body.text = text
+        val textChanged = body.text.toString() != text
+        val activated = active && !activeField
+        if (textChanged) body.text = text
         fullyRevealed = expanded; activeField = active
         expand.visibility = if (!expanded && (text.length > 48 || '\n' in text)) VISIBLE else GONE
         expand.isEnabled = enabled
@@ -73,20 +72,15 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
         val background = if (active) selectedBackground else idleBackground
         if (body.background !== background) body.background = background
         body.renderCaret(if (active && enabled) value?.caret else null, value?.preeditLength ?: 0)
-        body.removeCallbacks(revealCaret)
-        if (active && enabled && body.parent !== this) value?.caret?.let {
-            dockCaretOffset = (it.offset + value.preeditLength).coerceIn(0, body.length())
-            body.post(revealCaret)
+        if (!active || !enabled) body.removeCallbacks(revealCaret)
+        else value?.caret?.let {
+            val offset = (it.offset + value.preeditLength).coerceIn(0, body.length())
+            if (activated || textChanged || offset != caretOffset) {
+                caretOffset = offset
+                body.removeCallbacks(revealCaret)
+                body.post(revealCaret)
+            }
         }
-    }
-
-    fun placeBodyIn(viewport: ScrollView?) {
-        val destination = viewport ?: this
-        if (body.parent === destination) return
-        body.removeCallbacks(revealCaret)
-        (body.parent as ViewGroup).removeView(body)
-        if (viewport == null) addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        else viewport.addView(body, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun fieldBackground(active: Boolean) = GradientDrawable().apply {

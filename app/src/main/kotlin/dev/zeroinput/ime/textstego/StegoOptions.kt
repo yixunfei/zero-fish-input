@@ -8,6 +8,17 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.ime.core.stego.StegoTransport
 import dev.zeroinput.security.message.*
 
+/** Advisory only. Inspect the bounded editable buffer without copying a password to a String. */
+internal fun weakStegoPassphrase(value: CharSequence): Boolean {
+    if (value.isEmpty()) return false
+    if (Character.codePointCount(value, 0, value.length) < 12) return true
+    if (value.all { it.isDigit() } || value.all { it.isWhitespace() }) return true
+    val stride = value[1].code - value[0].code
+    if ((stride == 1 || stride == -1) && (2 until value.length).all { value[it].code - value[it - 1].code == stride }) return true
+    return (1..4).any { period -> (period until value.length).all { value[it] == value[it % period] } } ||
+        listOf("password", "qwerty", "123456").any { value.startsWith(it, ignoreCase = true) }
+}
+
 internal class StegoOptions {
     var mode = MessageCredentialMode.PASSPHRASE
     var kdf = MessageKdf.STANDARD

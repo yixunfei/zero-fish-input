@@ -22,8 +22,11 @@ class LanguageMapping(symbols: List<String>) {
         MessageDigest.getInstance("SHA-256").digest(tokens.joinToString("\u0000").toByteArray(Charsets.UTF_8))
     )
 
+    /** Public associated-data context for a mapped message without a user cover. */
+    val binding = "ZeroInput mapped message $id"
+
     fun encode(cover: String, envelope: ByteArray): String {
-        StegoCarrierCodec.checkCover(cover)
+        if (cover.isNotEmpty()) StegoCarrierCodec.checkCover(cover)
         if (envelope.size !in 1..StegoCarrierCodec.MAX_ENVELOPE) throw StegoFormatFailure()
         return buildString {
             append(START).append(id).append(':').append(cover.length).append(']').append(cover)
@@ -70,8 +73,8 @@ class LanguageMapping(symbols: List<String>) {
             if (end - idEnd !in 2..4) throw StegoFormatFailure()
             val lengthText = value.substring(idEnd + 1, end)
             val length = lengthText.toIntOrNull() ?: throw StegoFormatFailure()
-            if (length !in 1..512 || length.toString() != lengthText || end + 1 + length >= value.length) throw StegoFormatFailure()
-            val cover = value.substring(end + 1, end + 1 + length)
+            if (length !in 0..512 || length.toString() != lengthText || end + 1 + length >= value.length) throw StegoFormatFailure()
+            val cover = if (length == 0) dictionary.binding else value.substring(end + 1, end + 1 + length)
             val bytes = dictionary.bytes(value, end + 1 + length)
             return try { StegoCarrierCodec.encode(cover, bytes, StegoTransport.VISIBLE_BASE64) }
             finally { bytes.fill(0) }

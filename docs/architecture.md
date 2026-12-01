@@ -869,8 +869,8 @@ session/authentication invalidation. The nonexported secure appearance Activity 
 the real keyboard without editor, engine or personal-data callbacks. No theme downloads,
 new permissions or exported components are introduced.
 
-Keyboard AI, steganography and private input place their draft and candidate row
-with the key area. In wide windows the controls and editor can sit side by side.
+Keyboard AI and private input place their draft and candidate row with the key area.
+Steganography edits each field in place, with a fixed Next action and a candidate row above the keys. In wide windows the controls and editor can sit side by side.
 The candidate row uses space already budgeted for the draft, so showing or
 clearing candidates preserves the key position. The work panel density preference
 changes those budgets. The appearance preview uses a synthetic private draft.
@@ -1614,4 +1614,4 @@ its separately entered authenticated cover.
 
 ## Mapped encrypted messages
 
-The workspace selects a local four-token dictionary for each outgoing mapped message. The core encoder writes a versioned ZIM1 header with the ordered-token SHA-256 identifier and UTF-16 cover length, followed by the exact public cover and four tokens per envelope byte. Receivers match their local dictionaries by identifier. The existing message envelope authenticates the cover and ciphertext. Custom names and tokens are public settings. The typed drafts and credentials stay in the foreground workspace.
+The workspace selects a local four-token dictionary for each outgoing mapped message. The core encoder writes a versioned ZIM1 header with the ordered-token SHA-256 identifier and UTF-16 cover length, followed by four tokens per envelope byte. New messages set cover length to zero and authenticate a public context derived from the dictionary identifier. Earlier messages may include an authenticated public cover after the header. Receivers match their local dictionaries by identifier. The existing message envelope authenticates the cover and ciphertext. Custom names and tokens are public settings. The typed drafts and credentials stay in the foreground workspace.

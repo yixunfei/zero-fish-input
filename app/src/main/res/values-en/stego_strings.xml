@@ -12,7 +12,7 @@
     <string name="stego_settings_paste">Long-press paste sources</string>
     <string name="stego_settings_vault">Allow paste from private vault</string>
     <string name="stego_settings_system">Allow paste from system clipboard</string>
-    <string name="stego_settings_paste_help">Replaces public cover, secret text or encoded message fields; keys and passphrases cannot be pasted. Each vault read still requires authentication and confirmation; navigation clears the original drafts. System paste is off by default and reads one plain-text item only when explicitly selected, without automatic collection or saving.</string>
+    <string name="stego_settings_paste_help">Replaces public cover, secret text or encoded message fields; keys and passphrases cannot be pasted. Each vault read still requires authentication and confirmation; navigation clears the original drafts. System paste is on by default and reads one plain-text item only when explicitly selected, without automatic collection or saving.</string>
     <string name="stego_unavailable">Steganography is unavailable for this editor or device state</string>
     <string name="stego_intro">Enter text and credentials, then encrypt. Select a key file first if needed. Leaving, moving the external cursor or 2 minutes of inactivity clears drafts. Long press text fields to paste. Hidden characters can be detected or stripped.</string>
     <string name="stego_options_summary">%1$s\n%2$s · %3$s · %4$s</string>
@@ -100,7 +100,8 @@
     <string name="stego_commit_unavailable">This editor is unavailable. Return to the original editor and start again.</string>
     <string name="stego_cover_required">Enter the public cover text</string>
     <string name="stego_secret_required">Enter the secret text to encrypt</string>
-    <string name="stego_passphrase_required">Use a passphrase of at least 12 characters</string>
+    <string name="stego_passphrase_required">Enter a passphrase</string>
+    <string name="stego_weak_passphrase">This passphrase may be easy to guess. You can continue or choose a longer, less predictable one.</string>
     <string name="stego_paste_title">Paste here (replace current text)</string>
     <string name="stego_paste_system">Paste from system clipboard</string>
     <string name="stego_paste_vault">Paste from secure clipboard</string>

@@ -63,7 +63,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onTextStegoRequested: () -> Unit = {}
     var onTextStegoVisibilityChanged: (Boolean) -> Unit = {}
     val isTextStegoOpen: Boolean get() = mode == PanelMode.TEXT_STEGO
-    val textStegoPanel = StegoPanelView(context, dockDraft = true)
+    val textStegoPanel = StegoPanelView(context)
     private var stegoReadOnly = false
     private val isStegoEditing get() = isTextStegoOpen && !stegoReadOnly
     private var stegoSnapshot = EngineSnapshot.Empty
@@ -252,7 +252,6 @@ class ZeroInputView @JvmOverloads constructor(
     private val ai = AiWorkbenchPanelView(context)
     private val workInput = WorkPanelInputView(context).apply {
         draft.addView(privateDraft.inputRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        draft.addView(textStegoPanel.keyboardDraft, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
     private val keyboardColumn = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -1430,7 +1429,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun layoutWorkPanelInput(aiEditing: Boolean): WorkPanelSize? {
-        val stegoEditing = isStegoEditing && textStegoPanel.hasKeyboardDraft
+        val stegoEditing = isStegoEditing
         val localDraft = isPrivateDraftOpen || stegoEditing
         val candidateHost = if (localDraft) workInput.candidates else header
         if (candidateStrip.parent !== candidateHost) {
@@ -1442,7 +1441,7 @@ class ZeroInputView @JvmOverloads constructor(
         candidateStrip.applyViewport(viewportPlan, inline = localDraft || viewportPlan.candidateInline)
         ai.setKeyboardInputHost(if (aiEditing) workInput else null)
         setPanelVisible(privateDraft.inputRow, isPrivateDraftOpen)
-        setPanelVisible(textStegoPanel.keyboardDraft, stegoEditing)
+        setPanelVisible(workInput.draft, !stegoEditing)
         setPanelVisible(workInput, localDraft || aiEditing)
         if (!workInput.isVisible) return null
         val compact = workPanelDensity == WorkPanelDensity.COMPACT
@@ -1456,7 +1455,9 @@ class ZeroInputView @JvmOverloads constructor(
             stegoEditing -> 144
             else -> 96
         }
-        return WorkPanelSize(dp(detail), dp(minimumDetail), dp(if (compact) 48 else 72), dp(48), keyboard.preferredHeight)
+        val draftHeight = if (stegoEditing) 0 else dp(if (compact) 48 else 72)
+        val candidateHeight = dp(48) + if (stegoEditing) workInput.dividerHeight else 0
+        return WorkPanelSize(dp(detail), dp(minimumDetail), draftHeight, candidateHeight, keyboard.preferredHeight)
     }
 
     private fun sizePanel(

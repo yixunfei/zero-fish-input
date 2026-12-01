@@ -1,7 +1,6 @@
 # Security policy
 
-Stego paste sources are independently configurable. System paste is default-off;
-explicit opt-in permits one bounded pure-text item only for public cover, secret
+Stego paste sources are independently configurable. System paste is enabled by default. An explicit foreground paste permits one bounded pure-text item only for public cover, secret
 text or encoded-message fields. Credentials cannot be pasted. Private-vault paste
 keeps fresh system authentication, foreground confirmation and an expiring one-use
 return to the matching isolated workspace. Neither source automatically collects,
@@ -595,7 +594,7 @@ controls. Its public text can expose the message's length bucket.
 Only bounded editor selection, plain-text share/PROCESS_TEXT and newly authenticated
 private-vault reads supply carriers. On 2026-11-19 the user explicitly authorized
 one-shot system Paste through COVER/SECRET/CARRIER long-press source menus only
-after enabling the default-off stego system-paste setting. The isolated
+while the stego system-paste setting is enabled. The isolated
 adapter rejects non-text, multiple, invalid and oversized items; it never observes,
 coerces URIs, writes back, collects automatically or shares with AI. Vault source
 reads retain fresh authentication and foreground confirmation, clear old drafts,

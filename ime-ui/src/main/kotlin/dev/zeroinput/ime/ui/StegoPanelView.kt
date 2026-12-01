@@ -49,11 +49,12 @@ data class StegoUiState(
     val carrierChoice: String = "",
     val actionNotice: String = "",
     val fileReady: Boolean = false,
+    val mappedSend: Boolean = false,
+    val outputHasCover: Boolean = true,
 )
 
 /** Focus-free controls. Long press emits an intent; only the host can read a source. */
-class StegoPanelView internal constructor(context: Context, private val dockDraft: Boolean) : LinearLayout(context) {
-    constructor(context: Context) : this(context, dockDraft = false)
+class StegoPanelView(context: Context) : LinearLayout(context) {
 
     var onAction: (StegoAction) -> Unit = {}
     var onCaret: (KeyboardAction.MoveDraftCaret) -> Unit = {}
@@ -65,26 +66,6 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
     private val commands = mutableMapOf<StegoAction, MaterialButton>()
     private val fields = mutableMapOf<StegoField, StegoFieldView>()
     private var activeField = StegoField.COVER
-    private var dockedField: StegoFieldView? = null
-    private val draftLabel = TextView(context).apply {
-        textSize = 13f
-        gravity = Gravity.CENTER_VERTICAL
-        maxWidth = dp(96)
-        setPadding(dp(8), 0, dp(8), 0)
-    }
-    private val draftViewport = ScrollView(context).apply {
-        isSaveEnabled = false
-        isFillViewport = true
-        overScrollMode = OVER_SCROLL_NEVER
-    }
-    internal val keyboardDraft = LinearLayout(context).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        isBaselineAligned = false
-        visibility = GONE
-        addView(draftLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        addView(draftViewport, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-    }
-    internal val hasKeyboardDraft: Boolean get() = dockedField != null
     private var advanced = false
     private var algorithmExpanded = false
     private var wasEditing = true
@@ -163,7 +144,7 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
             addView(keyPresets)
             field(this, StegoField.KEY_BITS, StegoAction.KEY_BITS, R.string.stego_master_bits, R.string.stego_bits_hint)
             row(this, StegoAction.PASTE_FIELD to R.string.stego_paste_field,
-                StegoAction.CLEAR_FIELD to R.string.stego_clear_field, StegoAction.NEXT to R.string.stego_next)
+                StegoAction.CLEAR_FIELD to R.string.stego_clear_field)
             keyActions = row(this, StegoAction.GENERATE_KEY to R.string.stego_generate_key, StegoAction.KEY_FILE to R.string.stego_key_file)
             row(this, StegoAction.ALGORITHMS to R.string.stego_layers_short)
             addView(algorithmSummary)
@@ -186,7 +167,7 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
         scroll.addView(content)
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(actionNotice, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        primaryActions = row(this, StegoAction.CONFIRM to R.string.stego_encrypt_insert, StegoAction.PREPARE to R.string.stego_prepare,
+        primaryActions = row(this, StegoAction.NEXT to R.string.stego_next, StegoAction.CONFIRM to R.string.stego_encrypt_insert, StegoAction.PREPARE to R.string.stego_prepare,
             StegoAction.INSERT to R.string.stego_insert, StegoAction.EDIT to R.string.stego_edit)
         render(StegoUiState(), null)
     }
@@ -195,10 +176,9 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
         val editing = !value.prepared && !value.hasResult
         val changedField = activeField != value.field
         activeField = value.field
-        if (dockDraft) placeKeyboardDraft(if (editing) fields[activeField] else null)
         fields.forEach { (field, row) ->
             row.visibility = if (editing && when (field) {
-                StegoField.COVER -> !value.naturalWording && (!value.decrypt || value.detachedCiphertext)
+                StegoField.COVER -> !value.mappedSend && !value.naturalWording && (!value.decrypt || value.detachedCiphertext)
                 StegoField.SECRET -> !value.decrypt
                 StegoField.CARRIER -> value.decrypt
                 StegoField.CREDENTIAL -> value.credentialRequired
@@ -221,16 +201,6 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
         wasEditing = editing
     }
 
-    private fun placeKeyboardDraft(field: StegoFieldView?) {
-        if (dockedField === field) return
-        dockedField?.placeBodyIn(null)
-        dockedField = field
-        field?.placeBodyIn(draftViewport)
-        draftLabel.text = field?.title?.text
-        draftViewport.scrollTo(0, 0)
-        keyboardDraft.visibility = if (field == null) GONE else VISIBLE
-    }
-
     private fun renderAlgorithms(value: StegoUiState, editing: Boolean) {
         val showAlgorithms = editing && !value.decrypt
         algorithms.visibility = if (showAlgorithms && algorithmExpanded) VISIBLE else GONE
@@ -248,11 +218,11 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
     private fun renderOutput(value: StegoUiState, caret: DraftCaretUi?, editing: Boolean) {
         keyPresets.visibility = if (editing && value.randomKey && !value.decrypt) VISIBLE else GONE
         for (i in 0 until keyPresets.childCount) keyPresets.getChildAt(i).isEnabled = !value.busy
-        draft.visibility = if (editing) GONE else VISIBLE
+        draft.visibility = if (editing || value.prepared && value.mappedSend) GONE else VISIBLE
         val fullPreview = value.prepared && value.naturalWording
         draft.maxLines = if (fullPreview) Int.MAX_VALUE else 4
         draft.importantForAccessibility = if (fullPreview) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
-        draft.text = value.text.ifEmpty { context.getString(R.string.stego_draft_hint) }
+        draft.text = if (draft.visibility == GONE) "" else value.text.ifEmpty { context.getString(R.string.stego_draft_hint) }
         draft.renderCaret(if (value.busy || value.prepared || value.hasResult) null else caret)
         val showNotice = value.actionNotice.isNotEmpty()
         status.text = if (showNotice) "" else value.status
@@ -280,7 +250,7 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
                 (action != StegoAction.ENCRYPT && action != StegoAction.DECRYPT || editing)
             button.visibility = when (action) {
                 StegoAction.ENCRYPT -> if (value.canInsert) VISIBLE else GONE
-                StegoAction.COVER -> if (editing && !value.naturalWording && (!value.decrypt || value.detachedCiphertext)) VISIBLE else GONE
+                StegoAction.COVER -> if (editing && !value.mappedSend && !value.naturalWording && (!value.decrypt || value.detachedCiphertext)) VISIBLE else GONE
                 StegoAction.SECRET -> if (!value.decrypt && !value.prepared) VISIBLE else GONE
                 StegoAction.CARRIER -> if (value.decrypt && !value.hasResult) VISIBLE else GONE
                 StegoAction.CREDENTIAL -> if (value.credentialRequired && !value.prepared && !value.hasResult) VISIBLE else GONE
@@ -289,8 +259,9 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
                 StegoAction.PASTE_FIELD -> if (value.canPaste && editing && value.field in
                     listOf(StegoField.COVER, StegoField.SECRET, StegoField.CARRIER)) VISIBLE else GONE
                 StegoAction.CLEAR_FIELD -> if (editing) VISIBLE else GONE
-                StegoAction.RANDOM_POETRY -> if (editing && !value.decrypt && !value.naturalWording && value.field == StegoField.COVER) VISIBLE else GONE
-                StegoAction.PREPARE, StegoAction.NEXT -> if (editing) VISIBLE else GONE
+                StegoAction.RANDOM_POETRY -> if (editing && !value.decrypt && !value.mappedSend && !value.naturalWording && value.field == StegoField.COVER) VISIBLE else GONE
+                StegoAction.PREPARE -> if (editing) VISIBLE else GONE
+                StegoAction.NEXT -> if (editing && fields.values.count { it.visibility == VISIBLE } > 1) VISIBLE else GONE
                 StegoAction.TRANSPORT -> if (editing && value.carrierChoice.isNotEmpty()) VISIBLE else GONE
                 StegoAction.OPTIONS -> if (advanced && editing &&
                     (!value.naturalWording || !value.decrypt && value.wordingPassword)) VISIBLE else GONE
@@ -303,7 +274,7 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
                     (!value.naturalWording || value.prepared)) VISIBLE else GONE
                 StegoAction.EDIT -> if (value.prepared || value.hasResult) VISIBLE else GONE
                 StegoAction.SAVE, StegoAction.SAVE_CARRIER -> if (editing) GONE else VISIBLE
-                StegoAction.SAVE_COVER, StegoAction.SAVE_CIPHERTEXT -> if (editing || value.naturalWording) GONE else VISIBLE
+                StegoAction.SAVE_COVER, StegoAction.SAVE_CIPHERTEXT -> if (editing || value.naturalWording || !value.outputHasCover) GONE else VISIBLE
                 StegoAction.SAVE_FIELD -> if (advanced && !value.busy && editing && value.canSaveField) VISIBLE else GONE
                 StegoAction.ADVANCED -> if (editing) VISIBLE else GONE
                 StegoAction.REVEAL -> if (editing && (value.credentialRequired || !value.decrypt) || value.hasResult) VISIBLE else GONE
@@ -369,7 +340,6 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
         algorithmSummary.text = ""; advanced = false; algorithmExpanded = false; wasEditing = true; progress.visibility = GONE
         scroll.scrollTo(0, 0)
         fields.values.forEach { it.clear() }
-        placeKeyboardDraft(null)
     }
     override fun onDetachedFromWindow() { clear(); super.onDetachedFromWindow() }
 

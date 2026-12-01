@@ -63,6 +63,17 @@ class MessageEnvelopeTest {
         }
     }
 
+    @Test fun shortPassphraseRoundTripsButEmptyAndWrongCredentialsFail() {
+        val crypto = MessageEnvelope()
+        fun password(text: String) = MessageCredential(MessageCredentialMode.PASSPHRASE, text.toCharArray())
+        password("x").use { key ->
+            val encrypted = crypto.seal(cover, secret, key)
+            assertArrayEquals(secret, crypto.open(cover, encrypted, key))
+            password("y").use { wrong -> assertThrows(MessageFailure::class.java) { crypto.open(cover, encrypted, wrong) } }
+        }
+        password("").use { key -> assertThrows(MessageFailure::class.java) { crypto.seal(cover, secret, key) } }
+    }
+
     @Test fun `all five credential modes require every selected factor and exact passphrase`() {
         val crypto = MessageEnvelope(SecureRandom()) { input, salt, _ -> MessageKeys.argon(input, salt, MessageKdf.STANDARD) }
         MessageCredentialMode.entries.filter { it != MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD }.forEach { mode ->

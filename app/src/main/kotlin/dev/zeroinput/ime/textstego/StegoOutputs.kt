@@ -16,6 +16,8 @@ internal class StegoOutputs(
     private val plaintext = plaintext.copyOf()
     private val ciphertext = envelope?.let { StegoCarrierCodec.ciphertext(it).toCharArray() }
 
+    val hasCover: Boolean get() = cover != null
+
     fun copy(kind: StegoOutput): CharArray? {
         val complete = carrier ?: return null
         return when (kind) {
