@@ -65,8 +65,8 @@
     <string name="app_name">zero fish input</string>
     <string name="unlock_secure_clipboard">Unlock secure clipboard</string>
     <string name="input_method_name">zero fish input</string>
-    <string name="subtype_chinese">Chinese</string>
-    <string name="subtype_english">English</string>
+    <string name="subtype_chinese">zero fish input · Chinese</string>
+    <string name="subtype_english">zero fish input · English</string>
     <string name="secure_clipboard">Private clipboard</string>
     <string name="copy_to_zeroinput">Copy to ZeroInput</string>
     <plurals name="clipboard_import_received">

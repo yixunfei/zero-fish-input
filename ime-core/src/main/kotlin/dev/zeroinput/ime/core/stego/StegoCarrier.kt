@@ -6,7 +6,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 enum class StegoTransport { DENSE_UNICODE, VISIBLE_BASE64 }
-class StegoFormatFailure : Exception("Unsupported or incomplete message")
+open class StegoFormatFailure : Exception("Unsupported or incomplete message")
 data class StegoCarrier(val cover: String, val envelope: ByteArray, val transport: StegoTransport)
 
 /** Exact code points, canonical distributed frames, no normalization or provider access. */
@@ -22,7 +22,7 @@ object StegoCarrierCodec {
     private const val MAX_FRAMES = 16
 
     fun hasMarker(value: CharSequence): Boolean = DENSE_START in value || DENSE_END in value ||
-        "[ZIS1" in value
+        "[ZIS1" in value || "[ZIM1" in value
 
     fun ciphertext(envelope: ByteArray): String {
         if (envelope.size !in 1..MAX_ENVELOPE) throw StegoFormatFailure()
@@ -151,12 +151,12 @@ object StegoCarrierCodec {
 
     fun utf8Length(value: String): Int = checkedLength(value)
 
-    private fun checkCover(value: String) {
+    internal fun checkCover(value: String) {
         if (value.isBlank() || value.length > 512 || checkedLength(value) > 1536 ||
-            value.contains(DENSE_START) || value.contains(DENSE_END) || value.contains(VISIBLE_START)) throw StegoFormatFailure()
+            value.contains(DENSE_START) || value.contains(DENSE_END) || value.contains(VISIBLE_START) || value.contains(LanguageMapping.START)) throw StegoFormatFailure()
     }
 
-    private fun checkText(value: String) {
+    internal fun checkText(value: String) {
         if (value.length !in 1..MAX_UNITS || checkedLength(value) > MAX_BYTES) throw StegoFormatFailure()
     }
 

@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.SystemClock
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.core.stego.StegoCarrierCodec
+import dev.zeroinput.ime.core.stego.LanguageMapping
 import dev.zeroinput.ime.core.stego.StegoTransport
 import dev.zeroinput.security.message.*
 import java.lang.ref.WeakReference
@@ -39,6 +40,7 @@ internal class StegoDelivery(val inspectingWording: Boolean = false) : AutoClose
     var failure = if (inspectingWording) R.string.stego_wording_style_mismatch else R.string.stego_failed
     fun compute(action: () -> Unit) {
         try { action() }
+        catch (_: dev.zeroinput.ime.core.stego.MappingCapacityFailure) { close(); failure = R.string.stego_mapping_capacity }
         catch (_: StegoWordingCapacityFailure) { close(); failure = R.string.stego_wording_capacity }
         catch (_: OutOfMemoryError) { close(); failure = R.string.stego_memory_unavailable }
         catch (cancelled: java.util.concurrent.CancellationException) { close(); throw cancelled }
@@ -69,6 +71,8 @@ internal class StegoCryptoTask(
     private val randomWidths: Boolean,
     private val credentialIssue: Int?,
     private val inspectWording: Boolean,
+    private val mapping: LanguageMapping? = null,
+    private val dictionaries: List<LanguageMapping> = emptyList(),
 ) : Runnable, AutoCloseable {
     override fun run() {
         val delivery = StegoDelivery(inspectWording)
@@ -132,18 +136,19 @@ internal class StegoCryptoTask(
         val crypto = MessageEnvelope()
         val key = requireNotNull(master)
         if (decrypt) {
-            val parsed = StegoCarrierCodec.decode(String(carrier), String(cover))
+            val received = String(carrier)
+            val parsed = StegoCarrierCodec.decode(LanguageMapping.standard(received, dictionaries), String(cover))
             val coverChars = parsed.cover.toCharArray()
             try {
                 val opened = crypto.open(coverChars, parsed.envelope, key) { it == kdf }
                 delivery.result = opened
-                val complete = StegoCarrierCodec.encode(parsed.cover, parsed.envelope, parsed.transport)
+                val complete = if (received.startsWith(LanguageMapping.START)) received else StegoCarrierCodec.encode(parsed.cover, parsed.envelope, parsed.transport)
                 delivery.outputs = StegoOutputs(coverChars, opened, parsed.envelope, complete)
             } finally { parsed.envelope.fill(0); coverChars.fill('\u0000') }
         } else {
             val envelope = crypto.seal(cover, secret, key, stages, kdf)
-            delivery.encoded = try { StegoCarrierCodec.encode(String(cover), envelope, transport).also {
-                val extracted = StegoCarrierCodec.decode(it)
+            delivery.encoded = try { (mapping?.encode(String(cover), envelope) ?: StegoCarrierCodec.encode(String(cover), envelope, transport)).also {
+                val extracted = StegoCarrierCodec.decode(LanguageMapping.standard(it, dictionaries))
                 try {
                     if (!envelope.contentEquals(extracted.envelope) || extracted.cover != String(cover)) throw MessageFailure()
                 } finally { extracted.envelope.fill(0) }

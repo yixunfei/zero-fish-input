@@ -2,6 +2,14 @@
 
 Updated 2026-12-01.
 
+## Shape lookup, mapped ciphertext and IME picker (post-v0.7.9)
+
+The shape index now contains 41,876 characters, uncapped readings from the pinned Unihan sources, English definitions where available, and word readings from the approved Wanxiang tables. Long press opens details without selecting a result. The encrypted workspace supports six token dictionaries and up to twelve named local dictionaries. The system subtypes now include the product name.
+
+On the API 37 project emulator the Android picker displayed the branded subtype. Platform tests exercised both registered subtype names, shape details and insertion, mapped encryption, dictionary editing and persistence. Smaller landscape and dark-mode panel checks passed. Physical vivo rendering and messaging apps that strip Unicode tags still require device checks.
+
+Rebuild the shape asset with `python tools/prepare-shape-index.py <cjk-decomposition> <Unihan.zip> --phrases <pinned-wanxiang.zip> --verify`. Run `./gradlew.bat test privacyCheck :app:lintDebug :app:assembleDebugAndroidTest -PrequireRime=true --no-parallel`.
+
 ## v0.7.9 testing prerelease
 
 The universal testing APK and release checks are documented in [v0.7.9 validation](releases/v0.7.9-validation.md).

@@ -5,7 +5,7 @@ import java.text.Normalizer
 import java.util.TreeMap
 
 internal class HanShapeIndex(reader: BufferedReader) {
-    data class Match(val character: String, val pinyin: String)
+    data class Match(val character: String, val pinyin: String, val meaning: String)
 
     private data class Entry(
         val match: Match,
@@ -23,11 +23,11 @@ internal class HanShapeIndex(reader: BufferedReader) {
 
     init {
         reader.forEachLine { line ->
-            val fields = line.split('\t', limit = 6)
-            check(fields.size == 6)
+            val fields = line.split('\t', limit = 7)
+            check(fields.size == 7)
             val (character, reading, frequency, structure, direct) = fields
             val key = character.codePointAt(0)
-            val entry = Entry(Match(character, reading.replace(",", " · ")), frequency.toInt(),
+            val entry = Entry(Match(character, reading.replace(",", " · "), fields[6].takeUnless { it == "-" }.orEmpty()), frequency.toInt(),
                 structure, parts(direct), parts(fields[5]))
             check(entries.put(key, entry) == null)
             (entry.direct + entry.nested).distinct().forEach {

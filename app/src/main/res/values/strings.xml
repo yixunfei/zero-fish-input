@@ -61,8 +61,8 @@
     <string name="clipboard_guard_open_status">查看状态</string>
     <string name="app_name">zero fish input</string>
     <string name="input_method_name">zero fish input</string>
-    <string name="subtype_chinese">中文</string>
-    <string name="subtype_english">English</string>
+    <string name="subtype_chinese">zero fish input · 中文</string>
+    <string name="subtype_english">zero fish input · English</string>
     <string name="secure_clipboard">安全剪贴板</string>
     <string name="copy_to_zeroinput">复制到 ZeroInput</string>
     <plurals name="clipboard_import_received">

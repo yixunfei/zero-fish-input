@@ -33,6 +33,39 @@ class StegoDefaultsTest {
         assertEquals(setOf("stego.default-master-bits", "stego.default-stages", "stego.vault-paste", "stego.system-paste"), preferences.all.keys)
     }
 
+    @Test fun namedMappingsSurviveRecreationAndCorruptMappingsFailClosed() {
+        val settings = SettingsRepository(context)
+        val saved = listOf(NamedMapping("one", listOf("a", "b", "c", "d")),
+            NamedMapping("two", listOf("呜", "嗷", "汪", "～")))
+        settings.stegoDefaults = settings.stegoDefaults.copy(mappings = saved)
+        assertEquals(saved, SettingsRepository(context).stegoDefaults.mappings)
+        assertEquals(8, MappingCatalog.choices(context, saved).size)
+        preferences.edit().putString("stego.language-mappings", "[[]]").commit()
+        assertTrue(settings.stegoDefaults.mappings.isEmpty())
+    }
+
+    @Test fun everyPresetAuthenticatesTheOriginalCoverAndRejectsAnEditedCover() {
+        val dictionaries = MappingCatalog.choices(context, emptyList()).map { it.codec }
+        val crypto = MessageEnvelope()
+        val cover = "public cover"
+        val plain = "public example".toCharArray()
+        val material = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
+        MessageCredential(MessageCredentialMode.RANDOM_KEY, material.toCharArray()).use { key ->
+            val bytes = crypto.seal(cover.toCharArray(), plain, key, listOf(MessageStage(MessageCipher.AES)), MessageKdf.NONE)
+            for (dictionary in dictionaries) {
+                val encoded = dictionary.encode(cover, bytes)
+                fun open(text: String): CharArray {
+                    val exact = dev.zeroinput.ime.core.stego.LanguageMapping.standard(text, dictionaries)
+                    val parsed = dev.zeroinput.ime.core.stego.StegoCarrierCodec.decode(exact)
+                    return try { crypto.open(parsed.cover.toCharArray(), parsed.envelope, key) }
+                    finally { parsed.envelope.fill(0) }
+                }
+                assertArrayEquals(plain, open(encoded))
+                assertThrows(MessageFailure::class.java) { open(encoded.replace(cover, "public Cover")) }
+            }
+        }
+    }
+
     @Test fun malformedOrUnsupportedCipherDefaultsUseOneValidBuiltInCascade() {
         for (raw in listOf("", "1:128,1:256", "7:256", "6:256", "2:128", "1", "1:256,", "1:256,".repeat(20))) {
             preferences.edit().putString("stego.default-stages", raw).commit()

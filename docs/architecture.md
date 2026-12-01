@@ -1610,3 +1610,8 @@ The cover editor can append a reviewed Wanxiang couplet entirely in memory.
 The exact-text codec distributes bounded frames using the portable layout in
 [ADR 0042](adr/0042-distributed-exact-carriers.md). Detached ciphertext uses
 its separately entered authenticated cover.
+
+
+## Mapped encrypted messages
+
+The workspace selects a local four-token dictionary for each outgoing mapped message. The core encoder writes a versioned ZIM1 header with the ordered-token SHA-256 identifier and UTF-16 cover length, followed by the exact public cover and four tokens per envelope byte. Receivers match their local dictionaries by identifier. The existing message envelope authenticates the cover and ciphertext. Custom names and tokens are public settings. The typed drafts and credentials stay in the foreground workspace.

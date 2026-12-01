@@ -14,6 +14,24 @@ import com.google.android.material.color.MaterialColors
 
 internal class CandidateItemView(context: Context) : AppCompatTextView(context) {
     var onSelected: (Int) -> Unit = {}
+    var onHold: (() -> Unit)? = null
+        set(value) {
+            removeCallbacks(longPress)
+            field = value
+            isLongClickable = value != null
+        }
+    private val longPress = Runnable {
+        if (holding && touchRevision == bindingRevision && isAttachedToWindow) performLongClick()
+    }
+
+    override fun performLongClick(): Boolean {
+        val action = onHold ?: return super.performLongClick()
+        holding = false
+        isPressed = false
+        action()
+        return true
+    }
+
     private var index = -1
     private var identity = ""
     private var identityText = ""
@@ -67,6 +85,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
     }
 
     fun clear() {
+        onHold = null
         if (index < 0) return
         boundCandidate = null
         bindingRevision++
@@ -108,6 +127,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touchRevision = bindingRevision
+                if (onHold != null) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 holding = true
                 isPressed = true
             }
@@ -118,6 +138,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
                 }
             }
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
                 val click = holding && inside(event)
                 holding = false
                 isPressed = false
@@ -125,6 +146,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
                 touchRevision = null
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                removeCallbacks(longPress)
                 holding = false
                 isPressed = false
                 touchRevision = null

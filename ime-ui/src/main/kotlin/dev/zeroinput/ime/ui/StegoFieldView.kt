@@ -23,7 +23,8 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
     private val idleBackground by lazy { fieldBackground(false) }
     val title = MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
         setText(label); isAllCaps = false; minWidth = 0; minimumWidth = 0
-        textSize = 13f; letterSpacing = 0f
+        textSize = 14f; letterSpacing = 0f
+        typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
         styleWorkPanelCommand()
         maxLines = 2; gravity = Gravity.START or Gravity.CENTER_VERTICAL
         setPadding(dp(4), 0, dp(4), 0); filterTouchesWhenObscured = true
@@ -89,8 +90,10 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
     }
 
     private fun fieldBackground(active: Boolean) = GradientDrawable().apply {
-        cornerRadius = dp(8).toFloat()
-        setColor(MaterialColors.getColor(body, com.google.android.material.R.attr.colorSurface))
+        cornerRadius = dp(12).toFloat()
+        val surface = MaterialColors.getColor(body, com.google.android.material.R.attr.colorSurface)
+        val primary = MaterialColors.getColor(body, com.google.android.material.R.attr.colorPrimary)
+        setColor(MaterialColors.layer(surface, primary, if (active) 0.08f else 0.025f))
         setStroke(dp(if (active) 2 else 1), MaterialColors.getColor(body,
             if (active) com.google.android.material.R.attr.colorPrimary else com.google.android.material.R.attr.colorOutline))
     }

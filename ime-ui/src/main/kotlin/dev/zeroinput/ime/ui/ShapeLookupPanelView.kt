@@ -13,7 +13,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.zeroinput.engine.api.Candidate
 
-data class ShapeChoice(val character: String, val pinyin: String = "")
+data class ShapeChoice(val character: String, val pinyin: String = "", val meaning: String = "")
 
 internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
     var onChoice: (Int, String) -> Unit = { _, _ -> }
@@ -26,7 +26,13 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
     private val grid = GridLayoutManager(context, 1)
     private val candidates = ShapeAdapter()
     private val status = TextView(context).apply { gravity = Gravity.CENTER_VERTICAL }
-    private val reset = panelIconButton(context, R.drawable.ic_expression_close, R.string.shape_reset) { onReset() }
+    private val detail = TextView(context).apply {
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        textSize = 18f
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+    }
+    private val detailPane = android.widget.ScrollView(context).apply { addView(detail); isVisible = false }
+    private val reset = panelIconButton(context, R.drawable.ic_expression_close, R.string.shape_reset) { if (detailPane.isVisible) hideDetail() else onReset() }
     private val list = RecyclerView(context).apply {
         layoutManager = grid
         adapter = candidates
@@ -44,10 +50,18 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
             addView(status, LayoutParams(0, dp(48), 1f))
             addView(reset, LayoutParams(dp(48), dp(48)))
         })
+        addView(detailPane, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(list, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
+    private fun hideDetail() {
+        detailPane.isVisible = false
+        detail.text = ""
+        list.isVisible = true
+    }
+
     fun render(query: String, seed: String?, choices: List<ShapeChoice>, loading: Boolean, failed: Boolean) {
+        hideDetail()
         status.text = when {
             failed -> context.getString(R.string.shape_failed)
             loading -> context.getString(R.string.shape_loading)
@@ -89,7 +103,7 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
             ShapeHolder(CandidateItemView(parent.context).apply {
                 layoutParams = RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
                 setSingleLine(false)
-                maxLines = 2
+                ellipsize = null
             })
 
         override fun onBindViewHolder(holder: ShapeHolder, position: Int) {
@@ -98,7 +112,7 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
             holder.cell.apply {
                 applyExpandedAppearance(appearance)
                 bind(Candidate("$revision:${choice.character}", choice.character), position, highlighted = false)
-                val reading = choice.pinyin.substringBefore(" · ")
+                val reading = choice.pinyin
                 if (reading.isNotEmpty()) {
                     val label = "${choice.character}\n$reading"
                     text = SpannableString(label).apply {
@@ -107,6 +121,16 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
                     }
                 }
                 contentDescription = "${choice.character} ${choice.pinyin}".trimEnd()
+                onHold = if (choice.pinyin.isEmpty()) null else ({
+                    if (renderRevision == revision && choices.getOrNull(holder.bindingAdapterPosition) == choice) {
+                        detail.text = listOf(choice.character, choice.pinyin,
+                            choice.meaning.ifEmpty { context.getString(R.string.shape_meaning_missing) })
+                            .filter(String::isNotEmpty).joinToString("\n")
+                        detailPane.isVisible = true
+                        list.isVisible = false
+                        reset.isVisible = true
+                    }
+                })
                 onSelected = { index ->
                     if (renderRevision == revision && holder.bindingAdapterPosition == index) {
                         onChoice(index, choice.character)

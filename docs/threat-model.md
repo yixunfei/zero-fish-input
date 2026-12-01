@@ -1939,3 +1939,8 @@ The stego source Activity is nonexported. Import discards URI/Intent payloads,
 and the dialogs filter obscured touches and abandon a revoked window token.
 The repository privacy check scans for embedded WebView APIs. Compromised OS
 components and destination apps retaining a message are outside this boundary.
+
+
+## Mapped carrier validation
+
+Dictionary order and symbols are public configuration. The receiver bounds the full text, requires an exact dictionary identifier and canonical cover length, and rejects ambiguous prefixes, unknown tokens, incomplete groups and oversized decoded envelopes. The existing envelope verifier authenticates the recovered bytes and exact cover before returning plaintext. Share imports reserve the ZIM1 marker for encrypted content. A transport that strips tags can make a message unrecoverable.

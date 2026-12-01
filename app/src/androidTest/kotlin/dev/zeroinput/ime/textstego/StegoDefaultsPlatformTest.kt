@@ -145,6 +145,36 @@ class StegoDefaultsPlatformTest {
         }
     }
 
+    @Test fun namedDictionaryCanBeCreatedInSettingsAndRecognizedAfterRecreation() = withDefaults {
+        Device.onMain { settings.stegoDefaults = StegoDefaults() }
+        ActivityScenario.launch<MainActivity>(Intent(Device.context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
+            scenario.onActivity { activity ->
+                val screen = nodes(activity.window.decorView).filterIsInstance<SettingsScreenView>().single()
+                screen.navigateTo(SettingsCategory.STEGO)
+                nodes(screen).filterIsInstance<MaterialButton>().single {
+                    it.text == activity.getString(R.string.stego_mapping_manage)
+                }.performClick()
+            }
+            Device.click(Device.context.getString(R.string.stego_mapping_add))
+            Device.instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                val window = dialog()
+                val fields = nodes(window).filterIsInstance<android.widget.EditText>()
+                val values = listOf("Public fixture", "x", "xy", "z", "w")
+                assertEquals(5, fields.size)
+                fields.zip(values).forEach { (field, text) -> field.setText(text) }
+                window.findViewById<View>(android.R.id.button1).performClick()
+                assertTrue(settings.stegoDefaults.mappings.isEmpty())
+                fields[2].setText("y")
+                window.findViewById<View>(android.R.id.button1).performClick()
+            }
+            scenario.recreate()
+            assertEquals(listOf(NamedMapping("Public fixture", listOf("x", "y", "z", "w"))),
+                settings.stegoDefaults.mappings)
+        }
+    }
+
     private fun withDefaults(action: (StegoDefaults) -> Unit) {
         val original = settings.stegoDefaults
         val enabled = settings.secureClipboardEnabled

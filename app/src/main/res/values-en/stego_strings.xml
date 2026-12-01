@@ -129,6 +129,30 @@
     <string name="stego_local_move">Open personal notes? Current drafts and the passphrase will be cleared. For decryption only the encrypted carrier will be carried over. Edit and save on the new page. For your own use on this device, each operation requires an enrolled strong biometric and your passphrase. Changing devices, reinstalling, clearing app data or enrolling new biometrics can permanently prevent recovery.</string>
     <string name="stego_received_format">Received text format</string>
     <string name="stego_help_button">\? Help</string>
-    <string name="stego_send_help">Unicode keeps the message less noticeable. Use it when the receiving app preserves special characters. Visible Base64url is easier to see and suits channels that strip formatting. Natural wording needs more space for a short message.</string>
-    <string name="stego_receive_help">For Unicode or Base64url, paste the entire message and use auto-detect. For verse or prose, select the style used by the sender. A detached ciphertext also needs the exact original cover.</string>
+    <string name="stego_send_help">Unicode keeps the message less noticeable. Use it when the receiving app preserves special characters. Visible Base64url is easier to see and suits channels that strip formatting. Natural wording needs more space for a short message. Language mapping converts the encrypted message into sounds or symbols.</string>
+    <string name="stego_receive_help">For Unicode or Base64url, paste the entire message and use auto-detect. For verse or prose, select the style used by the sender. A detached ciphertext also needs the exact original cover. Mapped messages are recognized once the same four tokens are configured in the same order.</string>
+    <string name="stego_mapping">Language mapping</string>
+    <string name="stego_mapping_manage">Manage mapping dictionaries</string>
+    <string name="stego_mapping_add">Add dictionary</string>
+    <string name="stego_mapping_delete">Delete dictionary</string>
+    <string name="stego_mapping_delete_warning">Older messages will require the same four tokens to be configured again.</string>
+    <string name="stego_mapping_invalid">Use a unique name and four distinct tokens without whitespace. No token may begin with another.</string>
+    <string-array name="stego_mapping_names">
+        <item>Dog</item>
+        <item>Cat</item>
+        <item>Unicode tags</item>
+        <item>Kaomoji</item>
+        <item>Digits</item>
+        <item>Roman numerals</item>
+    </string-array>
+    <string-array name="stego_mapping_fields">
+        <item>Dictionary name</item>
+        <item>First token</item>
+        <item>Second token</item>
+        <item>Third token</item>
+        <item>Fourth token</item>
+    </string-array>
+    <string name="stego_mapping_capacity">The mapped result is too long. Shorten the message or choose shorter tokens.</string>
+    <string name="stego_mapping_missing">Add the same four tokens in the same order in steganography settings, then reopen the complete message.</string>
+    <string name="stego_mapping_preview">%1$s preview (beginning)\n%2$s\nFull message: %3$d UTF-16 units</string>
 </resources>

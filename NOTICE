@@ -113,3 +113,8 @@ kotlinx-coroutines core/core-jvm and android 1.6.4:
 Copyright 2000-2020 JetBrains s.r.o. and Kotlin Programming Language contributors.
 Licensed under Apache-2.0; see LICENSES/kotlinx-coroutines-Apache-2.0.txt.
 Source: https://github.com/Kotlin/kotlinx.coroutines/tree/1.6.4
+
+The offline Han shape index includes selected word and pronunciation examples
+from the Wanxiang v18.1.1 base and polyphonic dictionaries by amzxyz and
+contributors, licensed under CC BY 4.0. Examples are grouped by character
+and reading. See LICENSES/wanxiang-CC-BY-4.0.txt.

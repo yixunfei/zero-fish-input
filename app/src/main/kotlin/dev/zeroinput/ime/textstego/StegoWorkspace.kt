@@ -49,6 +49,9 @@ internal class StegoWorkspace(
     private var insertOnReady = false
     private var result: CharArray? = null
     private var outputs: StegoOutputs? = null
+    private var mappingChoices = emptyList<Pair<String, LanguageMapping>>()
+    private var dictionaries = emptyList<LanguageMapping>()
+    private var selectedMapping: Pair<String, LanguageMapping>? = null
     private val options = StegoOptions()
     var wordingProfile: StegoWordingProfile? = null
         private set
@@ -82,6 +85,8 @@ internal class StegoWorkspace(
         gate.open()
         valid.set(true)
         val defaults = graph().settings.stegoDefaults
+        mappingChoices = MappingCatalog.choices(view.context, defaults.mappings).map { it.name to it.codec }
+        dictionaries = mappingChoices.map { it.second }
         options.stages = defaults.stages.toList()
         options.mode = if (localNote) MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD else MessageCredentialMode.PASSPHRASE
         options.kdf = MessageKdf.STANDARD
@@ -154,7 +159,7 @@ internal class StegoWorkspace(
             val chars = carrier.toCharArray()
             val requirements = try { inspectCarrier(chars) } finally { chars.fill('\u0000') }
             applyExactRequirements(carrier, requirements)
-        } catch (_: Exception) { field = StegoField.CARRIER; notify(R.string.stego_carrier_invalid) }
+        } catch (failure: Exception) { field = StegoField.CARRIER; notify(carrierError(failure)) }
     }
 
     fun current(): Boolean = valid.get() && gate.current() && canUse() && view.isTextStegoOpen &&
@@ -363,9 +368,9 @@ internal class StegoWorkspace(
             if (!decrypt) return false
             null
         } else try {
-            val parsed = StegoCarrierCodec.inspectable(value)
+            val parsed = StegoCarrierCodec.inspectable(LanguageMapping.standard(value, dictionaries))
             try { MessageEnvelope().inspect(parsed.envelope) } finally { parsed.envelope.fill(0) }
-        } catch (_: Exception) { notify(R.string.stego_carrier_invalid); render(); return false }
+        } catch (failure: Exception) { notify(carrierError(failure)); render(); return false }
         if (drafts[StegoField.CARRIER]?.replaceCommittedText(value) != true) {
             notify(R.string.stego_carrier_invalid); render(); return false
         }
@@ -485,7 +490,11 @@ internal class StegoWorkspace(
 
     private fun chooseCarrier() {
         val labels = if (decrypt) listOf(R.string.stego_exact_auto) else listOf(R.string.stego_dense, R.string.stego_visible)
-        val choices = labels + if (canChooseWording) R.string.stego_wording_category else R.string.stego_wording_unavailable
+        val choices = buildList {
+            addAll(labels)
+            if (!decrypt) add(R.string.stego_mapping)
+            add(if (canChooseWording) R.string.stego_wording_category else R.string.stego_wording_unavailable)
+        }
         dialogs.choose(if (decrypt) R.string.stego_received_format else R.string.stego_transport,
             choices.map(view.context::getString), help = if (decrypt) R.string.stego_receive_help else R.string.stego_send_help) { index ->
             if (!editable()) return@choose
@@ -493,9 +502,16 @@ internal class StegoWorkspace(
                 R.string.stego_wording_unavailable -> dialogs.message(
                     if (localNoteSelected && StegoWordingCodec.available) R.string.stego_wording_local_note
                     else R.string.stego_wording_explanation)
+                R.string.stego_mapping -> dialogs.choose(R.string.stego_mapping, mappingChoices.map { it.first }) { i ->
+                    setWording(null)
+                    touch()
+                    selectedMapping = mappingChoices[i]
+                    render()
+                }
                 R.string.stego_wording_category -> chooseWordingProfile()
                 else -> {
                     setWording(null)
+                    selectedMapping = null
                     if (!decrypt) options.transport = if (label == R.string.stego_dense) StegoTransport.DENSE_UNICODE
                         else StegoTransport.VISIBLE_BASE64
                     render()
@@ -515,6 +531,7 @@ internal class StegoWorkspace(
         if (!editable() || selected == wordingProfile || selected != null && !canChooseWording) return
         touch()
         val wasWording = naturalWordingSelected
+        selectedMapping = null
         wordingProfile = selected
         if (wasWording != naturalWordingSelected) {
             options.mode = MessageCredentialMode.PASSPHRASE
@@ -635,7 +652,7 @@ internal class StegoWorkspace(
                 render()
                 requirements.kdf
             } else if (options.mode.password) options.kdf else MessageKdf.NONE
-        } catch (_: Exception) { notify(R.string.stego_carrier_invalid); render(); return }
+        } catch (failure: Exception) { notify(carrierError(failure)); render(); return }
         if (options.mode.file && factor == null) { notify(R.string.stego_file_missing); return }
         if (isKeyboard && options.mode == MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD) {
             dialogs.confirm(R.string.stego_local_move) {
@@ -764,7 +781,7 @@ internal class StegoWorkspace(
         val wordingAssets = if (naturalWordingSelected) view.context.applicationContext.assets else null
         val task = StegoCryptoTask(lease, WeakReference(this), main, isDecrypt, stages, transport, kdf,
             cover, secret, carrier, master, wordingProfile, wordingAssets, randomStageWidths,
-            if (naturalWordingSelected && !inspectWording) wordingCredentialIssue() else null, inspectWording)
+            if (naturalWordingSelected && !inspectWording) wordingCredentialIssue() else null, inspectWording, selectedMapping?.second, dictionaries)
         render()
         try {
             StegoCryptoWorker.executor.execute(task)
@@ -774,9 +791,13 @@ internal class StegoWorkspace(
         }
     }
 
+    private fun carrierError(failure: Exception) = if (failure is MappingUnavailable)
+        R.string.stego_mapping_missing else R.string.stego_carrier_invalid
+
     private fun inspectCarrier(chars: CharArray, exactCover: String? = null): MessageRequirements {
-        val decoded = if (exactCover == null) StegoCarrierCodec.inspectable(String(chars))
-            else StegoCarrierCodec.decode(String(chars), exactCover)
+        val standard = LanguageMapping.standard(String(chars), dictionaries)
+        val decoded = if (exactCover == null) StegoCarrierCodec.inspectable(standard)
+            else StegoCarrierCodec.decode(standard, exactCover)
         return try { MessageEnvelope().inspect(decoded.envelope) } finally { decoded.envelope.fill(0) }
     }
 
@@ -867,6 +888,9 @@ internal class StegoWorkspace(
         val status = when {
             busy -> view.context.getString(if (notice == R.string.stego_local_touch) R.string.stego_local_touch else R.string.stego_busy)
             preview && naturalWordingSelected -> wordingPreview?.let(::wordingStatus).orEmpty()
+            preview && selectedMapping != null -> view.context.getString(R.string.stego_mapping_preview,
+                selectedMapping?.first, prepared.orEmpty().substringAfter(']').take(96).dropLastWhile(Char::isHighSurrogate),
+                prepared.orEmpty().length)
             preview -> view.context.getString(R.string.stego_preview, text, prepared?.length ?: 0,
                 prepared?.let(StegoCarrierCodec::utf8Length) ?: 0)
             hasResult -> view.context.getString(R.string.stego_result)
@@ -886,7 +910,7 @@ internal class StegoWorkspace(
         view.textStegoPanel.render(StegoUiState(decrypt, field, text, busy, preview, reveal, hasResult,
             isKeyboard, if (detached && !hasResult && !busy && notice == null) view.context.getString(R.string.stego_detached_hint) else status,
             if (decrypt) view.context.getString(R.string.stego_decrypt_options_fixed)
-                else options.summary(view, factor != null, wordingProfile?.label ?: options.transportLabel),
+                else options.summary(view, factor != null, wordingProfile?.label ?: if (selectedMapping != null) R.string.stego_mapping else options.transportLabel),
             mode != MessageCredentialMode.KEY_FILE,
             mode.file, detached, field != StegoField.CREDENTIAL &&
                 ((drafts[field]?.length ?: 0) > 0 || states[field]?.snapshot?.isComposing == true),
@@ -896,7 +920,7 @@ internal class StegoWorkspace(
             canVaultPaste = graph().settings.stegoDefaults.vaultPaste && graph().settings.secureClipboardEnabled,
             naturalWording = naturalWordingSelected,
             wordingPassword = mode.password, randomStageWidths = randomStageWidths,
-            carrierChoice = if (canChooseWording) carrierLabel() else "",
+            carrierChoice = if (decrypt && !canChooseWording) "" else if (decrypt) carrierLabel() else selectedMapping?.first ?: carrierLabel(),
             actionNotice = actionNotice, fileReady = factor != null),
             if (hidden && !reveal) null else carets[field])
         view.renderTextStegoInput(if (busy || preview || hasResult || field == StegoField.CREDENTIAL) null else states[field],
@@ -974,6 +998,8 @@ internal class StegoWorkspace(
     override fun close() {
         workspaceGeneration++
         valid.set(false)
+        selectedMapping = null
+        mappingChoices = emptyList(); dictionaries = emptyList()
         wordingProfile = null
         randomStageWidths = false
         biometric?.close(); biometric = null

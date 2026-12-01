@@ -189,7 +189,7 @@ val verifyHanShapeIndex = tasks.register("verifyHanShapeIndex") {
     doLast {
         val sha256 = MessageDigest.getInstance("SHA-256").digest(index.readBytes())
             .joinToString("") { "%02x".format(it) }
-        check(sha256 == "e51647e0d948d3b2ed93f4a0d22ac106a82e9e82aacd63a795d6ab7414012dc1") {
+        check(sha256 == "57b771be22d3a63eba86c066cc2d65dd4db2ed5539c8aaa7459e0413b9cfd0a5") {
             "Bundled Han shape index checksum mismatch"
         }
     }

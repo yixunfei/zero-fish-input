@@ -25,6 +25,7 @@ internal class StegoSettingsView(context: Context) : LinearLayout(context) {
     private var value = StegoDefaults()
     private var rendering = false
     private var dialog: AlertDialog? = null
+    private val mappingEditor = MappingEditor(context)
     private val bits = MaterialButton(context).apply {
         isAllCaps = false; minHeight = dp(48)
         setOnClickListener { chooseBits() }
@@ -62,6 +63,11 @@ internal class StegoSettingsView(context: Context) : LinearLayout(context) {
         addView(summary)
         addView(ciphers)
         note(R.string.stego_settings_algorithms_help)
+        addView(MaterialButton(context).apply {
+            setText(R.string.stego_mapping_manage)
+            filterTouchesWhenObscured = true
+            setOnClickListener { mappingEditor.show(value.mappings) { update(value.copy(mappings = it)) } }
+        })
         heading(R.string.stego_settings_paste)
         addView(vault)
         addView(system)
@@ -148,7 +154,7 @@ internal class StegoSettingsView(context: Context) : LinearLayout(context) {
         setText(label); textSize = 16f; setPadding(0, dp(20), 0, dp(4))
         androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
     }) }
-    override fun onDetachedFromWindow() { dialog?.dismiss(); dialog = null; super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { mappingEditor.close(); dialog?.dismiss(); dialog = null; super.onDetachedFromWindow() }
     private fun dp(value: Int) = (resources.displayMetrics.density * value).toInt()
 }
 

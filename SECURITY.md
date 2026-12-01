@@ -680,3 +680,6 @@ The personal notes credential requires both the exact passphrase and a fresh
 biometric-authorized Keystore MAC for each message operation. The original
 device key cannot be recovered from a copied envelope. See
 [ADR 0040](docs/adr/0040-local-biometric-message.md) for enrollment and key loss.
+
+
+Language mapping applies to an already encrypted message. Custom dictionaries are public local settings. Preserve the complete carrier and the ordered dictionary when exchanging messages.

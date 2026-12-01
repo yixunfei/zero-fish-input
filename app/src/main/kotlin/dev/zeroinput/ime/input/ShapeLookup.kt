@@ -92,7 +92,7 @@ internal class ShapeLookup(
         render(loading = true)
         try {
             task = worker.submit {
-                val result = runCatching { search(index).map { ShapeChoice(it.character, it.pinyin) } }
+                val result = runCatching { search(index).map { ShapeChoice(it.character, it.pinyin, it.meaning) } }
                 main.post {
                     if (generation != revision || view == null) return@post
                     task = null

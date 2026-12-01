@@ -390,6 +390,12 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
                     maxLines = 2
                     filterTouchesWhenObscured = true
                     if (action == StegoAction.ENCRYPT || action == StegoAction.DECRYPT) {
+                        cornerRadius = dp(12)
+                        setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf()),
+                            intArrayOf(com.google.android.material.color.MaterialColors.getColor(this,
+                                com.google.android.material.R.attr.colorOnSecondaryContainer, currentTextColor),
+                                com.google.android.material.color.MaterialColors.getColor(this,
+                                    com.google.android.material.R.attr.colorOnSurfaceVariant, currentTextColor))))
                         backgroundTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf()),
                             intArrayOf(com.google.android.material.color.MaterialColors.getColor(this,
                                 com.google.android.material.R.attr.colorSecondaryContainer), android.graphics.Color.TRANSPARENT))

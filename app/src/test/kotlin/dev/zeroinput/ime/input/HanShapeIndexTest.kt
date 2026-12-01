@@ -15,7 +15,7 @@ class HanShapeIndexTest {
             "海\thǎi\t437\ta\t氵每\t",
             "日\trì\t1840\tc\t\t",
             "綠\tlǜ\t390\ta\t糹彔\t",
-        ).joinToString("\n").reader().buffered(),
+        ).map { "$it\tpublic definition" }.joinToString("\n").reader().buffered(),
     )
 
     @Test fun directComponentsRankBeforeNestedMatchesAndDisplayTones() {
@@ -33,6 +33,8 @@ class HanShapeIndexTest {
     }
 
     @Test fun pinyinSeedsIncludePolyphonesAndToneMarkedUmlaut() {
+        assertEquals("public definition", index.seeds("jing").single().meaning)
+        assertEquals("qīng · jīng", index.seeds("jing").single().pinyin)
         assertEquals("青", index.seeds("jing").single().character)
         assertEquals("綠", index.seeds("lv").single().character)
         assertTrue(index.seeds("qing").any { it.character == "青" })

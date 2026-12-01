@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.textstego
 
+import dev.zeroinput.ime.core.stego.LanguageMapping
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
@@ -168,7 +169,11 @@ class StegoKeyboardIntegrationTest {
         }
     }
 
-    @Test fun primaryButtonAutomaticallyInsertsOnceUsingInlineCheckboxesAndFields() = withEditor { activity ->
+    @Test fun primaryButtonAutomaticallyInsertsOnceUsingInlineCheckboxesAndFields() = insertAndOpen(false)
+
+    @Test fun mappedDogCarrierInsertsOnceAndOpensWithTheOriginalCredential() = insertAndOpen(true)
+
+    private fun insertAndOpen(mapped: Boolean) = withEditor { activity ->
         val cover = "公开掩护文本 🌏"
         val secret = "公开测试秘密 中文"
         val passphrase = "public fixture passphrase"
@@ -176,6 +181,11 @@ class StegoKeyboardIntegrationTest {
             val view = keyboard()
             view.onTextStegoRequested()
             view.dispatchKeyboardAction(KeyboardAction.LiteralText(cover))
+        }
+        if (mapped) {
+            Device.onMain { keyboard().textStegoPanel.onAction(StegoAction.TRANSPORT) }
+            Device.click(Device.context.getString(dev.zeroinput.ime.R.string.stego_mapping))
+            Device.click(Device.context.resources.getStringArray(dev.zeroinput.ime.R.array.stego_mapping_names).first())
         }
         tapLabel(dev.zeroinput.ime.ui.R.string.stego_secret)
         Device.onMain { keyboard().dispatchKeyboardAction(KeyboardAction.LiteralText(secret)) }
@@ -193,7 +203,11 @@ class StegoKeyboardIntegrationTest {
         tapLabel(dev.zeroinput.ime.ui.R.string.stego_encrypt_insert)
         await(30_000) { onMain { activity.editor.text.isNotEmpty() } }
         val encoded = onMain { activity.editor.text.toString() }
-        val carrier = StegoCarrierCodec.decode(encoded)
+        val standard = if (mapped) {
+            assertTrue(encoded.startsWith(LanguageMapping.START))
+            LanguageMapping.standard(encoded, listOf(LanguageMapping(listOf("呜", "嗷", "汪", "～"))))
+        } else encoded
+        val carrier = StegoCarrierCodec.decode(standard)
         MessageCredential(MessageCredentialMode.PASSPHRASE, passphrase.toCharArray()).use { key ->
             val opened = MessageEnvelope().open(carrier.cover.toCharArray(), carrier.envelope, key)
             assertArrayEquals(secret.toCharArray(), opened); opened.fill('\u0000')

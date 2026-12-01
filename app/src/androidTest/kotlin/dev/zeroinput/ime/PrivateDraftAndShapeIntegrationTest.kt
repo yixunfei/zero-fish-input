@@ -110,6 +110,20 @@ class PrivateDraftAndShapeIntegrationTest {
         }
     }
 
+    @Test fun registeredKeyboardAndBothSubtypeLabelsIdentifyTheProduct() {
+        val context = Device.context
+        val manager = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        val method = manager.inputMethodList.single { it.packageName == context.packageName }
+        assertEquals(context.getString(R.string.input_method_name), method.loadLabel(context.packageManager).toString())
+        val labels = (0 until method.subtypeCount).associate { i ->
+            val subtype = method.getSubtypeAt(i)
+            subtype.languageTag to subtype.getDisplayName(context, method.packageName, method.serviceInfo.applicationInfo).toString()
+        }
+        assertEquals(mapOf("zh-CN" to context.getString(R.string.subtype_chinese),
+            "en-US" to context.getString(R.string.subtype_english)), labels)
+        assertTrue(labels.values.all { it.contains("zero fish input") })
+    }
+
     @Test fun pinyinSeedAndRadicalLookupCommitOnlyTheChosenResult() {
         assumeTrue(!graph.settings.privateDraftEnabled)
         val activity = startEditor()
@@ -118,7 +132,15 @@ class PrivateDraftAndShapeIntegrationTest {
             openShape()
             "qing".forEach { letter -> clickText(letter.toString()) }
             Device.await("The offline index should return the pinyin seed") { onMain { choice("青") != null } }
-            Device.onMain { assertEquals("", activity.editor.text.toString()); checkNotNull(choice("青")).performClick() }
+            Device.onMain {
+                val seed = checkNotNull(choice("青")) as TextView
+                assertTrue(seed.text.contains("jīng"))
+                assertTrue(seed.performLongClick())
+                assertTrue(views(keyboard()).filterIsInstance<TextView>().any { it.isShown && "blue, green" in it.text })
+                assertEquals("", activity.editor.text.toString())
+            }
+            clickDescription(UiR.string.shape_reset)
+            Device.onMain { checkNotNull(choice("青")).performClick() }
             Device.await("Characters containing the selected shape should be available") { onMain { choice("清") != null } }
             Device.onMain {
                 assertEquals("", activity.editor.text.toString())

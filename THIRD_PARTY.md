@@ -209,14 +209,18 @@ details ship with the Debug assets. [Verse asset notices](tools/themed-verse/and
 
 The bundled shape index combines Gavin Grover's
 [CJK Decomposition Data](https://github.com/amake/cjk-decomp/blob/c29b391fd6267e7a3541387e03a3dd60b1cd34d1/README.md)
-under its Apache-2.0 option with Mandarin readings and frequency from
+under its Apache-2.0 option with Mandarin readings, English definitions and frequency from
 [Unihan 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip) under
 Unicode License V3. The licenses are included in `LICENSES/`.
 
 `tools/prepare-shape-index.py` accepts the pinned
 [`cjk-decomp.txt`](https://raw.githubusercontent.com/amake/cjk-decomp/c29b391fd6267e7a3541387e03a3dd60b1cd34d1/cjk-decomp.txt)
-and `Unihan.zip` and checks both SHA-256 values before deriving the table.
-It includes 41,874 characters present in both datasets. The 1,408,142-byte
+and `Unihan.zip`. For polyphonic characters it selects two-character examples
+by reading and frequency from the pinned Wanxiang v18.1.1 base and polyphonic
+tables (CC BY 4.0). Run the project's dictionary preparation to cache the
+archive, or pass its path with `--phrases`. The generator verifies all three
+source SHA-256 values before deriving the table.
+It includes 41,876 characters present in both datasets. The 2,257,998-byte
 TSV is build-verified and compressed in the APK. The decomposition source is
 archived, so coverage is limited to its recorded character forms and the
 reading intersection.

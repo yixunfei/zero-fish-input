@@ -7,4 +7,5 @@
     <string name="shape_empty">没有匹配的字</string>
     <string name="shape_choose_radical">选部首或输入拼音</string>
     <string name="shape_short">形</string>
+    <string name="shape_meaning_missing">离线字库暂无释义或词例</string>
 </resources>
