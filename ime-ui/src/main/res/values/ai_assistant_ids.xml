@@ -6,6 +6,8 @@
     <item name="ai_assistant_stop" type="id" />
     <item name="ai_assistant_result" type="id" />
     <item name="ai_assistant_device" type="id" />
+    <item name="ai_assistant_local_program" type="id" />
+    <item name="ai_assistant_local_workflow" type="id" />
     <item name="ai_assistant_body" type="id" />
     <item name="ai_assistant_interrupt" type="id" />
 </resources>

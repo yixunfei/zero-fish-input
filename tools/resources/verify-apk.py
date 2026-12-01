@@ -54,6 +54,20 @@ def verify_native_libraries(names, expected_abis=None):
                 ', '.join(sorted(REQUIRED_LIBRARIES - libraries[abi])))
 
 
+def verify_same_payload(original, repacked):
+    with zipfile.ZipFile(original) as before, zipfile.ZipFile(repacked) as after:
+        names = before.namelist()
+        require(len(set(names)) == len(names) and names == after.namelist(),
+                'Recompression changed the APK entry list')
+        for name in names:
+            source, target = before.getinfo(name), after.getinfo(name)
+            require((source.file_size, source.compress_type) == (target.file_size, target.compress_type),
+                    f'Recompression changed the length or storage method of {name}')
+            with before.open(source) as left, after.open(target) as right:
+                require(hashlib.file_digest(left, 'sha256').digest() == hashlib.file_digest(right, 'sha256').digest(),
+                        f'Recompression changed the contents of {name}')
+
+
 def verify(path, bundle, expected_abis=None):
     lock = json.loads((ROOT / 'tools/dictionaries/sources.lock.json').read_text(encoding='utf-8'))
     catalog = json.loads((ROOT / 'tools/resources/catalog.json').read_text(encoding='utf-8'))
@@ -108,5 +122,9 @@ if __name__ == '__main__':
     parser.add_argument('bundle', choices=['full', 'lite'])
     parser.add_argument('apk', type=Path)
     parser.add_argument('--abis', nargs='+', choices=sorted(SUPPORTED_ABIS))
+    parser.add_argument('--same-payload-as', type=Path, metavar='UNSIGNED_APK',
+                        help='Check every repacked entry against the original unsigned build')
     args = parser.parse_args()
+    if args.same_payload_as is not None:
+        verify_same_payload(args.same_payload_as, args.apk)
     verify(args.apk, args.bundle, args.abis)

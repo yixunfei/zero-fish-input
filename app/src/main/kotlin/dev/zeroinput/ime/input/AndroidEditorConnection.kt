@@ -1,8 +1,11 @@
 package dev.zeroinput.ime.input
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
-import dev.zeroinput.ime.core.EditorConnection
+import dev.zeroinput.ime.core.CommitConfirmingEditorConnection
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.ReconversionEditorConnection
 
@@ -11,21 +14,44 @@ class AndroidEditorConnection(
     initialSelectionEnd: Int = -1,
     private val onCommitted: (String?) -> Unit = {},
     private val onContextInvalidated: () -> Unit = {},
+    private val confirmationGeneration: () -> Long = { 0L },
     private val current: () -> InputConnection?,
-) : EditorConnection, ReconversionEditorConnection {
+) : CommitConfirmingEditorConnection, ReconversionEditorConnection {
     private val selection = EditorSelectionState(initialSelectionStart, initialSelectionEnd)
     private var committedConnection: InputConnection? = null
+    private var pendingConfirmation: CommitConfirmation? = null
+    private var unconfirmedCommit = false
+    private var expectedReceipt: EditorSelectionState.CommitRange? = null
+    private var composingAfterCommit = 0
+    private val expiryHandler by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
+    private val expireConfirmation = Runnable { pendingConfirmation = null }
 
     fun selectedLength(): Int? = selection.selectedLength()
 
     fun updateSelection(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
         previousStart: Int = -1, previousEnd: Int = -1): Boolean {
-        if (current() == null) return false
-        return selection.updated(start, end, composingStart, composingEnd, previousStart, previousEnd)
-            .also { if (it) onContextInvalidated() }
+        val connection = current()
+        if (connection == null) { cancelCommitConfirmation(); return false }
+        val pending = pendingConfirmation
+        if (pending != null && (pending.connection !== connection || pending.generation != confirmationGeneration())) {
+            cancelCommitConfirmation()
+        }
+        val before = if (unconfirmedCommit) selection.reportedSelection() else null
+        val moved = selection.updated(start, end, composingStart, composingEnd, previousStart, previousEnd)
+        val confirmed = before != null && observeEdit(before, previousStart, previousEnd)
+        if (confirmed && pending != null) {
+            pending.observed = true
+            completeConfirmation(pending)
+        } else if (moved) {
+            cancelCommitConfirmation()
+        }
+        if (moved) onContextInvalidated()
+        return moved
     }
 
     override fun setComposingText(text: String) {
+        cancelCommitConfirmation()
+        if (unconfirmedCommit) composingAfterCommit = text.length
         committedConnection = null
         // Register the expected cursor/span before crossing the Binder call.
         // Editors are allowed to invoke updateSelection synchronously from
@@ -33,17 +59,22 @@ class AndroidEditorConnection(
         // like an external cursor move and drops the next key.
         selection.replaced(text.length, composing = true)
         if (platformCall { current()?.setComposingText(text, 1) } != true) {
+            composingAfterCommit = 0
             selection.unknown()
             onContextInvalidated()
         }
     }
 
     override fun finishComposingText() {
+        cancelCommitConfirmation()
+        composingAfterCommit = 0
         selection.finishComposition()
         if (platformCall { current()?.finishComposingText() } != true) invalidateContext()
     }
 
     override fun clearComposingText(): Boolean {
+        cancelCommitConfirmation()
+        composingAfterCommit = 0
         val connection = current() ?: run { invalidateContext(); return false }
         committedConnection = null
         selection.replaced(0, composing = true)
@@ -63,11 +94,20 @@ class AndroidEditorConnection(
 
     override fun commitTextResult(text: String): CommitTextResult = commit(text, trackContext = true)
 
+    override fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit): CommitTextResult =
+        commit(text, trackContext = true, onConfirmed = onConfirmed)
+
     /** Track the cursor without forwarding private panel values to ranking or announcements. */
     fun commitPanelText(text: String): Boolean = commit(text, trackContext = false) == CommitTextResult.ACCEPTED
 
-    private fun commit(text: String, trackContext: Boolean): CommitTextResult {
+    private fun commit(text: String, trackContext: Boolean, onConfirmed: (() -> Unit)? = null): CommitTextResult {
+        cancelCommitConfirmation()
         val connection = current()
+        val earlierCommitUnconfirmed = unconfirmedCommit
+        if (connection != null) reserveReceipt(text.length)
+        val pending = if (connection != null && expectedReceipt != null && onConfirmed != null) {
+            prepareConfirmation(connection, onConfirmed)
+        } else null
         committedConnection = null
         // As with pre-edit updates, reserve the resulting cursor before the
         // platform callback can arrive.  A rejected commit invalidates the
@@ -79,23 +119,71 @@ class AndroidEditorConnection(
                 committedConnection = connection
                 onCommitted(text)
             }
+            if (pending != null) {
+                pending.dispatched = true
+                completeConfirmation(pending)
+            }
             return CommitTextResult.ACCEPTED
         }
+        if (result == false && !earlierCommitUnconfirmed) unconfirmedCommit = false
         invalidateContext()
         if (trackContext) onCommitted(null)
         return if (result == false) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
+    }
+
+    private fun reserveReceipt(length: Int) {
+        // Two outstanding one-way commits can produce the same cursor update.
+        // A later, observed preedit can establish a fresh replacement origin.
+        expectedReceipt = if (unconfirmedCommit) null else selection.expectedCommitRange(length)
+        unconfirmedCommit = true
+        composingAfterCommit = 0
+    }
+
+    private fun observeEdit(before: EditorSelectionState.Selection, oldStart: Int, oldEnd: Int): Boolean {
+        val confirmed = expectedReceipt?.let { selection.confirmsCommit(it, before, oldStart, oldEnd) } == true
+        if (confirmed || composingAfterCommit > 0 &&
+            selection.confirmsComposition(composingAfterCommit, before, oldStart, oldEnd)) {
+            unconfirmedCommit = false
+            expectedReceipt = null
+            composingAfterCommit = 0
+        }
+        return confirmed
+    }
+
+    private fun prepareConfirmation(connection: InputConnection, onConfirmed: () -> Unit): CommitConfirmation? {
+        val expiresAt = SystemClock.uptimeMillis() + COMMIT_CONFIRMATION_MILLIS
+        val pending = CommitConfirmation(connection, confirmationGeneration(), expiresAt, onConfirmed)
+        pendingConfirmation = pending
+        if (expiryHandler.postAtTime(expireConfirmation, expiresAt)) return pending
+        pendingConfirmation = null
+        return null
+    }
+
+    private fun completeConfirmation(pending: CommitConfirmation) {
+        if (pendingConfirmation !== pending || !pending.dispatched || !pending.observed) return
+        cancelCommitConfirmation()
+        if (current() === pending.connection && confirmationGeneration() == pending.generation &&
+            SystemClock.uptimeMillis() < pending.expiresAt) pending.onConfirmed()
+    }
+
+    internal fun cancelCommitConfirmation() {
+        if (pendingConfirmation == null) return
+        pendingConfirmation = null
+        expiryHandler.removeCallbacks(expireConfirmation)
     }
 
     override fun commitPairedText(text: String, cursorOffset: Int): Boolean =
         commitPairedTextResult(text, cursorOffset) == CommitTextResult.ACCEPTED
 
     override fun commitPairedTextResult(text: String, cursorOffset: Int): CommitTextResult {
+        cancelCommitConfirmation()
         if (text.isEmpty()) return CommitTextResult.REJECTED
         val connection = current() ?: run {
             invalidateContext()
             onCommitted(null)
             return CommitTextResult.UNKNOWN
         }
+        reserveReceipt(0)
         committedConnection = null
         val start = selection.insertionStart()
         selection.replaced(text.length, composing = false)
@@ -123,6 +211,7 @@ class AndroidEditorConnection(
     override fun invalidateReconversion() { selection.invalidate(); committedConnection = null }
 
     override fun reopenCommittedText(expectedText: String): Boolean {
+        cancelCommitConfirmation()
         onContextInvalidated()
         if (expectedText.length !in 1..128) return false
         val range = selection.verifiedRange(expectedText.length) ?: return false
@@ -158,6 +247,7 @@ class AndroidEditorConnection(
     }
 
     override fun deleteBeforeCursor() {
+        cancelCommitConfirmation()
         val hasSelection = selection.selectedLength() != null
         val cursor = selection.acknowledgedCursor()
         onContextInvalidated()
@@ -203,6 +293,7 @@ class AndroidEditorConnection(
         performEditorActionResult(actionId) == CommitTextResult.ACCEPTED
 
     override fun performEditorActionResult(actionId: Int): CommitTextResult {
+        cancelCommitConfirmation()
         val connection = current()
         onContextInvalidated()
         selection.invalidate()
@@ -213,6 +304,7 @@ class AndroidEditorConnection(
     }
 
     override fun sendEnterKey() {
+        cancelCommitConfirmation()
         val connection = current()
         onContextInvalidated()
         selection.unknown()
@@ -227,6 +319,9 @@ class AndroidEditorConnection(
     }
 
     private fun invalidateContext() {
+        cancelCommitConfirmation()
+        expectedReceipt = null
+        composingAfterCommit = 0
         selection.unknown()
         committedConnection = null
         onContextInvalidated()
@@ -239,4 +334,16 @@ class AndroidEditorConnection(
         invalidateContext()
         null
     }
+
+    private class CommitConfirmation(
+        val connection: InputConnection,
+        val generation: Long,
+        val expiresAt: Long,
+        val onConfirmed: () -> Unit,
+    ) {
+        var dispatched = false
+        var observed = false
+    }
+
+    private companion object { const val COMMIT_CONFIRMATION_MILLIS = 2_000L }
 }

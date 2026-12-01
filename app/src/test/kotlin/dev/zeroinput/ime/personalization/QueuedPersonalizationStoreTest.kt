@@ -17,6 +17,22 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 class QueuedPersonalizationStoreTest {
+    @Test fun `confirmation after deletion cannot enqueue learning or usage from an earlier generation`() {
+        val delegate = FakeStore()
+        val executor = TestExecutorService()
+        QueuedPersonalizationStore(delegate, preload = {}, executor = executor).use { store ->
+            val learn = store.prepareLearning("ni", "你", InputLanguage.CHINESE)
+            val use = store.prepareUsageRecord("test")
+            assertFalse(executor.hasTasks())
+            store.clear()
+            learn()
+            use()
+            executor.runNext()
+            assertTrue(delegate.cleared)
+            assertFalse(executor.hasTasks())
+        }
+    }
+
     @Test fun `cancelled preload is retryable and fatal listener errors propagate`() {
         val executor = TestExecutorService()
         var cancel = true

@@ -140,6 +140,7 @@ class InputSessionController(
                 !command.selection.isValidFor(command.expectedInput))) return
         if (command is InputCommand.SelectCandidate && command.candidateId != null &&
             state.snapshot.candidates.getOrNull(command.visibleIndex)?.id != command.candidateId) return
+        if (command == InputCommand.InsertPinyinSeparator && !canInsertPinyinSeparator()) return
         if (handlePendingCommit(command)) return
         if (!associationsAllowed()) invalidateWordAssociations()
         when (command) {
@@ -192,6 +193,8 @@ class InputSessionController(
                 InputCommand.UndoSelection -> (activeEngine as? CompositionEditingEngine)?.let {
                     apply(engineOperation { it.undoSelection() }, allowLearning = false)
                 }
+                InputCommand.InsertPinyinSeparator ->
+                    apply(engineOperation { activeEngine.handle(EngineKey.Character("'")) }, allowLearning = false)
                 InputCommand.SelectSyllable -> (activeEngine as? CompositionEditingEngine)?.let {
                     apply(engineOperation { it.selectSyllable() }, allowLearning = false)
                 }
@@ -315,8 +318,8 @@ class InputSessionController(
     private fun associationsAllowed(): Boolean = wordAssociationsEnabled() && privacy.personalizationAllowed &&
         !privacy.isSensitive && EditorInputOptions.from(editorInfo).layout == EditorLayout.TEXT
 
-    private fun commitPredictableText(text: String): Boolean {
-        val committed = connection.commitText(text)
+    private fun commitPredictableText(text: String, onConfirmed: (() -> Unit)? = null): Boolean {
+        val committed = commitWithLearning(text, onConfirmed)
         if (committed && associationsAllowed()) associations.committed(text, language) { value ->
             (engine as? CandidateTextNormalizer)?.normalizeCandidateText(value) ?: value
         }
@@ -349,6 +352,14 @@ class InputSessionController(
         recentComposition.clear()
         (connection as? ReconversionEditorConnection)?.invalidateReconversion()
         if (changed && publishState) publish(rawEngineSnapshot)
+    }
+
+    private fun canInsertPinyinSeparator(): Boolean {
+        val snapshot = state.snapshot
+        val selection = snapshot.selection ?: return false
+        val raw = snapshot.rawInput
+        return snapshot.canSelectSyllable && selection.isValidFor(raw) && selection.upper > 0 &&
+            raw.getOrNull(selection.lower - 1) != '\'' && raw.getOrNull(selection.upper) != '\''
     }
 
     private fun reconvert(activeEngine: InputEngine) {
@@ -633,7 +644,17 @@ class InputSessionController(
             // commitText replaces the active composing span.  Finishing first
             // would make the pre-edit (for example, "ni") permanent and then
             // append the selected candidate (for example, "你").
-            val result = connection.commitTextResult(update.committedText)
+            val learn = if (allowLearning && canPersonalizeCandidates() && update.learnable) {
+                val value = update.committedText.trimEnd(' ')
+                if (value.isEmpty()) null else learnOnConfirmation {
+                    personalization.prepareLearning(update.learningInput.ifBlank { reading.ifBlank { value } }, value, language)
+                }
+            } else null
+            val result = if (learn != null && connection is CommitConfirmingEditorConnection) {
+                connection.commitTextWithConfirmation(update.committedText, learn)
+            } else {
+                connection.commitTextResult(update.committedText).also { if (it == CommitTextResult.ACCEPTED) learn?.invoke() }
+            }
             if (result != CommitTextResult.ACCEPTED) {
                 associations.clear()
                 pendingCommit = PendingEngineCommit(update, state.snapshot, learningShortcut, allowLearning, result,
@@ -648,18 +669,6 @@ class InputSessionController(
                 connection is ReconversionEditorConnection && !update.snapshot.isComposing) {
                 recentComposition.remember(reading, update.committedText)
             }
-            if (allowLearning && canPersonalizeCandidates() && update.learnable) {
-                recoverable {
-                    val learnedValue = update.committedText.trimEnd(' ')
-                    if (learnedValue.isEmpty()) return@recoverable
-                    personalization.learn(
-                        shortcut = update.learningInput.ifBlank { reading.ifBlank { learnedValue } },
-                        value = learnedValue,
-                        language = language,
-                        learningAllowed = true,
-                    )
-                }.onFailure { learningFailureCount++ }
-            }
         }
         if (update.snapshot.composition.isNotEmpty()) {
             if (update.committedText.isNotEmpty() || update.snapshot.composition != state.snapshot.composition) {
@@ -671,6 +680,18 @@ class InputSessionController(
             connection.clearComposingText()
         }
         publish(update.snapshot)
+    }
+
+    private fun learnOnConfirmation(prepare: () -> (() -> Unit)): (() -> Unit)? {
+        val write = recoverable(prepare).onFailure { learningFailureCount++ }.getOrNull() ?: return null
+        return { recoverable(write).onFailure { learningFailureCount++ } }
+    }
+
+    private fun commitWithLearning(text: String, onConfirmed: (() -> Unit)?): Boolean {
+        if (onConfirmed != null && connection is CommitConfirmingEditorConnection) {
+            return connection.commitTextWithConfirmation(text, onConfirmed) == CommitTextResult.ACCEPTED
+        }
+        return connection.commitText(text).also { if (it) onConfirmed?.invoke() }
     }
 
     private fun handleEnter(activeEngine: InputEngine, allowLearning: Boolean = implicitLearningAllowed()) {
@@ -688,16 +709,16 @@ class InputSessionController(
         val rawComposition = before.rawInput.ifBlank { before.composition }
         // Keep both engine state and the editor's composing span until the
         // editor accepts the replacement, so a rejected Enter can be retried.
-        val committed = commitRawComposition(rawComposition)
+        val learn = if (allowLearning && privacy.learningAllowed && privacy.personalizationAllowed &&
+            (language == InputLanguage.ENGLISH || rawComposition.codePoints().allMatch(Character::isIdeographic))) {
+            learnOnConfirmation {
+                personalization.prepareLearning(before.rawInput.ifBlank { rawComposition }, rawComposition, language)
+            }
+        } else null
+        val committed = commitRawComposition(rawComposition, learn)
         if (!committed) return
         recoverableEngine { activeEngine.reset() }
             .onFailure { if (engine === activeEngine) closeEngine() }
-        if (allowLearning && privacy.learningAllowed && privacy.personalizationAllowed &&
-            (language == InputLanguage.ENGLISH || rawComposition.codePoints().allMatch(Character::isIdeographic))) {
-            recoverable {
-                personalization.learn(before.rawInput.ifBlank { rawComposition }, rawComposition, language, true)
-            }.onFailure { learningFailureCount++ }
-        }
         publish(EngineSnapshot.Empty)
     }
 
@@ -752,37 +773,28 @@ class InputSessionController(
             }
             is CandidateRoute.Personal -> {
                 val reading = route.input.ifBlank { state.snapshot.rawInput }
-                if (!commitLocalCandidate(activeEngine, route.text)) return
+                val record = if (learn && canPersonalizeCandidates()) {
+                    learnOnConfirmation { personalization.prepareUsageRecord(route.id) }
+                } else null
+                if (!commitLocalCandidate(activeEngine, route.text, record)) return
                 if (language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine &&
                     connection is ReconversionEditorConnection) recentComposition.remember(reading, route.text)
-                if (learn && canPersonalizeCandidates()) {
-                    recoverable {
-                        personalization.recordUse(route.id, learningAllowed = true)
-                    }.onFailure { learningFailureCount++ }
-                }
                 publish(EngineSnapshot.Empty)
             }
             is CandidateRoute.Association -> {
                 if (!associationsAllowed() || rawEngineSnapshot.isComposing) return
                 val selected = associations.selection(route.id) ?: return
                 candidateWindow.clear()
-                val committed = commitPredictableText(selected.commitText)
-                // ADR 0014: an explicit, adapter-accepted click learns the word
+                // ADR 0014: an explicitly selected and confirmed edit learns the word
                 // through the ordinary encrypted channel with the session's
                 // learning flag.  The Chinese table carries no reading, so the
                 // value itself is the shortcut: it feeds frequency reranking
                 // and phrase management but cannot surface through pinyin
                 // prefix matching until the table gains a reading column.
-                if (committed && learn && privacy.personalizationAllowed) {
-                    recoverable {
-                        personalization.learn(
-                            shortcut = selected.text,
-                            value = selected.text,
-                            language = language,
-                            learningAllowed = privacy.learningAllowed,
-                        )
-                    }.onFailure { learningFailureCount++ }
-                }
+                val record = if (learn && privacy.personalizationAllowed && privacy.learningAllowed) {
+                    learnOnConfirmation { personalization.prepareLearning(selected.text, selected.text, language) }
+                } else null
+                commitPredictableText(selected.commitText, record)
                 publish(EngineSnapshot.Empty)
             }
             is CandidateRoute.Kaomoji -> {
@@ -799,8 +811,8 @@ class InputSessionController(
         }
     }
 
-    private fun commitLocalCandidate(activeEngine: InputEngine, text: String): Boolean {
-        if (!commitPredictableText(text)) return false
+    private fun commitLocalCandidate(activeEngine: InputEngine, text: String, onConfirmed: (() -> Unit)? = null): Boolean {
+        if (!commitPredictableText(text, onConfirmed)) return false
         candidateWindow.clear()
         recoverableEngine { activeEngine.reset() }
             .onFailure { if (engine === activeEngine) closeEngine() }
@@ -826,6 +838,7 @@ class InputSessionController(
             is InputCommand.ChangeCandidatePage,
             InputCommand.ReconvertLast,
             InputCommand.UndoSelection,
+            InputCommand.InsertPinyinSeparator,
             InputCommand.SelectSyllable,
             is InputCommand.SelectComposition,
             -> CommitTextResult.ACCEPTED
@@ -947,11 +960,11 @@ class InputSessionController(
         if (snapshot.canUndoSelection && snapshot.composition.isNotEmpty()) snapshot.composition
         else snapshot.rawInput.ifBlank { snapshot.composition }
 
-    private fun commitRawComposition(rawComposition: String): Boolean {
+    private fun commitRawComposition(rawComposition: String, onConfirmed: (() -> Unit)? = null): Boolean {
         associations.clear()
         // commitText replaces the composing span atomically. Clearing it first
         // destroys the unfinished input even when the replacement is rejected.
-        return rawComposition.isNotEmpty() && connection.commitText(rawComposition)
+        return rawComposition.isNotEmpty() && commitWithLearning(rawComposition, onConfirmed)
     }
 
     private fun rebuildRoutes(snapshot: EngineSnapshot) {

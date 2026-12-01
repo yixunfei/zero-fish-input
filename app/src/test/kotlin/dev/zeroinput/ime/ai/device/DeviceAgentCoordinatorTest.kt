@@ -7,6 +7,12 @@ import java.util.ArrayDeque
 import java.util.concurrent.Executor
 
 class DeviceAgentCoordinatorTest {
+    @Test fun listMarkerMustBeRepresentableInTheTrimmedSnapshotText() {
+        assertNull(DeviceListWorkflow.create(" Public marker"))
+        assertNull(DeviceListWorkflow.create("Public marker\u3000"))
+        assertNotNull(DeviceListWorkflow.create("Public marker"))
+    }
+
     private val target = DeviceWindowIdentity("com.example.app", 7)
     private val policy = DeviceAgentPolicy(
         enabled = true,
@@ -14,6 +20,84 @@ class DeviceAgentCoordinatorTest {
         scope = DeviceCapabilityScope.FULL_SUPPORT,
         approvalMode = DeviceApprovalMode.EACH_ACTION,
     )
+
+    @Test fun localListRequiresExplicitConsentUnderAutomaticPolicyAndNeverCallsProvider() {
+        val fixture = Fixture()
+        fixture.port.listMode = true
+        val events = mutableListOf<DeviceAgentEvent>()
+        val selected = fixture.policy.copy(approvalMode = DeviceApprovalMode.SAFE_AUTOMATIC, allowScreenshots = true)
+        fixture.coordinator.startListWorkflow(target.packageName, selected,
+            checkNotNull(DeviceListWorkflow.create("Public lower marker")), events::add)
+        fixture.drain()
+        val approval = events.filterIsInstance<DeviceAgentEvent.ApprovalRequired>().single()
+        val frame = checkNotNull(fixture.port.lastFrame)
+        val owner = checkNotNull(fixture.broker.windowEventLease())
+        var early: DeviceActionResult? = null
+        fixture.broker.perform(owner, fixture.broker.currentGeneration, approval.call, frame) { early = it }
+        assertEquals(DeviceActionResultStatus.REJECTED, early?.status)
+        assertEquals(0, fixture.port.actions)
+        val oldCallback = checkNotNull(fixture.port.approval)
+        oldCallback(true)
+        fixture.drain()
+        assertEquals(1, fixture.port.actions)
+        assertTrue(fixture.coordinator.hasActiveTask)
+        checkNotNull(fixture.settle).invoke()
+        fixture.drain()
+        assertEquals("The marker is visible after one scroll.", events.filterIsInstance<DeviceAgentEvent.Completed>().single().message)
+        assertTrue(fixture.port.lastFrame?.snapshotId != frame.snapshotId)
+        oldCallback(true)
+        assertEquals(1, fixture.port.actions)
+        assertTrue(fixture.provider.requests.isEmpty())
+        assertFalse(fixture.coordinator.hasActiveTask)
+        fixture.close()
+    }
+
+    @Test fun localListStopsOnMissingWindowProtectedFrameOrUnconfirmedDispatch() {
+        for (scenario in listOf("missing", "protected", "uncertain")) {
+            val fixture = Fixture()
+            fixture.port.listMode = true
+            fixture.port.sensitive = scenario == "protected"
+            if (scenario == "missing") fixture.port.window = null
+            fixture.port.actionStatus = DeviceActionResultStatus.EXPIRED
+            val events = mutableListOf<DeviceAgentEvent>()
+            fixture.coordinator.startListWorkflow(target.packageName, fixture.policy,
+                checkNotNull(DeviceListWorkflow.create("Public lower marker")), events::add)
+            fixture.drain()
+            if (scenario == "uncertain") {
+                val old = checkNotNull(fixture.port.approval)
+                old(true)
+                fixture.drain()
+                old(true)
+                assertEquals(1, fixture.port.actions)
+            } else {
+                assertNull(fixture.port.approval)
+                assertEquals(0, fixture.port.actions)
+            }
+            assertTrue(events.last() is DeviceAgentEvent.Failed)
+            assertFalse(fixture.coordinator.hasActiveTask)
+            assertNull(fixture.settle)
+            assertTrue(fixture.provider.requests.isEmpty())
+            fixture.close()
+        }
+    }
+
+    @Test fun localListCannotApproveAChangedWindowOrRevokeAndStartAgain() {
+        val fixture = Fixture()
+        fixture.port.listMode = true
+        fixture.coordinator.startListWorkflow(target.packageName, fixture.policy,
+            checkNotNull(DeviceListWorkflow.create("Public lower marker"))) {}
+        fixture.drain()
+        val old = checkNotNull(fixture.port.approval)
+        val owner = checkNotNull(fixture.broker.windowEventLease())
+        fixture.port.window = target.copy(windowId = 8)
+        fixture.broker.observeWindowEvent(owner, fixture.port.window, contentChanged = false)
+        old(true)
+        fixture.drain()
+        assertFalse(fixture.coordinator.hasActiveTask)
+        assertEquals(0, fixture.port.actions)
+        assertTrue(fixture.provider.requests.isEmpty())
+        fixture.close()
+    }
 
     @Test
     fun completedTaskReplaysOnlyGenericOutcomeWithoutAnswerOrRestart() {
@@ -217,8 +301,9 @@ class DeviceAgentCoordinatorTest {
         val provider = FakeProvider(providerFailure)
         val port = FakePort()
         var deadline: (() -> Unit)? = null
+        var settle: (() -> Unit)? = null
         val policy = this@DeviceAgentCoordinatorTest.policy
-        private val broker = DeviceAgentAccessibilityBroker(
+        val broker = DeviceAgentAccessibilityBroker(
             executor = Executor { it.run() },
             post = { action -> queue.addLast(action); true },
         )
@@ -227,7 +312,10 @@ class DeviceAgentCoordinatorTest {
             broker = broker,
             executor = Executor { it.run() },
             post = { action -> queue.addLast(action); true },
-            schedule = { _, action -> deadline = action; AutoCloseable { deadline = null } },
+            schedule = { delay, action ->
+                if (delay == 250L) { settle = action; AutoCloseable { settle = null } }
+                else { deadline = action; AutoCloseable { deadline = null } }
+            },
             stage6Controller = stage6Controller,
         )
 
@@ -273,22 +361,38 @@ class DeviceAgentCoordinatorTest {
         var approval: ((Boolean) -> Unit)? = null
         var actions = 0
         private var snapshotNumber = 0
+        var listMode = false
+        var sensitive = false
+        var window: DeviceWindowIdentity? = DeviceWindowIdentity("com.example.app", 7)
+        var lastFrame: DeviceScreenSnapshot? = null
+        var actionStatus = DeviceActionResultStatus.SUCCESS
 
-        override fun currentWindow() = DeviceWindowIdentity("com.example.app", 7)
+        override fun currentWindow() = window
         override fun unlocked() = true
         override fun snapshot(includeScreenshot: Boolean, current: () -> Boolean): DeviceScreenSnapshot {
             check(current())
             val number = ++snapshotNumber
+            val list = if (listMode) listOf(DeviceElement(
+                ref = "0", role = "ScrollView", label = null, text = null,
+                bounds = DeviceBounds(0, 0, 200, 400), clickable = false, longClickable = false,
+                scrollable = true, editable = false, password = false, sensitive = false, enabled = true,
+            ), DeviceElement(
+                ref = "0.0", role = "TextView", label = null,
+                text = if (sensitive) null else if (actions == 0) "Public upper list" else "Public lower marker",
+                bounds = DeviceBounds(5, 5, 120, 70), clickable = false, longClickable = false,
+                scrollable = false, editable = sensitive, password = sensitive, sensitive = sensitive, enabled = true,
+            )) else null
+            if (listMode) check(!includeScreenshot)
             return DeviceScreenSnapshot(
                 packageName = "com.example.app",
                 windowId = 7,
                 snapshotId = "snapshot-$number",
-                elements = listOf(DeviceElement(
+                elements = list ?: listOf(DeviceElement(
                     ref = "0", role = "Button", label = "Continue", text = "Continue",
                     bounds = DeviceBounds(0, 0, 40, 40), clickable = true, longClickable = false,
                     scrollable = false, editable = false, password = false, sensitive = false, enabled = true,
                 )),
-            )
+            ).also { lastFrame = it }
         }
 
         override fun perform(
@@ -298,7 +402,7 @@ class DeviceAgentCoordinatorTest {
         ): DeviceActionResult {
             check(current())
             actions++
-            return DeviceActionResult(call.callId, DeviceActionResultStatus.SUCCESS, "Action completed")
+            return DeviceActionResult(call.callId, actionStatus, "Action completed")
         }
 
         override fun presentApproval(title: String, details: String, decide: (Boolean) -> Unit) { approval = decide }

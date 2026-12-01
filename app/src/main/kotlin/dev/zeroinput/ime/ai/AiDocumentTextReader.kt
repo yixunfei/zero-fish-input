@@ -9,6 +9,11 @@ import java.nio.charset.CodingErrorAction
 
 /** One explicitly picked text URI; bounded, cancellation-aware, with no retained grant. */
 internal object AiDocumentTextReader {
+    val csvTypes = setOf("text/csv", "application/csv", "text/comma-separated-values")
+
+    fun readCsv(resolver: ContentResolver, uri: Uri, cancellation: CancellationSignal,
+        current: () -> Boolean): String = readAccepted(resolver, uri, cancellation, 32_768, csvTypes, current)
+
     fun read(resolver: ContentResolver, uri: Uri, cancellation: CancellationSignal,
         maxBytes: Int, current: () -> Boolean): String = readAccepted(resolver, uri, cancellation, maxBytes,
         setOf("text/plain", "text/markdown", "text/x-markdown"), current)

@@ -30,6 +30,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     var onCompact: () -> Unit = {}
     var onSkills: () -> Unit = {}
     var onToolTask: () -> Unit = {}
+    var onLocalProgram: () -> Unit = {}
+    var onLocalWorkflow: () -> Unit = {}
     var onNativeAssistant: () -> Unit = {}
     var onUndoCompaction: () -> Unit = {}
     var onCancel: () -> Unit = {}
@@ -129,6 +131,14 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         contextRows.visibility = if (contextRows.visibility == GONE) VISIBLE else GONE
         contextTools.visibility = contextRows.visibility
     }
+    private val localProgramButton = button(R.string.ai_local_program) { onLocalProgram() }.apply {
+        id = R.id.ai_assistant_local_program
+        isEnabled = false
+    }
+    private val localWorkflowButton = button(R.string.ai_local_workflow) { onLocalWorkflow() }.apply {
+        id = R.id.ai_assistant_local_workflow
+        isEnabled = false
+    }
 
     init {
         orientation = VERTICAL
@@ -151,6 +161,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         content.addView(button(R.string.ai_capabilities) { onCapabilities() })
         content.addView(workspace)
         content.addView(button(R.string.ai_workspace_skills) { onSkills() })
+        content.addView(localProgramButton)
+        content.addView(localWorkflowButton)
         content.addView(button(R.string.ai_tool_task) { onToolTask() })
         content.addView(button(R.string.ai_native_assistant) { onNativeAssistant() })
         content.addView(readiness)
@@ -201,6 +213,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         thinkingVisible = showThinking
         thinking.visibility = if (showThinking && thoughts.isNotEmpty()) VISIBLE else GONE
         updateActions()
+    }
+
+    fun enableLocalTools(enabled: Boolean) {
+        localProgramButton.isEnabled = enabled
+        localWorkflowButton.isEnabled = enabled
     }
 
     fun render(event: AiStreamEvent) {

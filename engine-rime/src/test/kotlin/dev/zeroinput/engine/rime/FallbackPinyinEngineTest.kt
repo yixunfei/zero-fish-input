@@ -58,6 +58,20 @@ class FallbackPinyinEngineTest {
         assertTrue(engine.snapshot.candidates.any { it.text == "你" })
     }
 
+    @Test fun explicitSeparatorUsesTwoReadingsAndKeepsTheSecondInitialAfterSelection() {
+        val engine = FallbackPinyinEngine()
+        for (letter in "c'h") engine.handle(EngineKey.Character(letter.toString()))
+        val index = engine.snapshot.candidates.indexOfFirst { it.text == "吃" }
+        assertTrue(index >= 0)
+        val first = engine.selectCandidate(index)
+        assertTrue(first.committedText.isEmpty())
+        assertEquals("吃h", first.snapshot.composition)
+        val second = first.snapshot.candidates.indexOfFirst { it.text == "好" }
+        assertEquals("吃好", engine.selectCandidate(second).committedText)
+        assertTrue(engine.restoreComposition("n'ihao").snapshot.candidates.none { it.text == "你好" })
+        assertTrue(engine.restoreComposition("ni'hao").snapshot.candidates.any { it.text == "你好" })
+    }
+
     @Test fun `leading separators are consumed by whole phrase completions`() {
         for (raw in listOf("'nih", "''ni'h", "'nihao'")) {
             val engine = FallbackPinyinEngine()

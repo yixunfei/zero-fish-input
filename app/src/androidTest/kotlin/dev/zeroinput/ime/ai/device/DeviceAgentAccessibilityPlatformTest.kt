@@ -14,6 +14,7 @@ import dev.zeroinput.ai.api.DeviceActionResultStatus
 import dev.zeroinput.ai.api.DeviceAgentLimits
 import dev.zeroinput.ai.api.DeviceApprovalMode
 import dev.zeroinput.ai.api.DeviceCapabilityScope
+import dev.zeroinput.ai.api.DeviceScreenSnapshot
 import dev.zeroinput.userdata.AiConfiguration
 import dev.zeroinput.userdata.AiProviderProfile
 import dev.zeroinput.ime.ZeroInputApplication
@@ -45,12 +46,17 @@ class DeviceAgentAccessibilityPlatformTest {
         "$fixturePackage/dev.zeroinput.ime.ai.page.ExternalPageFixture"
 
     @Test
-    fun snapshotRedactsSensitiveFieldsAndApprovedClickIsSingleUse() = withFixture {
-        val policy = graph.deviceAgentPolicySnapshot()
+    fun snapshotRedactsSensitiveFieldsAndApprovedClickIsSingleUse() = verifyApprovedClick(withScreenshot = true)
+
+    @Test
+    fun approvedClickIsSingleUseWithScreenshotsDisabled() = verifyApprovedClick(withScreenshot = false)
+
+    private fun verifyApprovedClick(withScreenshot: Boolean) = withFixture {
+        val policy = graph.deviceAgentPolicySnapshot().copy(allowScreenshots = withScreenshot)
         val owner = requireNotNull(onMain {
             graph.deviceAgentBroker.beginTask(fixturePackage, policy, "platform-click")
         })
-        var frame: dev.zeroinput.ai.api.DeviceScreenSnapshot? = null
+        var frame: DeviceScreenSnapshot? = null
         var token = -1L
         val captured = CountDownLatch(1)
         onMain {
@@ -71,23 +77,7 @@ class DeviceAgentAccessibilityPlatformTest {
             assertTrue(snapshot.elements.none { it.text?.contains("Public password fixture") == true })
             assertTrue(snapshot.elements.none { it.text?.contains("Public editable fixture") == true })
 
-            val jpeg = requireNotNull(snapshot.useScreenshot { it?.copyOf() })
-            try {
-                val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
-                assertNotNull("Screenshot bytes must decode as an image", bitmap)
-                requireNotNull(bitmap).let {
-                    assertTrue(it.width > 0 && it.height > 0)
-                    assertTrue(it.width <= context.resources.displayMetrics.widthPixels)
-                    assertTrue(it.height <= context.resources.displayMetrics.heightPixels)
-                    assertTrue(it.width.toLong() * it.height <= DeviceAgentLimits.MAX_SCREENSHOT_PIXELS)
-                    it.recycle()
-                }
-                assertTrue(jpeg.size <= DeviceAgentLimits.MAX_SCREENSHOT_BYTES)
-                assertEquals(0xff, jpeg[0].toInt() and 0xff)
-                assertEquals(0xd8, jpeg[1].toInt() and 0xff)
-            } finally {
-                jpeg.fill(0)
-            }
+            if (withScreenshot) verifyScreenshot(snapshot) else assertFalse(snapshot.hasScreenshot)
 
             val target = snapshot.elements.first {
                 it.text.equals("Public click target", ignoreCase = true) && it.clickable && it.enabled
@@ -133,16 +123,38 @@ class DeviceAgentAccessibilityPlatformTest {
         }
     }
 
+    private fun verifyScreenshot(snapshot: DeviceScreenSnapshot) {
+        val jpeg = requireNotNull(snapshot.useScreenshot { it?.copyOf() })
+        try {
+            val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+            assertNotNull("Screenshot bytes must decode as an image", bitmap)
+            requireNotNull(bitmap).let {
+                assertTrue(it.width > 0 && it.height > 0)
+                assertTrue(it.width <= context.resources.displayMetrics.widthPixels)
+                assertTrue(it.height <= context.resources.displayMetrics.heightPixels)
+                assertTrue(it.width.toLong() * it.height <= DeviceAgentLimits.MAX_SCREENSHOT_PIXELS)
+                it.recycle()
+            }
+            assertTrue(jpeg.size <= DeviceAgentLimits.MAX_SCREENSHOT_BYTES)
+            assertEquals(0xff, jpeg[0].toInt() and 0xff)
+            assertEquals(0xd8, jpeg[1].toInt() and 0xff)
+        } finally {
+            jpeg.fill(0)
+        }
+    }
+
     @Test
     fun foregroundSwitchInvalidatesLeaseBeforeExecution() = withFixture {
         val owner = requireNotNull(onMain {
             graph.deviceAgentBroker.beginTask(fixturePackage, graph.deviceAgentPolicySnapshot(), "platform-home")
         })
         try {
+            val generation = graph.deviceAgentBroker.currentGeneration
             shell("input keyevent 3")
             await("Foreground package change did not expire the task") {
-                !onMain { graph.deviceAgentBroker.isCurrent(owner) }
+                graph.deviceAgentBroker.currentGeneration > generation
             }
+            assertFalse(onMain { graph.deviceAgentBroker.isCurrent(owner) })
         } finally {
             onMain { graph.deviceAgentBroker.revokeTask(owner) }
         }

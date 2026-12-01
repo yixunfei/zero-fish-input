@@ -14,7 +14,7 @@ internal class DeviceAgentLaunchGuard(
 
     fun current(now: Long, generation: Long, config: AiConfiguration?, currentPolicy: DeviceAgentPolicy): Boolean =
         !consumed && now - createdAt in 0 until LIFETIME_MS && dataGeneration == generation &&
-            configuration == config && policy == currentPolicy
+            configuration == config && policy.sameLaunchPolicy(currentPolicy)
 
     fun consume(now: Long, generation: Long, config: AiConfiguration?, currentPolicy: DeviceAgentPolicy): Boolean {
         if (!current(now, generation, config, currentPolicy)) return false
@@ -26,3 +26,6 @@ internal class DeviceAgentLaunchGuard(
 
     companion object { const val LIFETIME_MS = 10_000L }
 }
+
+internal fun DeviceAgentPolicy.sameLaunchPolicy(current: DeviceAgentPolicy): Boolean =
+    isWithin(current) && current.isWithin(this)

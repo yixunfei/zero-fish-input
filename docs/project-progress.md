@@ -1,8 +1,182 @@
 # Project status
 
-Updated 2026-11-27.
+Updated 2026-12-01.
 
-## P1 on-demand stego panel (2026-11-27)
+## v0.7.9 testing prerelease
+
+The universal testing APK and release checks are documented in [v0.7.9 validation](releases/v0.7.9-validation.md).
+
+## ARM64 Release APK size (2026-12-01)
+
+Optional pre-signing repacking reduced the full 0.7.8 APK from 84,260,606 to
+83,503,990 bytes and lite from 72,240,573 to 71,773,045 bytes. The full APK
+remains 3,503,990 bytes above the target. All decoded entries matched the
+respective unsigned builds. Resource, alignment, test-key signature, JVM,
+privacy and Debug lint checks passed. Physical ARM64 execution remains open.
+Use the opt-in packaging command when preparing an unsigned delivery.
+[Component breakdown and commands](apk-size-optimization.md#arm64-release-repacking-2026-12-01).
+
+## ARM64 test package (2026-12-01)
+
+The current full ARM64 Debug package includes the pinyin separator fix and
+phase two audit changes. The APK is 97,954,586 bytes. Full unit tests,
+privacyCheck, Debug Lint, signing, ABI, permissions and packaged resource
+checks passed. The package build used non-incremental Kotlin compilation
+after the previous compiler cache failed. ARM64 device installation has yet
+to be tested. [Test APK](../app/build/outputs/test-apk/20261201-111320/zero-fish-input-0.7.8-debug-arm64-v8a.apk)
+and [SHA-256 manifest](../app/build/outputs/test-apk/20261201-111320/SHA256SUMS.txt).
+
+## Phase two audit and pinyin separator (2026-12-01)
+
+Tapping the split key inserts an apostrophe at the current composition caret.
+An adjacent separator is retained once. Holding the key opens single-syllable
+selection. Fallback candidates, dictionary edits and related-reading pages
+respect explicit internal boundaries. The API 37 system touch replay of
+`c → split → split → h → Enter` delivered `c'h` to the fixture editor. A native
+Rime test also checked for a two-syllable candidate and removed the letters
+and separator with Backspace. [Keyboard regression](../app/src/androidTest/kotlin/dev/zeroinput/ime/KeyboardInteractionIntegrationTest.kt)
+and [native regression](../app/src/androidTest/kotlin/dev/zeroinput/ime/CompositionEditingRegressionTest.kt).
+
+The CSV workflow now displays an oversized-edit error and checks the provider's
+JSON media type at review and again before opening the write descriptor. A
+type change after review produced zero write opens. The target-list workflow
+rejects markers with leading or trailing whitespace before launch because
+captured node text is trimmed. The three workbench pages share one bounded
+editor. [Workflow tests](../app/src/androidTest/kotlin/dev/zeroinput/ime/ai/workflow/LocalWorkflowPlatformTest.kt).
+
+Verification covered 1,280 passing JVM tests and two opt-in provider tests
+skipped for lack of temporary credentials. Manifest privacy checks, Debug lint,
+the x86_64 native Debug APK and instrumentation APK passed. The two emulators
+passed 53 distinct tests: API 29 ran 17 native input tests and 17 offline
+workbench tests, and API 37 ran 19 keyboard, layout and editor receipt tests.
+Physical ARM64 devices and release packaging remain outside this audit run.
+
+```powershell
+./gradlew.bat testDebugUnitTest :local-program:test :engine-api:test :engine-english:test :engine-dictionary:test :ai-api:test privacyCheck :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest -PrequireRime=true "-Pandroid.injected.build.abi=x86_64" --no-parallel
+```
+
+## Local program diagnostic trial (2026-12-01)
+
+The field, line and column diagnostic with explicit caret navigation completed
+the public fixture trial. Navigation was correct in 60 of 60 paired candidate
+samples, with a 17.14 ms P95 and a 1,324 KiB increase in sampled post-open
+process PSS. The candidate was reverted after the P2 input confirmation again
+exceeded both the 5% gate and baseline variation for fast-host preedit reply
+P99 and slow-host first-delete P99. Debug checks and matched ARM64 full/lite
+package verification are archived with the trial builds. The restored baseline
+passed 23 platform test executions and nine keyboard layout and receipt tests.
+[Decision and samples](optimization-plan-2026-11-27.md#小程序定位试验与回退-2026-12-01)
+
+## AI tools repeat walkthrough and next task proposal (2026-11-30)
+
+The archived final Debug APK passed 21 offline platform test executions on a
+fresh API 29 emulator. Nine keyboard layout and editor receipt tests and 12
+cached device coordinator tests also passed. The public touch replay found
+that the local program reports an absolute expression position and leaves
+focus unchanged when the message is tapped. The proposed first task displays
+field, line and column and adds an explicit jump inside the foreground editor.
+Model submissions stayed at zero and the approved file and list paths used two
+effect confirmations per successful run. The worktree's current APKs and raw
+evidence are preserved. [Walkthrough and task card](optimization-plan-2026-11-27.md#九ai-工具走查和下一批)
+
+## Standalone AI tools (2026-11-30)
+
+[ADR 0043](adr/0043-bounded-local-programs.md) is implemented and locally
+verified. Three offline process blocks completed 60 identical public runs.
+First results took 74–88 ms and repeated runs had a 53 ms P95. Effect and
+network counters were zero. The unsigned ARM64 full and lite Release packages
+each grew by 31,588 bytes. The first keyboard comparison prompted a reversed
+repeat, which failed to reproduce a tail regression beyond the baseline
+in both orders. [Local program acceptance](benchmarks/2026-11-30-emulator-ai-local-program.md)
+
+The approved [ADR 0044](adr/0044-explicit-local-workflow-approvals.md) workflow
+passed offline platform verification with the system document picker. The same
+template ran on two public inputs. The record covers 6 reads and 6 saves after
+approval, zero model submissions, stale approval rejection, and a one-time
+uncertain write. ARM64 full and lite increased by a further 24,496 bytes each.
+[Workflow acceptance](benchmarks/2026-11-30-emulator-ai-local-workflow.md)
+
+[ADR 0045](adr/0045-approved-target-app-workflow.md) passed five independent
+offline runs and five platform revocation cases. Each successful run used
+one open confirmation and one scroll approval with a fresh result in the
+same target window. The model test double saw zero calls and device UID
+traffic deltas were zero. ARM64 Release added 7,204 bytes per package, ending
+at 84,259,666 bytes full and 72,239,633 bytes lite.
+[Target workflow acceptance](benchmarks/2026-11-30-emulator-ai-target-workflow.md)
+
+## P2 offline acceptance (2026-11-30)
+
+Three paired offline API 29 replays measured fast and slow external editors.
+The held Backspace trial improved slow sixth-delete P95 by 27.5%. Fast commit
+reply P99 regressed beyond the baseline block range in all three pairs, so the
+trial was reverted. Demand-driven warmup, idle agent filtering and eager stego
+creation carry forward from P1. [Input benchmark](benchmarks/2026-11-30-emulator-p2-input.md)
+
+The user approved a separate fix for learning after remote host rejection.
+The same-host test now measures frequency 0 after rejection and 1 after an
+accepted edit. Current selection transitions, time limits, session revocation,
+and the prepared write's original deletion generation govern the update.
+Offline API 29 passed 39 targeted platform tests, with full Debug unit tests
+and privacyCheck, Debug lint, and merged manifests passing.
+[Learning validation](benchmarks/2026-11-30-emulator-p2-learning.md)
+
+Rime default reuse keeps its full verification and defers the persisted fallback
+check until needed. Two orders measured a 74,465,800-byte reduction in median
+logical reads and a readiness median of 824 → 707 ms. The public table switch,
+interrupted staging, corrupted fallback and old-engine lease paths passed.
+Same-source ARM64 unsigned Release packages measured 84,196,378 bytes full
+and 72,176,345 bytes lite. Both passed resource and ABI verification. Lite
+met the strict 80 MB target. Full exceeds it by 4,196,378 bytes at P2 and by
+4,259,666 bytes after the three AI batches above.
+
+The completion review recalculated the input percentiles and all four
+deployment scenarios from raw samples, and checked 29 indexed evidence files
+including the audit Word original and verified P1 APK. It also completed the
+planned host-only Rime table packing trial. Every variant restored the reviewed
+full table hash. The smallest variant saved 2,423,088 bytes and left the
+projected P2 full payload above budget, with slower host reconstruction. The
+experiment closed at the host stage. The strict full-package limit remains a
+separate release target under the plan. Physical ARM performance remains
+unmeasured. The P2 offline work is complete.
+[Deployment and package evidence](benchmarks/2026-11-30-emulator-p2-deployment.md) ·
+[P2 acceptance and AI progress](optimization-plan-2026-11-27.md#八p2-验收和首批-ai-扩展)
+
+## P1 optimization audit and acceptance (2026-11-29)
+
+The audit reproduced and fixed two races. An old warmup result could replace
+the current result before delivery to the IME. Device-agent revocation during
+initial window lookup could leave the caller with a newly created lease.
+Both regressions are covered by tests. Full Debug unit tests, privacyCheck,
+Debug lint, the Release merged manifest, the real-Rime Debug APK and its
+test APK passed. The isolated API 37 replay passed 41 targeted platform tests.
+Three paired short replays covered idle after keyboard use, clipboard-only
+monitoring, and the approved AI runtime with an offline provider. CPU ranges
+overlapped and all 24 measured windows had zero UID network bytes. Three
+paired 30-minute screen-off trials recorded a 30 ms median UID CPU time on
+both builds and zero UID network bytes, wakeup alarms, or partial wakelocks.
+P1 offline acceptance is complete. Keep demand-driven warmup and idle
+device-agent window filtering. The stego lazy-view experiment was reverted.
+Physical energy and online AI measurements remain separate. Later milestones
+are recorded above.
+[Audit and measurements](benchmarks/2026-11-29-emulator-p1-device-agent-idle.md#p1-收尾代码审查)
+
+## P1 idle device-agent observation (2026-11-29)
+
+The reverted real-Rime APK completed an offline API 37 baseline.
+During public scrolling, 156 idle callbacks made 156 window queries.
+Median process CPU was 380 ms over 26 seconds with the service bound
+and 0 ms with the service off. The change skips queries before task
+binding while retaining the existing metadata cache and live checks.
+The same fixture replay delivered 147 idle callbacks with zero window
+queries and a 130 ms scrolling CPU median. Foreground, screen-off,
+service revocation, activity lifecycle and one-use approved click with
+screenshots disabled passed on API 37. The screenshot test returned no
+JPEG on both APKs. Keep the change for the measured screen-on idle
+path. The longer screen-off comparison is complete. Physical energy
+measurement remains open.
+[Benchmark report](benchmarks/2026-11-29-emulator-p1-device-agent-idle.md)
+
+## P1 on-demand stego panel (2026-11-28)
 
 The dedicated Android 10 AVD `ZeroInput_P0_P1_20261127` was verified
 offline with the accepted real-Rime APK. Its display, CPU,
@@ -13,10 +187,21 @@ eager panel was attached before every first open. Before memory, input
 and four-entry baselines are complete. The patch creates the form and
 draft on explicit open and reuses them until input-view release. Build,
 privacy and Android 37 functional tests passed, including credential
-return. Paired opening timings are complete. At the checkpoint, after
-performance capture had 13 of 20 rounds per cold/hot entry and one of
-five memory rounds. The after 1,140-key run had not started. Complete
-performance acceptance before starting the idle device-agent batch. [Stego benchmark report](benchmarks/2026-11-27-emulator-p1-stego-lazy.md)
+return. Both APKs completed two opening comparisons, five PSS trials
+and 20 trials per cold/hot entry. A separate entrance rerun also reached
+20 trials per endpoint. The same-session replay collected 1,140
+native-ready keys per APK. Median ordinary keyboard PSS rose 7.5%. Chinese and English
+cold-entry P95 rose 17.4% and 6.6% in the rerun. The pooled first-open
+frame P95 rose 898 ms. Key next-frame P95 rose 14.9%, above the 5%
+gate. Host QEMU counts differed during the key and PSS runs.
+
+The on-demand batch was reverted on Nov 29 after missing both performance
+targets. The rebuilt APK matches the accepted eager APK's ZIP-entry CRCs
+and lengths. Real-Rime build, Debug unit tests, privacyCheck, Debug lint
+and the Release merged manifest passed. On API 37, 32 targeted tests
+passed after unlocking the dedicated AVD, including both real PIN return
+cases. Three opt-in cases skipped. The idle device-agent baseline uses
+the reverted app and a separate public scrolling fixture. [Stego benchmark report](benchmarks/2026-11-27-emulator-p1-stego-lazy.md)
 
 ## P1 entry-specific warmup (2026-11-27)
 
@@ -61,7 +246,8 @@ full ARM64 Release measures 84,179,738 bytes. A host dictionary experiment
 preserved all sixteen original hashes and saved 863,668 payload bytes.
 The subsequent P0 milestone delivered a same-source full/lite comparison and
 the requested constrained-emulator baseline. Physical-device energy
-measurements and the new AI execution boundary remain pending.
+measurements remain pending. See the current AI milestones above for approved
+execution boundaries and their verification.
 
 ## Code audit follow-up (2026-11-27)
 

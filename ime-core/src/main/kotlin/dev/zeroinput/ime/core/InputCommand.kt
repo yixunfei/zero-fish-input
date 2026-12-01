@@ -21,6 +21,7 @@ sealed interface InputCommand {
     data object ReconvertLast : InputCommand
 
     data object UndoSelection : InputCommand
+    data object InsertPinyinSeparator : InputCommand
     data object SelectSyllable : InputCommand
 
     /** Rejects a gesture from a composition replaced since touch-down. */

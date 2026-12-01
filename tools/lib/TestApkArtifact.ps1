@@ -37,13 +37,15 @@ function Reset-TestApkPackaging {
 function Resolve-TestApkArtifact {
     param(
         [Parameter(Mandatory = $true)][string]$RepositoryRoot,
-        [Parameter(Mandatory = $true)][string]$Abi
+        [Parameter(Mandatory = $true)][string]$Abi,
+        [ValidateSet('debug', 'release')][string]$Variant = 'debug'
     )
 
     # AGP changes output directories when android.injected.build.abi is set.
     # Follow the locator produced by this build, never prefer either directory.
     $buildRoot = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot 'app/build'))
-    $locator = Join-Path $buildRoot 'intermediates/apk_ide_redirect_file/debug/createDebugApkListingFileRedirect/redirect.txt'
+    $taskVariant = (Get-Culture).TextInfo.ToTitleCase($Variant)
+    $locator = Join-Path $buildRoot "intermediates/apk_ide_redirect_file/$Variant/create${taskVariant}ApkListingFileRedirect/redirect.txt"
     if (-not (Test-Path -LiteralPath $locator -PathType Leaf)) { throw 'Current Gradle APK locator is missing.' }
     $listings = @(Get-Content -LiteralPath $locator | Where-Object { $_.StartsWith('listingFile=') })
     if ($listings.Count -ne 1) { throw 'Expected one Gradle APK listing locator.' }
@@ -58,7 +60,8 @@ function Resolve-TestApkArtifact {
         throw 'Current Gradle APK metadata is missing.'
     }
     $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-    if ($metadata.applicationId -ne 'dev.zeroinput.ime.debug' -or $metadata.variantName -ne 'debug') {
+    $applicationId = if ($Variant -eq 'release') { 'dev.zeroinput.ime' } else { 'dev.zeroinput.ime.debug' }
+    if ($metadata.applicationId -ne $applicationId -or $metadata.variantName -ne $Variant) {
         throw 'Unexpected Gradle APK identity.'
     }
     $matches = @($metadata.elements | Where-Object {

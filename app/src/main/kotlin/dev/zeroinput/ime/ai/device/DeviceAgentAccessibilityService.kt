@@ -94,10 +94,13 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
                 while (windowPackages.size > 32) windowPackages.remove(windowPackages.keys.first())
             }
         }
+        // Retain the metadata needed by beginTask, which resolves the live window itself.
+        val broker = graph.deviceAgentBroker
+        val owner = broker.windowEventLease() ?: return
         val identity = metadataWindow()
         val contentChanged = identity != null && event.eventType in CONTENT_EVENTS &&
             packageName == identity.packageName && event.windowId == identity.windowId
-        graph.deviceAgentBroker.observeWindowEvent(identity, contentChanged)
+        broker.observeWindowEvent(owner, identity, contentChanged)
     }
 
     override fun onInterrupt() {

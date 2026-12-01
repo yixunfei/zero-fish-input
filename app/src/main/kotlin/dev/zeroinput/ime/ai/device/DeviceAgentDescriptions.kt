@@ -20,6 +20,12 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
     val unavailable get() = string(R.string.ai_device_agent_unavailable, "Another task is running or the assistant is unavailable")
     val taskTitle get() = string(R.string.ai_device_agent_task_approval, "Review task")
     val actionTitle get() = string(R.string.ai_device_agent_action_review, "Review action")
+    val listWorkflow get() = string(R.string.ai_device_list_workflow, "Local list workflow")
+    val listMarkerFound get() = string(R.string.ai_device_list_found, "The marker is visible after one scroll.")
+    val listMarkerMissing get() = string(R.string.ai_device_list_missing, "The marker is not visible after one scroll.")
+
+    fun listScrollApproval(target: String) =
+        string(R.string.ai_device_list_scroll_approval, "Scroll down once in $target, then check the visible marker.", target)
 
     fun status(state: DeviceAgentState): String = when (state) {
         DeviceAgentState.CONFIGURING -> string(R.string.ai_device_agent_preparing, "Preparing task")

@@ -264,8 +264,12 @@ fun validStandaloneAiEntry(document: org.w3c.dom.Document): Boolean {
         .map { activities.item(it) as org.w3c.dom.Element }.singleOrNull { attribute(it, "name").endsWith(".ai.$suffix") }
     val gateway = activity("AiAssistantLauncherActivity") ?: return false
     val screen = activity("AiAssistantActivity") ?: return false
-    if (attribute(screen, "exported") != "false" || attribute(screen, "excludeFromRecents") != "true" ||
-        screen.getElementsByTagName("intent-filter").length != 0 ||
+    val program = activity("program.AiLocalProgramActivity") ?: return false
+    val workflow = activity("workflow.AiLocalWorkflowActivity") ?: return false
+    if (listOf(screen, program, workflow).any {
+            attribute(it, "exported") != "false" || attribute(it, "excludeFromRecents") != "true" ||
+                it.getElementsByTagName("intent-filter").length != 0
+        } || listOf(program, workflow).any { attribute(it, "allowTaskReparenting") != "false" } ||
         attribute(gateway, "excludeFromRecents") != "true") return false
     val filters = gateway.getElementsByTagName("intent-filter")
     if (filters.length != 1) return false
@@ -353,6 +357,13 @@ fun approvedPrivacyResource(path: String): Boolean {
 fun testManifestAndBackupBoundaries(root: File) {
     val source = File(root, "app/src/main/AndroidManifest.xml")
     check(manifestBoundaryViolations(readXml(source), true).isEmpty())
+    val programManifest = readXml(source)
+    val activitiesInProgramManifest = programManifest.getElementsByTagName("activity")
+    val program = (0 until activitiesInProgramManifest.length).map {
+        activitiesInProgramManifest.item(it) as org.w3c.dom.Element
+    }.single { it.getAttributeNS(androidNamespace, "name").endsWith(".program.AiLocalProgramActivity") }
+    program.setAttributeNS(androidNamespace, "android:allowTaskReparenting", "true")
+    check(!validStandaloneAiEntry(programManifest))
     for ((suffix, key, value) in listOf(Triple("AiTaskForegroundService", "foregroundServiceType", "dataSync"),
         Triple("AiTaskForegroundService", "stopWithTask", "false"), Triple("AiDisabledRecognitionService", "exported", "true"))) {
         val mutated = readXml(source)

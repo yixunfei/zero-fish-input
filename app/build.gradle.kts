@@ -111,8 +111,8 @@ android {
         applicationId = "dev.zeroinput.ime"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.7.8"
+        versionCode = 16
+        versionName = "0.7.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -216,6 +216,7 @@ dependencies {
     implementation(project(":security"))
     implementation(project(":user-data"))
     implementation(project(":ai-api"))
+    implementation(project(":local-program"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

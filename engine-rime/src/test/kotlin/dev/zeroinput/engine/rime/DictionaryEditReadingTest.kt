@@ -11,6 +11,8 @@ class DictionaryEditReadingTest {
         }
         assertFalse(DictionaryEditReading.matches("ni hao", "nhao", ChineseInputOptions(abbreviatedPinyin = false)))
         assertFalse(DictionaryEditReading.matches("ni hao", "nihk", ChineseInputOptions()))
+        assertFalse(DictionaryEditReading.matches("chi", "c'h", ChineseInputOptions()))
+        assertTrue(DictionaryEditReading.matches("ci hui", "c'h", ChineseInputOptions()))
     }
     @Test fun nineKeyRespectsSelectedSyllablesAndDoublePinyinUsesConfiguredScheme() {
         for (code in listOf("64426", "ni'426", "64'hao")) assertTrue(DictionaryEditReading.matches("ni hao", code,

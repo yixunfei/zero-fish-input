@@ -127,47 +127,37 @@ internal class QueuedPersonalizationStore(
         language: InputLanguage,
         learningAllowed: Boolean,
     ) {
-        if (!learningAllowed || closed.get()) return
-        val operationGeneration = generation.get()
-        val operationFrequencyRevision = frequencyRevision.get()
-        schedulePreload()
-        // A query that is waiting behind this write would otherwise keep the
-        // old revision marked as pending and suppress the first query for the
-        // newly learned value.  It is safe to drop that marker: the queued
-        // query will re-check the revision before publishing anything.
-        invalidateSuggestionCache(clearPending = true)
-        enqueue {
-            if (isGenerationCurrent(operationGeneration)) {
-                val result = recoverable {
-                    withDelegate {
-                        if (!isGenerationCurrent(operationGeneration)) null else {
-                            delegate.learn(shortcut, value, language, learningAllowed = true)
-                            (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
-                        }
-                    }
-                }
-                result.onSuccess { snapshot ->
-                    if (!isGenerationCurrent(operationGeneration)) return@onSuccess
-                    publishFrequencyLookup(operationGeneration, operationFrequencyRevision, snapshot)
-                    dataRevision.incrementAndGet()
-                    invalidateSuggestionCache(clearPending = true)
-                }
-            }
-        }
+        if (learningAllowed) prepareLearning(shortcut, value, language).invoke()
     }
 
     override fun recordUse(id: String, learningAllowed: Boolean) {
-        if (!learningAllowed || closed.get()) return
+        if (learningAllowed) prepareUsageRecord(id).invoke()
+    }
+
+    override fun prepareLearning(shortcut: String, value: String, language: InputLanguage): () -> Unit =
+        prepareWrite { delegate.learn(shortcut, value, language, learningAllowed = true) }
+
+    override fun prepareUsageRecord(id: String): () -> Unit =
+        prepareWrite { delegate.recordUse(id, learningAllowed = true) }
+
+    private fun prepareWrite(write: () -> Unit): () -> Unit {
         val operationGeneration = generation.get()
+        return { enqueueWrite(operationGeneration, write) }
+    }
+
+    private fun enqueueWrite(operationGeneration: Long, write: () -> Unit) {
+        if (!isGenerationCurrent(operationGeneration)) return
         val operationFrequencyRevision = frequencyRevision.get()
         schedulePreload()
+        // A query waiting behind the write may retain an old pending marker.
+        // Its generation checks still prevent stale publication after this reset.
         invalidateSuggestionCache(clearPending = true)
         enqueue {
             if (isGenerationCurrent(operationGeneration)) {
                 val result = recoverable {
                     withDelegate {
                         if (!isGenerationCurrent(operationGeneration)) null else {
-                            delegate.recordUse(id, learningAllowed = true)
+                            write()
                             (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
                         }
                     }

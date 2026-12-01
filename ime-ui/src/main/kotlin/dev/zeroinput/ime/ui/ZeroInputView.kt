@@ -63,10 +63,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onTextStegoRequested: () -> Unit = {}
     var onTextStegoVisibilityChanged: (Boolean) -> Unit = {}
     val isTextStegoOpen: Boolean get() = mode == PanelMode.TEXT_STEGO
-    var existingTextStegoPanel: StegoPanelView? = null
-        private set
-    val existingTextStegoDraft: View? get() = existingTextStegoPanel?.keyboardDraft
-    val textStegoPanel: StegoPanelView get() = checkNotNull(existingTextStegoPanel)
+    val textStegoPanel = StegoPanelView(context, dockDraft = true)
     private var stegoReadOnly = false
     private val isStegoEditing get() = isTextStegoOpen && !stegoReadOnly
     private var stegoSnapshot = EngineSnapshot.Empty
@@ -255,6 +252,7 @@ class ZeroInputView @JvmOverloads constructor(
     private val ai = AiWorkbenchPanelView(context)
     private val workInput = WorkPanelInputView(context).apply {
         draft.addView(privateDraft.inputRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        draft.addView(textStegoPanel.keyboardDraft, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
     private val keyboardColumn = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -360,6 +358,7 @@ class ZeroInputView @JvmOverloads constructor(
         content.addView(secureClipboard)
         content.addView(shapeLookup)
         content.addView(privateDraft)
+        content.addView(textStegoPanel)
         content.addView(ai)
         content.addView(keyboardColumn)
         content.addView(expandedCandidates, LayoutParams(LayoutParams.MATCH_PARENT, dp(214)))
@@ -611,12 +610,9 @@ class ZeroInputView @JvmOverloads constructor(
         onTextStegoRequested = {}
         onTextStegoVisibilityChanged = {}
         stegoSnapshot = EngineSnapshot.Empty
-        existingTextStegoPanel?.let { panel ->
-            panel.resetWorkspace()
-            workInput.draft.removeView(panel.keyboardDraft)
-            content.removeView(panel)
-        }
-        existingTextStegoPanel = null
+        textStegoPanel.clear()
+        textStegoPanel.onAction = {}
+        textStegoPanel.onCaret = {}
         background = null
         emoji.clearSession()
         released = true
@@ -771,17 +767,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun openPrivateDraft() = showMode(PanelMode.PRIVATE_DRAFT, userInitiated = false)
-    fun openTextStego() {
-        if (released) return
-        if (existingTextStegoPanel == null) {
-            val panel = StegoPanelView(context, dockDraft = true).apply { visibility = GONE }
-            workInput.draft.addView(panel.keyboardDraft,
-                FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            content.addView(panel, content.indexOfChild(ai))
-            existingTextStegoPanel = panel
-        }
-        showMode(PanelMode.TEXT_STEGO, userInitiated = false)
-    }
+    fun openTextStego() = showMode(PanelMode.TEXT_STEGO, userInitiated = false)
     fun renderTextStegoInput(state: InputSessionState?, readOnly: Boolean = false) {
         if (!isTextStegoOpen) return
         stegoReadOnly = readOnly
@@ -1186,7 +1172,7 @@ class ZeroInputView @JvmOverloads constructor(
         }
         if (stegoChanged && !isTextStegoOpen) {
             stegoSnapshot = EngineSnapshot.Empty
-            existingTextStegoPanel?.clear()
+            textStegoPanel.clear()
             keyboard.startEditor(editorOptions)
             candidateStrip.render(currentSnapshot)
         }
@@ -1221,7 +1207,7 @@ class ZeroInputView @JvmOverloads constructor(
         setPanelVisible(secureClipboard, target == PanelMode.SECURE_CLIPBOARD)
         setPanelVisible(shapeLookup, isShapeLookupOpen)
         setPanelVisible(privateDraft, isPrivateDraftOpen)
-        existingTextStegoPanel?.let { setPanelVisible(it, isTextStegoOpen) }
+        setPanelVisible(textStegoPanel, isTextStegoOpen)
         setPanelVisible(ai, target == PanelMode.AI && aiAvailable)
         setPanelVisible(emoji, target == PanelMode.EMOJI)
         setPanelVisible(handwriting, target == PanelMode.HANDWRITING)
@@ -1430,7 +1416,7 @@ class ZeroInputView @JvmOverloads constructor(
         sizeDetail(emoji, searchActive, 1f)
         sizeDetail(shapeLookup, shapeTyping, 2f)
         sizeDetail(privateDraft, isPrivateDraftOpen, 2f)
-        existingTextStegoPanel?.let { sizeDetail(it, isStegoEditing, 2f) }
+        sizeDetail(textStegoPanel, isStegoEditing, 2f)
         sizeDetail(ai, aiEditing, detailWeight)
         privateDraft.setSideBySideLayout(split && body >= dp(144))
         sizePanel(workInput, workHeights?.input ?: 0)
@@ -1444,7 +1430,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun layoutWorkPanelInput(aiEditing: Boolean): WorkPanelSize? {
-        val stegoEditing = isStegoEditing && existingTextStegoPanel?.hasKeyboardDraft == true
+        val stegoEditing = isStegoEditing && textStegoPanel.hasKeyboardDraft
         val localDraft = isPrivateDraftOpen || stegoEditing
         val candidateHost = if (localDraft) workInput.candidates else header
         if (candidateStrip.parent !== candidateHost) {
@@ -1456,7 +1442,7 @@ class ZeroInputView @JvmOverloads constructor(
         candidateStrip.applyViewport(viewportPlan, inline = localDraft || viewportPlan.candidateInline)
         ai.setKeyboardInputHost(if (aiEditing) workInput else null)
         setPanelVisible(privateDraft.inputRow, isPrivateDraftOpen)
-        existingTextStegoDraft?.let { setPanelVisible(it, stegoEditing) }
+        setPanelVisible(textStegoPanel.keyboardDraft, stegoEditing)
         setPanelVisible(workInput, localDraft || aiEditing)
         if (!workInput.isVisible) return null
         val compact = workPanelDensity == WorkPanelDensity.COMPACT

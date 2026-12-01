@@ -6,9 +6,8 @@ internal class RelatedReadings(syllables: List<String>) {
 
     fun alternatives(raw: String): List<String> {
         if (raw.length !in 2..64 || raw.any { it !in 'a'..'z' && it != '\'' }) return emptyList()
-        val compact = raw.replace("'", "")
         val segmented = ArrayList<List<String>>()
-        segment(compact, 0, ArrayList(), segmented, intArrayOf(512))
+        segment(raw, 0, ArrayList(), segmented, intArrayOf(512))
         val results = LinkedHashSet<String>()
         for (parts in segmented.drop(1)) {
             val reading = parts.joinToString("'")
@@ -26,6 +25,12 @@ internal class RelatedReadings(syllables: List<String>) {
     private fun segment(raw: String, start: Int, parts: MutableList<String>, result: MutableList<List<String>>, work: IntArray) {
         if (work[0]-- <= 0 || result.size >= 8 || parts.size > 16) return
         if (start == raw.length) { result += parts.toList(); return }
+        if (raw[start] == '\'') {
+            var next = start + 1
+            while (next < raw.length && raw[next] == '\'') next++
+            segment(raw, next, parts, result, work)
+            return
+        }
         for (end in minOf(raw.length, start + 6) downTo start + 1) {
             val part = raw.substring(start, end)
             if (part !in syllables) continue

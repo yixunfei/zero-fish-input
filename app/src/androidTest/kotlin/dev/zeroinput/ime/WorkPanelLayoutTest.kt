@@ -22,9 +22,6 @@ import dev.zeroinput.ime.ui.StegoUiState
 import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,55 +31,6 @@ import dev.zeroinput.ime.ui.R as UiR
 class WorkPanelLayoutTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val snapshot = EngineSnapshot("nihao", "nihao", listOf(Candidate("sample", "你好")))
-
-    @Test fun ordinaryKeyboardLayoutsAndOtherPanelsDoNotConstructStegoViews() = instrumentation.runOnMainSync {
-        for (landscape in listOf(false, true)) {
-            val panel = ZeroInputView(styledContext(night = landscape, landscape = landscape))
-            fun assertUncreated() {
-                assertNull(panel.existingTextStegoPanel)
-                assertNull(panel.existingTextStegoDraft)
-            }
-            try {
-                assertUncreated()
-                panel.renderSession(InputSessionState(snapshot = snapshot))
-                panel.setCandidatesExpanded(true)
-                panel.returnToKeyboard()
-                panel.openPrivateDraft()
-                panel.closeAuxiliaryInput()
-                layout(panel, if (landscape) 640 else 360, if (landscape) 320 else 680)
-                assertUncreated()
-            } finally {
-                panel.release()
-            }
-            assertUncreated()
-        }
-    }
-
-    @Test fun explicitOpenReusesStegoViewsUntilInputViewRelease() = instrumentation.runOnMainSync {
-        val panel = ZeroInputView(styledContext(night = false, landscape = false))
-        try {
-            panel.openTextStego()
-            val form = panel.existingTextStegoPanel
-            val draft = panel.existingTextStegoDraft
-            assertNotNull(form)
-            assertNotNull(draft)
-            panel.returnToKeyboard()
-            assertSame(form, panel.existingTextStegoPanel)
-            assertSame(draft, panel.existingTextStegoDraft)
-            panel.openTextStego()
-            assertSame(form, panel.existingTextStegoPanel)
-            assertSame(draft, panel.existingTextStegoDraft)
-            panel.release()
-            assertNull(panel.existingTextStegoPanel)
-            assertNull(panel.existingTextStegoDraft)
-            assertNull(form?.parent)
-            assertNull(draft?.parent)
-            panel.openTextStego()
-            assertNull(panel.existingTextStegoPanel)
-        } finally {
-            panel.release()
-        }
-    }
 
     @Test fun privateCandidatesSitImmediatelyAboveTheKeysInPortrait() = instrumentation.runOnMainSync {
         val panel = ZeroInputView(ContextThemeWrapper(instrumentation.targetContext, R.style.Theme_ZeroInput_InputMethod))

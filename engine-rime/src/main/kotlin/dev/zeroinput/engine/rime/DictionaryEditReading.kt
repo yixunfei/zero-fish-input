@@ -9,7 +9,7 @@ import dev.zeroinput.engine.api.DoublePinyinScheme
 object DictionaryEditReading {
     fun matches(reading: String, prefix: String, options: ChineseInputOptions): Boolean {
         if (reading.isEmpty()) return false
-        val raw = prefix.replace("'", "").replace(" ", "").lowercase()
+        val raw = prefix.replace(' ', '\'').trimStart('\'').lowercase()
         if (raw.isEmpty() || raw.length > 128) return false
         var positions = setOf(0)
         for (syllable in reading.split(' ')) {
@@ -25,7 +25,12 @@ object DictionaryEditReading {
             for (start in positions) for (code in codes) {
                 val remaining = raw.length - start
                 if (remaining <= code.length && code.regionMatches(0, raw, start, remaining)) return true
-                if (raw.startsWith(code, start)) next += start + code.length
+                if (raw.startsWith(code, start)) {
+                    var end = start + code.length
+                    while (end < raw.length && raw[end] == '\'') end++
+                    if (end == raw.length) return true
+                    next += end
+                }
             }
             positions = next
             if (positions.isEmpty()) return false

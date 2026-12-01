@@ -604,18 +604,7 @@ class StegoKeyboardIntegrationTest {
         for ((type, flags) in listOf((InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) to 0,
             InputType.TYPE_CLASS_TEXT to android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)) {
             withEditor(type, flags) { _ ->
-                Device.onMain {
-                    val service = service()
-                    service.setInputView(service.onCreateInputView())
-                }
-                Device.onMain {
-                    val view = keyboard()
-                    assertNull(view.existingTextStegoPanel)
-                    view.onTextStegoRequested()
-                    assertFalse(view.isTextStegoOpen)
-                    assertNull(view.existingTextStegoPanel)
-                    assertNull(view.existingTextStegoDraft)
-                }
+                Device.onMain { keyboard().onTextStegoRequested(); assertFalse(keyboard().isTextStegoOpen) }
             }
         }
     }

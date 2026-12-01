@@ -22,8 +22,10 @@ internal object BoundedExecutors {
         name: String,
         queueCapacity: Int,
         priority: Int = Thread.NORM_PRIORITY - 1,
+        idleTimeoutMillis: Long = 0,
     ): ExecutorService {
         require(queueCapacity > 0) { "Queue capacity must be positive" }
+        require(idleTimeoutMillis >= 0) { "Idle timeout must not be negative" }
         val factory = ThreadFactory { task ->
             Thread(task, name).apply {
                 this.priority = priority.coerceIn(Thread.MIN_PRIORITY, Thread.MAX_PRIORITY)
@@ -32,12 +34,12 @@ internal object BoundedExecutors {
         return ThreadPoolExecutor(
             1,
             1,
-            0L,
+            idleTimeoutMillis,
             TimeUnit.MILLISECONDS,
             ArrayBlockingQueue(queueCapacity),
             factory,
             ThreadPoolExecutor.AbortPolicy(),
-        )
+        ).apply { if (idleTimeoutMillis > 0) allowCoreThreadTimeOut(true) }
     }
 
     /** Removes cancelled futures that are still waiting in a bounded queue. */

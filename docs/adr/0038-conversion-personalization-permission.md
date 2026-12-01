@@ -39,6 +39,19 @@ This decision does not assert that every affected QQ version uses these flags.
   deletion generations, data clearing and no-network boundaries remain intact.
   No application package allowlist or compatibility storage is introduced.
 
+## Remote editor confirmation (2026-11-30)
+
+The user approved using the existing selection acknowledgement for remote
+edits. Android dispatch success can arrive before host application. Prepare
+learning before dispatch so the write retains the original deletion generation.
+Run it once only after successful dispatch and a current selection transition
+from the replacement origin to the expected collapsed cursor with no composing
+span. The confirmation expires in two seconds. A superseding edit, session or
+policy change revokes it. A host without a usable transition still receives
+normal edits, and those edits skip learning. Confirmation uses selection
+metadata already supplied to the IME. Overlapping one-way commits require a
+fresh reported preedit before a later write can be confirmed.
+
 ## Consequences and validation
 
 Typing the same pinyin and explicitly choosing the same word can now promote it

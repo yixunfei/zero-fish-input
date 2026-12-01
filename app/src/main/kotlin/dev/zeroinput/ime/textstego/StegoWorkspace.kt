@@ -78,7 +78,6 @@ internal class StegoWorkspace(
 
     fun open(language: InputLanguage, chinese: ChineseInputOptions, carrier: String? = null, file: ByteArray? = null,
              localNote: Boolean = false, wording: StegoWordingProfile? = null, fileUse: StegoWordingFile? = null) {
-        val panel = view.textStegoPanel
         close()
         gate.open()
         valid.set(true)
@@ -100,23 +99,23 @@ internal class StegoWorkspace(
             if (file != null && naturalWordingSelected) StegoField.CARRIER else StegoField.CREDENTIAL
         } else if (naturalWordingSelected) StegoField.SECRET else StegoField.COVER
         val generation = workspaceGeneration
-        panel.onAction = { if (generation == workspaceGeneration) act(it) }
-        panel.onCaret = { if (generation == workspaceGeneration) type(it) }
-        panel.onSelectAlgorithm = { id, selected ->
+        view.textStegoPanel.onAction = { if (generation == workspaceGeneration) act(it) }
+        view.textStegoPanel.onCaret = { if (generation == workspaceGeneration) type(it) }
+        view.textStegoPanel.onSelectAlgorithm = { id, selected ->
             if (generation == workspaceGeneration) updateAlgorithm(id) { options.select(it, selected) }
         }
-        panel.onAlgorithmWidth = { id ->
+        view.textStegoPanel.onAlgorithmWidth = { id ->
             if (generation == workspaceGeneration) updateAlgorithm(id) {
                 options.cycleWidth(it); randomStageWidths = false
             }
         }
-        panel.onAlgorithmEarlier = { id ->
+        view.textStegoPanel.onAlgorithmEarlier = { id ->
             if (generation == workspaceGeneration) updateAlgorithm(id, options::moveEarlier)
         }
-        panel.onPasteRequested = { target ->
+        view.textStegoPanel.onPasteRequested = { target ->
             if (generation == workspaceGeneration) pasteMenu(target)
         }
-        panel.onKeyBits = { bits ->
+        view.textStegoPanel.onKeyBits = { bits ->
             if (generation == workspaceGeneration && editable() && !decrypt && isRandomMode()) {
                 touch(); keyBits = bits.toString(); replaceBits = true; render()
             }
@@ -854,7 +853,6 @@ internal class StegoWorkspace(
 
     private fun render() {
         if (!gate.current() || !view.isTextStegoOpen) return
-        val panel = view.existingTextStegoPanel ?: return
         val busy = gate.phase == Phase.WORKING
         val preview = gate.phase == Phase.PREVIEW
         val hasResult = gate.phase == Phase.RESULT
@@ -885,7 +883,7 @@ internal class StegoWorkspace(
         val pinNotice = decrypt || naturalWordingSelected || notice == R.string.stego_system_paste_no_text
         val actionNotice = if (pinNotice && !busy && !preview && !hasResult)
             notice?.let(view.context::getString).orEmpty() else ""
-        panel.render(StegoUiState(decrypt, field, text, busy, preview, reveal, hasResult,
+        view.textStegoPanel.render(StegoUiState(decrypt, field, text, busy, preview, reveal, hasResult,
             isKeyboard, if (detached && !hasResult && !busy && notice == null) view.context.getString(R.string.stego_detached_hint) else status,
             if (decrypt) view.context.getString(R.string.stego_decrypt_options_fixed)
                 else options.summary(view, factor != null, wordingProfile?.label ?: options.transportLabel),
@@ -982,6 +980,10 @@ internal class StegoWorkspace(
         gate.close(); pending?.close(); pending = null; main.removeCallbacks(expire)
         dialogs.close(); clearCredential(); factor?.fill(0); factor = null; clearPrepared()
         drafts.values.forEach(LocalDraftInput::close); drafts.clear(); states.clear(); carets.clear()
-        view.existingTextStegoPanel?.resetWorkspace()
+        view.textStegoPanel.clear()
+        view.textStegoPanel.onAction = {}; view.textStegoPanel.onCaret = {}
+        view.textStegoPanel.onSelectAlgorithm = { _, _ -> }; view.textStegoPanel.onAlgorithmWidth = {}
+        view.textStegoPanel.onAlgorithmEarlier = {}
+        view.textStegoPanel.onPasteRequested = {}; view.textStegoPanel.onKeyBits = {}
     }
 }

@@ -31,6 +31,40 @@ class DeviceAgentAccessibilityBrokerTest {
     }
 
     @Test
+    fun completedWindowObservationCannotInvalidateAReplacementTask() {
+        broker.attach(FakePort(target))
+        assertNull(broker.windowEventLease())
+        val old = requireNotNull(broker.beginTask(target.packageName, policy, "old"))
+        assertSame(old, broker.windowEventLease())
+        broker.revokeTask(old)
+        val replacement = requireNotNull(broker.beginTask(target.packageName, policy, "replacement"))
+        broker.observeWindowEvent(old, null, contentChanged = false)
+        assertSame(replacement, broker.windowEventLease())
+        broker.observeWindowEvent(replacement, target, contentChanged = true)
+        assertNull(broker.windowEventLease())
+    }
+
+    @Test
+    fun revocationDuringWindowLookupPreventsInitialTaskBinding() {
+        val fixture = FakePort(target)
+        var revokeDuringLookup = true
+        val port = object : DeviceAgentAccessibilityPort by fixture {
+            override fun currentWindow(): DeviceWindowIdentity {
+                if (revokeDuringLookup) {
+                    revokeDuringLookup = false
+                    broker.invalidate()
+                }
+                return target
+            }
+        }
+        broker.attach(port)
+
+        assertNull(broker.beginTask(target.packageName, policy, "revoked-during-start"))
+        assertNull(broker.windowEventLease())
+        assertNotNull(broker.beginTask(target.packageName, policy, "fresh-user-start"))
+    }
+
+    @Test
     fun invalidatedCaptureReturnsNoSnapshotAndWipesCapturedFrame() {
         val port = FakePort(target, screenshot = true)
         broker.attach(port)

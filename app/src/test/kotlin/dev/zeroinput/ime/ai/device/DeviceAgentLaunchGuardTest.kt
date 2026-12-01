@@ -1,13 +1,15 @@
 package dev.zeroinput.ime.ai.device
 
 import dev.zeroinput.ai.api.DeviceAgentPolicy
+import dev.zeroinput.ai.api.DeviceCapabilityScope
 import dev.zeroinput.userdata.AiConfiguration
 import org.junit.Assert.*
 import org.junit.Test
 
 class DeviceAgentLaunchGuardTest {
     private val config = AiConfiguration(enabled = true, networkAllowed = true)
-    private val policy = DeviceAgentPolicy()
+    private val policy = DeviceAgentPolicy(enabled = true, disclosureAccepted = true,
+        scope = DeviceCapabilityScope.ALLOWLIST, allowedPackages = setOf("com.example.list"))
     private fun guard() = DeviceAgentLaunchGuard(1_000, 7, config, policy)
 
     @Test fun launchIsSingleUseAndCannotBeReplayedAfterStop() {
@@ -31,5 +33,12 @@ class DeviceAgentLaunchGuardTest {
         assertFalse(guard().consume(1_001, 7, null, policy))
         assertFalse(guard().consume(1_001, 7, config.copy(networkAllowed = false), policy))
         assertFalse(guard().consume(1_001, 7, config, policy.copy(allowScreenshots = true)))
+    }
+
+    @Test fun anEquivalentPolicySnapshotKeepsTheReviewedLaunchValid() {
+        val refreshed = policy.copy()
+        assertNotSame(policy, refreshed)
+        assertTrue(guard().consume(1_001, 7, config, refreshed))
+        assertFalse(guard().consume(1_001, 7, config, refreshed.copy(allowedPackages = setOf("com.example.other"))))
     }
 }

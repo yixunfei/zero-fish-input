@@ -148,7 +148,7 @@ class RimeRuntime(context: Context,
             val assets = RimeAssetInstaller(applicationContext, dictionaries,
                 resources != null || !applicationContext.assets.list("rime").orEmpty().contains("wanxiang-lts-zh-hans.gram"),
                 candidateLease?.files?.get("rime/wanxiang-lts-zh-hans.gram"))
-            val previous = workingDirectories ?: assets.lastVerified()
+            val previous = workingDirectories
             var usingFallback = false
             val directories = try {
                 assets.install().also {
@@ -162,11 +162,13 @@ class RimeRuntime(context: Context,
                 synchronized(lock) { finalizeNativeLocked() }
                 if (error is java.util.concurrent.CancellationException) throw error
                 if (error is InterruptedException) { Thread.currentThread().interrupt(); throw error }
-                if (previous == null) throw error
+                // Installation verifies the requested generation before native reuse.
+                // Verify the persisted fallback only if that attempt failed.
+                val fallback = previous ?: assets.lastVerified() ?: throw error
                 // A failed extension must not retire the last verified public vocabulary.
-                verifyDirectories(previous, generation)
+                verifyDirectories(fallback, generation)
                 usingFallback = true
-                previous
+                fallback
             }
             val installer = RimeConfigurationInstaller(directories, publicSyllables)
             // A schema can create a session even when its translator has no

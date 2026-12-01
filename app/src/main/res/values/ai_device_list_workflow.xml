@@ -1,0 +1,12 @@
+<resources>
+    <item name="ai_device_list_preview" type="id"/>
+    <item name="ai_device_list_marker" type="id"/>
+    <string name="ai_device_list_workflow">本地列表流程</string>
+    <string name="ai_device_list_review">打开 %1$s。\n在目标应用中再次确认向下滚动一次，随后核对新画面中的可见文字。</string>
+    <string name="ai_device_list_marker_hint">要核对的完整文字</string>
+    <string name="ai_device_list_marker_invalid">请输入 1–80 字符的可见文字，去掉开头和末尾的空白。</string>
+    <string name="ai_device_list_open">确认打开应用</string>
+    <string name="ai_device_list_scroll_approval">目标应用 %1$s\n向下滚动一次，再核对可见标记。</string>
+    <string name="ai_device_list_found">滚动一次后找到了标记。</string>
+    <string name="ai_device_list_missing">滚动一次后没有找到标记。</string>
+</resources>

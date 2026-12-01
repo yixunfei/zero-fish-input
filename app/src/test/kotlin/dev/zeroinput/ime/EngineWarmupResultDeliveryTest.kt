@@ -7,6 +7,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineWarmupResultDeliveryTest {
+    @Test fun lateOldTicketCannotReplaceTheCurrentUnavailableResult() {
+        val queued = mutableListOf<Runnable>()
+        val results = mutableListOf<EngineWarmupResult>()
+        val delivery = EngineWarmupResultDelivery({ queued += it; true }) { results += it }
+        val engine = TrackingEngine()
+        val old = prepared(engine)
+        val current = EngineWarmupResult.Unavailable(old.ticket + 1, old.request)
+
+        delivery.offer(current)
+        delivery.offer(old)
+        queued.removeAt(0).run()
+
+        assertEquals(listOf(current), results)
+        assertEquals(1, engine.closes)
+        assertTrue(queued.isEmpty())
+        delivery.close()
+    }
+
     @Test fun cancellationDuringPostOrReadinessReleasesPreparedOwnershipAndPropagates() {
         for (duringPost in listOf(true, false)) {
             val engine = TrackingEngine()

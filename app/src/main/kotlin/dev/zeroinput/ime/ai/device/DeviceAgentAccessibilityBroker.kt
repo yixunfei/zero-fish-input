@@ -8,6 +8,7 @@ import java.util.concurrent.RejectedExecutionException
 internal data class DeviceWindowIdentity(val packageName: String, val windowId: Int)
 internal class DeviceTaskLease(
     val taskId: String, val target: DeviceWindowIdentity, val policy: DeviceAgentPolicy,
+    val singleApprovedScroll: Boolean = false,
 ) {
     override fun toString(): String = "DeviceTaskLease(redacted)"
 }
@@ -41,6 +42,7 @@ internal class DeviceAgentAccessibilityBroker(
     private var pendingApproval: String? = null
     private var pendingDecision: ((Boolean) -> Unit)? = null
     private var approvedCall: DeviceActionCall? = null
+    private var fixedScrollIssued = false
     private val observers = CopyOnWriteArrayList<() -> Unit>()
     val connected: Boolean get() = port != null
     val currentGeneration: Long get() = synchronized(lock) { scene }
@@ -73,14 +75,21 @@ internal class DeviceAgentAccessibilityBroker(
         observers.forEach { runCatching(it) }
     }
 
-    fun beginTask(target: String, policy: DeviceAgentPolicy, taskId: String): DeviceTaskLease? {
+    fun beginTask(target: String, policy: DeviceAgentPolicy, taskId: String, singleApprovedScroll: Boolean = false): DeviceTaskLease? {
         if (!evaluator.checkTarget(policy, target).allowed || !runtimeAllowed(policy)) return null
+        val bindingGeneration = synchronized(lock) {
+            if (lease != null) return null
+            scene
+        }
         val source = port ?: return null
         if (!source.unlocked()) return null
         val window = source.currentWindow()?.takeIf { it.packageName == target } ?: return null
         return synchronized(lock) {
+            // Window lookup runs outside the lock. Revocation during lookup also cancels initial binding.
+            if (scene != bindingGeneration) return@synchronized null
             if (lease != null || source !== port || !runtimeAllowed(policy)) return@synchronized null
-            DeviceTaskLease(taskId, window, policy).also { lease = it; scene++ }
+            fixedScrollIssued = false
+            DeviceTaskLease(taskId, window, policy, singleApprovedScroll).also { lease = it; scene++ }
         }
     }
 
@@ -113,13 +122,16 @@ internal class DeviceAgentAccessibilityBroker(
     fun currentWindow(): DeviceWindowIdentity? = port?.currentWindow()
     fun unlocked(): Boolean = port?.unlocked() == true
 
+    /** An event delivered before task binding has no snapshot or approval to retire. */
+    fun windowEventLease(): DeviceTaskLease? = synchronized(lock) { lease }
+
     /** Event sources never read event text or nodes. Own action content changes require a fresh capture afterward. */
-    fun observeWindowEvent(window: DeviceWindowIdentity?, contentChanged: Boolean = false) {
+    fun observeWindowEvent(owner: DeviceTaskLease, window: DeviceWindowIdentity?, contentChanged: Boolean) {
         val revoke = synchronized(lock) {
-            val owner = lease ?: return
+            if (lease !== owner) return
             window != owner.target || contentChanged && executing == null && !settling
         }
-        if (revoke) invalidate()
+        if (revoke) revokeTask(owner)
     }
 
     fun isCurrent(owner: DeviceTaskLease): Boolean {
@@ -139,7 +151,8 @@ internal class DeviceAgentAccessibilityBroker(
         val current = { source === port && snapshotCurrent(owner, token) }
         if (source == null || !current()) { deliver(token, null); return }
         submit({ deliver(token, null) }) {
-            val snapshot = if (current()) runCatching { source.snapshot(owner.policy.allowScreenshots, current) }.getOrNull() else null
+            val screenshot = owner.policy.allowScreenshots && !owner.singleApprovedScroll
+            val snapshot = if (current()) runCatching { source.snapshot(screenshot, current) }.getOrNull() else null
             val delivery = {
                 if (current() && snapshot?.packageName == owner.target.packageName && snapshot.windowId == owner.target.windowId) {
                     synchronized(lock) { if (lease === owner) settling = false }
@@ -165,8 +178,17 @@ internal class DeviceAgentAccessibilityBroker(
                 when {
                     !checked.allowed -> checked
                     executing != null -> DevicePolicyDecision.deny(DevicePolicyReason.SNAPSHOT_EXPIRED)
-                    checked.requiresApproval && approvedCall !== call -> DevicePolicyDecision.deny(DevicePolicyReason.APPROVAL_REQUIRED)
-                    else -> { approvedCall = null; executing = call.callId; checked }
+                    owner.singleApprovedScroll &&
+                        (fixedScrollIssued || call.toolName != "scroll" || call.arguments["direction"] != "down") ->
+                        DevicePolicyDecision.deny(DevicePolicyReason.HARD_BLOCKED)
+                    (checked.requiresApproval || owner.singleApprovedScroll) && approvedCall !== call ->
+                        DevicePolicyDecision.deny(DevicePolicyReason.APPROVAL_REQUIRED)
+                    else -> {
+                        if (owner.singleApprovedScroll) fixedScrollIssued = true
+                        approvedCall = null
+                        executing = call.callId
+                        checked
+                    }
                 }
             }
         }

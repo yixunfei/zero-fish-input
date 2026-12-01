@@ -31,8 +31,16 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
 
 - Engine selection can advance before an editor rejects its commit. One session-local
   pending update freezes engine operations and candidate routing until explicit
-  retry or cancellation. No learning or prediction consumes a rejected edit; privacy
-  tightening and session disposal revoke it. A throwing/missing Android acknowledgement
+  retry or cancellation when the adapter receives an explicit rejection. Android
+  remote dispatch may succeed before the editor applies the commit. Learning
+  therefore waits at most two seconds for a matching selection and composing-span
+  transition, using the current connection and session. Commit dispatch and the
+  selection transition must both complete. Missing, stale and conflicting
+  transitions cannot trigger the prepared write. The callback binds the original
+  personalization deletion generation. The adapter reads no editor text to
+  verify the transition. Overlapping commits wait for a fresh observed preedit
+  before allowing new learning. Privacy tightening and session disposal revoke pending
+  state. A throwing or missing Android dispatch result
   is UNKNOWN and cannot authorize replay. Backspace ends that pending state without
   deleting potentially accepted text. Bounded local drafts reject partial exports
   while a composition or capacity failure remains. Regression cases cover candidate
@@ -915,6 +923,62 @@ provider. Provider retention, connection metadata, malicious model replies and J
 string zeroization limits are documented in the assessment. A prompt cannot bypass
 local insertion, session checks or clipboard authentication.
 
+### Bounded local program execution
+
+Program source and JSON parameters are untrusted data. A typed expression tree
+and a fixed set of pure operations constrain execution. Input bytes, depth, nodes,
+decimal range, collection lengths, cumulative steps and temporary allocations
+limit denial of service. Allocation checks run before string expansion, list
+construction and sort preparation. Sorting also meters key evaluation and actual
+comparisons. The worker checks a monotonic deadline from admission and a stop
+token across parsing, evaluation and output encoding.
+
+The private foreground page uses a single admitted worker and a new request
+identity for each execution. Edit, focus loss, lock, page exit, settings changes
+and AI data clear invalidate publication. The page disables saved content state,
+autofill, text capture and clipboard or share menu actions. Error messages use
+fixed categories and positions. The worker and preview keep no durable content.
+Transient immutable text remains subject to VM garbage collection. The host
+trusts the Android keyboard chosen by the device user for text typed on the page.
+[ADR 0043](adr/0043-bounded-local-programs.md)
+
+### Explicit local workflow approvals
+
+The second stage has two host-side effects with separate approvals.
+Its untrusted surface includes CSV bytes, column selections, template edits,
+picker result URIs and provider-controlled metadata. The reader accepts a
+single task-selected document with byte, shape and type limits. Only parsed
+explicit values enter the pure evaluator, with a local preview before any write.
+URIs and grants stay with the foreground host. Display labels are bounded plain
+text and grant ownership follows the picker token and provider authority.
+
+A stale or reversed picker result, argument or destination swap, nested
+work amplification and replay of consent are explicit negative cases. A
+single-use approval captures the task owner, generation, step, verified
+template and program, canonical inputs and exact document. Write approval also
+binds the preview bytes. The host checks the JSON media type at selection and again after approval. The adapter verifies a non-truncating empty destination
+before the first write. An uncertain write terminates the task and may leave an
+empty or partial document. Provider synchronization is a separate trust
+boundary disclosed at selection. Lock, settings, loss of owner, cancellation
+and expiry drain pending approvals and discard late results. The program page
+and the pure evaluator have only value inputs.
+[ADR 0044](adr/0044-explicit-local-workflow-approvals.md)
+
+### Approved target-app workflow
+
+The fixed sequence uses the existing selected-app launch, device
+window lease, approval surface and action validator. User-controlled marker
+text is compared only with bounded visible non-editable text in a fresh
+snapshot for the same target. Receiving a marker or opening the preview
+does not authorize a scroll. A scroll approval binds the lease, window,
+snapshot, action and direction. Target/window changes, screen lock,
+service loss and policy changes supersede the outstanding approval. The
+broker denies a second dispatch and gates the first downward scroll on
+explicit approval, even under the autonomous setting for existing safe
+actions. The local route requests no screenshot or model response. It stops
+after one scroll and keeps the marker and result on device. Unknown dispatch
+outcomes have no replay. [ADR 0045](adr/0045-approved-target-app-workflow.md)
+
 ## Internal search and panel expansion
 
 Expression search uses an isolated local draft (64 UTF-16 units), full-pinyin or
@@ -1157,6 +1221,13 @@ it does not search or delete user-generation content. Compromise of the
 APK/build toolchain remains a supply-chain review boundary; asset hashes are not
 an authenticity mechanism against a fully modified installed package.
 
+Requested default reuse still verifies all three installed files by length and
+SHA-256. After a failed deployment, a runtime without the prior in-process
+generation verifies the persisted default fallback again before native recovery.
+The receipt becomes current after native conversion. A marked default file with
+a same-length byte change fails the fallback check even when the new request
+cannot deploy.
+
 The build gate's manifest and archive checks remain active with `python -O` or
 `PYTHONOPTIMIZE`; they do not rely on removable assertions. Negative tests reject
 an unreviewed runtime commit and an archive hash mismatch in optimized mode.
@@ -1392,7 +1463,11 @@ actions, tool results and wall time are bounded. Snapshot/package/window/session
 generation checks run before every action. Events, lock screen, service loss,
 foreground-app changes, setting changes, cancellation and timeout revoke pending
 work. Accessibility cache is disabled where supported and nodes are recycled
-inside the service boundary. Visible leaf text and notification title/text are
+inside the service boundary. Idle events retain only bounded window ID and
+package metadata in memory. Task start and action validation still resolve the
+live window. Revocation during the initial window lookup prevents lease creation.
+An observation tied to an old lease cannot revoke a new lease.
+Visible leaf text and notification title/text are
 screened for credential nouns before entering the model request; an incomplete
 snapshot cannot drive coordinate swipes. A locally denied action is returned as a
 bounded rejected turn without executing, while authority loss or a stale snapshot

@@ -1,0 +1,37 @@
+<resources>
+    <item name="ai_local_source" type="id"/>
+    <item name="ai_local_parameters" type="id"/>
+    <item name="ai_local_example" type="id"/>
+    <item name="ai_local_validate" type="id"/>
+    <item name="ai_local_run" type="id"/>
+    <item name="ai_local_stop" type="id"/>
+    <item name="ai_local_status" type="id"/>
+    <item name="ai_local_result" type="id"/>
+    <string name="ai_local_source">表达式</string>
+    <string name="ai_local_parameters">参数（JSON）</string>
+    <string name="ai_local_example">填入示例</string>
+    <string name="ai_local_validate">校验</string>
+    <string name="ai_local_run">运行</string>
+    <string name="ai_local_stop">停止</string>
+    <string name="ai_local_running">正在处理…</string>
+    <string name="ai_local_stopped">已停止。</string>
+    <string name="ai_local_unavailable">请解锁设备并在允许 AI 的工作台中使用。</string>
+    <string name="ai_local_busy">前一次操作正在结束，请稍后重试。</string>
+    <string name="ai_local_valid">表达式和参数通过语法校验。</string>
+    <string name="ai_local_result">运行结果</string>
+    <string name="ai_local_syntax">语法无效。</string>
+    <string name="ai_local_unicode">文本包含无效的 Unicode 字符。</string>
+    <string name="ai_local_variable">未定义的变量。</string>
+    <string name="ai_local_duplicate">记录字段重复。</string>
+    <string name="ai_local_type">值的类型与操作不匹配。</string>
+    <string name="ai_local_field">记录中缺少该字段。</string>
+    <string name="ai_local_number">数值超出十进制精度或范围。</string>
+    <string name="ai_local_division">除数为零。</string>
+    <string name="ai_local_input_size">表达式或参数超出长度限制。</string>
+    <string name="ai_local_structure">结构超出复杂度限制。</string>
+    <string name="ai_local_work">执行超出资源上限。</string>
+    <string name="ai_local_output_size">结果超出长度限制。</string>
+    <string name="ai_local_timeout">处理超时。</string>
+    <string name="ai_local_parameter_position">参数位置 %1$d</string>
+    <string name="ai_local_source_position">表达式位置 %1$d</string>
+</resources>

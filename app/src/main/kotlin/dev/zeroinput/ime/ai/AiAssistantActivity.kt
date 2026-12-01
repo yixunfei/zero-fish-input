@@ -25,6 +25,8 @@ import dev.zeroinput.ime.ai.device.DeviceCapabilityOverview
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ai.device.AiDeviceAgentActivity
+import dev.zeroinput.ime.ai.program.AiLocalProgramActivity
+import dev.zeroinput.ime.ai.workflow.AiLocalWorkflowActivity
 import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.ui.AiAssistantPanelView
 import dev.zeroinput.ime.ui.AiContextCommand
@@ -145,6 +147,16 @@ class AiAssistantActivity : AppCompatActivity() {
         panel.onSkills = ::showSkills
         panel.onNativeAssistant = {
             if (allowed()) { skillNavigationDialog?.dismiss(); skillNavigationDialog = AiNativeAssistantSetup.show(this, ::allowed) }
+        }
+        panel.onLocalProgram = {
+            if (allowed() && hasWindowFocus() && graph.aiConfigurationSnapshot()?.enabled == true) {
+                startActivity(Intent(this, AiLocalProgramActivity::class.java))
+            }
+        }
+        panel.onLocalWorkflow = {
+            if (allowed() && hasWindowFocus() && graph.aiConfigurationSnapshot()?.enabled == true) {
+                startActivity(Intent(this, AiLocalWorkflowActivity::class.java))
+            }
         }
         panel.onToolTask = {
             if (allowed()) {
@@ -278,6 +290,7 @@ class AiAssistantActivity : AppCompatActivity() {
             else -> R.string.ai_assistant_ready
         }
         panel.ready(getString(message), ready, graph.settings.aiThinkingVisible)
+        panel.enableLocalTools(allowed() && config?.enabled == true)
         workbench.refreshModels()
     }
 

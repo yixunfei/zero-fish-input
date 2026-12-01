@@ -121,7 +121,6 @@ internal class FallbackPinyinEngine(
 
     override fun selectSyllable(): EngineUpdate {
         if (input.isEmpty()) return EngineUpdate(snapshot, consumed = false)
-        editComposition(EngineKey.Character("'"))?.let { return it }
         syllableOnly = true
         return refresh()
     }
@@ -179,27 +178,38 @@ internal class FallbackPinyinEngine(
         val raw = remaining.drop(leading)
         val found = ArrayList<Choice>()
         if (!syllableOnly) {
-            val compact = raw.replace("'", "")
-            val complete = readingIndex[compact].orEmpty()
+            val code = lookupCode(raw)
+            val complete = readingIndex[code].orEmpty()
             val recovered = if (leading == 0 && consumed == 0) mixedRecovery(raw) else emptyList()
-            for ((reading, words) in complete + recovered + completionIndex[compact].orEmpty()) {
+            for ((reading, words) in complete + recovered + completionIndex[code].orEmpty()) {
                 words.forEach { found += Choice(it, reading, remaining.length) }
             }
         }
-        // A completion may consume the whole input, but only a complete
-        // reading may consume a segment and leave a suffix to be converted.
+        // An explicit separator also terminates an abbreviated initial, so selecting
+        // its candidate must leave the next syllable in the composition.
         val prefixIndex = if (syllableOnly) syllableIndex else readingIndex
-        val prefixes = (1..raw.length).filter { raw.substring(0, it).replace("'", "") in prefixIndex }
+        val boundary = raw.indexOf('\'')
+        val first = if (boundary > 0) raw.take(boundary) else ""
+        val initials = if (abbreviatedPinyin && (first.length == 1 || first in setOf("zh", "ch", "sh")))
+            completionIndex[first].orEmpty().filter { (reading, _) -> reading !in compoundSyllables } else emptyList()
+        val prefixes = (1..raw.length).filter {
+            raw[it - 1] != '\'' && (lookupCode(raw.take(it)) in prefixIndex || it == boundary && initials.isNotEmpty())
+        }
         val lengths = if (syllableOnly) prefixes.take(1) else prefixes.reversed()
         for (length in lengths) {
-            val prefix = raw.substring(0, length).replace("'", "")
+            val prefix = lookupCode(raw.take(length))
             val trailing = raw.drop(length).takeWhile { it == '\'' }.length
-            for ((reading, words) in prefixIndex.getValue(prefix)) {
+            for ((reading, words) in prefixIndex[prefix].orEmpty() + (if (length == boundary) initials else emptyList())) {
                 words.forEach { found += Choice(it, reading, leading + length + trailing) }
             }
         }
         choices = found.distinctBy { it.text to it.consumed }
         return render()
+    }
+
+    private fun lookupCode(raw: String): String {
+        val code = raw.trimEnd('\'')
+        return if ("''" in code) code.replace(repeatedSeparators, "'") else code
     }
 
     private fun mixedRecovery(raw: String): List<Pair<String, List<String>>> {
@@ -234,6 +244,7 @@ internal class FallbackPinyinEngine(
 
     private companion object {
         const val MAX_INPUT = 128
+        val repeatedSeparators = Regex("'{2,}")
         val phrases = mapOf(
             "a" to listOf("啊", "阿"), "ai" to listOf("爱", "哎", "唉"),
             "an" to listOf("安", "按", "案"), "ba" to listOf("吧", "八", "把"),
@@ -277,22 +288,20 @@ internal class FallbackPinyinEngine(
                 for ((reading, values) in phrases) {
                     val entry = reading to values
                     for (variant in FuzzyPinyinMatcher.variants(reading, options, syllables)) {
-                        val code = if (options.effectiveDoublePinyinScheme == DoublePinyinScheme.OFF) variant
-                            else compoundSyllables[variant]?.joinToString("") {
-                                DoublePinyin.encode(it, options.effectiveDoublePinyinScheme).orEmpty()
-                            } ?: DoublePinyin.encode(variant, options.effectiveDoublePinyinScheme) ?: continue
-                        val current = get(code).orEmpty()
-                        if (entry !in current) put(code, if (variant == reading) listOf(entry) + current else current + entry)
-                        if (options.keyboardLayout == ChineseKeyboardLayout.NINE_KEY) {
-                            val numeric = variant.map(NineKeyReadings::digitFor).joinToString("")
-                            val numericEntries = get(numeric).orEmpty()
-                            if (entry !in numericEntries) put(numeric, numericEntries + entry)
+                        for (spelling in spellingCodes(variant, compoundSyllables[reading], options.effectiveDoublePinyinScheme)) {
+                            val current = get(spelling).orEmpty()
+                            if (entry !in current) put(spelling, if (variant == reading) listOf(entry) + current else current + entry)
+                            if (options.keyboardLayout == ChineseKeyboardLayout.NINE_KEY) {
+                                val numeric = spelling.map { if (it == '\'') it else NineKeyReadings.digitFor(it) }.joinToString("")
+                                val numericEntries = get(numeric).orEmpty()
+                                if (entry !in numericEntries) put(numeric, numericEntries + entry)
+                            }
                         }
                     }
                     if (options.abbreviatedPinyin && options.keyboardLayout == ChineseKeyboardLayout.FULL &&
                         options.effectiveDoublePinyinScheme == DoublePinyinScheme.OFF) {
                         val parts = compoundSyllables[reading] ?: continue
-                        for (code in shortCodes(parts)) {
+                        for (code in shortCodes(parts, "") + shortCodes(parts, "'")) {
                             val current = get(code).orEmpty()
                             if (entry !in current) put(code, current + entry)
                         }
@@ -301,9 +310,20 @@ internal class FallbackPinyinEngine(
             }
         }
 
-        private fun shortCodes(parts: List<String>): List<String> = parts.fold(listOf("")) { codes, part ->
+        // The small fallback lexicon has single syllables and two-syllable phrases.
+        // Fuzzy variants alter at most one syllable, so the untouched end fixes the boundary.
+        private fun spellingCodes(variant: String, parts: List<String>?, scheme: DoublePinyinScheme): List<String> {
+            fun encode(part: String) = if (scheme == DoublePinyinScheme.OFF) part else DoublePinyin.encode(part, scheme)
+            if (parts == null) return listOfNotNull(encode(variant))
+            val boundary = if (variant.endsWith(parts.last())) variant.length - parts.last().length else parts.first().length
+            val first = encode(variant.take(boundary)) ?: return emptyList()
+            val second = encode(variant.drop(boundary)) ?: return emptyList()
+            return listOf(first + second, "$first'$second")
+        }
+
+        private fun shortCodes(parts: List<String>, separator: String): List<String> = parts.fold(listOf("")) { codes, part ->
             val forms = listOfNotNull(part, part.take(1), part.take(2).takeIf { it in setOf("zh", "ch", "sh") }).distinct()
-            codes.flatMap { prefix -> forms.map { prefix + it } }
+            codes.flatMap { prefix -> forms.map { if (prefix.isEmpty()) it else prefix + separator + it } }
         }
 
         private fun buildCompletions(

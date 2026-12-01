@@ -1,6 +1,68 @@
 # APK size optimization
 
-Date: 2026-11-05. Status: lossless improvements verified; strict size target not met.
+Updated 2026-12-01. The full ARM64 Release exceeds the 80 MB target. The lite Release meets it.
+
+## ARM64 Release repacking, 2026-12-01
+
+Measured the current 0.7.8 working tree with the same source, ABI, R8 configuration
+and required native Rime for both resource bundles. Each comparison uses the
+physical unsigned APK before and after Build Tools 36.0.0 `zipalign -z -P 16 4`.
+The optional host-side step recompresses DEFLATE entries before signing. Android
+continues to use the original entry names, storage methods and decoded bytes.
+
+| ARM64 package | Gradle APK (bytes) | Repacked APK (bytes) | Saved | 80,000,000-byte target |
+| --- | ---: | ---: | ---: | --- |
+| Full Release | 84,260,606 | 83,503,990 | 756,616 (0.90%) | 3,503,990 over |
+| Lite Release | 72,240,573 | 71,773,045 | 467,528 (0.65%) | 8,226,955 under |
+
+The December 1 full ARM64 Debug delivery measured 97,954,586 bytes. The archived
+November 23 universal Debug delivery measured 109,417,270 bytes across ARM64,
+ARMv7 and x86_64. These Debug builds include Debug code and wording fixtures.
+The universal archive predates the current source.
+
+| Full Release component | Before (compressed bytes) | After (compressed bytes) |
+| --- | ---: | ---: |
+| Rime prebuilt assets | 25,545,742 | 25,545,709 |
+| Rime dictionary archives | 19,319,192 | 19,319,192 |
+| Emoji artwork, catalog and notices | 15,927,657 | 15,887,649 |
+| Mini INT8 model and vocabulary | 12,019,776 | 11,730,689 |
+| Native libraries | 4,856,708 | 4,667,674 |
+| Code and Android resources | 4,468,799 | 4,333,413 |
+| Other asset groups | 1,340,767 | 1,237,514 |
+| ZIP overhead | 781,965 | 782,150 |
+
+Rime, Emoji and Mini together account for 86.8% of the optimized full
+APK. All 3,972 WebPs contain a single lossless VP8L chunk. The 19 XZ entries
+already use ZIP storage without another compression layer. The largest gains
+from this step came from Mini (289,087 bytes), native libraries (189,034)
+and code/resources (135,386). Further asset-format work would need separate
+deployment and latency measurements.
+
+The verifier compared all 4,906 full and 4,904 lite entries against their
+Gradle inputs, checking order, paths, storage methods, lengths and SHA-256 of
+decoded content. Both APKs passed ARM64 resource verification and alignment.
+Separate test-key copies passed v2/v3 signature verification and post-signing
+alignment. No ARM64 device installation or startup benchmark was performed.
+The unpacked data size is identical. The figures measure transfer size.
+
+From the repository root, use the following opt-in commands. The full example
+explicitly uses the measured Gradle baseline as the delivery ceiling. The size
+report always retains the project's independent 80,000,000-byte target.
+
+```powershell
+./tools/package-compact-release.ps1 -Bundle full -MaxApkBytes 84260606
+./tools/package-compact-release.ps1 -Bundle lite
+```
+
+Each invocation creates a separate `build/compact-release/` run directory with
+the unsigned APK and `APK-SIZE.json`. A failed size gate exits with an error
+and leaves the diagnostic report in that directory. Set `-SdkRoot` if the SDK
+is configured only in `local.properties`. Run the command before release signing.
+
+Measured optimized APK SHA-256 values:
+
+- Full: `b6e6b1287b526600a524e3bf6b863b2902e58655f2854fdbc2e4b4d880c9b814`.
+- Lite: `1011183bcebfe80c2d85eabb82845f0e76641ec9c9b3f46ac5f6fe503aa11f77`.
 
 ## Steganography review, 2026-11-22
 

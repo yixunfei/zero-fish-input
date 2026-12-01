@@ -7,6 +7,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
 
     private var predicted = Selection(start, end)
     private var observed = predicted
+    private var reported = observed
     private var composingStart: Int? = null
     private val pending = ArrayDeque<Selection>()
     private val acknowledged = ArrayDeque<Selection>()
@@ -32,11 +33,16 @@ internal class EditorSelectionState(start: Int, end: Int) {
 
     fun updated(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
         previousStart: Int = -1, previousEnd: Int = -1): Boolean {
+        val next = Selection(start, end, composingStart, composingEnd)
+        // Learn from the platform's selection chain independently of speculative
+        // cursor positions used to keep typing responsive through coalesced updates.
+        if (reported.start < 0 || reported.end < 0 ||
+            reported.start == previousStart && reported.end == previousEnd) reported = next
         // The platform callback has no editor token. Reject unrelated known
         // origins before they can acknowledge or change this session's state.
         if (!acceptsPrevious(previousStart, previousEnd)) return false
         val previous = observed
-        observed = Selection(start, end, composingStart, composingEnd)
+        observed = next
         if (unanchored.isNotEmpty() && anchorUnknownSelection()) return false
         // Android coalesces updates. The composing range distinguishes a final
         // commit from an earlier preedit with the same cursor position.
@@ -75,6 +81,32 @@ internal class EditorSelectionState(start: Int, end: Int) {
     fun verifiedRange(length: Int): CommitRange? = committed?.takeIf {
         pending.isEmpty() && observed == Selection(it.end, it.end) && it.end - it.start == length
     }
+
+    fun expectedCommitRange(length: Int): CommitRange? {
+        // Android can report dispatch success for a prior edit the host rejected.
+        // Only an observed replacement origin can confirm a later write.
+        val start = reported.replacementStart()
+        if (start < 0 || length <= 0 || start > Int.MAX_VALUE - length) return null
+        return CommitRange(start, start + length)
+    }
+
+    fun reportedSelection(): Selection = reported
+
+    fun confirmsCommit(range: CommitRange, before: Selection, oldStart: Int, oldEnd: Int): Boolean {
+        return followsObservation(before, oldStart, oldEnd) && before.replacementStart() == range.start &&
+            reported == Selection(range.end, range.end)
+    }
+
+    fun confirmsComposition(length: Int, before: Selection, oldStart: Int, oldEnd: Int): Boolean {
+        return followsObservation(before, oldStart, oldEnd) && reported.composingStart >= 0 &&
+            reported.composingEnd - reported.composingStart == length &&
+            reported.start == reported.composingEnd && reported.start == reported.end
+    }
+
+    private fun followsObservation(before: Selection, oldStart: Int, oldEnd: Int): Boolean =
+        oldStart >= 0 && oldEnd >= 0 && before.start == oldStart && before.end == oldEnd && before != reported
+
+    private fun Selection.replacementStart(): Int = composingStart.takeIf { it >= 0 } ?: minOf(start, end)
 
     fun hasCommitAt(start: Int, length: Int): Boolean =
         committed?.let { it.start == start && it.end - it.start == length } == true
@@ -140,6 +172,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         unanchored.clear()
         predicted = Selection(-1, -1)
         observed = predicted
+        reported = observed
     }
 
     private fun anchorUnknownSelection(): Boolean {

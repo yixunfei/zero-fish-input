@@ -8,8 +8,8 @@ import dev.zeroinput.ime.concurrency.recoverable
  * A Handler callback can be removed during service destruction after the
  * worker has already detached the result from [EngineWarmupCoordinator].  The
  * delivery object closes that orphaned result and makes replacement/rejection
- * paths explicit.  At most one Runnable is queued, and it always consumes the
- * newest result.  Only the callback that still owns a result may hand it to
+ * paths explicit. At most one Runnable is queued, and it consumes the
+ * highest offered ticket. Only the callback that still owns a result may hand it to
  * the service; PreparedInputEngine makes the final close idempotent after a
  * successful controller handoff.
  */
@@ -21,6 +21,7 @@ internal class EngineWarmupResultDelivery(
 ) : AutoCloseable {
     private val lock = Any()
     private var pending: EngineWarmupResult? = null
+    private var latestTicket = Long.MIN_VALUE
     private var deliveryPosted = false
     private var deliveryRunnable: Runnable? = null
     private var closed = false
@@ -31,7 +32,9 @@ internal class EngineWarmupResultDelivery(
         var replaced: EngineWarmupResult? = null
         var runnableToPost: Runnable? = null
         synchronized(lock) {
-            if (!closed) {
+            if (pending === result) return
+            if (!closed && result.ticket > latestTicket) {
+                latestTicket = result.ticket
                 replaced = pending
                 pending = result
                 accepted = true

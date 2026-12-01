@@ -40,16 +40,6 @@ class PinyinCursorEditingTest {
         assertEquals("c'h", update.snapshot.rawInput)
         assertEquals("c'h", update.snapshot.composition)
         assertEquals(CompositionSelection(2), update.snapshot.selection)
-    }
-
-    @Test fun splitAtThePositionedCaretInsertsAVisibleDelimiter() {
-        val engine = FallbackPinyinEngine()
-        engine.restoreComposition("ch")
-        engine.selectComposition(CompositionSelection(1))
-        val update = engine.selectSyllable()
-        assertEquals("c'h", update.snapshot.rawInput)
-        assertEquals("c'h", update.snapshot.composition)
-        assertEquals(CompositionSelection(2), update.snapshot.selection)
         assertTrue(update.committedText.isEmpty())
         assertEquals("ch", engine.handle(EngineKey.Backspace).snapshot.rawInput)
     }

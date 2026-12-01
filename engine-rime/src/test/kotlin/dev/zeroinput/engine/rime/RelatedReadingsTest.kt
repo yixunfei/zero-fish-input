@@ -13,6 +13,12 @@ class RelatedReadingsTest {
         assertTrue("li'hao" in readings.alternatives("nihao"))
         assertTrue("gon" in readings.alternatives("gong"))
     }
+    @Test fun explicitBoundariesSurviveRelatedReadingExpansion() {
+        val near = RelatedReadings(listOf("xi", "an", "xian", "xiang", "ang"))
+        assertEquals(listOf("xi'ang"), near.alternatives("xi'an"))
+        assertTrue(near.alternatives("x'ian").isEmpty())
+    }
+
     @Test fun `invalid and excessively ambiguous inputs have bounded expansion`() {
         assertTrue(readings.alternatives("64").isEmpty())
         assertTrue(readings.alternatives("ni".repeat(40)).isEmpty())

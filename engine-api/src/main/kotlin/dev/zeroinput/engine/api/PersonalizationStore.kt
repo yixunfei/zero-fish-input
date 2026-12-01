@@ -19,6 +19,12 @@ interface PersonalizationStore {
 
     fun recordUse(id: String, learningAllowed: Boolean)
 
+    /** Prepares an edit's learning without writing. Queued stores bind the current deletion generation here. */
+    fun prepareLearning(shortcut: String, value: String, language: InputLanguage): () -> Unit =
+        { learn(shortcut, value, language, learningAllowed = true) }
+
+    fun prepareUsageRecord(id: String): () -> Unit = { recordUse(id, learningAllowed = true) }
+
     /**
      * Invalidates writes that were accepted before the current privacy
      * policy became stricter.  Implementations that do not queue work may

@@ -36,11 +36,12 @@ class PinyinEditingInteractionTest {
             val split = descendants(panel).filterIsInstance<TextView>().single {
                 it.isShown && it.text == panel.context.getString(UiR.string.key_segment)
             }
-            assertFalse(split.isLongClickable)
+            assertTrue(split.isLongClickable)
             split.performClick()
-            assertEquals(listOf(KeyboardAction.SelectSyllable), actions)
+            split.performLongClick()
+            assertEquals(listOf(KeyboardAction.InsertPinyinSeparator, KeyboardAction.SelectSyllable), actions)
             click(panel, UiR.string.keyboard_tools)
-            assertFalse(descendants(panel).any { it.isShown && it.contentDescription == panel.context.getString(UiR.string.select_single_syllable) && it !== split })
+            assertFalse(descendants(panel).any { it.isShown && it.contentDescription == panel.context.getString(UiR.string.pinyin_separator) && it !== split })
             panel.navigateBack()
             panel.renderSession(InputSessionState(language = InputLanguage.ENGLISH))
             assertNotNull(descendants(panel).firstOrNull { it.isShown && it.contentDescription == panel.context.getString(UiR.string.key_shift) })
@@ -127,15 +128,15 @@ class PinyinEditingInteractionTest {
                     panel.renderSession(InputSessionState(snapshot = engine.snapshot))
                 }
                 panel.onKeyboardAction = { action ->
-                    assertEquals(KeyboardAction.SelectSyllable, action)
-                    engine.selectSyllable()
+                    assertEquals(KeyboardAction.InsertPinyinSeparator, action)
+                    engine.handle(EngineKey.Character("'"))
                     panel.renderSession(InputSessionState(snapshot = engine.snapshot))
                 }
                 panel.renderSession(InputSessionState(snapshot = engine.snapshot))
                 measure(panel)
                 touch(editor(panel), MotionEvent.ACTION_DOWN, 1)
                 touch(editor(panel), MotionEvent.ACTION_UP, 1)
-                click(panel, UiR.string.select_single_syllable)
+                click(panel, UiR.string.pinyin_separator)
                 assertEquals("c'h", editor(panel).text.toString())
                 assertEquals(CompositionSelection(2), engine.snapshot.selection)
             }

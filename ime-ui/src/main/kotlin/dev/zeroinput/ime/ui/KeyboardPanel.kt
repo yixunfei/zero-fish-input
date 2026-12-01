@@ -252,7 +252,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         if (syllableSelection == value) return
         syllableSelection = value
         val spec = shiftSpec ?: return
-        keys.filter { it.boundAction == KeyboardAction.Shift || it.boundAction == KeyboardAction.SelectSyllable }
+        keys.filter { it.boundAction == KeyboardAction.Shift || it.boundAction == KeyboardAction.InsertPinyinSeparator }
             .forEach { bind(it, spec) }
     }
 
@@ -379,14 +379,16 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         }
         if (spec.action == KeyboardAction.Shift) {
             setOnLongClickListener {
+                if (boundAction == KeyboardAction.InsertPinyinSeparator) {
+                    handleAction(KeyboardAction.SelectSyllable)
+                    return@setOnLongClickListener true
+                }
                 if (boundAction != KeyboardAction.Shift) return@setOnLongClickListener false
                 onUserInteraction()
                 shift = if (shift == Shift.LOCKED) Shift.OFF else Shift.LOCKED
                 render()
                 true
             }
-            ViewCompat.replaceAccessibilityAction(this, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
-                context.getString(R.string.key_caps_lock)) { _, _ -> performLongClick() }
         }
         alternativesFor(spec)?.let { alternatives ->
             setOnLongClickListener { showAlternatives(this, alternatives); true }
@@ -471,16 +473,14 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             original.copy(label = if (composing || editor.enterAction == EnterAction.NEW_LINE) "↵" else label, contentDescription = label)
         } else if (original.action == KeyboardAction.Shift) {
             if (syllableSelection) original.copy(label = context.getString(R.string.key_segment),
-                contentDescription = context.getString(R.string.select_single_syllable), action = KeyboardAction.SelectSyllable)
+                contentDescription = context.getString(R.string.pinyin_separator), action = KeyboardAction.InsertPinyinSeparator)
             else original.copy(label = if (shift == Shift.LOCKED) "⇪" else "⇧")
         } else original
         view.bind(spec, preserveCaseGesture)
         if (original.action == KeyboardAction.Shift) {
-            view.isLongClickable = !syllableSelection
-            if (syllableSelection) ViewCompat.removeAccessibilityAction(view,
-                AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK.id)
-            else ViewCompat.replaceAccessibilityAction(view, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
-                context.getString(R.string.key_caps_lock)) { _, _ -> view.performLongClick() }
+            val longPressLabel = if (syllableSelection) R.string.select_single_syllable else R.string.key_caps_lock
+            ViewCompat.replaceAccessibilityAction(view, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                context.getString(longPressLabel)) { _, _ -> view.performLongClick() }
         }
         androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(view, 10,
             if (spec.label.length > 2) 13 else 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP)

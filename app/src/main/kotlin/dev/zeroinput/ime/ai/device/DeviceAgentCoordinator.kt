@@ -54,6 +54,24 @@ internal class DeviceAgentCoordinator(
         stage6TargetLabels: Map<DeviceStage6Capability, String> = emptyMap(),
         releaseStage6Targets: () -> Unit = {},
         listener: (DeviceAgentEvent) -> Unit,
+    ): AiRequestHandle = startTask(task, targetPackage, policy, attachments, stage6Targets, stage6TargetLabels,
+        releaseStage6Targets, null, listener)
+
+    fun startListWorkflow(targetPackage: String, policy: DeviceAgentPolicy, workflow: DeviceListWorkflow,
+        listener: (DeviceAgentEvent) -> Unit): AiRequestHandle =
+        startTask(text.listWorkflow, targetPackage, policy.copy(allowScreenshots = false), emptyList(), emptyMap(),
+            emptyMap(), {}, workflow, listener)
+
+    private fun startTask(
+        task: String,
+        targetPackage: String,
+        policy: DeviceAgentPolicy,
+        attachments: List<AiAttachment>,
+        stage6Targets: Map<DeviceStage6Capability, String>,
+        stage6TargetLabels: Map<DeviceStage6Capability, String>,
+        releaseStage6Targets: () -> Unit,
+        workflow: DeviceListWorkflow?,
+        listener: (DeviceAgentEvent) -> Unit,
     ): AiRequestHandle {
         val handle: Task
         synchronized(lock) {
@@ -66,7 +84,8 @@ internal class DeviceAgentCoordinator(
                 post { listener(DeviceAgentEvent.Failed(text.unavailable)) }
                 return object : AiRequestHandle { override fun cancel() = Unit }
             }
-            handle = Task(task, targetPackage, policy, attachments, stage6Targets, stage6TargetLabels, releaseStage6Targets, listener)
+            handle = Task(task, targetPackage, policy, attachments, stage6Targets, stage6TargetLabels,
+                releaseStage6Targets, workflow, listener)
             active = handle
             timelineOwner = handle.id
             eventHistory = emptyList()
@@ -93,6 +112,7 @@ internal class DeviceAgentCoordinator(
         stage6Targets: Map<DeviceStage6Capability, String>,
         stage6TargetLabels: Map<DeviceStage6Capability, String>,
         private val releaseStage6Targets: () -> Unit,
+        private var workflow: DeviceListWorkflow?,
         private val listener: (DeviceAgentEvent) -> Unit,
     ) : AiRequestHandle {
         private val attachments = attachments.map { attachment ->
@@ -102,6 +122,7 @@ internal class DeviceAgentCoordinator(
         private var stage6TargetLabels = stage6TargetLabels.toMap()
         val id: String = UUID.randomUUID().toString()
         var deadline: AutoCloseable? = null
+        private var listSettle: AutoCloseable? = null
         private var ended = false
         private var lease: DeviceTaskLease? = null
         private var providerHandle: AiRequestHandle? = null
@@ -125,9 +146,11 @@ internal class DeviceAgentCoordinator(
             state(DeviceAgentState.CONFIGURING)
             val ready = evaluator.checkReady(policy, broker.connected, broker.connected, broker.unlocked(), target, broker.currentWindow()?.packageName)
             if (!ready.allowed) return fail(ready.reason.name)
-            val owner = broker.beginTask(target, policy, id) ?: return fail("Device task authorization unavailable")
+            val fixed = workflow != null
+            val owner = broker.beginTask(target, policy, id, singleApprovedScroll = fixed)
+                ?: return fail("Device task authorization unavailable")
             lease = owner
-            if (policy.approvalMode == DeviceApprovalMode.TASK || attachments.isNotEmpty() || stage6Targets.isNotEmpty()) {
+            if (!fixed && (policy.approvalMode == DeviceApprovalMode.TASK || attachments.isNotEmpty() || stage6Targets.isNotEmpty())) {
                 val approval = "task-$id"
                 approvalId = approval
                 state(DeviceAgentState.PLAN_REVIEW)
@@ -152,8 +175,30 @@ internal class DeviceAgentCoordinator(
                 }
                 snapshotToken = token
                 snapshot = value
-                requestModel()
+                val local = workflow
+                if (local == null) requestModel() else planListStep(owner, local, value)
             } }
+        }
+
+        private fun planListStep(owner: DeviceTaskLease, plan: DeviceListWorkflow, frame: DeviceScreenSnapshot) {
+            if (!plan.accepts(frame)) return fail("Protected or incomplete list")
+            if (actionCount == 1) {
+                finish(DeviceAgentEvent.Completed(if (plan.matches(frame)) text.listMarkerFound else text.listMarkerMissing))
+                return
+            }
+            val call = plan.scroll(frame, "list-$id") ?: return fail("No unique scrollable list")
+            val definition = requireNotNull(DeviceActionCatalog.find("scroll"))
+            val decision = evaluator.checkAction(policy, definition, call, frame, owner.target.packageName)
+            if (!decision.allowed) return fail(decision.reason.name)
+            pending = call
+            approvalId = call.callId
+            state(DeviceAgentState.ACTION_APPROVAL)
+            val details = text.listScrollApproval(target)
+            emit(DeviceAgentEvent.ApprovalRequired(call, definition, details))
+            if (!broker.presentApproval(owner, call.callId, text.actionTitle, details, call, snapshotToken,
+                    oneShotOnly = true) { accepted ->
+                    synchronized(lock) { if (valid()) approvalConsumed(call.callId, accepted) }
+                }) fail("Approval surface unavailable")
         }
 
         private fun requestModel() {
@@ -298,10 +343,16 @@ internal class DeviceAgentCoordinator(
             DeviceAgentActionDispatcher(broker, evaluator).dispatch(owner, snapshotToken, frame, call) { result -> synchronized(lock) {
                 if (!valid()) return@synchronized
                 if (result.callId != call.callId) return@synchronized fail("Invalid action result")
-                history = history + DeviceAgentTurn(call, result, continuation)
+                if (workflow == null) history = history + DeviceAgentTurn(call, result, continuation)
                 continuation = emptyList()
                 emit(DeviceAgentEvent.ActionFinished(result))
-                if (result.status != DeviceActionResultStatus.SUCCESS) fail(result.summary) else observe()
+                if (result.status != DeviceActionResultStatus.SUCCESS) {
+                    fail(result.summary)
+                } else if (workflow == null) {
+                    observe()
+                } else {
+                    listSettle = schedule(250L) { synchronized(lock) { if (valid()) observe() } }
+                }
             } }
         }
 
@@ -397,6 +448,8 @@ internal class DeviceAgentCoordinator(
             requestSerial++
             deadline?.close()
             deadline = null
+            listSettle?.close()
+            listSettle = null
             providerHandle?.cancel()
             providerHandle = null
             releaseSnapshot()
@@ -408,6 +461,7 @@ internal class DeviceAgentCoordinator(
             pending = null
             approvalId = null
             taskText = ""
+            workflow = null
             usedCallIds.clear()
             availableToolNames = emptySet()
             stage6Targets = emptyMap()

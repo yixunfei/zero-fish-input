@@ -1,0 +1,29 @@
+<resources>
+    <string name="ai_local_source">Expression</string>
+    <string name="ai_local_parameters">Parameters (JSON)</string>
+    <string name="ai_local_example">Fill in example</string>
+    <string name="ai_local_validate">Validate</string>
+    <string name="ai_local_run">Run</string>
+    <string name="ai_local_stop">Stop</string>
+    <string name="ai_local_running">Working…</string>
+    <string name="ai_local_stopped">Stopped.</string>
+    <string name="ai_local_unavailable">Unlock your device and enable AI in the workbench to continue.</string>
+    <string name="ai_local_busy">The previous operation is ending. Try again in a moment.</string>
+    <string name="ai_local_valid">The expression and parameters passed syntax validation.</string>
+    <string name="ai_local_result">Result</string>
+    <string name="ai_local_syntax">Invalid syntax.</string>
+    <string name="ai_local_unicode">The text contains invalid Unicode.</string>
+    <string name="ai_local_variable">Undefined variable.</string>
+    <string name="ai_local_duplicate">Duplicate record field.</string>
+    <string name="ai_local_type">This operation cannot use that value type.</string>
+    <string name="ai_local_field">The record is missing a field.</string>
+    <string name="ai_local_number">The number exceeds the decimal range or precision.</string>
+    <string name="ai_local_division">Division by zero.</string>
+    <string name="ai_local_input_size">The expression or parameters are too long.</string>
+    <string name="ai_local_structure">The structure is too complex.</string>
+    <string name="ai_local_work">The operation exceeded its resource limits.</string>
+    <string name="ai_local_output_size">The result is too long.</string>
+    <string name="ai_local_timeout">The operation timed out.</string>
+    <string name="ai_local_parameter_position">Parameter position %1$d</string>
+    <string name="ai_local_source_position">Expression position %1$d</string>
+</resources>

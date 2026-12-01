@@ -363,17 +363,6 @@ class StegoPanelView internal constructor(context: Context, private val dockDraf
         }
     }
 
-    fun resetWorkspace() {
-        onAction = {}
-        onCaret = {}
-        onSelectAlgorithm = { _, _ -> }
-        onAlgorithmWidth = {}
-        onAlgorithmEarlier = {}
-        onPasteRequested = {}
-        onKeyBits = {}
-        clear()
-    }
-
     fun clear() {
         draft.text = ""; draft.renderCaret(null); status.text = ""; options.text = ""
         actionNotice.text = ""; actionNotice.visibility = GONE

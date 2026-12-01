@@ -120,7 +120,7 @@ class KeyboardEditorIntegrationTest {
             }
             await { (findKey(UiR.string.key_language) as? TextView)?.text.toString() == "中" }
             onMain { for (letter in "chaxun") key(panel(), letter.toString()).performClick() }
-            await { views(panel()).any { it.isShown && it.contentDescription == it.context.getString(UiR.string.select_single_syllable) } }
+            await { views(panel()).any { it.isShown && it.contentDescription == it.context.getString(UiR.string.pinyin_separator) } }
             onMain {
                 val composition = views(panel()).filterIsInstance<TextView>().single { it.javaClass.simpleName == "CompositionEditorView" }
                 assertTrue(composition.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION,

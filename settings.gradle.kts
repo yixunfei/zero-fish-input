@@ -33,4 +33,5 @@ include(
     ":security",
     ":user-data",
     ":ai-api",
+    ":local-program",
 )

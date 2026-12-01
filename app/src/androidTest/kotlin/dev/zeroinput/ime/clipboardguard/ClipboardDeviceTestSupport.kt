@@ -97,6 +97,44 @@ internal object ClipboardDeviceTestSupport {
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
+    fun publicDocumentPickerShown() = documentPickerRoot() != null
+
+    fun publicDocumentPickerHasLabel(label: String) = pickerControl(label, false) != null
+
+    fun clickPublicDocumentPickerControl(label: String, description: Boolean = false): Boolean {
+        val control = pickerControl(label, description) ?: return false
+        val accessible = generateSequence(control) { it.parent }.firstOrNull { it.isClickable && it.isEnabled }
+        if (accessible?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
+        if (!control.isEnabled) return false
+        val bounds = Rect().also(control::getBoundsInScreen)
+        if (bounds.isEmpty) return false
+        val down = SystemClock.uptimeMillis()
+        injectTouch(MotionEvent.ACTION_DOWN, down, bounds.centerX(), bounds.centerY())
+        injectTouch(MotionEvent.ACTION_UP, down, bounds.centerX(), bounds.centerY())
+        return true
+    }
+
+    private fun pickerControl(label: String, description: Boolean): AccessibilityNodeInfo? {
+        val window = documentPickerRoot() ?: return null
+        // DocumentsUI leaves the directory tree visible to accessibility behind the open drawer.
+        val root = window.findAccessibilityNodeInfosByViewId("${window.packageName}:id/roots_list")
+            .firstOrNull { it.isVisibleToUser } ?: window
+        return if (description) pickerNodes(root).firstOrNull { it.contentDescription?.toString() == label }
+        else root.findAccessibilityNodeInfosByText(label).firstOrNull {
+            it.text?.toString()?.equals(label, ignoreCase = true) == true && it.isVisibleToUser
+        }
+    }
+
+    private fun pickerNodes(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
+        yield(node)
+        repeat(node.childCount) { index -> node.getChild(index)?.let { yieldAll(pickerNodes(it)) } }
+    }
+
+    private fun documentPickerRoot() = roots().firstOrNull {
+        it.packageName?.toString() in setOf("com.android.documentsui", "com.google.android.documentsui") &&
+            it.window?.isFocused == true
+    }
+
     fun closeSource() {
         // A process-exit action cannot acknowledge an accessibility IPC after execution.
         checkNotNull(findText("Close public fixture")).performAction(AccessibilityNodeInfo.ACTION_CLICK)

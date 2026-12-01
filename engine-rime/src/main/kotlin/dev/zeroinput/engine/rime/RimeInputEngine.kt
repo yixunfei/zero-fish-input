@@ -186,7 +186,6 @@ internal class RimeInputEngine(
 
     override fun selectSyllable(): EngineUpdate = nativeCall {
         if (!currentSnapshot.isComposing) return EngineUpdate(currentSnapshot, consumed = false)
-        editComposition(EngineKey.Character("'"))?.let { return it }
         NativeRimeBridge.nativeProcessKey(sessionId, KEY_END, 0)
         val consumed = NativeRimeBridge.nativeProcessKey(sessionId, KEY_RIGHT, CONTROL_MASK)
         selectingSyllable = consumed

@@ -1,0 +1,10 @@
+<resources>
+    <string name="ai_device_list_workflow">Local list workflow</string>
+    <string name="ai_device_list_review">Open %1$s.\nConfirm one downward scroll in the target app, then check the new view for visible text.</string>
+    <string name="ai_device_list_marker_hint">Exact visible text to check</string>
+    <string name="ai_device_list_marker_invalid">Enter 1–80 characters of visible text without leading or trailing whitespace.</string>
+    <string name="ai_device_list_open">Confirm and open app</string>
+    <string name="ai_device_list_scroll_approval">Target app %1$s\nScroll down once, then check for the visible marker.</string>
+    <string name="ai_device_list_found">The marker is visible after one scroll.</string>
+    <string name="ai_device_list_missing">The marker is not visible after one scroll.</string>
+</resources>

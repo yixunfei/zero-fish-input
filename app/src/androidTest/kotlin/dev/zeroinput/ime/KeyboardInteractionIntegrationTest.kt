@@ -37,12 +37,27 @@ class KeyboardInteractionIntegrationTest {
         await { panelOrNull() == null }
     }
 
+    @Test fun tapSegmentBetweenInitialsAppliesImmediatelyAndRepeatedTapKeepsOneBoundary() = withEditor { activity ->
+        onMain {
+            val language = checkNotNull(find(UiR.string.key_language)) as TextView
+            if (language.text.toString() == "En") language.performClick()
+        }
+        await { (find(UiR.string.key_language) as? TextView)?.text.toString() == "中" }
+        touchKey { key("c") }
+        await { find(UiR.string.pinyin_separator) != null }
+        touchKey { checkNotNull(find(UiR.string.pinyin_separator)) }
+        touchKey { checkNotNull(find(UiR.string.pinyin_separator)) }
+        touchKey { key("h") }
+        touchKey { checkNotNull(find(UiR.string.key_enter)) }
+        await { activity.editor.text.toString() == "c'h" }
+    }
+
     @Test fun externalCursorMoveKeepsTextAndDeletesAtTheNewPosition() = withEditor { activity ->
         onMain { for (letter in "nihao") key(letter.toString()).performClick() }
         await { activity.editor.text.length >= 5 }
         val original = onMain { activity.editor.text.toString() }
         onMain { activity.editor.setSelection(2) }
-        await { find(UiR.string.select_single_syllable) == null }
+        await { find(UiR.string.pinyin_separator) == null }
         onMain { key(activity.getString(UiR.string.key_backspace)).performClick() }
         await { activity.editor.text.toString() == original.removeRange(1, 2) }
         onMain { assertEquals(1, activity.editor.selectionStart) }
@@ -118,6 +133,13 @@ class KeyboardInteractionIntegrationTest {
         .filterIsInstance<ZeroInputView>().firstOrNull { it.isShown }
     private fun find(label: Int): View? = panelOrNull()?.let(::views)?.firstOrNull {
         it.isShown && it.contentDescription == it.context.getString(label)
+    }
+    private fun touchKey(view: () -> View) {
+        val location = onMain {
+            val key = view()
+            IntArray(2).also(key::getLocationOnScreen).let { (x, y) -> x + key.width / 2 to y + key.height / 2 }
+        }
+        shell("input tap ${location.first} ${location.second}")
     }
     private fun tap(label: Int) { onMain { checkNotNull(find(label)).performClick() }; instrumentation.waitForIdleSync() }
     private fun back() {

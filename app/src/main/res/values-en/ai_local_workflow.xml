@@ -1,0 +1,23 @@
+<resources>
+    <string name="ai_workflow_columns">CSV columns and types</string>
+    <string name="ai_workflow_steps">Steps and named inputs</string>
+    <string name="ai_workflow_template">Fill in example template</string>
+    <string name="ai_workflow_review">Validate and review workflow</string>
+    <string name="ai_workflow_pick_read">Select CSV</string>
+    <string name="ai_workflow_read">Approve read and run</string>
+    <string name="ai_workflow_pick_write">Choose new JSON document</string>
+    <string name="ai_workflow_write">Confirm write to this document</string>
+    <string name="ai_workflow_stop">End task</string>
+    <string name="ai_workflow_ended">Task ended.</string>
+    <string name="ai_workflow_expired">This task timed out or expired.</string>
+    <string name="ai_workflow_invalid_template">The template is invalid or exceeds its limits. Check the columns, input names, and expressions.</string>
+    <string name="ai_workflow_invalid_csv">The CSV format, column types, or calculation result did not pass validation.</string>
+    <string name="ai_workflow_document_error">Could not access the selected document.</string>
+    <string name="ai_workflow_write_failed">The destination is unavailable or contains data. The result was not written.</string>
+    <string name="ai_workflow_uncertain">The write could not be confirmed. Check the file with the document provider.</string>
+    <string name="ai_workflow_saved">The preview was written to the selected new document.</string>
+    <string name="ai_workflow_ready">After approval, the CSV is mapped to rows as shown above. Steps run in order on this device. The task has five minutes, with one second per calculation.</string>
+    <string name="ai_workflow_read_review">Read %1$s\nDocument provider %2$s\nThe contents are used for this local calculation. The provider may sync the file.</string>
+    <string name="ai_workflow_save_explanation">The full result is below. The system picker may first create an empty document. Confirm its destination before writing.</string>
+    <string name="ai_workflow_write_review">Write to %1$s\nDocument provider %2$s\nThe full preview below will be written. The provider may sync the file.</string>
+</resources>

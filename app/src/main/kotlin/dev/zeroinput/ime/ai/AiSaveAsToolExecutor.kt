@@ -42,30 +42,21 @@ internal class AiSaveAsToolExecutor(private val resolver: ContentResolver, priva
         try {
             worker.execute work@{
                 if (!current()) return@work
-                var dispatched = false
                 val bytes = output.content.toByteArray(Charsets.UTF_8)
-                val result = try {
+                val write = try {
                     require(uri.scheme == ContentResolver.SCHEME_CONTENT && bytes.size in 1..65_536)
                     check(current()); signal.throwIfCanceled()
                     synchronized(destinations) { require(destinations.size < 48 && destinations.add(uri)) }
-                    // "rw" does not truncate. Validate the same descriptor that will receive the text.
-                    val descriptor = resolver.openAssetFileDescriptor(uri, "rw", signal) ?: error("Document unavailable")
-                    signal.setOnCancelListener { runCatching { descriptor.close() } }
-                    descriptor.use { asset ->
-                        require(asset.startOffset == 0L && asset.parcelFileDescriptor.statSize == 0L)
-                        asset.createOutputStream().use { stream ->
-                            check(current()); signal.throwIfCanceled()
-                            dispatched = true
-                            stream.write(bytes)
-                            stream.flush()
-                        }
-                    }
-                    check(current()); signal.throwIfCanceled()
-                    AiToolResult(callId, AiToolResultStatus.SUCCESS, "The selected new document was written.")
+                    AiNewDocumentWriter.write(resolver, uri, bytes, signal, current) { true }
                 } catch (_: Exception) {
-                    AiToolResult(callId, if (dispatched) AiToolResultStatus.UNKNOWN else AiToolResultStatus.FAILED,
-                        if (dispatched) "The write outcome is uncertain. Do not retry automatically." else "The new document could not be written.")
-                } finally { signal.setOnCancelListener(null); bytes.fill(0) }
+                    AiNewDocumentWriter.Result.FAILED
+                } finally { bytes.fill(0) }
+                val result = when (write) {
+                    AiNewDocumentWriter.Result.SAVED -> AiToolResult(callId, AiToolResultStatus.SUCCESS, "The selected new document was written.")
+                    AiNewDocumentWriter.Result.UNCERTAIN -> AiToolResult(callId, AiToolResultStatus.UNKNOWN,
+                        "The write outcome is uncertain. Do not retry automatically.")
+                    AiNewDocumentWriter.Result.FAILED -> AiToolResult(callId, AiToolResultStatus.FAILED, "The new document could not be written.")
+                }
                 if (current()) completed(result)
             }
         } catch (_: RejectedExecutionException) {

@@ -16,7 +16,7 @@ interface EditorConnection {
         return true
     }
 
-    /** True only when the currently bound editor accepts this commit. */
+    /** Reports the adapter's result for this commit. A remote connection can acknowledge dispatch first. */
     fun commitText(text: String): Boolean
 
     /** An uncertain platform edit must not be replayed, even when it returned no acknowledgement. */
@@ -42,6 +42,11 @@ interface EditorConnection {
         if (performEditorAction(actionId)) CommitTextResult.ACCEPTED else CommitTextResult.REJECTED
 
     fun sendEnterKey()
+}
+
+/** A remote adapter can dispatch an edit before it can confirm the change for learning. */
+interface CommitConfirmingEditorConnection : EditorConnection {
+    fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit): CommitTextResult
 }
 
 enum class CommitTextResult { ACCEPTED, REJECTED, UNKNOWN }

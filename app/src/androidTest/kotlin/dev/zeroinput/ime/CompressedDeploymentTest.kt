@@ -14,6 +14,7 @@ import dev.zeroinput.engine.rime.RimeEngineFactory
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 
 class CompressedDeploymentTest {
@@ -138,6 +139,31 @@ class CompressedDeploymentTest {
             engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
             "nihao".forEach { engine.handle(EngineKey.Character(it.toString())) }
             assertTrue(engine.snapshot.candidates.any { it.text == "你好" })
+        }
+    }
+
+    @Test fun failedPublicationCannotRestoreATamperedDefaultFromItsVerifiedMarker() = withFixture { factory, root, context ->
+        check(factory.warmUp())
+        factory.close()
+        val storage = root.resolve("rime")
+        val marker = storage.resolve("verified-generation")
+        val previous = marker.readText()
+        val table = storage.resolve("shared-$previous/build/zeroinput_public.table.bin")
+        val originalSize = table.length()
+        RandomAccessFile(table, "rw").use { file ->
+            file.seek(file.length() - 1)
+            val original = file.readUnsignedByte()
+            file.seek(file.length() - 1)
+            file.writeByte(original xor 1)
+        }
+        assertEquals(originalSize, table.length())
+        val worker = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication)
+            .graph.engineExecutor
+        val unavailable = dev.zeroinput.engine.api.PublicDictionarySource { error("Public snapshot unavailable") }
+        RimeEngineFactory(context, worker, dictionaries = unavailable).use { retry ->
+            assertFalse("The receipt alone cannot establish the integrity of the fallback", retry.warmUp())
+            assertFalse(retry.runtime.isReady)
+            assertEquals(previous, marker.readText())
         }
     }
 

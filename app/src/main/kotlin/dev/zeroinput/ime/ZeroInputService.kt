@@ -150,6 +150,7 @@ class ZeroInputService : InputMethodService() {
     private val screenOff = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                editorConnection?.cancelCommitConfirmation()
                 val privateOpen = inputView?.let { it.isPrivateDraftOpen || it.isTextStegoOpen } == true
                 inputView?.closeAuxiliaryInput()
                 privateDraftToggle?.close()
@@ -499,7 +500,7 @@ class ZeroInputService : InputMethodService() {
                 glideInput?.invalidate()
                 modelRanking.invalidate()
                 if (activeSession?.token == token) controller?.invalidateWordAssociations()
-            }) {
+            }, confirmationGeneration = personalizationWriteGeneration::get) {
             if (activeSession?.token == token) connectionBinding.resolve(currentInputConnection) else null
         }
         editorConnection = editor
@@ -605,6 +606,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        editorConnection?.cancelCommitConfirmation()
         textStego?.close()
         graph.stegoHandoff.leavePasteEditor()
         cancelDeviceAgentTask()
@@ -1593,6 +1595,7 @@ class ZeroInputService : InputMethodService() {
             is KeyboardAction.LiteralText -> controller?.handle(InputCommand.LiteralText(action.value))
             is KeyboardAction.PairedText -> controller?.handle(InputCommand.PairedText(action.opening, action.closing))
             KeyboardAction.Backspace -> controller?.handle(InputCommand.Backspace)
+            KeyboardAction.InsertPinyinSeparator -> controller?.handle(InputCommand.InsertPinyinSeparator)
             KeyboardAction.SelectSyllable -> controller?.handle(InputCommand.SelectSyllable)
             KeyboardAction.Space -> controller?.handle(InputCommand.Space)
             KeyboardAction.Enter -> controller?.handle(InputCommand.Enter)
@@ -1639,7 +1642,7 @@ class ZeroInputService : InputMethodService() {
         }
         if (command == InputCommand.ReconvertLast || command == InputCommand.UndoSelection ||
             command is InputCommand.SelectReading || command == InputCommand.SelectSyllable ||
-            command is InputCommand.SelectComposition) modelRanking.invalidate()
+            command == InputCommand.InsertPinyinSeparator || command is InputCommand.SelectComposition) modelRanking.invalidate()
         registerInteraction(preserveReconversion = command == InputCommand.ReconvertLast, preserveWordAssociations = true)
         syncSessionPrivacy()
         maybeReloadLanguagePack()
@@ -2297,6 +2300,7 @@ class ZeroInputService : InputMethodService() {
     /** Revokes work authorized in an older UI state. Called only on the IME main thread. */
     private fun registerInteraction(preserveReconversion: Boolean = false, preservePasteConsent: Boolean = false,
         preserveWordAssociations: Boolean = false, preserveCopyConfirmation: Boolean = false, preserveStegoPaste: Boolean = false) {
+        editorConnection?.cancelCommitConfirmation()
         if (!preserveStegoPaste) graph.stegoHandoff.cancelPaste()
         glideInput?.invalidate()
         if (!preserveWordAssociations) controller?.invalidateWordAssociations()

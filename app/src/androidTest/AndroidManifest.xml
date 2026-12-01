@@ -11,11 +11,32 @@
         </intent>
     </queries>
     <application>
+        <provider android:name="dev.zeroinput.ime.ai.workflow.PublicWorkflowDocuments"
+            android:authorities="${applicationId}.workflow-fixture"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
         <activity android:name="dev.zeroinput.ime.ai.page.ExternalPageFixture"
             android:exported="true" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name="dev.zeroinput.ime.clipboardguard.ExternalClipboardFixture"
             android:exported="true" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="dev.zeroinput.ime.benchmark.PublicEditorActivity"
+            android:exported="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="dev.zeroinput.ime.ai.device.PublicDeviceListActivity"
+            android:exported="true" android:excludeFromRecents="true"
+            android:label="ZeroInput Public List"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

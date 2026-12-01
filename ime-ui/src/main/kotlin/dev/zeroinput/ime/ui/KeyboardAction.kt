@@ -11,6 +11,7 @@ sealed interface KeyboardAction {
     data object Backspace : KeyboardAction
 
     data object Shift : KeyboardAction
+    data object InsertPinyinSeparator : KeyboardAction
     data object SelectSyllable : KeyboardAction
 
     data object Space : KeyboardAction

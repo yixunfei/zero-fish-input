@@ -10,11 +10,26 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class CompositionEditingRegressionTest {
+    @Test fun aSeparatorTypedAfterAnInitialKeepsTheFollowingInitialInAnotherSyllable() = withEngine { engine ->
+        for (ch in "c'h") {
+            val update = engine.handle(EngineKey.Character(ch.toString()))
+            assertTrue(update.consumed)
+            assertTrue(update.committedText.isEmpty())
+        }
+        assertEquals("c'h", engine.snapshot.rawInput)
+        assertTrue(engine.snapshot.candidates.any { candidate ->
+            val syllables = candidate.comment.split(' ')
+            syllables.size == 2 && syllables[0].startsWith('c') && syllables[1].startsWith('h')
+        })
+        assertEquals("c'", engine.handle(EngineKey.Backspace).snapshot.rawInput)
+        assertEquals("c", engine.handle(EngineKey.Backspace).snapshot.rawInput)
+    }
+
     @Test fun splitAtTheCaretInsertsAnApostropheWithoutCommittingOrLosingTheSuffix() = withEngine { engine ->
         val editing = engine as CompositionEditingEngine
         editing.restoreComposition("ch")
         (engine as CompositionCursorEngine).selectComposition(CompositionSelection(1))
-        val split = editing.selectSyllable()
+        val split = engine.handle(EngineKey.Character("'"))
         assertEquals("c'h", split.snapshot.rawInput)
         assertEquals(CompositionSelection(2), split.snapshot.selection)
         assertTrue(split.committedText.isEmpty())

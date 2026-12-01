@@ -1,6 +1,8 @@
 package dev.zeroinput.ime
 
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.UserLexiconRepository
@@ -15,11 +17,29 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class UserLexiconBoundaryTest {
+    @Test fun widePublicPrefixProbe() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicWidePrefixBenchmark") == "true")
+        val repository = UserLexiconRepository(MemoryStore(document(20_000).toByteArray()))
+        check(repository.list().size == 20_000)
+        val samples = LongArray(120)
+        repeat(140) { round ->
+            val start = System.nanoTime()
+            val page = repository.suggestionPage("word", InputLanguage.ENGLISH, round % 5 * 8, 8)
+            val elapsed = System.nanoTime() - start
+            check(page.items.size == 8 && page.hasMore)
+            if (round >= 20) samples[round - 20] = elapsed
+        }
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+            putString("p2_prefix_query_ns", samples.joinToString(","))
+        })
+    }
+
     @Test fun completedUnknownPhraseIsLearnedWithItsWholeReadingAndAvailableAfterReload() {
         val store = MemoryStore()
         val repository = UserLexiconRepository(store)

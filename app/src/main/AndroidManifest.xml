@@ -83,6 +83,24 @@
             android:theme="@style/Theme.ZeroInput.PrivateImport"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".ai.program.AiLocalProgramActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:allowTaskReparenting="false"
+            android:theme="@style/Theme.ZeroInput.PrivateImport"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+
+        <activity
+            android:name=".ai.workflow.AiLocalWorkflowActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:allowTaskReparenting="false"
+            android:theme="@style/Theme.ZeroInput.PrivateImport"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+
         <service android:name=".ai.AiTaskForegroundService"
             android:exported="false" android:foregroundServiceType="shortService"
             android:stopWithTask="true" />

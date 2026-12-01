@@ -45,6 +45,25 @@ contents, approvals and picker grants are revoked with the previous owner.
 Device tasks keep their separate foreground/Stage 6 gate. No permission or
 additional network destination is introduced by E3.
 
+Local programs run fixed pure expressions with explicit parameters in the private
+standalone workbench. Byte, syntax, collection, arithmetic, step, allocation and
+time limits apply before output can reach the current owner. Source and previews
+are transient. Edits, leaving the page, lock, settings changes and AI data
+deletion revoke execution and publication. [ADR 0043](docs/adr/0043-bounded-local-programs.md)
+
+Local workflows use one approved, task-selected CSV and an optional second
+approval for a newly created JSON document. The user reviews the exact preview
+and destination before a write. The provider must still report a JSON document at write time. Uri grants remain temporary, input and output
+remain task-owned, and the model transport receives zero workflow data. A write
+whose completion is unknown ends the task with a generic status. Document
+providers may sync their own files. [ADR 0044](docs/adr/0044-explicit-local-workflow-approvals.md)
+
+The local device list task requires explicit approval to open the selected
+application and again for one downward scroll. The existing window lease and
+snapshot approval bind the scroll. The next snapshot checks an explicit marker
+in the same window. Markers and results stay on device. The route uses no
+screenshots, model calls or Stage 6 operations. [ADR 0045](docs/adr/0045-approved-target-app-workflow.md)
+
 Declarative Skills and compaction follow ADR 0031. Skill import is one explicitly
 picked, bounded UTF-8 document with review before save; no script, archive or
 dependency execution. Tool requirements cannot grant authority. The independent
@@ -202,7 +221,8 @@ without retaining context. See ADR 0016/0017 and docs/threat-model.md.
   `NO_SUGGESTIONS`、`AUTO_COMPLETE`、`FILTER` 下独立的中文组合候选词频权限：允许有界个人候选读取，
   仅在显式选择且编辑器接受提交后学习。隐式提交、英文个人补全、其他历史、模型上下文和词联想不获新权限。
   密码／PIN、未知、邮箱／URI、明确禁止个性化、隐身及关闭学习优先拒绝，包括组合标志；不使用应用白名单。
-  原队列、会话及删除代次校验继续生效，拒绝提交不学习，AI 和隔离草稿不获权限。策略同时参与即时与后台引擎的身份校验。
+  跨进程提交成功分派后，单次学习须在两秒内收到当前编辑会话匹配的选区及组合范围回执。无法确认时仅跳过词频调整。
+  回执只使用 Android 已有的选区元信息，待写入操作绑定提交前的删除代次。AI 和隔离草稿不获权限。
   密码与未知输入类型仍优先禁止引擎。准备进度与首次输入提醒只显示固定文案，不缓存或重放按键。Rime 就绪检测仅在
   后台使用固定公开测试文字，不连接编辑器、不学习、不记录正文，检测后清空组合状态。
 - 用户词组导入使用固定结构的流式解析，限制为 5 MiB、20,000 条；非法字段、嵌套、重复项和

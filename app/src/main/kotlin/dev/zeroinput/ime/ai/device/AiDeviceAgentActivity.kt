@@ -29,9 +29,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.DeviceAgentEvent
 import dev.zeroinput.ai.api.DeviceAgentLimits
 import dev.zeroinput.ai.api.AiRequestHandle
+import dev.zeroinput.ai.api.DeviceActionCategory
 import dev.zeroinput.ai.api.DeviceStage6Capability
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ai.LocalWorkbenchField
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
 
@@ -54,6 +56,9 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     private lateinit var timeline: DeviceTaskTimelineView
     private lateinit var dock: LinearLayout
     private lateinit var examples: MaterialButton
+    private lateinit var listWorkflow: MaterialButton
+    private var listTargetChosen = false
+    private var listDialog: androidx.appcompat.app.AlertDialog? = null
     private var capabilityDialog: androidx.appcompat.app.AlertDialog? = null
     private var observer: AutoCloseable? = null
     private var settingsObserver: AutoCloseable? = null
@@ -124,6 +129,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             runOnUiThread {
                 cancelPending()
                 appDialog?.dismiss()
+                listDialog?.dismiss()
                 capabilityDialog?.dismiss()
                 timeline.clear()
                 cancelSelectionRead()
@@ -132,7 +138,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             }
         }
         configurationObserver = graph.observeAiConfiguration {
-            runOnUiThread { cancelPending(); renderReadyState() }
+            runOnUiThread { listDialog?.dismiss(); cancelPending(); renderReadyState() }
         }
         renderReadyState()
     }
@@ -171,12 +177,19 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         targetPackage.visibility = View.GONE
         chooseApp = button(R.string.ai_device_choose_app) { chooseTargetApp() }
         if (targetPackage.text.isNotBlank()) chooseApp.text = targetPackage.text.toString()
-        targetPackage.doAfterTextChanged { chooseApp.text = it?.toString()?.ifBlank { getString(R.string.ai_device_choose_app) } }
+        targetPackage.doAfterTextChanged {
+            listTargetChosen = !it.isNullOrBlank()
+            chooseApp.text = it?.toString()?.ifBlank { getString(R.string.ai_device_choose_app) }
+        }
         content.addView(chooseApp)
         content.addView(button(R.string.ai_target_manual) {
             targetPackage.isGone = !targetPackage.isGone
         })
         content.addView(targetPackage)
+        listWorkflow = button(R.string.ai_device_list_workflow) { reviewListWorkflow() }.apply {
+            id = R.id.ai_device_list_preview
+        }
+        content.addView(listWorkflow)
         content.addView(TextView(this).apply {
             setText(R.string.ai_device_agent_activity_task)
             textSize = 14f
@@ -318,10 +331,73 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         launchTask(request)
     }
 
+    private fun reviewListWorkflow() {
+        if (!hasWindowFocus() || !listWorkflow.isEnabled) return
+        val target = targetPackage.text.toString().trim()
+        if (!listTargetChosen || !target.matches(PACKAGE_PATTERN)) {
+            chooseTargetApp()
+            return
+        }
+        val config = graph.aiConfigurationSnapshot() ?: return
+        val policy = graph.deviceAgentPolicySnapshot()
+        val generation = graph.aiDataGeneration.current()
+        val marker = LocalWorkbenchField(this).apply {
+            id = R.id.ai_device_list_marker
+            setSingleLine(true)
+            hint = getString(R.string.ai_device_list_marker_hint)
+            limitTo(DeviceListWorkflow.MAX_MARKER_CHARS)
+            onLimit = { error = getString(R.string.ai_device_list_marker_invalid) }
+        }
+        listDialog?.dismiss()
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.ai_device_list_workflow)
+            .setMessage(getString(R.string.ai_device_list_review, target))
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(24), 0, dp(24), 0)
+                addView(marker)
+            })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ai_device_list_open, null)
+            .create()
+        listDialog = dialog
+        dialog.setOnDismissListener {
+            marker.text?.clear()
+            if (listDialog === dialog) listDialog = null
+        }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (listDialog !== dialog || dialog.window?.decorView?.hasWindowFocus() != true) return@setOnClickListener
+            val plan = DeviceListWorkflow.create(marker.text.toString())
+            if (plan == null) {
+                marker.error = getString(R.string.ai_device_list_marker_invalid)
+                return@setOnClickListener
+            }
+            dialog.dismiss()
+            if (!graph.aiDataGeneration.isCurrent(generation) || graph.aiConfigurationSnapshot() != config ||
+                !policy.sameLaunchPolicy(graph.deviceAgentPolicySnapshot()) || isFinishing || isDestroyed ||
+                targetPackage.text.toString().trim() != target || pendingStart != null ||
+                graph.deviceAgentCoordinator.hasActiveTask || !graph.deviceAgentBroker.canStart(policy, target)) {
+                status.setText(R.string.ai_device_launch_expired)
+                return@setOnClickListener
+            }
+            timeline.clear()
+            clearSelectedAttachment()
+            val guard = DeviceAgentLaunchGuard(SystemClock.elapsedRealtime(), generation, config, policy)
+            val request = PendingStart(target, "", false, guard, plan)
+            openTargetAndWait(request)
+        }
+    }
+
     private fun launchTask(start: PendingStart) {
         val policy = graph.deviceAgentPolicySnapshot()
         if (!start.guard.consume(SystemClock.elapsedRealtime(), graph.aiDataGeneration.current(), graph.aiConfigurationSnapshot(), policy)) {
             status.setText(R.string.ai_device_launch_expired)
+            renderReadyState()
+            return
+        }
+        val plan = start.listWorkflow
+        if (plan != null) {
+            taskHandle = graph.deviceAgentCoordinator.startListWorkflow(start.packageName, policy, plan) {}
             renderReadyState()
             return
         }
@@ -380,7 +456,20 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             renderReadyState()
             return
         }
-        if (graph.deviceAgentBroker.currentWindow()?.packageName == start.packageName) {
+        val window = graph.deviceAgentBroker.currentWindow()
+        if (start.listWorkflow != null && start.firstTargetWindow != null && window != start.firstTargetWindow) {
+            cancelPending()
+            status.setText(R.string.ai_device_launch_expired)
+            renderReadyState()
+            return
+        }
+        if (window?.packageName == start.packageName) {
+            if (start.listWorkflow != null && start.firstTargetWindow == null) {
+                // Do not bind the lease while the newly opened app is publishing its initial view tree.
+                start.firstTargetWindow = window
+                schedulePendingStart()
+                return
+            }
             pendingStart = null
             launchingTarget = false
             leftForTarget = false
@@ -437,6 +526,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         }
         readiness.setText(if (pendingStart != null) R.string.ai_device_task_waiting else readyMessage)
         start.isEnabled = !busy && readSignal == null && readyMessage == R.string.ai_device_agent_activity_ready
+        listWorkflow.isEnabled = start.isEnabled && DeviceActionCategory.POINTER in policy.allowedCategories
         stop.isEnabled = busy
         examples.isEnabled = !busy
         targetPackage.isEnabled = !busy
@@ -456,6 +546,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         appDialog?.dismiss()
+        listDialog?.dismiss()
         capabilityDialog?.dismiss()
         cancelSelectionRead()
         if (launchingTarget && pendingStart != null) leftForTarget = true
@@ -606,5 +697,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         val task: String,
         val allowScreenshots: Boolean,
         val guard: DeviceAgentLaunchGuard,
-    )
+        val listWorkflow: DeviceListWorkflow? = null,
+    ) {
+        var firstTargetWindow: DeviceWindowIdentity? = null
+    }
 }

@@ -56,11 +56,18 @@ It retains the immutable EngineUpdate and the prior visible composition while th
 already-advanced engine is frozen. Candidate/Space/Enter explicitly retry the same
 result without re-running selection; Backspace cancels the entire pending composition.
 Other editing, ranking, paging and warm-up adoption cannot drive that engine until
-resolution. Accepted commits alone publish the post-commit snapshot and learn.
-AndroidEditorConnection distinguishes rejection from an uncertain platform call;
-uncertain commits cannot be retried. Session/privacy/reset/close boundaries revoke
-pending state. LocalDraftInput refuses partial submission and caret moves while a
-failed commit is unresolved; explicit submission may retry a definite rejection.
+resolution. The controller publishes the post-commit snapshot after the adapter
+reports successful dispatch. With the Android remote adapter, learning waits
+for a matching selection transition from the bound editor. The previous
+selection or composing span must identify the replacement origin, and the next
+selection must match the collapsed cursor at the end of the committed text.
+The adapter holds a single two-second confirmation for this edit. Rebinding,
+another interaction, screen-off, selection changes and privacy revocation can
+retire it. The queued write binds its deletion generation before dispatch.
+Missing receipts leave ordinary dispatch active and drop the learning write.
+Uncertain dispatches cannot be replayed. LocalDraftInput refuses partial
+submission and caret moves while a failed commit is unresolved, and explicit
+submission may retry a definite rejection.
 
 ExpressionManagerActivity keeps a picker destination only in its current instance,
 bound to the explicitly requested export and repository deletion generation. The
@@ -1052,6 +1059,10 @@ grammar-bearing generations retain worker-owned native compilation, and native
 conversion still gates `READY`. Default recovery redeploys missing or damaged
 artifacts even when the generation marker remains; a missing shared build
 directory is not a valid cache hit. Custom recovery does not apply their hashes.
+Initialization validates the requested default generation's installed artifacts
+before native reuse. A fresh runtime loads and verifies the persisted fallback
+only if the requested generation fails. Fallback conversion must also succeed
+before readiness, and cleanup still follows native verification.
 The build verifier uses explicit failures that remain active under Python
 optimization. Generic source deployment skips
 `rime/prebuilt`; after conversion verification, cleanup reclaims the exact
@@ -1154,6 +1165,41 @@ instance can stop the active coordinator without recovering an old Activity
 handle. Existing foreground binding and in-task approval/stop overlay remain
 authoritative; opening the panel is never an automatic task resume.
 
+### Local programs
+
+The standalone workbench opens a private Activity for explicit editing,
+validation, execution and preview. Its local program worker admits one request
+at a time and terminates its idle thread after use. The ordinary keyboard
+does not initialize the worker.
+
+The separate JVM-only module `local-program` owns lexing, validation, evaluation
+and output encoding. The JVM module boundary keeps Android, input, AI transport
+and data adapters out of the evaluator's dependencies. The app supplies only
+bounded text, two run modes, a monotonic admission time and a cancellation check.
+The foreground owner and AI data generation gate publication. Draft and preview
+text live in the Activity only. [ADR 0043](adr/0043-bounded-local-programs.md)
+
+### Explicit local workflows
+
+The workflow Activity owns the template, document picker, approvals and preview.
+The pure module normalizes the selected CSV to a bounded JSON value and passes
+each step only its declared inputs. The final JSON preview is the exact save
+payload. The host compares template, owner, canonical document and payload
+identity before consuming approval. The shared text reader and new-document
+writer enforce the descriptor boundaries. Foreground revocation fences writes
+and makes their in-flight completion uncertain. The picker handoff pauses
+dispatch and carries a single opaque return ticket. [ADR 0044](adr/0044-explicit-local-workflow-approvals.md)
+
+### Local list tasks
+
+The existing device task Activity previews the selected target and a bounded
+visible marker. Explicit launch uses its existing guard and foreground handoff.
+The coordinator's fixed route reuses the device lease, approval overlay and
+action dispatcher. The broker gates one downward scroll on a fresh approval
+in the bound window. After the scroll settles, a new protected snapshot
+supplies the marker result. The route bypasses model transport and Stage 6
+execution and captures no screenshot. [ADR 0045](adr/0045-approved-target-app-workflow.md)
+
 ## AI device agent (2026-10-19)
 
 The 2026-11-01 interaction follow-up separates the standalone chat composer and
@@ -1203,6 +1249,12 @@ events, accessibility window changes and task cancellation. The coordinator
 also enforces bounded model rounds, action count, tool results and five-minute
 wall time. Unknown tools, unknown/duplicate arguments, stale snapshots and
 sensitive editable nodes fail closed before an Android action is attempted.
+
+Idle accessibility events update only the bounded window-to-package metadata
+needed for a later task. Event handling queries the focused window when a task
+owns a lease. Task start resolves the live window independently and publishes a
+lease only if the generation stayed current during that lookup. An observation
+may revoke only the lease it started with.
 Missing action-category preferences grant no categories, including observation.
 Settings only persist the categories the user explicitly selects; opening the
 page or enabling the agent never grants a recommended subset. Existing explicit

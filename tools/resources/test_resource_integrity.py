@@ -14,6 +14,29 @@ VERIFIER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFIER)
 
 
+class RecompressedPayloadTest(unittest.TestCase):
+    def test_repacking_preserves_paths_storage_methods_and_uncompressed_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / 'original.apk'
+            repacked = Path(directory) / 'repacked.apk'
+            with zipfile.ZipFile(original, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+                archive.writestr('assets/sample', b'abc' * 4096)
+            for name, data, method, valid in [
+                ('assets/sample', b'abc' * 4096, zipfile.ZIP_DEFLATED, True),
+                ('assets/renamed', b'abc' * 4096, zipfile.ZIP_DEFLATED, False),
+                ('assets/sample', b'acb' * 4096, zipfile.ZIP_DEFLATED, False),
+                ('assets/sample', b'abc' * 4096, zipfile.ZIP_STORED, False),
+            ]:
+                with self.subTest(name=name, method=method, valid=valid):
+                    with zipfile.ZipFile(repacked, 'w', method) as archive:
+                        archive.writestr(name, data)
+                    if valid:
+                        VERIFIER.verify_same_payload(original, repacked)
+                    else:
+                        with self.assertRaises(ValueError):
+                            VERIFIER.verify_same_payload(original, repacked)
+
+
 class NativeLibrarySetTest(unittest.TestCase):
     def names(self, abis):
         return {f'lib/{abi}/{library}' for abi in abis for library in VERIFIER.REQUIRED_LIBRARIES}
