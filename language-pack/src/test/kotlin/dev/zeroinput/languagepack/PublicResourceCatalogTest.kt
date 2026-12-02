@@ -7,6 +7,19 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PublicResourceCatalogTest {
+    @Test fun catalogNumbersMustBeExactIntegers() {
+        val json = JSONObject().put("format", 1).put("packs", JSONArray().put(pack())).toString()
+        assertEquals(20L, PublicResourceCatalog.parse(json.replace("\"format\":1", "\"format\":1.0")).single().bytes)
+        for ((field, value) in listOf("format" to "1", "bytes" to "10", "bytes" to "20")) {
+            val original = "\"$field\":$value"
+            for (invalid in listOf("$value.5", "$value.00000000000000001", "\"$value\"")) {
+                val changed = json.replace(original, "\"$field\":$invalid")
+                check(changed != json)
+                assertThrows(IllegalArgumentException::class.java) { PublicResourceCatalog.parse(changed) }
+            }
+        }
+    }
+
     @Test fun miniDownloadRejectsUnreviewedGraphAndMissingVocabulary() {
         val value = pack().put("id", "mini-int8").put("license", "Apache-2.0")
             .put("url", "https://github.com/yixunfei/zero-fish-input/releases/download/resources-0123456789abcdef/mini-int8-0123456789abcdef.zip")

@@ -23,6 +23,7 @@ import dev.zeroinput.ime.clipboardguard.ClipboardGuardSettingsActivity
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.engine.rime.RimeRuntimeState
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.languagepack.LanguagePackLanguage
 import dev.zeroinput.userdata.AiConfiguration
 
@@ -245,15 +246,6 @@ class MainActivity : AppCompatActivity() {
         screen.onLanguagePackRequested = {
             languagePackPicker.launch(arrayOf("application/zip", "application/octet-stream"))
         }
-        screen.onLanguagePackEnabledChanged = { key, enabled ->
-            val ticket = ++languagePackOperationGeneration
-            operations.execute({
-                val pack = checkNotNull(graph.languagePacks.listInstalled().firstOrNull { it.key == key })
-                val changed = graph.languagePacks.setEnabled(pack, enabled)
-                graph.refreshLanguagePacks()
-                check(changed)
-            }) { if (ticket == languagePackOperationGeneration) render() }
-        }
         screen.onLanguagePackSelected = { key ->
             if (graph.languagePackRegistry.contains(key)) {
                 val pack = graph.installedLanguagePacks().firstOrNull { it.key == key }
@@ -285,6 +277,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun setLanguagePackEnabled(pack: InstalledLanguagePack, enabled: Boolean) {
+        val ticket = ++languagePackOperationGeneration
+        operations.execute({
+            val changed = graph.languagePacks.setEnabled(pack, enabled)
+            graph.refreshLanguagePacks()
+            check(changed)
+        }) { if (ticket == languagePackOperationGeneration) render() }
     }
 
     private fun bindAiSettings() {
@@ -546,6 +547,7 @@ class MainActivity : AppCompatActivity() {
                         enabled = pack.enabled,
                         selected = selectedPackKey == pack.key,
                         available = graph.languagePackRegistry.contains(pack.key),
+                        onEnabledChanged = { enabled -> setLanguagePackEnabled(pack, enabled) },
                     )
                 },
                 aiEnabled = aiConfig.enabled,

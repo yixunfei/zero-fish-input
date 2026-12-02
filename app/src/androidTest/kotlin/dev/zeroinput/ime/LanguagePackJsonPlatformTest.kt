@@ -9,6 +9,7 @@ import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.languagepack.LanguagePackEngineFactory
 import dev.zeroinput.languagepack.LanguagePackFile
 import dev.zeroinput.languagepack.LanguagePackInstaller
+import dev.zeroinput.languagepack.PublicResourceCatalog
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -25,6 +26,27 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LanguagePackJsonPlatformTest {
+    @Test fun bundledResourceCatalogChecksExactFormatOnAndroid() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val catalog = assets.open("public-resources/catalog.json").bufferedReader().use { it.readText() }
+        val packs = PublicResourceCatalog.parse(catalog)
+        assertTrue(packs.any { it.id == "handwriting" })
+        val formatField = Regex("""("format"\s*:\s*)1\b""")
+        val fractional = formatField.replace(catalog) { it.value + ".00000000000000001" }
+        assertTrue(catalog != fractional)
+        assertThrows(IllegalArgumentException::class.java) { PublicResourceCatalog.parse(fractional) }
+    }
+
+    @Test fun queuedToggleCannotDisableAReplacementWithTheSameKey() = withInstaller { installer ->
+        val displayed = install(installer, manifest())
+        val replacement = install(installer, manifest().replace("Fixture", "Replacement"))
+        assertEquals(displayed.key, replacement.key)
+        assertFalse(installer.setEnabled(displayed, false))
+        assertTrue(installer.listInstalled().single().enabled)
+        assertTrue(installer.setEnabled(replacement, false))
+        assertFalse(installer.listInstalled().single().enabled)
+    }
+
     @Test fun exactDecimalManifestVersionWorksOnSupportedAndroidVersions() = withInstaller { installer ->
         val pack = install(installer, manifest().replace("\"formatVersion\":1", "\"formatVersion\":1.0"))
         assertEquals(1, pack.manifest.formatVersion)

@@ -10,6 +10,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnglishInputEngineTest {
+    @Test fun compositionClassificationMatchesEnglishEditing() {
+        EnglishInputEngine(listOf("hello")).use { engine ->
+            for (ch in "aZ'2é中-_") {
+                engine.start(context)
+                engine.handle(EngineKey.Character("h"))
+                val update = engine.handle(EngineKey.Character(ch.toString()))
+                val extends = ch in "aZ'"
+                assertEquals(extends, engine.acceptsCompositionCharacter(ch))
+                assertEquals(if (extends) "h$ch" else "", update.snapshot.composition)
+                assertEquals(if (extends) "" else "h$ch", update.committedText)
+            }
+        }
+    }
+
     @Test fun factoryCreationPreparesCompletionsBeforeTheFirstKey() {
         val factory = EnglishEngineFactory()
         factory.create().close()

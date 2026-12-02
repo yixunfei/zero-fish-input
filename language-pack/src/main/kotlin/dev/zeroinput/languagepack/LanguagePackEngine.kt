@@ -83,8 +83,10 @@ private class LanguagePackInputEngine(
         reset()
     }
 
+    override fun acceptsCompositionCharacter(character: Char): Boolean = PackDictionaryEntry.isShortcutCharacter(character)
+
     private fun handleCharacter(text: String): EngineUpdate {
-        if (text.length != 1 || !PackDictionaryEntry.isShortcutCharacter(text[0])) return commitBest(text)
+        if (text.length != 1 || !acceptsCompositionCharacter(text[0])) return commitBest(text)
         if (input.length >= MAX_INPUT) return EngineUpdate(currentSnapshot, consumed = false)
         input += text
         currentSnapshot = createSnapshot()

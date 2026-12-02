@@ -73,8 +73,11 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
         reset()
     }
 
+    override fun acceptsCompositionCharacter(character: Char): Boolean =
+        character in 'a'..'z' || character in 'A'..'Z' || character == '\''
+
     private fun handleText(text: String): EngineUpdate {
-        if (text.length == 1 && (text[0] in 'a'..'z' || text[0] in 'A'..'Z' || text == "'")) {
+        if (text.length == 1 && acceptsCompositionCharacter(text[0])) {
             if (buffer.length >= MAX_BUFFER_LENGTH) return unchanged(consumed = false)
             buffer.append(text)
             page = 0

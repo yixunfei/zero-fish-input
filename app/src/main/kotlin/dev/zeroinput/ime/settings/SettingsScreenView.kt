@@ -57,6 +57,7 @@ data class LanguagePackScreenState(
     val enabled: Boolean,
     val selected: Boolean,
     val available: Boolean,
+    val onEnabledChanged: (Boolean) -> Unit,
 )
 
 class SettingsScreenView(context: Context) : LinearLayout(context) {
@@ -82,7 +83,6 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     var onSecureClipboardClearRequested: () -> Unit = {}
     var onClipboardGuardRequested: () -> Unit = {}
     var onLanguagePackRequested: () -> Unit = {}
-    var onLanguagePackEnabledChanged: (String, Boolean) -> Unit = { _, _ -> }
     var onLanguagePackSelected: (String) -> Unit = {}
     var onLanguagePackDeleteRequested: (String) -> Unit = {}
     var onChineseOptionsChanged: (ChineseInputOptions) -> Unit = {}
@@ -511,7 +511,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
             setSingleLine(false)
             isChecked = pack.enabled
             contentDescription = context.getString(R.string.language_pack_enable, pack.displayName)
-            setOnCheckedChangeListener { _, checked -> onLanguagePackEnabledChanged(pack.key, checked) }
+            setOnCheckedChangeListener { _, checked -> pack.onEnabledChanged(checked) }
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(valueText().apply {
             gravity = Gravity.START

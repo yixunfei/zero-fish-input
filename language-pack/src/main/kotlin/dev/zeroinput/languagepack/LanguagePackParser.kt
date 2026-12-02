@@ -56,15 +56,6 @@ internal object LanguagePackParser {
     private fun JSONObject.requiredString(name: String): String = opt(name) as? String
         ?: throw IllegalArgumentException("Invalid language pack string field")
 
-    private fun JSONObject.requiredInteger(name: String): Long = when (val value = opt(name)) {
-        is Int -> value.toLong()
-        is Long -> value
-        is java.math.BigDecimal -> try { value.longValueExact() } catch (_: ArithmeticException) {
-            throw IllegalArgumentException("Invalid language pack integer field")
-        }
-        else -> throw IllegalArgumentException("Invalid language pack integer field")
-    }
-
     private fun validateIdentifier(value: String, field: String): String = value.trim().also {
         require(IDENTIFIER.matches(it)) { "Invalid language pack $field" }
     }

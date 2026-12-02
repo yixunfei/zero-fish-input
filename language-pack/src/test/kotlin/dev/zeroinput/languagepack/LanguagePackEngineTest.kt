@@ -12,6 +12,27 @@ import java.nio.file.Files
 import java.security.MessageDigest
 
 class LanguagePackEngineTest {
+    @Test fun classificationMatchesPackShortcutEditing() {
+        val directory = Files.createTempDirectory("pack-shortcut").toFile()
+        try {
+            val dictionary = File(directory, "test.txt").apply { writeText("a-b\tfirst\na_b\tsecond") }
+            val manifest = LanguagePackManifest(1, "shortcut", "Shortcut", "en", "1", "shortcut",
+                listOf(LanguagePackFile(dictionary.name, sha256(dictionary), dictionary.length())))
+            LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).create().use { engine ->
+                for ((shortcut, candidate) in listOf("a-b" to "first", "a_b" to "second")) {
+                    engine.start(EditorContext(InputLanguage.ENGLISH, false, false, null))
+                    shortcut.forEach { ch ->
+                        assertTrue(engine.acceptsCompositionCharacter(ch))
+                        engine.handle(EngineKey.Character(ch.toString()))
+                    }
+                    assertEquals(shortcut, engine.snapshot.composition)
+                    assertFalse(engine.acceptsCompositionCharacter('!'))
+                    assertEquals(candidate + "!", engine.handle(EngineKey.Character("!")).committedText)
+                }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun multiSyllableRimeRowsUseTheirReadingAsTheShortcut() {
         val directory = Files.createTempDirectory("pack-syllables").toFile()
         try {

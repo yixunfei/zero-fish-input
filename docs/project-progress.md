@@ -2,6 +2,40 @@
 
 Updated 2026-12-02.
 
+## Current-worktree audit (2026-12-02)
+
+The 13-module unit-test rerun reported 1,316 passes, two skips and zero failures.
+The three offline tooling suites passed all 41 tests. The x86_64 Debug build
+with required Rime, privacy check, Debug lint and Release manifest task passed.
+These are pre-repair results.
+
+Four regression tests failed on the original implementation. Both engines now
+use the same character predicate for preedit classification and actual editing:
+ASCII letters and apostrophe for English, and the pack shortcut alphabet
+(including hyphen and underscore) for imported packs. The public resource
+catalog now uses the manifest parser's exact integer check for its format and
+both byte counts. Settings passes the pack displayed in the switch row to the
+worker. The installer verifies its manifest under the mutation lock, avoiding
+the previous full discovery scan before each toggle. A queued request for a
+replaced pack fails even when its ID and version match; a repeated toggle for
+the same manifest still uses the requested state.
+
+After repair, 1,319 unit tests passed across the 13 modules. Two live-provider
+tests skipped without temporary credentials. All 29 targeted API 29 platform
+tests passed on a read-only x86_64 emulator, covering resource storage, language
+packs, settings panels, the stale switch and removal. The settings layout test
+had inspected unmeasured descendants of the hidden practice panel. It now checks
+labels whose complete ancestor chain is visible; its negative clipping and
+ellipsis fixtures also passed. The full x86_64 Debug and unsigned Release APKs
+passed content and ABI verification with required Rime. Both merged manifests
+disable backup and Release disables debugging. The privacy check and eight
+Debug lint tasks passed. This repair run did not exercise physical ARM devices.
+
+To reproduce the unit run, use the Gradle command below with `--rerun`
+after each unit-test task selector. Offline tooling tests use
+`python -m unittest discover -s <directory> -p 'test_*.py'` with
+`tools/dictionaries`, `tools/resources` and `tools/rime-prebuilt`.
+
 ## Repository audit follow-up (2026-12-02)
 
 The current worktree fixes stale lexicon import approvals, blocked deletion waiters, language-pack state recovery and exact manifest validation, multi-syllable pack lookup, English warm-up, emoji catalog allocation, document approval labels, and dictionary packaging checks. Library lint and older-device fixture rendering were also repaired. See the [findings, validation commands and remaining device coverage](audits/2026-12-02-code-audit-follow-up.md).

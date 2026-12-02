@@ -3,6 +3,15 @@ package dev.zeroinput.languagepack
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun JSONObject.requiredInteger(name: String): Long = when (val value = opt(name)) {
+    is Int -> value.toLong()
+    is Long -> value
+    is java.math.BigDecimal -> try { value.longValueExact() } catch (_: ArithmeticException) {
+        throw IllegalArgumentException("Invalid integer field")
+    }
+    else -> throw IllegalArgumentException("Invalid integer field")
+}
+
 /** Manifests are small bounded documents; dictionary values use streaming events directly. */
 internal object LanguagePackJson {
     fun parse(document: String): Any {

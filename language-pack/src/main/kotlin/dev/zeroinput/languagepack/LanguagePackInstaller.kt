@@ -106,14 +106,18 @@ class LanguagePackInstaller(
     fun enabled(): List<InstalledLanguagePack> = listInstalled().filter(InstalledLanguagePack::enabled)
 
     fun setEnabled(pack: InstalledLanguagePack, enabled: Boolean): Boolean =
-        setEnabled(pack.manifest.id, pack.manifest.version, enabled)
+        setEnabled(pack.manifest.id, pack.manifest.version, enabled, expected = pack.manifest)
 
-    fun setEnabled(id: String, version: String, enabled: Boolean): Boolean = recoverable {
+    fun setEnabled(id: String, version: String, enabled: Boolean): Boolean =
+        setEnabled(id, version, enabled, expected = null)
+
+    private fun setEnabled(id: String, version: String, enabled: Boolean, expected: LanguagePackManifest?): Boolean = recoverable {
         synchronized(lock) {
             recoverInterruptedInstallations()
             val directory = directoryFor(id, version)
-            if (!directory.isDirectory || readInstalled(directory, readEnabledState()) == null) return@synchronized false
             val state = readEnabledState()
+            val installed = readInstalled(directory, state) ?: return@synchronized false
+            if (expected != null && installed.manifest != expected) return@synchronized false
             state[key(id, version)] = enabled
             writeEnabledState(state)
             val saved = readEnabledState()

@@ -1191,6 +1191,11 @@ bundled and hash-checked with the catalog. These operations cannot
 read private input, clipboard or learned vocabulary. Network tests and corrupted
 archive/cancellation/removal tests cover the boundary.
 
+The resource catalog validates its format version and byte counts as exact JSON
+numbers before checking their ranges. Fractional values and quoted numbers fail
+validation. Imported language-pack toggles compare the displayed manifest with
+the verified installed manifest under the installer lock before changing state.
+
 Registry writes confirm the atomic rename before emitting a revision or
 collecting blobs. A malformed resource registry makes all packs unavailable
 until the user explicitly enables a bundled pack or reinstalls verified data.

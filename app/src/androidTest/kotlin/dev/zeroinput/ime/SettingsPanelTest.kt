@@ -208,7 +208,7 @@ class SettingsPanelTest {
         panel.render(SettingsScreenState(false, false, true, false, false, true,
             engineStatus = context.getString(R.string.engine_status_ready),
             languagePacks = listOf(dev.zeroinput.ime.settings.LanguagePackScreenState(
-                "public-fixture", "Public language pack with a long display name", "en", "1.0", true, false, true))))
+                "public-fixture", "Public language pack with a long display name", "en", "1.0", true, false, true) {})))
         panel.navigateTo(SettingsCategory.INPUT)
         val width = (320 * context.resources.displayMetrics.density).toInt()
         panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -241,12 +241,14 @@ class SettingsPanelTest {
             panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(width * 2, View.MeasureSpec.EXACTLY))
             panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
-            val visible = descendants(panel)
+            val visible = descendants(panel).filter { view ->
+                generateSequence(view) { it.parent as? View }.all { it.visibility == View.VISIBLE }
+            }
             if (category == SettingsCategory.GENERAL) {
                 val languageGroup = visible.filterIsInstance<MaterialButtonToggleGroup>().single()
                 assertEquals(1, descendants(languageGroup).filterIsInstance<MaterialButton>().count { it.isChecked })
             }
-            visible.filterIsInstance<TextView>().filter { it.visibility == View.VISIBLE && it.text.isNotEmpty() }.forEach {
+            visible.filterIsInstance<TextView>().filter { it.text.isNotEmpty() }.forEach {
                 assertLabelFits(it, "Setting label: ${locale.language}, $night, $scale, $category, ${it.text}")
             }
             savePublicFixtures(panel, locale, night, scale)
@@ -255,7 +257,7 @@ class SettingsPanelTest {
 
     private fun assertLabelFits(view: TextView, diagnostic: String) {
         val available = view.width - view.compoundPaddingLeft - view.compoundPaddingRight
-        val layout = checkNotNull(view.layout)
+        val layout = checkNotNull(view.layout) { diagnostic }
         assertTrue(diagnostic, layout.lineCount > 0)
         for (line in 0 until layout.lineCount) {
             assertEquals(diagnostic, 0, layout.getEllipsisCount(line))

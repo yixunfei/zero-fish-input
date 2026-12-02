@@ -28,8 +28,8 @@ object PublicResourceCatalog {
 
     fun parse(text: String): List<PublicResourcePack> {
         require(text.length <= MAX_BYTES)
-        val root = JSONObject(text)
-        require(root.getInt("format") == 1)
+        val root = LanguagePackJson.parse(text) as? JSONObject ?: throw IllegalArgumentException("Invalid resource catalog")
+        require(root.requiredInteger("format") == 1L)
         val array = root.getJSONArray("packs")
         require(array.length() in 1..names.size)
         val packs = (0 until array.length()).map { pack(array.getJSONObject(it)) }
@@ -52,7 +52,7 @@ object PublicResourceCatalog {
             val name = file.getString("name")
             require(name in expected)
             val maximum = if (name.endsWith(".gram")) 500_000_000L else if (name.endsWith(".txt")) 256_000L else 80_000_000L
-            ResourceFileSpec(name, file.getLong("bytes").also { require(it in 1..maximum) }, hash(file.getString("sha256")))
+            ResourceFileSpec(name, file.requiredInteger("bytes").also { require(it in 1..maximum) }, hash(file.getString("sha256")))
         }
         require(records.map { it.name }.toSet() == expected)
         val license = json.getString("license")
@@ -69,7 +69,7 @@ object PublicResourceCatalog {
         if (id == "handwriting") require(records.single { it.name == "handwriting/model.onnx" }.sha256 ==
             "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092")
         return PublicResourcePack(id, version, license, uri.toASCIIString(),
-            json.getLong("bytes").also { require(it in 1..550_000_000L) }, hash(json.getString("sha256")), records)
+            json.requiredInteger("bytes").also { require(it in 1..550_000_000L) }, hash(json.getString("sha256")), records)
     }
 
     private fun hash(value: String): String = value.also { require(it.matches(Regex("[a-f0-9]{64}"))) }
