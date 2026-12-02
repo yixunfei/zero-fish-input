@@ -17,7 +17,8 @@ class BundledDictionaryReader(private val context: Context) {
             context.assets.open("rime/$name.xz").use { input ->
                 temporary.outputStream().use { output ->
                     XzDictionaryReader.copy(input, output, XzDictionaryReader.Spec(spec.getLong("bytes"),
-                        spec.getString("sha256"), spec.getLong("archiveBytes"), spec.getString("archiveSha256")))
+                        spec.getString("sha256"), spec.getLong("archiveBytes"), spec.getString("archiveSha256"),
+                            spec.getString("encoding")))
                 }
             }
             return temporary.inputStream().use(consume)

@@ -15,6 +15,22 @@ class RgiEmojiCatalogTest {
         EmojiCatalog.install(catalog)
     }
 
+    @Test fun oversizedCatalogRowIsRejectedBeforeReadingTheRestOfTheFile() {
+        val input = object : java.io.InputStream() {
+            var remaining = 64 * 1024
+            override fun read(): Int = error("Expected buffered input")
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                if (remaining == 0) return -1
+                val count = minOf(length, remaining)
+                bytes.fill(97, offset, offset + count)
+                remaining -= count
+                return count
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) { RgiEmojiData.read(input) }
+        assertTrue(input.remaining > 0)
+    }
+
     @Test fun catalogExactlyMatchesEveryQualifiedOfficialSequenceAndComponent() {
         val expected = officialRows()
         assertEquals(3972, expected.size)

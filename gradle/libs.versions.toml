@@ -1,4 +1,6 @@
 [versions]
+xz = "1.10"
+onnxruntime-reduced = "1.26.0-zero1"
 okhttp = "4.12.1"
 jsoup = "1.18.3"
 snakeyaml = "2.4"
@@ -19,6 +21,8 @@ bcprov = "1.87"
 tink = "1.21.0"
 
 [libraries]
+xz = { module = "org.tukaani:xz", version.ref = "xz" }
+onnxruntime-reduced = { module = "dev.zeroinput:onnxruntime-reduced", version.ref = "onnxruntime-reduced" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }

@@ -34,8 +34,9 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
         checkEdge(if (x < oldX) PageDirection.PREVIOUS else PageDirection.NEXT)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        val consumed = super.onTouchEvent(event)
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onBrowseStarted()
+        val consumed = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             checkEdge(PageDirection.NEXT)
             checkEdge(PageDirection.PREVIOUS)
@@ -43,10 +44,6 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
         return consumed
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) onBrowseStarted()
-        return super.dispatchTouchEvent(event)
-    }
 
     fun resetToStart() {
         scrollTo(0, 0)

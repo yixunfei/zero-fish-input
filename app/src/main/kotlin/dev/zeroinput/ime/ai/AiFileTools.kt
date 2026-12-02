@@ -27,25 +27,39 @@ internal object AiFileTools {
 
     /** Keep provider-supplied names and model-supplied search terms on one unambiguous UI line. */
     fun previewLiteral(text: String): String = buildString {
-        for (c in JSONObject.quote(text)) {
-            if (c.category == CharCategory.FORMAT || c == '\u2028' || c == '\u2029') {
-                append("\\u").append(c.code.toString(16).padStart(4, '0'))
-            } else append(c)
+        val quoted = JSONObject.quote(text)
+        var offset = 0
+        while (offset < quoted.length) {
+            val point = quoted.codePointAt(offset)
+            val end = offset + Character.charCount(point)
+            if (Character.getType(point) == Character.FORMAT.toInt() || Character.isISOControl(point) ||
+                point == 0x2028 || point == 0x2029) {
+                for (index in offset until end) append("\\u").append(quoted[index].code.toString(16).padStart(4, '0'))
+            } else append(quoted, offset, end)
+            offset = end
         }
     }
 
     fun excerpt(text: String, offset: Int, length: Int): String {
         require(offset in 0..text.length && length in 1..3_500)
-        val end = minOf(text.length, offset + length)
-        return "Characters $offset..$end of ${text.length}:\n" + text.substring(offset, end)
+        val start = codePointEnd(text, offset)
+        val end = maxOf(start, codePointStart(text, minOf(text.length, offset + length)))
+        return "Characters $start..$end of ${text.length}:\n" + text.substring(start, end)
     }
+    private fun splitsPair(text: String, index: Int) = index in 1 until text.length &&
+        text[index - 1].isHighSurrogate() && text[index].isLowSurrogate()
+
+    private fun codePointStart(text: String, index: Int) = if (splitsPair(text, index)) index - 1 else index
+    private fun codePointEnd(text: String, index: Int) = if (splitsPair(text, index)) index + 1 else index
+
     fun search(text: String, query: String, ignoreCase: Boolean): String {
         require(query.isNotBlank() && query.length <= 256 && text.length <= 65_536)
         val output = StringBuilder(); var from = 0; var matches = 0
         while (from < text.length && matches < 10 && output.length < 3_000) {
             val index = text.indexOf(query, from, ignoreCase)
             if (index < 0) break
-            val start = (index - 80).coerceAtLeast(0); val end = (index + query.length + 80).coerceAtMost(text.length)
+            val start = codePointStart(text, (index - 80).coerceAtLeast(0))
+            val end = codePointEnd(text, (index + query.length + 80).coerceAtMost(text.length))
             val excerpt = "[$index] ${text.substring(start, end)}\n"
             if (output.length + excerpt.length > 3_500) break
             output.append(excerpt); matches++; from = index + query.length

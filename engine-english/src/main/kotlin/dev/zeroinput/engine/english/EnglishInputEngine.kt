@@ -12,17 +12,12 @@ import dev.zeroinput.engine.api.PageDirection
 import java.util.Locale
 
 /** Deterministic offline English word completion. */
-class EnglishInputEngine(
-    lexicon: List<String> = DefaultEnglishLexicon.words,
-) : InputEngine {
-    override val descriptor = Descriptor
+class EnglishInputEngine private constructor(private val index: () -> Map<String, List<IndexedWord>>) : InputEngine {
+    private constructor(prepared: Map<String, List<IndexedWord>>) : this({ prepared })
+    constructor() : this(sharedIndex)
+    constructor(lexicon: List<String>) : this(buildPrefixIndex(lexicon))
 
-    private val lexiconWords = lexicon.asSequence()
-        .map { it.trim().lowercase(Locale.ROOT) }
-        .filter { it.isNotEmpty() && it.all { character -> character.isLetter() || character == '\'' } }
-        .distinct()
-        .toList()
-    private val prefixIndex: Map<String, List<IndexedWord>> = buildPrefixIndex(lexiconWords)
+    override val descriptor = Descriptor
     private val buffer = StringBuilder()
     private var currentSnapshot = EngineSnapshot.Empty
     private var predictionsAllowed = true
@@ -124,7 +119,7 @@ class EnglishInputEngine(
         // Keep the literal input available as a deterministic fallback. This
         // preserves editing even when the word is absent from the seed data.
         collect(typed, EXACT_INPUT_SCORE)
-        for (indexed in prefixIndex[normalized].orEmpty()) {
+        for (indexed in index()[normalized].orEmpty()) {
             collect(indexed.word, LEXICON_SCORE_BASE - indexed.index)
         }
         scoredWords.sortWith(compareByDescending<ScoredWord> { it.score }.thenBy { it.order })
@@ -167,6 +162,23 @@ class EnglishInputEngine(
         private const val LEXICON_SCORE_BASE = 100_000
         private const val MAX_BUFFER_LENGTH = 64
 
+        @Volatile private var availableIndex: Map<String, List<IndexedWord>> = emptyMap()
+        private val sharedIndex by lazy { buildPrefixIndex(DefaultEnglishLexicon.words).also { availableIndex = it } }
+        internal fun prepareIndex() { sharedIndex }
+        internal fun immediate() = EnglishInputEngine { availableIndex }
+
+        private fun buildPrefixIndex(words: List<String>): Map<String, List<IndexedWord>> {
+            val index = HashMap<String, MutableList<IndexedWord>>()
+            words.asSequence().map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() && it.all { c -> c.isLetter() || c == '\'' } }.distinct().forEachIndexed { position, word ->
+                for (length in 1..word.length) {
+                    index.getOrPut(word.substring(0, length)) { ArrayList() }
+                        .add(IndexedWord(word, position))
+                }
+            }
+            return index
+        }
+
         val Descriptor = EngineDescriptor(
             id = "zeroinput.english",
             displayName = "ZeroInput English",
@@ -178,14 +190,4 @@ class EnglishInputEngine(
     private data class ScoredWord(val word: String, val score: Int, val order: Int, val comment: String = "")
     private data class IndexedWord(val word: String, val index: Int)
 
-    private fun buildPrefixIndex(words: List<String>): Map<String, List<IndexedWord>> {
-        val index = HashMap<String, MutableList<IndexedWord>>()
-        words.forEachIndexed { position, word ->
-            for (length in 1..word.length) {
-                index.getOrPut(word.substring(0, length)) { ArrayList() }
-                    .add(IndexedWord(word, position))
-            }
-        }
-        return index
-    }
 }

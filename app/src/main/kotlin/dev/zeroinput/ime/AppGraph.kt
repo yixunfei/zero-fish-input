@@ -111,7 +111,10 @@ class AppGraph(context: Context) : AutoCloseable {
         userLexicon, dictionaryEdits, builtInDictionaries::activeIds, { settings.chineseInputOptions })
     private val queuedPersonalization = QueuedPersonalizationStore(
         delegate = dictionaryPersonalization,
-        preload = { userLexicon.warmUp(); dictionaryPersonalization.prepare() },
+        preload = { current ->
+            userLexicon.warmUp(current)
+            if (current()) dictionaryPersonalization.prepare()
+        },
     )
     val personalization: dev.zeroinput.engine.api.PersonalizationStore = queuedPersonalization
     val emojiHistory = EmojiHistoryRepository(applicationContext)
@@ -263,8 +266,9 @@ class AppGraph(context: Context) : AutoCloseable {
         try {
             aiPersistenceExecutor.execute {
                 val result = runCatching { aiConfigurationStorage.read() }
-                if (aiConfigurationState.publish(token, result.getOrNull())) completed(result)
-                else if (forEditing) completed(result.mapCatching {
+                if (aiConfigurationState.publish(token, result.getOrNull())) {
+                    completed(if (forEditing) result else result.map(AiConfiguration::withoutCredentials))
+                } else if (forEditing) completed(result.mapCatching {
                     checkNotNull(aiConfigurationState.forEditing(token, it)) { "AI configuration revoked" }
                 })
                 else completed(Result.failure(IllegalStateException("AI configuration revoked")))
@@ -361,6 +365,7 @@ class AppGraph(context: Context) : AutoCloseable {
     }
 
     init {
+        engineMaintenanceExecutor.execute(english::prepare)
         readAiConfiguration {}
     }
 
@@ -400,13 +405,13 @@ class AppGraph(context: Context) : AutoCloseable {
      */
     fun createImmediateEngine(language: InputLanguage): InputEngine = when (language) {
         InputLanguage.CHINESE -> rime.createFallback(settings.chineseInputOptions)
-        InputLanguage.ENGLISH -> english.create()
+        InputLanguage.ENGLISH -> english.createImmediate()
     }
 
     /** Drafts share only public conversion options, never editor or personal data. */
     fun createDraftEngine(language: InputLanguage, options: ChineseInputOptions = ChineseInputOptions()): InputEngine = when (language) {
         InputLanguage.CHINESE -> rime.createFallback(options)
-        InputLanguage.ENGLISH -> english.create()
+        InputLanguage.ENGLISH -> english.createImmediate()
     }
 
     /**

@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ui
 
 import android.content.Context
+import androidx.core.view.isNotEmpty
 import android.util.AttributeSet
 import android.view.Gravity
 import android.widget.LinearLayout
@@ -59,7 +60,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     }
 
     fun render(enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false) {
-        if (list.childCount != 0 && this.enabled == enabled && this.items == items && this.failed == failed &&
+        if (list.isNotEmpty() && this.enabled == enabled && this.items == items && this.failed == failed &&
             renderedPasteConfirmation == pasteConfirmation && renderedCopyConfirmation == copyConfirmation) return
         renderedPasteConfirmation = pasteConfirmation
         renderedCopyConfirmation = copyConfirmation

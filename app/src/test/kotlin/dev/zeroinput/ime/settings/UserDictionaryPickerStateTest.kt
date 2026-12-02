@@ -19,6 +19,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = ZeroInputApplication::class)
 class UserDictionaryPickerStateTest {
+    @Test fun importApprovedBeforeDeletionExpiresWhenThePickerReturns() {
+        val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+        val activity = page.get()
+        try {
+            UserDictionaryActivity::class.java.getDeclaredMethod("confirmImport").apply { isAccessible = true }.invoke(activity)
+            val dialog = UserDictionaryActivity::class.java.getDeclaredField("phraseDialog").apply { isAccessible = true }
+                .get(activity) as androidx.appcompat.app.AlertDialog
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val request = shadowOf(activity).nextStartedActivityForResult
+            val repo = (activity.application as ZeroInputApplication).graph.userLexicon
+            (repo.javaClass.getDeclaredField("generation").apply { isAccessible = true }.get(repo)
+                as java.util.concurrent.atomic.AtomicLong).incrementAndGet()
+            activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
+                Intent().setData(android.net.Uri.parse("content://fixture/stale")))
+            assertEquals(activity.getString(dev.zeroinput.ime.R.string.user_dictionary_import_expired),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        } finally { page.pause().stop().destroy() }
+    }
+
     @Test fun recreationRetainsThePendingPickerRequestButClearsThePrivateQuery() {
         val first = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
         val activity = first.get()
@@ -47,8 +67,9 @@ class UserDictionaryPickerStateTest {
         val slot = graph.javaClass.getDeclaredField("userLexicon").apply { isAccessible = true }
         val old = slot.get(graph)
         val repository = dev.zeroinput.userdata.UserLexiconRepository(object : dev.zeroinput.security.EncryptedStore {
-            override fun read(): ByteArray? = null
-            override fun write(plaintext: ByteArray) = Unit
+            private var stored: ByteArray? = null
+            override fun read(): ByteArray? = stored?.copyOf()
+            override fun write(plaintext: ByteArray) { stored = plaintext.copyOf() }
             override fun delete(deleteKey: Boolean) = Unit
         }, object : dev.zeroinput.userdata.EncryptedExportCipher {
             override fun encrypt(plaintext: ByteArray, associatedData: ByteArray) = byteArrayOf(42)
@@ -62,9 +83,7 @@ class UserDictionaryPickerStateTest {
             val type = UserDictionaryActivity::class.java
             val worker = type.getDeclaredField("worker").apply { isAccessible = true }.get(activity) as java.util.concurrent.ExecutorService
             val rows = descendants(activity.window.decorView).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single()
-            val exporter = type.getDeclaredField("exporter").apply { isAccessible = true }
-            @Suppress("UNCHECKED_CAST")
-            (exporter.get(activity) as ActivityResultLauncher<String>).launch("public.zlex")
+            type.getDeclaredMethod("launchExport").apply { isAccessible = true }.invoke(activity)
             val request = shadowOf(activity).nextStartedActivityForResult
             page.pause().stop()
             repository.addPhrase("public", "public fixture", dev.zeroinput.engine.api.InputLanguage.ENGLISH)
@@ -89,6 +108,27 @@ class UserDictionaryPickerStateTest {
             slot.set(graph, old)
             file.delete()
         }
+    }
+
+    @Test fun exportApprovalFromBeforeDeletionCannotWriteToNewDocument() {
+        val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+        val activity = page.get()
+        val target = java.io.File.createTempFile("public-picker", ".bin", activity.cacheDir)
+        try {
+            val type = UserDictionaryActivity::class.java
+            type.getDeclaredMethod("launchExport").apply { isAccessible = true }.invoke(activity)
+            val request = shadowOf(activity).nextStartedActivityForResult
+            val graph = (activity.application as ZeroInputApplication).graph
+            val repo = graph.userLexicon
+            val generation = repo.javaClass.getDeclaredField("generation").apply { isAccessible = true }
+                .get(repo) as java.util.concurrent.atomic.AtomicLong
+            generation.incrementAndGet()
+            activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
+                Intent().setData(dev.zeroinput.ime.management.fixtureBackupDocument(target)))
+            assertEquals(activity.getString(dev.zeroinput.ime.R.string.user_dictionary_export_expired),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertEquals(0L, target.length())
+        } finally { page.pause().stop().destroy(); target.delete() }
     }
 
     private fun searchField(root: View): EditText = checkNotNull(descendants(root).filterIsInstance<EditText>().singleOrNull())

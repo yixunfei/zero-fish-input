@@ -49,7 +49,11 @@ internal class DraftTextView(context: Context) : AppCompatTextView(context) {
         canvas.drawLine(x, top.toFloat(), x, bottom.toFloat(), caretPaint)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!onFilterTouchEventForSecurity(event)) {
+            pressed = null
+            return false
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = caret
@@ -60,8 +64,8 @@ internal class DraftTextView(context: Context) : AppCompatTextView(context) {
             MotionEvent.ACTION_CANCEL -> pressed = null
         }
         val request = if (event.actionMasked == MotionEvent.ACTION_UP) pressed.also { pressed = null } else null
-        val handled = super.onTouchEvent(event)
-        if (request != null && pressedVersion == renderVersion && request == caret &&
+        val handled = super.dispatchTouchEvent(event)
+        if (handled && request != null && pressedVersion == renderVersion && request == caret &&
             abs(event.x - downX) <= slop && abs(event.y - downY) <= slop &&
             event.eventTime - downAt < ViewConfiguration.getLongPressTimeout() &&
             isEnabled && layout != null) {

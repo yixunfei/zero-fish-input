@@ -123,7 +123,7 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
         if (output == null) { close(); value.selected(uri, name); return }
         val text = TextView(activity).apply {
             isSaveEnabled = false
-            text = activity.getString(R.string.ai_tool_save_preview, name, output.content)
+            text = activity.getString(R.string.ai_tool_save_preview, AiFileTools.previewLiteral(name), output.content)
             setPadding(24, 16, 24, 16)
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             if (android.os.Build.VERSION.SDK_INT >= 30) importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS

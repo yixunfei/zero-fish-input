@@ -19,6 +19,14 @@ interface PersonalizationStore {
 
     fun recordUse(id: String, learningAllowed: Boolean)
 
+    fun learnIfCurrent(shortcut: String, value: String, language: InputLanguage, current: () -> Boolean) {
+        if (current()) learn(shortcut, value, language, learningAllowed = true)
+    }
+
+    fun recordUseIfCurrent(id: String, current: () -> Boolean) {
+        if (current()) recordUse(id, learningAllowed = true)
+    }
+
     /** Prepares an edit's learning without writing. Queued stores bind the current deletion generation here. */
     fun prepareLearning(shortcut: String, value: String, language: InputLanguage): () -> Unit =
         { learn(shortcut, value, language, learningAllowed = true) }

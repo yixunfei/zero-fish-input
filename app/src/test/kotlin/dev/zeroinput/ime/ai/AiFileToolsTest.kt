@@ -9,12 +9,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiFileToolsTest {
+    @Test fun supplementaryFormattingControlsAreVisibleInApprovalText() {
+        val tag = String(Character.toChars(0xe0061))
+        val visible = AiFileTools.previewLiteral("😀" + tag)
+        assertTrue("😀" in visible)
+        assertFalse(tag in visible)
+        assertTrue("\\udb40\\udc61" in visible)
+    }
+
     @Test fun approvalLiteralEscapesLineAndDirectionControls() {
         val visible = AiFileTools.previewLiteral("a\n\u202eb\u2029c")
         assertTrue(visible.contains("\\n"))
         assertTrue(visible.contains("\\u202e"))
         assertTrue(visible.contains("\\u2029"))
         assertFalse(visible.contains('\u202e'))
+    }
+
+    @Test fun excerptsKeepSurrogatePairsWholeAtBothEdges() {
+        for (offset in 1..2) assertTrue(AiFileTools.excerpt("A😀B", offset, 1).substringAfter("\n").isEmpty())
+        assertTrue(AiFileTools.excerpt("A😀B", 1, 2).endsWith("😀"))
+        val text = "😀" + "a".repeat(79) + "B" + "a".repeat(79) + "😀"
+        val result = AiFileTools.search(text, "B", false)
+        assertTrue(Charsets.UTF_8.newEncoder().canEncode(result))
+        assertTrue(text in result)
     }
 
     @Test fun catalogUsesOnlySelectedFileIdsAndCannotAcceptUrisOrUnknownParameters() {

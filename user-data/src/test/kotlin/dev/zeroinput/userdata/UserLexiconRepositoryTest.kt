@@ -278,6 +278,48 @@ class UserLexiconRepositoryTest {
         assertEquals(filled.map { it.shortcut to it.value }.toMap(), restored.list().associate { it.shortcut to it.value })
     }
 
+    @Test fun revokedLearningAtPublicationPreservesFileAndFrequency() {
+        var current = true
+        val disk = MemoryStore()
+        val guarded = object : EncryptedStore by disk {
+            override fun writeGuarded(plaintext: ByteArray, beforeCommit: () -> Unit) {
+                current = false
+                try { beforeCommit(); disk.write(plaintext) } finally { plaintext.fill(0) }
+            }
+        }
+        val repo = UserLexiconRepository(guarded)
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            repo.learnIfCurrent("public", "public", InputLanguage.ENGLISH) { current }
+        }
+        assertNull(disk.bytes)
+        assertNull(repo.lastWriteFailure())
+    }
+
+    @Test fun manualAdditionFromBeforeClearCannotPopulateNewDictionary() {
+        val disk = MemoryStore()
+        val repo = UserLexiconRepository(disk, TrackingExportCipher())
+        val beforeClear = repo.generation()
+        repo.clear()
+        assertThrows(IllegalStateException::class.java) {
+            repo.addPhrase("a", "A", InputLanguage.ENGLISH, expected = beforeClear)
+        }
+        assertNull(disk.bytes)
+    }
+
+    @Test fun releasedSessionAndManagementReadsDoNotRetainPrivateRows() {
+        val disk = MemoryStore()
+        val repo = UserLexiconRepository(disk)
+        repo.addPhrase("a", "A", InputLanguage.ENGLISH)
+        repo.warmUp { true }
+        disk.bytes = null
+        assertEquals("A", repo.list().single().value)
+        repo.releaseSnapshot()
+        assertTrue(repo.list().isEmpty())
+        repo.addPhrase("b", "B", InputLanguage.ENGLISH)
+        disk.bytes = null
+        assertTrue(repo.list().isEmpty())
+    }
+
     private class MemoryStore : EncryptedStore {
         var bytes: ByteArray? = null
         var failWrite = false

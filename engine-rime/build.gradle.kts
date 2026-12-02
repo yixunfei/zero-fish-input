@@ -222,7 +222,7 @@ android {
 }
 
 dependencies {
-    implementation("org.tukaani:xz:1.10")
+    implementation(libs.xz)
     api(project(":engine-api"))
     implementation(libs.androidx.core.ktx)
     testImplementation(libs.junit)

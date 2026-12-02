@@ -35,7 +35,11 @@ internal class DictionaryPersonalizationStore(
         synchronized(preparationLock) { if (revision == preparationRevision) filtering = snapshot }
     }
 
-    fun invalidate() = synchronized(preparationLock) { preparationRevision++; filtering = null }
+    fun invalidate() = synchronized(preparationLock) {
+        preparationRevision++
+        filtering = null
+        lexicon.releaseSnapshot()
+    }
 
     /** No storage access or scans on the input thread. Unknown edits fail closed. */
     fun pendingPage(revision: Long): PersonalSuggestionPage = filtering?.copy(revision = revision)
@@ -86,10 +90,17 @@ internal class DictionaryPersonalizationStore(
     override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = suggestionPage(prefix, language, 0, limit).items
     override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) =
         lexicon.learn(shortcut, value, language, learningAllowed)
+    override fun learnIfCurrent(shortcut: String, value: String, language: InputLanguage, current: () -> Boolean) =
+        lexicon.learnIfCurrent(shortcut, value, language, current)
+
     override fun recordUse(id: String, learningAllowed: Boolean) {
-        if (!learningAllowed) return
+        if (learningAllowed) recordUseIfCurrent(id) { true }
+    }
+
+    override fun recordUseIfCurrent(id: String, current: () -> Boolean) {
+        if (!current()) return
         if (!id.startsWith("dictionary:")) {
-            lexicon.recordUse(id, learningAllowed = true)
+            lexicon.recordUseIfCurrent(id, current)
             return
         }
         // Resolve the opaque route against current active edits on the existing
@@ -98,8 +109,8 @@ internal class DictionaryPersonalizationStore(
         val word = edits.read().entries.firstOrNull {
             it.dictionaryId in active && "dictionary:${it.dictionaryId}:${it.key}" == id
         }?.replacement ?: return
-        lexicon.learn(word.reading.replace(" ", "").replace("'", ""),
-            DictionaryEditReading.displayText(word.text, options().script), InputLanguage.CHINESE, learningAllowed = true)
+        lexicon.learnIfCurrent(word.reading.replace(" ", "").replace("'", ""),
+            DictionaryEditReading.displayText(word.text, options().script), InputLanguage.CHINESE, current)
     }
     override fun frequenciesFor(words: List<String>, language: InputLanguage) = lexicon.frequenciesFor(words, language)
     override fun frequencyLookupSnapshot() = lexicon.frequencyLookupSnapshot()

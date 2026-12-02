@@ -1,5 +1,8 @@
 package dev.zeroinput.ime.settings
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import dev.zeroinput.ime.management.UncertainBackupWrite
 import dev.zeroinput.ime.management.writeNewBackup
 import dev.zeroinput.userdata.MAX_LEXICON_BACKUP_BYTES
 import android.net.Uri
@@ -55,10 +58,24 @@ class UserDictionaryActivity : AppCompatActivity() {
     private lateinit var nextPage: com.google.android.material.button.MaterialButton
     private lateinit var promotionThreshold: com.google.android.material.button.MaterialButton
 
+    class TransferState : ViewModel() {
+        var exportGeneration: Long? = null
+        var importGeneration: Long? = null
+        var writing = false
+        var interrupted = false
+    }
+    private val transfer by lazy { ViewModelProvider(this)[TransferState::class.java] }
+
     private val exporter = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) {
-            val expected = graph.userLexicon.generation()
+        val expected = transfer.exportGeneration
+        transfer.exportGeneration = null
+        if (uri == null) return@registerForActivityResult
+        if (expected == null || expected != graph.userLexicon.generation()) {
+            showMessage(R.string.user_dictionary_export_expired)
+        } else {
+            transfer.writing = true
             runOperation({ current -> exportTo(uri, expected, current) }) {
+                transfer.writing = false
                 showMessage(R.string.user_dictionary_exported)
                 refresh()
             }
@@ -66,10 +83,16 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private val importer = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val expected = transfer.importGeneration
+        transfer.importGeneration = null
         if (uri == null) return@registerForActivityResult
-        val expected = graph.userLexicon.generation()
+        if (expected == null || expected != graph.userLexicon.generation()) {
+            showMessage(R.string.user_dictionary_import_expired)
+            return@registerForActivityResult
+        }
         runOperation(
             operation = { current ->
+                check(current() && expected == graph.userLexicon.generation())
                 val input = contentResolver.openInputStream(uri) ?: error("Unable to open import")
                 val bytes = input.use { it.readBoundedBytes(MAX_LEXICON_BACKUP_BYTES) }
                 try {
@@ -95,10 +118,18 @@ class UserDictionaryActivity : AppCompatActivity() {
         super.onStart()
         active = true
         refresh()
+        if (transfer.interrupted) {
+            transfer.interrupted = false
+            showMessage(R.string.user_dictionary_export_uncertain)
+        }
     }
 
     override fun onStop() {
         active = false
+        if (transfer.writing) {
+            transfer.interrupted = true
+            transfer.writing = false
+        }
         tasks.cancel()
         phraseDialog?.dismiss()
         phraseDialog = null
@@ -226,12 +257,18 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private fun confirmExport() {
-        phraseDialog = UserDictionaryTransferDialogs.export(this) { exporter.launch("zeroinput-phrases.zlex") }
+        phraseDialog = UserDictionaryTransferDialogs.export(this, ::launchExport)
             .also { it.show() }
+    }
+
+    private fun launchExport() {
+        transfer.exportGeneration = graph.userLexicon.generation()
+        exporter.launch("zeroinput-phrases.zlex")
     }
 
     private fun confirmImport() {
         phraseDialog = UserDictionaryTransferDialogs.import(this) {
+            transfer.importGeneration = graph.userLexicon.generation()
             importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-lexicon"))
         }.also { it.show() }
     }
@@ -251,11 +288,12 @@ class UserDictionaryActivity : AppCompatActivity() {
 
     private fun showPhraseEditor(term: UserTerm?) {
         if (busy) return
+        val expected = graph.userLexicon.generation()
         phraseDialog = UserPhraseEditor.show(this, term, { busy }) { edit, dialog ->
             graph.personalization.invalidatePendingWrites()
-            runOperation({
-                if (term == null) graph.userLexicon.addPhrase(edit.shortcut, edit.value, edit.language, edit.weight)
-                else graph.userLexicon.updatePhrase(term.id, edit.shortcut, edit.value, edit.language, edit.weight)
+            runOperation({ current ->
+                if (term == null) graph.userLexicon.addPhrase(edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
+                else graph.userLexicon.updatePhrase(term.id, edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
             }) {
                 dialog.dismiss()
                 onDictionaryChanged()
@@ -276,13 +314,14 @@ class UserDictionaryActivity : AppCompatActivity() {
 
     private fun confirmDelete(term: UserTerm) {
         if (busy) return
+        val expected = graph.userLexicon.generation()
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.user_dictionary_delete)
             .setMessage(term.value)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
                 graph.personalization.invalidatePendingWrites()
-                runOperation({ graph.userLexicon.remove(term.id) }) { onDictionaryChanged() }
+                runOperation({ current -> graph.userLexicon.remove(term.id, expected, current) }) { onDictionaryChanged() }
             }
             .create()
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -342,6 +381,12 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private fun showFailure(error: Throwable) {
+        transfer.writing = false
+        if (error is UncertainBackupWrite) {
+            status.show(getString(R.string.user_dictionary_export_uncertain))
+            showMessage(R.string.user_dictionary_export_uncertain)
+            return
+        }
         val resource = when ((error as? UserDictionaryException)?.failure) {
             UserDictionaryFailure.CAPACITY_EXCEEDED -> R.string.user_dictionary_full
             UserDictionaryFailure.IMPORT_TOO_LARGE -> R.string.user_dictionary_too_large

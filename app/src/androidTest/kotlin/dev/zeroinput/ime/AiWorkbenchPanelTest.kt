@@ -201,71 +201,76 @@ class AiWorkbenchPanelTest {
         assertEquals("public response", inserted)
     }
 
-    @Test fun draftAndResultsRemainInsidePanelAcrossThemesAndRotation() = onMain {
+    @Test fun draftAndResultsRemainInsidePanelAcrossThemesAndRotation() {
         for (night in listOf(false, true)) for (landscape in listOf(false, true)) for (scale in listOf(1f, 1.3f)) {
-            val target = InstrumentationRegistry.getInstrumentation().targetContext
-            val configuration = Configuration(target.resources.configuration).apply {
-                fontScale = scale
-                orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
-                screenWidthDp = if (landscape) 640 else 320
-                screenHeightDp = if (landscape) 320 else 640
-                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                    if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-            }
-            val context = ContextThemeWrapper(target.createConfigurationContext(configuration), R.style.Theme_ZeroInput_InputMethod)
-            val panel = ZeroInputView(context)
-            panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE)))
-            visible(panel).first { it.contentDescription == context.getString(dev.zeroinput.ime.ui.R.string.ai_open) }.performClick()
-            assertTrue(panel.isAiOpen)
-            assertTrue(panel.isAiEditing)
-            val workbench = visible(panel).filterIsInstance<AiWorkbenchPanelView>().single()
-            var inserts = 0
-            panel.onAiInsert = { _, _, _ -> inserts++ }
-            panel.renderAiDraftCaret(dev.zeroinput.ime.ui.DraftCaretUi(7, 1))
-            panel.renderAiDraft("public fixture", InputSessionState())
-            panel.renderAiModels(listOf("public-long-model-name", "public-other"), "public-long-model-name")
-            captureAndCheck(panel, configuration, night, "draft")
-            panel.renderAiPage(listOf("public first reference", "public unchecked reference"), false)
-            captureAndCheck(panel, configuration, night, "page")
-            panel.renderAiContext(dev.zeroinput.ai.api.AiContextState(references =
-                listOf(dev.zeroinput.ai.api.AiReference("public selected reference"))))
-            panel.clearAiPage()
-            captureAndCheck(panel, configuration, night, "context")
-            visible(workbench).filterIsInstance<TextView>().first {
-                it.text == context.getString(dev.zeroinput.ime.ui.R.string.ai_show_result)
-            }.performClick()
-            panel.renderAi(AiStreamEvent.Started)
-            panel.renderAi(AiStreamEvent.Completed("public response"))
-            assertEquals(0, inserts)
-            measure(panel, configuration.screenWidthDp, configuration.screenHeightDp)
-            captureAndCheck(panel, configuration, night, "result")
-            workbench.findViewById<View>(dev.zeroinput.ime.ui.R.id.ai_result_sections_toggle).performClick()
-            measure(panel, configuration.screenWidthDp, configuration.screenHeightDp)
-            val response = visible(workbench).filterIsInstance<com.google.android.material.checkbox.MaterialCheckBox>().single {
-                it.text == "public response"
-            }
-            val viewport = response.parent.parent.parent.parent as android.widget.ScrollView
-            assertTrue("Answer must have a readable viewport", viewport.height >= 48 * context.resources.displayMetrics.density)
-            assertTrue(workbench.height > 0)
-            assertTrue(panel.measuredHeight <= (configuration.screenHeightDp * context.resources.displayMetrics.density).toInt())
-            val insertButton = visible(workbench).filterIsInstance<TextView>().first {
-                it.id == dev.zeroinput.ime.ui.R.id.ai_insert_result
-            }
-            assertFalse(insertButton.isEnabled)
-            insertButton.performClick()
-            assertEquals("Insertion requires explicit section selection", 0, inserts)
-            visible(workbench).filterIsInstance<com.google.android.material.checkbox.MaterialCheckBox>().first {
-                it.text == context.getString(dev.zeroinput.ime.ui.R.string.ai_select_all)
-            }.performClick()
-            visible(workbench).filterIsInstance<TextView>().first {
-                it.id == dev.zeroinput.ime.ui.R.id.ai_insert_result
-            }.performClick()
-            assertEquals(1, inserts)
-            panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, false, PrivacyReason.INCOGNITO_MODE)))
-            assertFalse(panel.isAiOpen)
-            assertFalse(visible(panel).any { it is AiWorkbenchPanelView })
-            panel.release()
+            onMain { checkWorkbenchLayout(night, landscape, scale) }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         }
+    }
+
+    private fun checkWorkbenchLayout(night: Boolean, landscape: Boolean, scale: Float) {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val configuration = Configuration(target.resources.configuration).apply {
+            fontScale = scale
+            orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+            screenWidthDp = if (landscape) 640 else 320
+            screenHeightDp = if (landscape) 320 else 640
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        }
+        val context = ContextThemeWrapper(target.createConfigurationContext(configuration), R.style.Theme_ZeroInput_InputMethod)
+        val panel = ZeroInputView(context)
+        panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE)))
+        visible(panel).first { it.contentDescription == context.getString(dev.zeroinput.ime.ui.R.string.ai_open) }.performClick()
+        assertTrue(panel.isAiOpen)
+        assertTrue(panel.isAiEditing)
+        val workbench = visible(panel).filterIsInstance<AiWorkbenchPanelView>().single()
+        var inserts = 0
+        panel.onAiInsert = { _, _, _ -> inserts++ }
+        panel.renderAiDraftCaret(dev.zeroinput.ime.ui.DraftCaretUi(7, 1))
+        panel.renderAiDraft("public fixture", InputSessionState())
+        panel.renderAiModels(listOf("public-long-model-name", "public-other"), "public-long-model-name")
+        captureAndCheck(panel, configuration, night, "draft")
+        panel.renderAiPage(listOf("public first reference", "public unchecked reference"), false)
+        captureAndCheck(panel, configuration, night, "page")
+        panel.renderAiContext(dev.zeroinput.ai.api.AiContextState(references =
+            listOf(dev.zeroinput.ai.api.AiReference("public selected reference"))))
+        panel.clearAiPage()
+        captureAndCheck(panel, configuration, night, "context")
+        visible(workbench).filterIsInstance<TextView>().first {
+            it.text == context.getString(dev.zeroinput.ime.ui.R.string.ai_show_result)
+        }.performClick()
+        panel.renderAi(AiStreamEvent.Started)
+        panel.renderAi(AiStreamEvent.Completed("public response"))
+        assertEquals(0, inserts)
+        measure(panel, configuration.screenWidthDp, configuration.screenHeightDp)
+        captureAndCheck(panel, configuration, night, "result")
+        workbench.findViewById<View>(dev.zeroinput.ime.ui.R.id.ai_result_sections_toggle).performClick()
+        measure(panel, configuration.screenWidthDp, configuration.screenHeightDp)
+        val response = visible(workbench).filterIsInstance<com.google.android.material.checkbox.MaterialCheckBox>().single {
+            it.text == "public response"
+        }
+        val viewport = response.parent.parent.parent.parent as android.widget.ScrollView
+        assertTrue("Answer must have a readable viewport", viewport.height >= 48 * context.resources.displayMetrics.density)
+        assertTrue(workbench.height > 0)
+        assertTrue(panel.measuredHeight <= (configuration.screenHeightDp * context.resources.displayMetrics.density).toInt())
+        val insertButton = visible(workbench).filterIsInstance<TextView>().first {
+            it.id == dev.zeroinput.ime.ui.R.id.ai_insert_result
+        }
+        assertFalse(insertButton.isEnabled)
+        insertButton.performClick()
+        assertEquals("Insertion requires explicit section selection", 0, inserts)
+        visible(workbench).filterIsInstance<com.google.android.material.checkbox.MaterialCheckBox>().first {
+            it.text == context.getString(dev.zeroinput.ime.ui.R.string.ai_select_all)
+        }.performClick()
+        visible(workbench).filterIsInstance<TextView>().first {
+            it.id == dev.zeroinput.ime.ui.R.id.ai_insert_result
+        }.performClick()
+        assertEquals(1, inserts)
+        panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, false, PrivacyReason.INCOGNITO_MODE)))
+        assertFalse(panel.isAiOpen)
+        assertFalse(visible(panel).any { it is AiWorkbenchPanelView })
+        panel.release()
     }
 
     @Test fun pageChecklistAndContextSelectionRequireExplicitActions() = onMain {

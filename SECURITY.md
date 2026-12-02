@@ -1,5 +1,7 @@
 # Security policy
 
+Private dictionary learning rechecks the session before encrypted publication. Session revocation drops the full private indexes. Deletion expires earlier management saves and both import and export approvals. A failed deletion blocks learning until a successful retry. Closing the worker cancels an unstarted deletion and releases its waiter. Sensitive-editor backspace uses a host key event. General AI configuration reads expose credential presence only.
+
 Stego paste sources are independently configurable. System paste is enabled by default. An explicit foreground paste permits one bounded pure-text item only for public cover, secret
 text or encoded-message fields. Credentials cannot be pasted. Private-vault paste
 keeps fresh system authentication, foreground confirmation and an expiring one-use

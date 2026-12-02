@@ -12,4 +12,7 @@
     <string name="secure_clipboard_load_failed">Could not load the private clipboard. Authenticate again to retry.</string>
     <string name="secure_clipboard_operation_failed">The operation did not complete. Authenticate again and reload the list to check its current state.</string>
     <string name="dictionary_source_other">Other public source</string>
+    <string name="user_dictionary_export_uncertain">The backup may be incomplete. Check the destination file before creating a new backup.</string>
+    <string name="user_dictionary_export_expired">The export confirmation expired. Start a new export.</string>
+    <string name="user_dictionary_import_expired">The import confirmation expired. Start a new import.</string>
 </resources>

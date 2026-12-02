@@ -34,7 +34,7 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
         removeAllViews()
         if (value.latestTurnOmitted) addView(label(context.getString(R.string.ai_context_budget_warning)))
         if (value.messages.size == AiLimits.MAX_HISTORY_MESSAGES) {
-            addView(label(context.getString(R.string.ai_context_history_retention, AiLimits.MAX_HISTORY_MESSAGES)))
+            addView(label(resources.getQuantityString(R.plurals.ai_context_history_retention, AiLimits.MAX_HISTORY_MESSAGES, AiLimits.MAX_HISTORY_MESSAGES)))
         }
         addView(label(context.getString(R.string.ai_context_count, value.references.size,
             value.selectedHistory.size, value.characterCount, AiReference.MAX_CONTEXT_CHARS)))

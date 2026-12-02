@@ -127,7 +127,7 @@ python -B tools/prepare-handwriting-stroke-model.py
   "-Pandroid.injected.build.abi=x86_64" -PrequireRime=true --no-parallel
 ```
 
-通用测试包附带许可证、手写模型对应源码和 SHA-256 清单。通用包实测大小见[发布验证](docs/releases/v0.7.9-validation.md)。80 MB 包体目标针对 ARM64 完整包单独验收。
+通用测试包附带许可证、手写模型对应源码和 SHA-256 清单。通用包实测大小见[发布验证](docs/releases/v0.7.9-validation.md)。80 MB 包体目标针对 ARM64 完整包单独验收。基础词表和诗词表采用可逆的读音编码，部署时逐字节还原并校验原始词表。
 
 ```powershell
 ./tools/package-test-apk.ps1 -Abi universal -MaxApkBytes 180000000
@@ -135,7 +135,7 @@ python -B tools/prepare-handwriting-stroke-model.py
 
 测试包输出至 `app/build/outputs/test-apk/`。设备验收用法见 [贡献指南](CONTRIBUTING.md)。如需自行构建轻量版，参阅 [公开资源与 full/lite 包](tools/resources/README.md)。本地 Release 构建需要 `-PrequireRime=true`，默认保持未签名。
 
-需要更小的 Release APK 时，可在签名前按需重压缩。ARM64 轻量包运行 `./tools/package-compact-release.ps1 -Bundle lite`。完整包的实测大小、限额参数和两种包的验证方式见 [包体专项分析](docs/apk-size-optimization.md#arm64-release-repacking-2026-12-01)。
+需要更小的 Release APK 时，可在签名前按需重压缩。ARM64 轻量包运行 `./tools/package-compact-release.ps1 -Bundle lite`。完整包的实测大小、限额参数和两种包的验证方式见 [包体专项分析](docs/apk-size-optimization.md)。
 
 ## 项目资料
 

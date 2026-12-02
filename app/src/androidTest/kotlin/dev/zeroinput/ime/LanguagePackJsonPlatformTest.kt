@@ -25,6 +25,11 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LanguagePackJsonPlatformTest {
+    @Test fun exactDecimalManifestVersionWorksOnSupportedAndroidVersions() = withInstaller { installer ->
+        val pack = install(installer, manifest().replace("\"formatVersion\":1", "\"formatVersion\":1.0"))
+        assertEquals(1, pack.manifest.formatVersion)
+    }
+
     @Test fun corruptedEnableStateCannotEnableANewlyInstalledPack() = withInstaller { installer ->
         val original = install(installer, manifest())
         val state = File(requireNotNull(requireNotNull(requireNotNull(original.directory.parentFile).parentFile).parentFile), "enabled.json")
@@ -88,6 +93,7 @@ class LanguagePackJsonPlatformTest {
         val original = install(installer, manifest())
         val invalid = listOf(
             manifest().replace("\"formatVersion\":1", "\"formatVersion\":1.9"),
+            manifest().replace("\"formatVersion\":1", "\"formatVersion\":1.00000000000000001"),
             manifest().replace("\"formatVersion\":1", "\"formatVersion\":\"1\""),
             manifest().replace("\"id\":\"fixture\"", "\"id\":true"),
             manifest().replace("\"id\":\"fixture\"", "\"id\":\"other\",\"id\":\"fixture\""),

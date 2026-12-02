@@ -2,7 +2,9 @@
 import hashlib
 import importlib.util
 import json
+import lzma
 from pathlib import Path
+import struct
 import tempfile
 import subprocess
 import sys
@@ -37,6 +39,21 @@ class RecompressedPayloadTest(unittest.TestCase):
                             VERIFIER.verify_same_payload(original, repacked)
 
 
+class ReadingMapTest(unittest.TestCase):
+    def test_restored_rows_preserve_literal_and_mapped_bytes_and_enforce_limits(self):
+        definition = struct.pack('>HB', ord('你'), 2) + b'ni'
+        header = struct.pack('>H', 1) + definition
+        mapped = '你你\t5\n'.encode()
+        original = '# public\n你你\tni ni\t5\n'.encode()
+        data = header + b'\0# public\n' + mapped
+        self.assertEqual(original, VERIFIER.original_table(data, 'reading-map-v1', len(original)))
+        for malformed, limit in [(data, len(original) - 1), (data[:-1], len(original)),
+                                 (struct.pack('>H', 2) + definition * 2 + mapped, len(original)),
+                                 (header + '好\t5\n'.encode(), len(original))]:
+            with self.subTest(malformed=malformed, limit=limit), self.assertRaises(ValueError):
+                VERIFIER.original_table(malformed, 'reading-map-v1', limit)
+
+
 class NativeLibrarySetTest(unittest.TestCase):
     def names(self, abis):
         return {f'lib/{abi}/{library}' for abi in abis for library in VERIFIER.REQUIRED_LIBRARIES}
@@ -62,7 +79,17 @@ class RuntimeIntegrityTest(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.previous = VERIFIER.ROOT
         VERIFIER.ROOT = self.root
-        self.write_json('tools/dictionaries/sources.lock.json', {'tables': []})
+        self.table = b'public dictionary fixture\n'
+        self.table_path = 'dicts/public.dict.yaml'
+        self.table_archive = lzma.compress(self.table, preset=6)
+        self.table_spec = {'encoding': 'raw', 'bytes': len(self.table), 'sha256': self.digest(self.table),
+                           'archiveBytes': len(self.table_archive), 'archiveSha256': self.digest(self.table_archive)}
+        self.dictionary = b'public dictionary definition\n'
+        self.sources = {'version': 'fixture', 'revision': 'reviewed', 'files': {
+            self.table_path: self.digest(self.table), 'zeroinput_public.dict.yaml': self.digest(self.dictionary)}}
+        self.write_json('tools/dictionaries/sources.lock.json', {
+            'version': self.sources['version'], 'revision': self.sources['revision'],
+            'tables': ['public'], 'preparedFiles': self.sources['files']})
         self.write_json('tools/resources/catalog.json', {'packs': []})
         self.runtime = b'reviewed public runtime fixture'
         self.jni = b'reviewed public JNI fixture'
@@ -89,9 +116,15 @@ class RuntimeIntegrityTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
 
-    def apk(self, runtime, jni, abi='x86_64', prebuilt=True, prebuilt_data=None):
+    def apk(self, runtime, jni, abi='x86_64', prebuilt=True, prebuilt_data=None, manifest=None):
         path = self.root / 'fixture.apk'
         with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('assets/rime/public-dictionaries.json', json.dumps(self.sources))
+            archive.writestr('assets/rime/zeroinput_public.dict.yaml', self.dictionary)
+            archive.writestr('assets/rime/dictionary-archives.json', json.dumps(
+                manifest if manifest is not None else {'format': 1, 'files': {self.table_path: self.table_spec}}))
+            archive.writestr('assets/rime/' + self.table_path + '.xz', self.table_archive,
+                             compress_type=zipfile.ZIP_STORED)
             if prebuilt:
                 archive.writestr('assets/rime/prebuilt/manifest.json', json.dumps(self.prebuilt_manifest))
                 for name in self.prebuilt_files:
@@ -111,6 +144,27 @@ class RuntimeIntegrityTest(unittest.TestCase):
 
     def test_reviewed_libraries_need_no_generated_verification_stamp(self):
         VERIFIER.verify(self.apk(self.runtime, self.jni), 'lite')
+
+    def test_generation_identity_and_dictionary_definition_match_the_reviewed_sources(self):
+        self.dictionary += b'changed'
+        with self.assertRaises(ValueError):
+            VERIFIER.verify(self.apk(self.runtime, self.jni), 'lite')
+        self.dictionary = b'public dictionary definition\n'
+        self.sources['files'][self.table_path] = '0' * 64
+        with self.assertRaises(ValueError):
+            VERIFIER.verify(self.apk(self.runtime, self.jni), 'lite')
+
+    def test_android_deployment_metadata_must_match_the_archive_and_restored_table(self):
+        for field in ('bytes', 'archiveBytes', 'sha256', 'archiveSha256', 'format'):
+            with self.subTest(field=field):
+                spec = dict(self.table_spec)
+                manifest = {'format': 1, 'files': {self.table_path: spec}}
+                if field == 'format':
+                    manifest[field] = 2
+                else:
+                    spec[field] = 1 if field.endswith('ytes') else '0' * 64
+                with self.assertRaises(ValueError):
+                    VERIFIER.verify(self.apk(self.runtime, self.jni, manifest=manifest), 'lite')
 
     def test_tampered_library_and_matching_generated_stamp_still_fail(self):
         for runtime, jni in [(b'tampered', self.jni), (self.runtime, b'tampered')]:

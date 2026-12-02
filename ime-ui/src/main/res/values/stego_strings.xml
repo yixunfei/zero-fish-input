@@ -1,4 +1,5 @@
 <resources>
+    <string name="stego_number" translatable="false">%1$d</string>
     <string name="stego_open">隐写模式</string>
     <string name="stego_short">隐</string>
     <string name="stego_encrypt">加密</string>
@@ -38,7 +39,9 @@
     <string name="stego_field_hint">点此输入，使用下方键盘</string>
     <string name="stego_algorithm_hint">组合算法 · 按勾选顺序加密；右侧为算法子密钥位数。</string>
     <string name="stego_earlier">提前</string>
-    <string name="stego_width_for">%1$s，%2$d 位，点击切换</string>
+    <plurals name="stego_width_for">
+        <item quantity="other">%1$s，%2$d 位，点击切换</item>
+    </plurals>
     <string name="stego_earlier_for">将 %1$s 提前一层</string>
     <string name="stego_advanced">更多操作与设置</string>
     <string name="stego_editing">正在编辑</string>
@@ -55,10 +58,14 @@
     <string name="stego_expand_section">展开%1$s</string>
     <string name="stego_collapse_section">收起%1$s</string>
     <string name="stego_master_bits">主密钥位数</string>
-    <string name="stego_master_bits_value">随机主密钥 %1$d 位</string>
+    <plurals name="stego_master_bits_value">
+        <item quantity="other">随机主密钥 %1$d 位</item>
+    </plurals>
     <string name="stego_generate_key">生成随机密钥</string>
     <string name="stego_paste_field">粘贴此项</string>
     <string name="stego_clear_field">清空此项</string>
-    <string name="stego_bits_value">%1$d 位</string>
+    <plurals name="stego_bits_value">
+        <item quantity="other">%1$d 位</item>
+    </plurals>
     <string name="stego_random_poetry">追加随机诗句</string>
 </resources>

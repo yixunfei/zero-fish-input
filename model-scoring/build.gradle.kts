@@ -92,6 +92,6 @@ androidComponents.onVariants { variant ->
 }
 dependencies {
     implementation(project(":engine-api"))
-    implementation("dev.zeroinput:onnxruntime-reduced:1.26.0-zero1")
+    implementation(libs.onnxruntime.reduced)
     testImplementation(libs.junit)
 }

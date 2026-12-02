@@ -5,6 +5,8 @@ from pathlib import Path
 import zipfile
 import hashlib
 import lzma
+import io
+import struct
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,6 +70,78 @@ def verify_same_payload(original, repacked):
                         f'Recompression changed the contents of {name}')
 
 
+def original_table(data, encoding, expected_size):
+    if encoding == 'raw':
+        return data
+    require(encoding == 'reading-map-v1', 'Unknown table encoding')
+    with io.BytesIO(data) as source:
+        require(len(data) >= 2, 'Truncated reading map')
+        count, = struct.unpack('>H', source.read(2))
+        readings = {}
+        for _ in range(count):
+            header = source.read(3)
+            require(len(header) == 3, 'Truncated reading map')
+            code, length = struct.unpack('>HB', header)
+            require(code >= 0x800 and not 0xd800 <= code <= 0xdfff and
+                    chr(code) not in readings and 0 < length <= 31, 'Invalid reading map')
+            reading = source.read(length)
+            require(len(reading) == length, 'Truncated reading')
+            readings[chr(code)] = reading
+        result = bytearray()
+        for row in iter(lambda: source.readline(8193), b''):
+            require(len(row) <= 8192 and row.endswith(b'\n'), 'Invalid reading-map row')
+            if row.startswith(b'\0'):
+                restored = row[1:]
+            else:
+                word, separator, weight = row.partition(b'\t')
+                characters = word.decode('utf-8')
+                require(separator and characters and all(c in readings for c in characters), 'Invalid mapped word')
+                restored = b'\t'.join([word, b' '.join(readings[c] for c in characters), weight])
+            require(len(result) + len(restored) <= expected_size, 'Oversized core table')
+            result.extend(restored)
+        return result
+
+
+def verify_tables(archive, names, lock):
+    paths = {'dicts/' + table + '.dict.yaml' for table in lock['tables']}
+    prefix = 'assets/rime/'
+    require({n for n in names if n.startswith(prefix + 'dicts/')} ==
+            {prefix + p + '.xz' for p in paths}, 'Incorrect core tables')
+    def read_manifest(name):
+        entry = archive.getinfo(prefix + name)
+        require(entry.file_size <= 256 * 1024, 'Oversized dictionary manifest')
+        return json.loads(archive.read(entry))
+
+    sources = read_manifest('public-dictionaries.json')
+    require(sources['files'] == lock['preparedFiles'] and sources['version'] == lock['version'] and
+            sources['revision'] == lock['revision'], 'Unreviewed dictionary identity')
+    definition = 'zeroinput_public.dict.yaml'
+    with archive.open(prefix + definition) as contents:
+        require(hashlib.file_digest(contents, 'sha256').hexdigest() == lock['preparedFiles'][definition],
+                'Unverified dictionary definition')
+    metadata = read_manifest('dictionary-archives.json')
+    require(type(metadata['format']) is int and metadata['format'] == 1 and set(metadata['files']) == paths,
+            'Incorrect dictionary archive manifest')
+    for path in paths:
+        spec = metadata['files'][path]
+        entry = archive.getinfo(prefix + path + '.xz')
+        require(entry.compress_type == zipfile.ZIP_STORED, 'XZ table was double-compressed')
+        require(0 < entry.file_size == spec['archiveBytes'] <= 50_000_000, 'Incorrect archive length')
+        size = spec['bytes']
+        require(type(size) is int and 0 < size <= 100_000_000 and
+                spec['sha256'] == lock['preparedFiles'][path], 'Unverified core table manifest')
+        compressed = archive.read(entry)
+        require(hashlib.sha256(compressed).hexdigest() == spec['archiveSha256'], 'Unverified core archive')
+        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=16 * 1024 * 1024)
+        # Each verbatim row can add one marker per original newline, plus the bounded map.
+        limit = size if spec['encoding'] == 'raw' else 2 * size + 2 + 65535 * 34
+        payload = decoder.decompress(compressed, max_length=limit + 1)
+        require(len(payload) <= limit and decoder.eof and not decoder.unused_data, 'Invalid core XZ stream')
+        restored = original_table(payload, spec['encoding'], size)
+        require(len(restored) == size and hashlib.sha256(restored).hexdigest() == spec['sha256'],
+                'Unverified core table')
+
+
 def verify(path, bundle, expected_abis=None):
     lock = json.loads((ROOT / 'tools/dictionaries/sources.lock.json').read_text(encoding='utf-8'))
     catalog = json.loads((ROOT / 'tools/resources/catalog.json').read_text(encoding='utf-8'))
@@ -82,13 +156,7 @@ def verify(path, bundle, expected_abis=None):
         require(runtime_abis and runtime_abis == jni_abis and runtime_abis <= runtime['libraries'].keys(),
                 'Missing or unsupported runtime ABI')
         verify_prebuilt(archive, names)
-        expected = {'assets/rime/dicts/' + name + '.dict.yaml.xz' for name in lock['tables']}
-        require({name for name in names if name.startswith('assets/rime/dicts/')} == expected, 'Incorrect core tables')
-        for name in expected:
-            require(archive.getinfo(name).compress_type == zipfile.ZIP_STORED, 'XZ table was double-compressed')
-            data = lzma.decompress(archive.read(name))
-            original = name.removeprefix('assets/rime/').removesuffix('.xz')
-            require(hashlib.sha256(data).hexdigest() == lock['preparedFiles'][original], 'Unverified core table')
+        verify_tables(archive, names, lock)
         for entry in entries:
             if entry.filename.startswith('lib/') and entry.filename.endswith('.so'):
                 require(entry.compress_type == zipfile.ZIP_DEFLATED, 'Native library is not compressed')

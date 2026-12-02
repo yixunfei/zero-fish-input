@@ -848,7 +848,10 @@ class InputSessionController(
             is InputCommand.LiteralText -> connection.commitTextResult(command.value)
             is InputCommand.PairedText ->
                 connection.commitPairedTextResult(command.opening + command.closing, command.opening.length)
-            InputCommand.Backspace -> { connection.deleteBeforeCursor(); CommitTextResult.ACCEPTED }
+            InputCommand.Backspace -> {
+                if (privacy.isSensitive) connection.deleteWithoutReading() else connection.deleteBeforeCursor()
+                CommitTextResult.ACCEPTED
+            }
             InputCommand.Space -> connection.commitTextResult(" ")
             InputCommand.Enter -> { performEnterAction(); CommitTextResult.ACCEPTED }
             is InputCommand.SelectCandidate,

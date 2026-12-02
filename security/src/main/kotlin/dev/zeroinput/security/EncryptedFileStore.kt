@@ -51,6 +51,9 @@ class EncryptedFileStore(
 
     override fun write(plaintext: ByteArray) = writeIfActive(plaintext) {}
 
+    override fun writeGuarded(plaintext: ByteArray, beforeCommit: () -> Unit) =
+        writeIfActive(plaintext, beforeCommit = beforeCommit)
+
     /** Consumes [plaintext] on every exit. [beforeCommit] revalidates authorization immediately before publication. */
     fun writeIfActive(plaintext: ByteArray, allowKeyCreation: Boolean = true, beforeCommit: () -> Unit) = synchronized(lock) {
         var encrypted: ByteArray? = null

@@ -1,5 +1,15 @@
 # Threat model
 
+Personalization writes carry the originating session or management authorization through encryption to the pre-publication check. A deletion invalidates a pending form or export even when the picker returns later. Export approval lives in the current process. An uncertain document write prompts the user to inspect the destination. Password and unknown-field deletion dispatches a host Delete gesture without reading surrounding text. Ordinary AI configuration callbacks carry redacted profiles.
+
+The bundled reading-map decoder bounds map entries, reading and row lengths, restored bytes and XZ memory. Both the archive and restored public data must match the reviewed hashes before activation.
+
+The APK checker also validates the deployed dictionary identity, the base dictionary definition, the archive manifest and its declared lengths and digests. It applies the runtime's single-stream XZ rule before checking the restored bytes against the reviewed source lock.
+
+Lexicon import consent carries its original deletion generation across the picker. A return after deletion or process recreation requires fresh consent before opening the source. The queue blocks new learning after a failed deletion and cancels queued deletion futures on shutdown so callers can report an interrupted deletion.
+
+Language pack enablement reads strictly bounded UTF-8 JSON. A damaged state file, including a directory in its place, permits only previously verified flags. The parser keeps exact decimal values for manifest integer checks on supported Android versions. Pack names reject supplementary Unicode formatting controls. Document approval views escape those controls in provider-supplied names and search terms.
+
 E6 (ADR 0035) addresses accidental main-screen mirroring, foreign-app fallback
 and stale display resources. Private OWN_CONTENT_ONLY flags, a fixed public
 Presentation, no launch/input port and bounded lifecycle cleanup isolate the

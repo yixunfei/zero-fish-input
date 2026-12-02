@@ -1,6 +1,8 @@
 package dev.zeroinput.ime.ui
 
 import android.content.Context
+import androidx.core.view.isGone
+import androidx.core.view.isVisible
 import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.view.Gravity
@@ -103,10 +105,10 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         isBaselineAligned = false
         listOf(256, 512, 1024, 4096).forEach { bits ->
             addView(MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
-                text = bits.toString(); isAllCaps = false; minWidth = 0; minimumWidth = 0
+                text = context.getString(R.string.stego_number, bits); isAllCaps = false; minWidth = 0; minimumWidth = 0
                 textSize = 13f; letterSpacing = 0f; insetTop = 0; insetBottom = 0
                 setPadding(0, 0, 0, 0); filterTouchesWhenObscured = true
-                contentDescription = context.getString(R.string.stego_master_bits_value, bits)
+                contentDescription = resources.getQuantityString(R.plurals.stego_master_bits_value, bits, bits)
                 setOnClickListener { onKeyBits(bits) }
             }, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
@@ -188,7 +190,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 (field == StegoField.CREDENTIAL || field == StegoField.SECRET) && field == value.field && !value.hasResult && value.revealed)
             row.body.isLongClickable = value.canPaste && !value.busy && field in
                 listOf(StegoField.COVER, StegoField.SECRET, StegoField.CARRIER)
-            if (changedField && row.visibility == VISIBLE && field == value.field) row.post {
+            if (changedField && row.isVisible && field == value.field) row.post {
                 if (row.isShown && activeField == field) row.requestRectangleOnScreen(
                     Rect(0, 0, row.width, row.height.coerceAtMost(dp(180))), false)
             }
@@ -222,7 +224,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         val fullPreview = value.prepared && value.naturalWording
         draft.maxLines = if (fullPreview) Int.MAX_VALUE else 4
         draft.importantForAccessibility = if (fullPreview) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
-        draft.text = if (draft.visibility == GONE) "" else value.text.ifEmpty { context.getString(R.string.stego_draft_hint) }
+        draft.text = if (draft.isGone) "" else value.text.ifEmpty { context.getString(R.string.stego_draft_hint) }
         draft.renderCaret(if (value.busy || value.prepared || value.hasResult) null else caret)
         val showNotice = value.actionNotice.isNotEmpty()
         status.text = if (showNotice) "" else value.status
@@ -261,7 +263,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 StegoAction.CLEAR_FIELD -> if (editing) VISIBLE else GONE
                 StegoAction.RANDOM_POETRY -> if (editing && !value.decrypt && !value.mappedSend && !value.naturalWording && value.field == StegoField.COVER) VISIBLE else GONE
                 StegoAction.PREPARE -> if (editing) VISIBLE else GONE
-                StegoAction.NEXT -> if (editing && fields.values.count { it.visibility == VISIBLE } > 1) VISIBLE else GONE
+                StegoAction.NEXT -> if (editing && fields.values.count { it.isVisible } > 1) VISIBLE else GONE
                 StegoAction.TRANSPORT -> if (editing && value.carrierChoice.isNotEmpty()) VISIBLE else GONE
                 StegoAction.OPTIONS -> if (advanced && editing &&
                     (!value.naturalWording || !value.decrypt && value.wordingPassword)) VISIBLE else GONE

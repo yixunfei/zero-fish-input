@@ -145,21 +145,25 @@ class RimeRuntime(context: Context,
             // Asset deployment and native verification may perform substantial I/O.
             // Keep them outside the runtime monitor so input callbacks can fail fast.
             val candidateLease = acquireOptionalGrammar()
-            val assets = RimeAssetInstaller(applicationContext, dictionaries,
-                resources != null || !applicationContext.assets.list("rime").orEmpty().contains("wanxiang-lts-zh-hans.gram"),
-                candidateLease?.files?.get("rime/wanxiang-lts-zh-hans.gram"))
+            val assets = try {
+                RimeAssetInstaller(applicationContext, dictionaries,
+                    resources != null || !applicationContext.assets.list("rime").orEmpty().contains("wanxiang-lts-zh-hans.gram"),
+                    candidateLease?.files?.get("rime/wanxiang-lts-zh-hans.gram"))
+            } catch (error: Throwable) {
+                candidateLease?.close()
+                throw error
+            }
             val previous = workingDirectories
             var usingFallback = false
             val directories = try {
                 assets.install().also {
-                    try { verifyDirectories(it, generation) }
-                    catch (error: Throwable) { candidateLease?.close(); throw error }
+                    verifyDirectories(it, generation)
                     resourceLease?.close()
                     resourceLease = candidateLease
                 }
-            } catch (error: Exception) {
-                candidateLease?.close()
-                synchronized(lock) { finalizeNativeLocked() }
+            } catch (error: Throwable) {
+                try { synchronized(lock) { finalizeNativeLocked() } } finally { candidateLease?.close() }
+                if (error !is Exception) throw error
                 if (error is java.util.concurrent.CancellationException) throw error
                 if (error is InterruptedException) { Thread.currentThread().interrupt(); throw error }
                 // Installation verifies the requested generation before native reuse.
@@ -371,10 +375,16 @@ class RimeRuntime(context: Context,
     }
 
     private fun finalizeNativeLocked() {
-        if (!nativeInitialized) return
-        nativeInitialized = false
-        nativeInitializationGeneration = null
-        recoverable { NativeRimeBridge.nativeFinalize() }
+        try {
+            if (nativeInitialized) {
+                nativeInitialized = false
+                nativeInitializationGeneration = null
+                recoverable { NativeRimeBridge.nativeFinalize() }
+            }
+        } finally {
+            resourceLease?.close()
+            resourceLease = null
+        }
     }
 
     private fun setState(value: RimeRuntimeState) {

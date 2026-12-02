@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal class QueuedPersonalizationStore(
     private val delegate: PersonalizationStore,
-    private val preload: () -> Unit,
+    private val preload: (() -> Boolean) -> Unit,
     private val executor: ExecutorService = BoundedExecutors.singleThread(
         name = "zeroinput-personalization",
         queueCapacity = MAX_PENDING_OPERATIONS,
@@ -135,17 +135,18 @@ internal class QueuedPersonalizationStore(
     }
 
     override fun prepareLearning(shortcut: String, value: String, language: InputLanguage): () -> Unit =
-        prepareWrite { delegate.learn(shortcut, value, language, learningAllowed = true) }
+        prepareWrite { current -> delegate.learnIfCurrent(shortcut, value, language, current) }
 
     override fun prepareUsageRecord(id: String): () -> Unit =
-        prepareWrite { delegate.recordUse(id, learningAllowed = true) }
+        prepareWrite { current -> delegate.recordUseIfCurrent(id, current) }
 
-    private fun prepareWrite(write: () -> Unit): () -> Unit {
+    private fun prepareWrite(write: (() -> Boolean) -> Unit): () -> Unit {
         val operationGeneration = generation.get()
+        if (!isGenerationCurrent(operationGeneration)) return {}
         return { enqueueWrite(operationGeneration, write) }
     }
 
-    private fun enqueueWrite(operationGeneration: Long, write: () -> Unit) {
+    private fun enqueueWrite(operationGeneration: Long, write: (() -> Boolean) -> Unit) {
         if (!isGenerationCurrent(operationGeneration)) return
         val operationFrequencyRevision = frequencyRevision.get()
         schedulePreload()
@@ -157,8 +158,9 @@ internal class QueuedPersonalizationStore(
                 val result = recoverable {
                     withDelegate {
                         if (!isGenerationCurrent(operationGeneration)) null else {
-                            write()
-                            (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
+                            write { isGenerationCurrent(operationGeneration) }
+                            if (isGenerationCurrent(operationGeneration))
+                                (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot() else null
                         }
                     }
                 }
@@ -235,7 +237,9 @@ internal class QueuedPersonalizationStore(
                 pendingQueries.clear()
                 preloadGeneration = null
             }
-            executor.shutdownNow()
+            (delegate as? DictionaryPersonalizationStore)?.invalidate()
+            // shutdownNow drains queued futures without completing their waiters.
+            executor.shutdownNow().filterIsInstance<AwaitableControlTask>().forEach { it.cancel(false) }
             changeListeners.clear()
             BoundedExecutors.purge(executor)
         }
@@ -282,41 +286,40 @@ internal class QueuedPersonalizationStore(
         synchronized(stateLock) {
             preloadGeneration = clearStamp
         }
-        val operation = {
-            if (!closed.get()) {
-                // If clearing fails, keeping the store unavailable is safer
-                // than exposing data that the user asked us to remove.
-                val clearResult = recoverable {
-                    withDelegate {
-                        delegate.clear()
-                        (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
-                    }
+        val operation: () -> Unit = {
+            if (closed.get()) throw java.util.concurrent.CancellationException()
+            // If clearing fails, keeping the store unavailable is safer
+            // than exposing data that the user asked us to remove.
+            val clearResult = recoverable {
+                withDelegate {
+                    delegate.clear()
+                    (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
                 }
-                clearResult
-                    .onSuccess {
-                        val snapshot = it
-                        dataRevision.incrementAndGet()
-                        if (clearAttempt == clearRevision.get()) clearBlocked = false
-                        synchronized(stateLock) {
-                            if (preloadGeneration == clearStamp) preloadGeneration = null
-                            suggestionCache.clear()
-                            if (clearFrequencyRevision == frequencyRevision.get() &&
-                                clearGeneration == generation.get() &&
-                                clearPreparationRevision == preparationRevision.get() && !closed.get()) {
-                                frequencyLookup = snapshot
-                            }
-                        }
-                        if (clearGeneration == generation.get() &&
-                            clearPreparationRevision == preparationRevision.get() && !closed.get()) ready = true
-                    }
-                    .onFailure {
-                        synchronized(stateLock) {
-                            if (preloadGeneration == clearStamp) clearBlocked = true
-                        }
-                        ready = false
-                    }
-                    .getOrThrow()
             }
+            clearResult
+                .onSuccess {
+                    val snapshot = it
+                    dataRevision.incrementAndGet()
+                    if (clearAttempt == clearRevision.get()) clearBlocked = false
+                    synchronized(stateLock) {
+                        if (preloadGeneration == clearStamp) preloadGeneration = null
+                        suggestionCache.clear()
+                        if (clearFrequencyRevision == frequencyRevision.get() &&
+                            clearGeneration == generation.get() &&
+                            clearPreparationRevision == preparationRevision.get() && !closed.get()) {
+                            frequencyLookup = snapshot
+                        }
+                    }
+                    if (clearGeneration == generation.get() &&
+                        clearPreparationRevision == preparationRevision.get() && !closed.get()) ready = true
+                }
+                .onFailure {
+                    synchronized(stateLock) {
+                        if (preloadGeneration == clearStamp) clearBlocked = true
+                    }
+                    ready = false
+                }
+                .getOrThrow()
         }
         var runSynchronously = false
         val task = synchronized(submissionLock) {
@@ -377,8 +380,9 @@ internal class QueuedPersonalizationStore(
                 val result = recoverable {
                     withDelegate {
                         if (isPreparationCurrent(stamp)) {
-                            preload()
-                            (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
+                            preload { isPreparationCurrent(stamp) }
+                            if (isPreparationCurrent(stamp))
+                                (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot() else null
                         } else {
                             null
                         }
@@ -484,7 +488,7 @@ internal class QueuedPersonalizationStore(
     }
 
     private fun isGenerationCurrent(operationGeneration: Long): Boolean =
-        !closed.get() && operationGeneration == generation.get()
+        !closed.get() && !clearBlocked && operationGeneration == generation.get()
 
     private fun isPreparationCurrent(stamp: PreloadStamp): Boolean =
         !closed.get() && stamp.generation == generation.get() &&

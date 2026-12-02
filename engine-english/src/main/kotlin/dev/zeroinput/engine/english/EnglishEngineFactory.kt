@@ -9,6 +9,9 @@ class EnglishEngineFactory : InputEngineFactory {
 
     override fun isAvailable(): Boolean = true
 
+    fun prepare() = EnglishInputEngine.prepareIndex()
+    fun createImmediate(): InputEngine = EnglishInputEngine.immediate()
+
     override fun create(): InputEngine = EnglishInputEngine()
 }
 

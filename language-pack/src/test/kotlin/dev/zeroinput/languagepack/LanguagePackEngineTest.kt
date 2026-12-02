@@ -12,6 +12,22 @@ import java.nio.file.Files
 import java.security.MessageDigest
 
 class LanguagePackEngineTest {
+    @Test fun multiSyllableRimeRowsUseTheirReadingAsTheShortcut() {
+        val directory = Files.createTempDirectory("pack-syllables").toFile()
+        try {
+            val file = File(directory, "test.dict.yaml").apply {
+                writeText("---\nname: public\n...\n你好\tni hao\t50\n")
+            }
+            val manifest = LanguagePackManifest(1, "reading", "Reading", "zh", "1", "reading",
+                listOf(LanguagePackFile(file.name, sha256(file), file.length())))
+            LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                "nihao".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                assertEquals("你好", engine.selectCandidate(0).committedText)
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test
     fun `each prefix keeps only the first eight unique candidates`() {
         val directory = Files.createTempDirectory("zeroinput-pack-prefix-limit").toFile()
@@ -28,6 +44,25 @@ class LanguagePackEngineTest {
             engine.handle(EngineKey.Character("n"))
 
             assertEquals((0 until 8).map { "value-$it" }, engine.snapshot.candidates.map { it.text })
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun yamlHeaderAloneCannotActivateDictionary() {
+        val directory = Files.createTempDirectory("zeroinput-header").toFile()
+        try {
+            val dictionary = File(directory, "public.dict.yaml")
+            fun available(body: String): Boolean {
+                dictionary.writeText(body)
+                val manifest = LanguagePackManifest(1, "header", "Header", "zh", "1", "header",
+                    listOf(LanguagePackFile(dictionary.name, sha256(dictionary), dictionary.length())))
+                return LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).isAvailable()
+            }
+            val header = "---\nname: example\nversion: 1\n"
+            assertFalse(available(header))
+            assertFalse(available(header + "...\n"))
+            assertTrue(available(header + "...\nni\t你\n"))
+            assertFalse(available(header + "...\n你好\t\t50\n"))
+            assertFalse(available(header + "...\n.hidden\t公开词\n"))
         } finally { directory.deleteRecursively() }
     }
 

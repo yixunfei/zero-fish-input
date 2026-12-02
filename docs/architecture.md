@@ -1,5 +1,9 @@
 # Architecture
 
+An eligible input session owns the prepared private lexicon indexes. Revocation detaches their holder without waiting for the storage worker. Standalone management reads use operation-local indexes. The English seed prefix index is immutable and shared across editors and local drafts. A worker prepares it while literal typing is available immediately.
+
+Two bundled public tables use a per-table character-to-reading map inside XZ. The packaging step stores exceptional rows verbatim. Deployment reconstructs original rows in order and verifies compressed and restored hashes. Rime and dictionary management consume the same verified bytes.
+
 E6 keeps ordinary DisplayManager/Presentation ownership in AiVirtualScreen,
 with a lifecycle-owned capability dialog and local TextureView. Its fixed public
 fixture has no tool executor, private data input or device action connection.

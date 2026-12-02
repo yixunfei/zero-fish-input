@@ -84,7 +84,7 @@ private class LanguagePackInputEngine(
     }
 
     private fun handleCharacter(text: String): EngineUpdate {
-        if (text.length != 1 || !isShortcutCharacter(text[0])) return commitBest(text)
+        if (text.length != 1 || !PackDictionaryEntry.isShortcutCharacter(text[0])) return commitBest(text)
         if (input.length >= MAX_INPUT) return EngineUpdate(currentSnapshot, consumed = false)
         input += text
         currentSnapshot = createSnapshot()
@@ -121,9 +121,6 @@ private class LanguagePackInputEngine(
             .toList()
         return EngineSnapshot(input, input, candidates)
     }
-
-    private fun isShortcutCharacter(value: Char): Boolean =
-        value.isLetterOrDigit() || value == '\'' || value == '_' || value == '-'
 
     private companion object {
         const val MAX_INPUT = 128
@@ -170,7 +167,7 @@ private object LanguagePackDictionaryLoader {
             java.io.InputStreamReader(java.security.DigestInputStream(bounded, digest), decoder).buffered().use { reader ->
                 when (file.extension.lowercase()) {
                     "json" -> result.addAll(LanguagePackDictionaryJson.read(reader, MAX_ENTRIES - result.size))
-                    "txt", "yaml" -> readLines(reader, result)
+                    "txt", "yaml" -> readLines(reader, result, yaml = file.extension.equals("yaml", ignoreCase = true))
                     else -> error("Unsupported dictionary format")
                 }
             }
@@ -182,12 +179,18 @@ private object LanguagePackDictionaryLoader {
     }.getOrDefault(false)
 
     /** Validate every line, including data beyond the output budget, without allocating an unbounded line. */
-    private fun readLines(reader: java.io.Reader, result: MutableSet<PackDictionaryEntry>) {
+    private fun readLines(reader: java.io.Reader, result: MutableSet<PackDictionaryEntry>, yaml: Boolean) {
+        var inHeader = false
         val line = StringBuilder()
         fun accept() {
             val text = line.toString()
             require(isBoundedLine(text))
-            if (result.size < MAX_ENTRIES) parseLine(text, result)
+            val marker = text.trim().removePrefix("\uFEFF")
+            when {
+                yaml && marker == "---" -> inHeader = true
+                yaml && marker == "..." -> inHeader = false
+                !inHeader && result.size < MAX_ENTRIES -> parseLine(text, result, yaml)
+            }
             line.setLength(0)
         }
         while (true) {
@@ -201,6 +204,7 @@ private object LanguagePackDictionaryLoader {
             }
         }
         accept()
+        require(!inHeader) { "Incomplete dictionary header" }
     }
 
     private fun isBoundedLine(raw: String): Boolean {
@@ -217,15 +221,20 @@ private object LanguagePackDictionaryLoader {
         return raw.count { it == '\t' } < MAX_LINE_FIELDS
     }
 
-    private fun parseLine(raw: String, output: MutableSet<PackDictionaryEntry>) {
+    private fun parseLine(raw: String, output: MutableSet<PackDictionaryEntry>, yaml: Boolean) {
         if (!isBoundedLine(raw)) return
         val line = raw.trim().removePrefix("\uFEFF")
         if (line.isEmpty() || line.startsWith("#") || line == "---" || line == "...") return
-        val fields = line.split('\t').map(String::trim).filter(String::isNotEmpty)
+        val fields = line.split('\t').map(String::trim)
         if (fields.size >= 2) {
             val first = fields[0]
             val second = fields[1]
-            addPair(first, second, output)
+            if (first.isEmpty() || second.isEmpty()) return
+            if (yaml && SYLLABLE_SEQUENCE.matches(second) && first.codePoints().anyMatch {
+                    Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
+                }) {
+                add(second.replace(" ", ""), first, output)
+            } else addPair(first, second, output)
             return
         }
         val words = line.split(WHITESPACE).filter(String::isNotEmpty)
@@ -248,4 +257,5 @@ private object LanguagePackDictionaryLoader {
     }
 
     private val WHITESPACE = Regex("\\s+")
+    private val SYLLABLE_SEQUENCE = Regex("[a-zA-Z]+(?: +[a-zA-Z]+)+")
 }

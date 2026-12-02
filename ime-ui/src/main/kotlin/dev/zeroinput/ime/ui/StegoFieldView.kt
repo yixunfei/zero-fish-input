@@ -11,6 +11,8 @@ import com.google.android.material.color.MaterialColors
 
 /** A labelled, focus-free draft surface. Only the host owns the actual input. */
 internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearLayout(context) {
+    constructor(context: Context) : this(context, R.string.stego_cover, R.string.stego_cover_hint)
+
     private var expandedText = false
     private var fullyRevealed = false
     private var activeField = false

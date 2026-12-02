@@ -1,6 +1,12 @@
 # APK size optimization
 
-Updated 2026-12-01. The full ARM64 Release exceeds the 80 MB target. The lite Release meets it.
+Updated 2026-12-02. The full ARM64 unsigned Release is **79,106,806 bytes**, 893,194 bytes below the 80,000,000-byte target. This measurement uses the standard Gradle output with native Rime required.
+
+## Lossless public reading maps (2026-12-02)
+
+The full ARM64 baseline measured 84,649,006 bytes. The new APK saves 5,542,200 bytes. The build encodes common character readings in the jichu and shici tables and stores exceptional lines verbatim. The deployment worker expands bounded rows and checks the original size and SHA-256. Verification recovered every reviewed table hash and checked the prebuilt Rime, bundled Mini, emoji set and native runtime. The APK SHA-256 is `e0efd44f0d317e8d16d13280da2f82fabccc45a4f214e53b35c115735787070a`.
+
+On the isolated x86_64 emulator three fresh deployments with native verification took 5,668 / 5,370 / 5,370 ms. Reusing the verified generation took 710 / 658 / 687 ms. All three selected the reviewed prebuilt generation `ae165bd3c065ad102852eda9` and converted `nihao` offline. These timings apply to the emulator. The ARM64 artifact was verified on the host.
 
 ## ARM64 Release repacking, 2026-12-01
 

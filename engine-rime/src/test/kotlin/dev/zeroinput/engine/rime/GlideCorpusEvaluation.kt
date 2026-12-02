@@ -31,7 +31,7 @@ object GlideCorpusEvaluation {
     }
 
     fun writeReport(evaluation: Evaluation, report: File) {
-        report.parentFile.mkdirs()
+        report.parentFile?.mkdirs()
         report.writeText(buildString {
             appendLine("# Public synthetic traces; not real-user recognition accuracy.")
             appendLine("# load_ms=${evaluation.loadMillis}; post_gc_observed_heap_bytes=${evaluation.heapBytes}")

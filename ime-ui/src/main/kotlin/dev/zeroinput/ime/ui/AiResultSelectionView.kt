@@ -109,7 +109,7 @@ internal class AiResultSelectionView(context: Context) : LinearLayout(context) {
     }
 
     private fun updateCount() {
-        count.text = context.getString(R.string.ai_selected_sections, selected.size, checks.size)
+        count.text = resources.getQuantityString(R.plurals.ai_selected_sections, checks.size, selected.size, checks.size)
     }
 
     private fun button(label: Int, action: () -> Unit) = android.widget.Button(context).apply {

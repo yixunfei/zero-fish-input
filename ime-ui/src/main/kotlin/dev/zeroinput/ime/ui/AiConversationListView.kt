@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ui
 
 import android.content.Context
+import androidx.core.view.isNotEmpty
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
@@ -21,18 +22,18 @@ internal class AiConversationListView(context: Context) : LinearLayout(context) 
     init { orientation = VERTICAL; isSaveEnabled = false }
 
     fun render(values: List<AiConversationSummary>) {
-        if (childCount != 0 && this.values == values) return
+        if (isNotEmpty() && this.values == values) return
         this.values = values
         rebuild()
     }
     fun current(id: String?) {
-        if (childCount != 0 && current == id && pendingDelete == null) return
+        if (isNotEmpty() && current == id && pendingDelete == null) return
         current = id
         pendingDelete = null
         rebuild()
     }
     fun status(saving: Boolean, loading: Boolean, failed: Boolean) {
-        if (childCount != 0 && this.saving == saving && this.loading == loading && this.failed == failed) return
+        if (isNotEmpty() && this.saving == saving && this.loading == loading && this.failed == failed) return
         this.saving = saving; this.loading = loading; this.failed = failed
         rebuild()
     }

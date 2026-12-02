@@ -180,7 +180,10 @@
     <string name="ai_hide_history">Hide context</string>
     <string name="ai_select_all">Select all sections</string>
     <string name="ai_clear_selection">Clear selection</string>
-    <string name="ai_selected_sections">%1$d of %2$d sections selected</string>
+    <plurals name="ai_selected_sections">
+        <item quantity="one">%1$d of %2$d section selected</item>
+        <item quantity="other">%1$d of %2$d sections selected</item>
+    </plurals>
     <string name="fuzzy_short">Fuzzy</string>
     <string name="fuzzy_toggle">Toggle fuzzy pinyin</string>
     <string name="fuzzy_choose_rules">Choose fuzzy pinyin rules in settings first</string>

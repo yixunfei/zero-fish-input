@@ -17,7 +17,7 @@ object AssociationQualityEvaluation {
         require(fixture in listOf("association-quality.tsv", "association-quality-scenarios.tsv"))
         val bytes = checkNotNull(javaClass.getResourceAsStream("/$fixture")).use { it.readBytes() }
         val results = evaluate(index, readCases(bytes.toString(Charsets.UTF_8)))
-        val output = File(args[0]).apply { parentFile.mkdirs() }
+        val output = File(args[0]).apply { parentFile?.mkdirs() }
         output.writeText(buildString {
             appendLine("# fixture_sha256=${sha256(bytes)}")
             val data = checkNotNull(AssociationQualityEvaluation::class.java.getResourceAsStream("/word-associations.tsv"))

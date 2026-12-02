@@ -3,6 +3,7 @@ package dev.zeroinput.languagepack
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.util.AtomicFile
+import androidx.core.database.sqlite.transaction
 import dev.zeroinput.engine.api.PublicDictionaryFile
 import dev.zeroinput.engine.api.PublicDictionarySource
 import dev.zeroinput.engine.dictionary.importer.PublicDictionaryParser
@@ -113,8 +114,7 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
         SQLiteDatabase.openOrCreateDatabase(databaseFile, null).use { database ->
             database.rawQuery("PRAGMA max_page_count=65536", null).use { require(it.moveToFirst()) }
             database.execSQL("CREATE TABLE words(text TEXT NOT NULL, code TEXT NOT NULL, weight INTEGER NOT NULL, PRIMARY KEY(text,code)) WITHOUT ROWID")
-            database.beginTransaction()
-            try {
+            database.transaction {
                 database.compileStatement("INSERT OR REPLACE INTO words VALUES(?,?,MAX(?,COALESCE((SELECT weight FROM words WHERE text=? AND code=?),0)))").use { statement ->
                     var received = 0L
                     var convertedBytes = 0L
@@ -131,8 +131,7 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
                         statement.executeInsert()
                     }
                 }
-                database.setTransactionSuccessful()
-            } finally { database.endTransaction() }
+            }
             var count = 0L
             output.bufferedWriter().use { writer ->
                 writer.write("---\nname: extra_$id\nversion: '1'\nsort: by_weight\nuse_preset_vocabulary: false\n...\n")

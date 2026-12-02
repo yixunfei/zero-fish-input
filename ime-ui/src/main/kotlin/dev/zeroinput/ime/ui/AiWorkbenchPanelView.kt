@@ -727,7 +727,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 menu.clear()
                 menu.add(Menu.NONE, SELECTION_ACTION_ID, Menu.NONE, R.string.ai_use_selection).apply {
                     isEnabled = !streaming && !renaming && !draftComposing
-                    setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                    setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
                 }
             }
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean { populate(menu); return true }

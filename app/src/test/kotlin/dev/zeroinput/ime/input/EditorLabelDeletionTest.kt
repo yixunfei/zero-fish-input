@@ -11,6 +11,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class EditorLabelDeletionTest {
+    @Test fun sensitiveBackspaceOnlyDispatchesOneDeleteGesture() {
+        val keys = ArrayList<Int>()
+        val input = object : InputConnectionWrapper(null, false) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = throw AssertionError("Unexpected read")
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                assertEquals(KeyEvent.KEYCODE_DEL, event.keyCode)
+                keys += event.action
+                return true
+            }
+        }
+        AndroidEditorConnection { input }.deleteWithoutReading()
+        assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), keys)
+    }
+
     @Test fun changedConnectionAfterReadReceivesNoDeletion() {
         val next = Fixture("new[文字]")
         var current: android.view.inputmethod.InputConnection? = null

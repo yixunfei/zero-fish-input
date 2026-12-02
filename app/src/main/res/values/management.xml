@@ -14,4 +14,7 @@
     <string name="secure_clipboard_load_failed">无法加载安全剪贴板。重试时需重新认证。</string>
     <string name="secure_clipboard_operation_failed">操作未完成。请重新认证并加载列表，确认当前状态。</string>
     <string name="dictionary_source_other">其他公开来源</string>
+    <string name="user_dictionary_export_uncertain">无法确认备份是否完整。请检查目标文件，再决定是否另存一份新备份。</string>
+    <string name="user_dictionary_export_expired">此次导出确认已失效，请重新选择导出。</string>
+    <string name="user_dictionary_import_expired">此次导入确认已失效，请重新选择导入。</string>
 </resources>

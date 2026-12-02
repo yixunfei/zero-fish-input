@@ -36,7 +36,7 @@ Review source provenance, licensing, the pinned model digest and default artifac
 
 After reviewed merge, dispatch the manual resource publication workflow with the full reviewed commit SHA reachable from main. Verify public assets and companion sources before distributing the updated catalog/application.
 EOF
-if gh pr view "$branch" >/dev/null 2>&1; then
+if [[ -n "$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')" ]]; then
   gh pr edit "$branch" --title 'Update bundled Wanxiang dictionaries and model' --body-file "$body"
 else
   gh pr create --head "$branch" --title 'Update bundled Wanxiang dictionaries and model' --body-file "$body"

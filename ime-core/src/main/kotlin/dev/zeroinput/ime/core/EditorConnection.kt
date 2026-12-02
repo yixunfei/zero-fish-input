@@ -35,6 +35,9 @@ interface EditorConnection {
 
     fun deleteBeforeCursor()
 
+    /** Delete in a sensitive editor without requesting surrounding text. */
+    fun deleteWithoutReading() = deleteBeforeCursor()
+
     fun performEditorAction(actionId: Int): Boolean
 
     /** Only an explicit rejection permits a subsequent Enter key. */

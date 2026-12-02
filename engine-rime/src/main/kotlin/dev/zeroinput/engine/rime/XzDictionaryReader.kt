@@ -9,7 +9,8 @@ import java.util.concurrent.CancellationException
 
 /** One bounded XZ stream, no concatenated archives, with original and compressed byte integrity. */
 internal object XzDictionaryReader {
-    data class Spec(val bytes: Long, val sha256: String, val archiveBytes: Long, val archiveSha256: String)
+    data class Spec(val bytes: Long, val sha256: String, val archiveBytes: Long, val archiveSha256: String,
+        val encoding: String = "raw")
 
     fun copy(source: InputStream, destination: OutputStream, spec: Spec) {
         // The reviewed public table is 74,179,788 bytes. Keep a tight ceiling
@@ -39,15 +40,20 @@ internal object XzDictionaryReader {
         var count = 0L
         // Preset 6 uses an 8 MiB dictionary; reject headers demanding excessive memory.
         SingleXZInputStream(bounded, 16 * 1024).use { decoded ->
-            val buffer = ByteArray(65536)
-            while (true) {
-                active()
-                val size = decoded.read(buffer)
-                if (size < 0) break
-                count += size
-                require(count <= spec.bytes) { "Oversized dictionary output" }
-                hash.update(buffer, 0, size)
-                destination.write(buffer, 0, size)
+            val output = object : OutputStream() {
+                override fun write(value: Int) = error("Expected a buffered dictionary write")
+                override fun write(buffer: ByteArray, offset: Int, size: Int) {
+                    active()
+                    count += size
+                    require(count <= spec.bytes) { "Oversized dictionary output" }
+                    hash.update(buffer, offset, size)
+                    destination.write(buffer, offset, size)
+                }
+            }
+            when (spec.encoding) {
+                "raw" -> decoded.copyTo(output, 65536)
+                "reading-map-v1" -> ReadingMapDecoder.copy(decoded, output)
+                else -> error("Unknown dictionary encoding")
             }
             require(bounded.read() == -1 && archiveCount == spec.archiveBytes &&
                 hex(archiveHash.digest()) == spec.archiveSha256) { "Damaged dictionary archive" }

@@ -17,6 +17,26 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 class QueuedPersonalizationStoreTest {
+    @Test fun closingTheStoreReleasesTheCallerWaitingForAQueuedDeletion() {
+        val worker = BoundedExecutors.singleThread("public-clear-test", 4) as ThreadPoolExecutor
+        val blocker = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        worker.submit { started.countDown(); blocker.await() }
+        val store = QueuedPersonalizationStore(FakeStore(), preload = {}, executor = worker)
+        val caller = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            val result = caller.submit<Boolean> {
+                try { store.clearAndAwait(); false } catch (_: java.util.concurrent.CancellationException) { true }
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (worker.queue.isEmpty() && System.nanoTime() < deadline) Thread.yield()
+            assertFalse(worker.queue.isEmpty())
+            store.close()
+            assertTrue(result.get(2, TimeUnit.SECONDS))
+        } finally { blocker.countDown(); store.close(); caller.shutdownNow() }
+    }
+
     @Test fun `confirmation after deletion cannot enqueue learning or usage from an earlier generation`() {
         val delegate = FakeStore()
         val executor = TestExecutorService()
@@ -249,6 +269,8 @@ class QueuedPersonalizationStoreTest {
             assertTrue(store.suggestionsFor("ni", InputLanguage.CHINESE, 3).isEmpty())
             assertFalse(executor.hasTasks())
 
+            store.learn("ni", "你", InputLanguage.CHINESE, learningAllowed = true)
+            assertFalse(executor.hasTasks())
             delegate.failClear = false
             store.clear()
             executor.runNext()

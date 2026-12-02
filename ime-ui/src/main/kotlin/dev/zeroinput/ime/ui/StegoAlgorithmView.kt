@@ -45,8 +45,8 @@ class StegoAlgorithmView(context: Context) : LinearLayout(context) {
             row.check.text = if (value.order >= 0) "${value.order + 1}. ${value.name}" else value.name
             row.check.isChecked = value.order >= 0
             row.check.isEnabled = editable
-            row.width.text = context.getString(R.string.stego_bits_value, value.bits)
-            row.width.contentDescription = context.getString(R.string.stego_width_for, value.name, value.bits)
+            row.width.text = resources.getQuantityString(R.plurals.stego_bits_value, value.bits, value.bits)
+            row.width.contentDescription = resources.getQuantityString(R.plurals.stego_width_for, value.bits, value.name, value.bits)
             row.width.isEnabled = editable && value.order >= 0 && value.adjustable
             row.earlier.contentDescription = context.getString(R.string.stego_earlier_for, value.name)
             row.earlier.isEnabled = editable && value.order > 0

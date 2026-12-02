@@ -21,7 +21,7 @@ class DictionaryPersonalizationStoreTest {
         val delegate = DictionaryPersonalizationStore(lexicon, edits, { setOf("ice_fixture") }, { ChineseInputOptions() })
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
         val release = java.util.concurrent.CountDownLatch(1)
-        val store = QueuedPersonalizationStore(delegate, { delegate.prepare(); lexicon.warmUp() }, executor)
+        val store = QueuedPersonalizationStore(delegate, { current -> delegate.prepare(); lexicon.warmUp(current) }, executor)
         try {
             assertTrue(store.suggestionPage("ni", InputLanguage.CHINESE, 0, 8).editsUnproven)
             executor.submit {}.get(3, java.util.concurrent.TimeUnit.SECONDS)

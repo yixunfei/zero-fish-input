@@ -250,6 +250,12 @@ class AndroidEditorConnection(
         return false
     }
 
+    override fun deleteWithoutReading() {
+        val connection = current() ?: return
+        invalidateContext()
+        if (connection === current()) sendKey(connection, KeyEvent.KEYCODE_DEL)
+    }
+
     override fun deleteBeforeCursor() {
         cancelCommitConfirmation()
         val hasSelection = selection.selectedLength() != null

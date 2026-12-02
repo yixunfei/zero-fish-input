@@ -7,6 +7,14 @@ import java.security.MessageDigest
 
 /** A fixed development/acceptance benchmark, not a held-out natural-language accuracy claim. */
 class AssociationQualityTest {
+    @Test fun reportCanBeWrittenToTheWorkingDirectory() {
+        val output = java.io.File.createTempFile("association-quality-", ".tsv", java.io.File("."))
+        try {
+            AssociationQualityEvaluation.main(arrayOf(output.name))
+            assertTrue(output.readText().contains("# fixture_sha256="))
+        } finally { output.delete() }
+    }
+
     private val fixtures = resource("association-quality.tsv")
     private val cases = AssociationQualityEvaluation.readCases(fixtures.toString(Charsets.UTF_8))
     private val results = AssociationQualityEvaluation.evaluate(WordAssociationIndex.loadBundled(), cases)

@@ -1,6 +1,20 @@
 # Project status
 
-Updated 2026-12-01.
+Updated 2026-12-02.
+
+## Repository audit follow-up (2026-12-02)
+
+The current worktree fixes stale lexicon import approvals, blocked deletion waiters, language-pack state recovery and exact manifest validation, multi-syllable pack lookup, English warm-up, emoji catalog allocation, document approval labels, and dictionary packaging checks. Library lint and older-device fixture rendering were also repaired. See the [findings, validation commands and remaining device coverage](audits/2026-12-02-code-audit-follow-up.md).
+
+Verification passed for 2,503 unit-test executions, 41 tooling tests, 168 platform-test executions, all eight Android modules' Debug lint, privacy checks and six full Debug/Release APKs across the three supported ABIs. Four live-provider test executions skipped without a temporary credential. Physical ARM and vendor-editor checks remain for hardware acceptance.
+
+## December audit fixes (2026-12-02)
+
+Private lexicon saves and usage writes revalidate authorization before encrypted publication. The complete lexicon index follows the eligible input session. Sensitive backspace delegates deletion to the editor. Each lexicon export approval is bound to its deletion generation, and uncertain backups have a dedicated destination-file notice.
+
+YAML pack headers are excluded from candidates, English prefix indexes are worker-prepared, and native teardown releases the public grammar lease. AI status callbacks receive redacted profiles. Unicode excerpts preserve whole characters and the Brave tool accepts the documented Chinese query length. Scheduled dictionary updates now propose a review PR.
+
+The full ARM64 unsigned Release is 79,106,806 bytes. Debug/Release tests, privacy checks, Debug lint, 18 dictionary tooling tests and eight x86_64 platform tests passed (four JVM test executions skipped across variants). Device testing covered cold input, verified reuse, Mini ranking and personal learning. See [size measurements](apk-size-optimization.md#lossless-public-reading-maps-2026-12-02).
 
 ## Steganography input and coverless mappings (2026-12-01)
 

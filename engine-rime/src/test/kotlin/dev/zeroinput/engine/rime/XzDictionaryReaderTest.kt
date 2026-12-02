@@ -59,6 +59,18 @@ class XzDictionaryReaderTest {
         }
     }
 
+    @Test fun readingMapRestoresOriginalRowsAndRejectsUnknownReadingsAndTruncation() {
+        val mapping = byteArrayOf(0, 1, 0x4e, 0x2d, 5) + "zhong".toByteArray()
+        val output = ByteArrayOutputStream()
+        ReadingMapDecoder.copy((mapping + "\u0000...\n中\t1\n".toByteArray()).inputStream(), output)
+        assertArrayEquals("...\n中\tzhong\t1\n".toByteArray(), output.toByteArray())
+        for (bad in listOf("中\t1", "文\t1\n", "a".repeat(9000))) {
+            assertThrows(Exception::class.java) {
+                ReadingMapDecoder.copy((mapping + bad.toByteArray()).inputStream(), ByteArrayOutputStream())
+            }
+        }
+    }
+
     @Test fun rejectsExcessiveDecoderMemoryAndCancellation() {
         // Fixed public fixture advertising a 32 MiB dictionary; do not allocate a large encoder in tests.
         val largeDictionary = java.util.Base64.getDecoder().decode(

@@ -304,7 +304,8 @@ internal class RimeAssetInstaller(
                 context.assets.open(assetPath).use { input ->
                     output.outputStream().use { stream ->
                         XzDictionaryReader.copy(input, stream, XzDictionaryReader.Spec(spec.getLong("bytes"),
-                            spec.getString("sha256"), spec.getLong("archiveBytes"), spec.getString("archiveSha256")))
+                            spec.getString("sha256"), spec.getLong("archiveBytes"), spec.getString("archiveSha256"),
+                            spec.getString("encoding")))
                     }
                 }
                 return

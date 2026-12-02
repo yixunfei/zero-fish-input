@@ -46,9 +46,9 @@ internal object LanguagePackParser {
     }
 
     private fun validateDisplayName(value: String): String {
-        require(value.none {
-            it.isISOControl() || it.category == CharCategory.FORMAT ||
-                it.category == CharCategory.LINE_SEPARATOR || it.category == CharCategory.PARAGRAPH_SEPARATOR
+        require(value.codePoints().noneMatch {
+            Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() ||
+                it == 0x2028 || it == 0x2029
         }) { "Invalid display name" }
         return value.trim().also { require(it.length in 1..80) { "Invalid display name" } }
     }
@@ -59,8 +59,9 @@ internal object LanguagePackParser {
     private fun JSONObject.requiredInteger(name: String): Long = when (val value = opt(name)) {
         is Int -> value.toLong()
         is Long -> value
-        is Number -> runCatching { java.math.BigDecimal(value.toString()).toBigIntegerExact().longValueExact() }
-            .getOrElse { throw IllegalArgumentException("Invalid language pack integer field") }
+        is java.math.BigDecimal -> try { value.longValueExact() } catch (_: ArithmeticException) {
+            throw IllegalArgumentException("Invalid language pack integer field")
+        }
         else -> throw IllegalArgumentException("Invalid language pack integer field")
     }
 

@@ -17,12 +17,12 @@ internal class LanguagePackEnabledState(
 
     fun read(): MutableMap<String, Boolean> {
         if (!file.isFile) {
-            invalid = false
+            invalid = file.exists() || cache != null || invalid
             return cache?.toMutableMap() ?: mutableMapOf()
         }
-        return try {
-            require(file.length() <= MAX_BYTES)
-            val root = JSONObject(file.readText(StandardCharsets.UTF_8))
+        return recoverable {
+            val document = file.inputStream().use { LanguagePackManifestReader.read(it, MAX_BYTES) }
+            val root = LanguagePackJson.parse(document) as? JSONObject ?: error("Invalid language pack state")
             val state = root.keys().asSequence().associateWith { key ->
                 val value = root.get(key)
                 require(value is Boolean)
@@ -31,7 +31,7 @@ internal class LanguagePackEnabledState(
             invalid = false
             cache = state
             state.toMutableMap()
-        } catch (_: Exception) {
+        }.getOrElse {
             invalid = true
             cache?.toMutableMap() ?: mutableMapOf()
         }

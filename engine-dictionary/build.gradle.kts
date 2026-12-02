@@ -23,15 +23,6 @@ tasks.register<JavaExec>("evaluateWordAssociations") {
     args(layout.buildDirectory.file("reports/association-quality.tsv").get().asFile.absolutePath)
 }
 
-tasks.register<JavaExec>("evaluateCandidateQuality") {
-    group = "verification"
-    description = "Evaluates the bundled reference dictionary on frozen public synthetic fixtures."
-    dependsOn(tasks.testClasses)
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.zeroinput.engine.dictionary.CandidateQualityEvaluation")
-    args(layout.buildDirectory.file("reports/candidate-quality.tsv").get().asFile.absolutePath)
-}
-
 tasks.register<JavaExec>("evaluateAssociationScenarios") {
     group = "verification"
     description = "Evaluates offline associations on the frozen bilingual scenario fixtures."

@@ -71,9 +71,13 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
             else -> context.getString(R.string.shape_choose_radical)
         }
         reset.isVisible = seed != null || query.isNotEmpty()
+        val previousCount = this.choices.size
         this.choices = choices
         renderRevision++
-        candidates.notifyDataSetChanged()
+        val retainedCount = minOf(previousCount, choices.size)
+        candidates.notifyItemRangeChanged(0, retainedCount)
+        if (previousCount > retainedCount) candidates.notifyItemRangeRemoved(retainedCount, previousCount - retainedCount)
+        if (choices.size > retainedCount) candidates.notifyItemRangeInserted(retainedCount, choices.size - retainedCount)
         list.scrollToPosition(0)
     }
 
@@ -82,7 +86,7 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
         appearance = value
         separators.enabled = value.separators
         updateColumns(width)
-        candidates.notifyDataSetChanged()
+        candidates.notifyItemRangeChanged(0, candidates.itemCount)
         list.invalidateItemDecorations()
     }
 

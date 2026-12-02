@@ -10,6 +10,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnglishInputEngineTest {
+    @Test fun factoryCreationPreparesCompletionsBeforeTheFirstKey() {
+        val factory = EnglishEngineFactory()
+        factory.create().close()
+        factory.createImmediate().use { engine ->
+            engine.start(context)
+            "hel".forEach { engine.handle(EngineKey.Character(it.toString())) }
+            assertTrue(engine.snapshot.candidates.any { it.text == "hello" })
+        }
+    }
+
     @Test fun `non ASCII letters never enter English composition or gain a completion space`() {
         for (value in listOf("中", "é", "я")) {
             EnglishInputEngine().use { engine ->

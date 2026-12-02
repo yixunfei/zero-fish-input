@@ -6,6 +6,15 @@ import org.junit.Test
 import java.io.File
 
 class GlideCorpusQualityTest {
+    @Test fun reportCanBeWrittenToTheWorkingDirectory() {
+        val output = File.createTempFile("glide-quality-", ".tsv", File("."))
+        try {
+            val evaluation = GlideCorpusEvaluation.Evaluation(emptyMap(), 0, 0, emptyList())
+            GlideCorpusEvaluation.writeReport(evaluation, File(output.name))
+            assertTrue(output.readText().contains("microseconds"))
+        } finally { output.delete() }
+    }
+
     @Test fun `production lexicons preserve public synthetic trace coverage across layouts and panel geometry`() {
         val result = GlideCorpusEvaluation.evaluate(File(".."))
         GlideCorpusEvaluation.writeReport(result, File("build/reports/glide-quality.tsv"))

@@ -53,6 +53,18 @@ class AiRemoteToolsTest {
         assertTrue(runCatching { adapter.mcp(connection, "{}", null, cancelled) }.isFailure)
         assertEquals(1, lookups)
     }
+    @Test fun fullLengthChineseQueryReachesValidatedDns() {
+        var lookups = 0
+        val adapter = AiRemoteHttpsTransport { host ->
+            assertEquals("api.search.brave.com", host)
+            lookups++
+            emptyList()
+        }
+        val brave = AiConnection("public", "Brave", AiConnectionKind.BRAVE, AiConnection.BRAVE_ENDPOINT, "fixture")
+        assertTrue(runCatching { adapter.search(brave, "中".repeat(256), live()) }.isFailure)
+        assertEquals(1, lookups)
+    }
+
     @Test fun boundedSseStopsAtACompleteEventAndRejectsTruncatedOrUnknownMessages() {
         val json = """{"jsonrpc":"2.0","id":"public","result":{}}"""
         assertEquals(json, AiRemoteWire.read(StringReader("id: public\r\ndata:\r\n\r\nevent: message\r\ndata: $json\r\n\r\nnever read"), true) { true })

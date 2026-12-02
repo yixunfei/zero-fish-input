@@ -5,6 +5,8 @@ Status: accepted (2026-09-22). Implemented the same day: Parts 1–2 in
 suite in `engine-dictionary`. The threat model and ADR 0013 were updated with
 it. One scope adjustment is recorded under Part 3 below.
 
+Maintenance note (2026-12-02). Commit `607a785` retired the reference dictionary and its evaluator. The corresponding Gradle task has been removed. The association evaluations remain runnable. Current Chinese conversion is exercised by the Rime contract and device tests.
+
 ## Context
 
 Candidate generation and next-word association are today two isolated

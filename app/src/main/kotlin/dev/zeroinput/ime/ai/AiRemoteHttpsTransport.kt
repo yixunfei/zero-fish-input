@@ -41,7 +41,7 @@ internal class AiRemoteHttpsTransport(private val resolve: (String) -> List<Inet
     }
     private fun exchange(request: Request, cancellation: AiRemoteCancellation, responseId: String? = null): AiRemoteReply {
         cancellation.check()
-        val expectedHost = AiRemotePolicy.endpoint(request.url.toString()).host
+        val expectedHost = AiRemotePolicy.endpoint(request.url.newBuilder().query(null).build().toString()).host
         val attempted = java.util.concurrent.atomic.AtomicBoolean()
         val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES).cache(null)

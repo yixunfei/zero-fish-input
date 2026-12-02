@@ -1,6 +1,8 @@
 package dev.zeroinput.ime.ui
 
 import android.content.Context
+import androidx.core.view.isGone
+import androidx.core.view.isVisible
 import android.os.Build
 import android.text.InputFilter
 import android.text.InputType
@@ -128,7 +130,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     private val contextTools = row(compact, undoCompaction).apply { visibility = GONE }
 
     private val contextButton = button(R.string.ai_context_title) {
-        contextRows.visibility = if (contextRows.visibility == GONE) VISIBLE else GONE
+        contextRows.isVisible = contextRows.isGone
         contextTools.visibility = contextRows.visibility
     }
     private val localProgramButton = button(R.string.ai_local_program) { onLocalProgram() }.apply {
@@ -169,8 +171,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         content.addView(row(
             button(R.string.ai_new_conversation) { onNewConversation(); prompt.text?.clear() },
             button(R.string.ai_conversations_title) {
-                history.visibility = if (history.visibility == GONE) VISIBLE else GONE
-                if (history.visibility == VISIBLE) onConversationsRequested()
+                history.isVisible = history.isGone
+                if (history.isVisible) onConversationsRequested()
             },
             contextButton,
         ))
@@ -200,8 +202,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         if ((navigation.orientation == VERTICAL) != stacked) {
             navigation.orientation = if (stacked) VERTICAL else HORIZONTAL
             for (index in 0 until navigation.childCount) {
-                navigation.getChildAt(index).layoutParams = LayoutParams(
-                    if (stacked) LayoutParams.MATCH_PARENT else 0, LayoutParams.WRAP_CONTENT, if (stacked) 0f else 1f)
+                val child = navigation.getChildAt(index)
+                val params = child.layoutParams as LayoutParams
+                params.width = if (stacked) LayoutParams.MATCH_PARENT else 0
+                params.weight = if (stacked) 0f else 1f
+                child.layoutParams = params
             }
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)

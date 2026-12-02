@@ -40,7 +40,7 @@ class ProposalTest(unittest.TestCase):
         commands = root / 'commands'
         commands.mkdir()
         gh = commands / 'gh'
-        gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GH_CALLS"\nexit 0\n', newline='\n')
+        gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GH_CALLS"\nif [ "$2" = list ]; then echo 7; fi\nexit 0\n', newline='\n')
         gh.chmod(0o755)
         self.environment = {**os.environ, 'PATH': str(commands) + os.pathsep + os.environ['PATH'],
                             'GH_CALLS': self.calls.as_posix()}

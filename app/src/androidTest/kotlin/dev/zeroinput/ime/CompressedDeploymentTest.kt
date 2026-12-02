@@ -219,9 +219,16 @@ class CompressedDeploymentTest {
             override fun getApplicationContext() = this
             override fun getNoBackupFilesDir() = root.apply { mkdirs() }
         }
+        val outstandingLeases = java.util.concurrent.atomic.AtomicInteger()
         val noOptionalData = object : PublicResourceSource {
             override val revision = 0L
-            override fun acquire(id: String): PublicResourceLease? = null
+            override fun acquire(id: String): PublicResourceLease {
+                outstandingLeases.incrementAndGet()
+                return object : PublicResourceLease {
+                    override val files = emptyMap<String, dev.zeroinput.engine.api.PublicResourceFile>()
+                    override fun close() { outstandingLeases.decrementAndGet() }
+                }
+            }
         }
         try {
             graph.engineExecutor.submit {
@@ -229,6 +236,7 @@ class CompressedDeploymentTest {
                 RimeEngineFactory(context, graph.engineExecutor, resources = noOptionalData).use {
                     test(it, root, context)
                 }
+                assertEquals("Every acquired grammar lease closes with its runtime", 0, outstandingLeases.get())
             }.get(300, TimeUnit.SECONDS)
         } finally {
             graph.engineExecutor.submit {

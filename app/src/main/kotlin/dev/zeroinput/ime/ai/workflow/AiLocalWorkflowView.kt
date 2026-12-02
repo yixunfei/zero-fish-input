@@ -12,6 +12,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputLayout
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ai.AiFileTools
 import dev.zeroinput.ime.ai.LocalWorkbenchField
 import dev.zeroinput.ime.ai.workflow.AiLocalWorkflowActivity.Phase
 
@@ -128,7 +129,8 @@ internal class AiLocalWorkflowView(context: Context) : ScrollView(context) {
     }
 
     private fun title(document: WorkflowDocument) =
-        document.title.ifEmpty { context.getString(R.string.ai_tool_selected_document) }
+        document.title.takeIf(String::isNotEmpty)?.let(AiFileTools::previewLiteral)
+            ?: context.getString(R.string.ai_tool_selected_document)
 
     private fun visible(view: android.view.View, show: Boolean) {
         view.visibility = if (show) VISIBLE else GONE

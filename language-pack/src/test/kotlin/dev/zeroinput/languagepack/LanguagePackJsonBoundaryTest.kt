@@ -67,6 +67,7 @@ class LanguagePackJsonBoundaryTest {
     @Test fun manifestRejectsCoercedAndFractionalFields() {
         val invalid = listOf(
             manifest().replace("\"formatVersion\":1", "\"formatVersion\":1.9"),
+            manifest().replace("\"formatVersion\":1", "\"formatVersion\":1.00000000000000001"),
             manifest().replace("\"formatVersion\":1", "\"formatVersion\":\"1\""),
             manifest().replace("\"size\":0", "\"size\":0.9"),
             manifest().replace("\"id\":\"fixture\"", "\"id\":true"),

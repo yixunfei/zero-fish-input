@@ -8,6 +8,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LanguagePackEnabledStateTest {
+    @Test fun `non file or trailing data cannot restore default enablement`() = withFile { file ->
+        val state = LanguagePackEnabledState(file) { setOf("unknown@1") }
+        assertTrue(file.mkdir())
+        state.read()
+        assertTrue(state.invalid)
+        assertTrue(file.delete())
+        file.writeText("""{"unknown@1":true} trailing""")
+        assertTrue(state.read().isEmpty())
+        assertTrue(state.invalid)
+    }
+
     @Test fun `changing one flag after startup corruption keeps other packages disabled after restart`() = withFile { file ->
         file.writeText("{broken")
         val keys = setOf("first@1", "second@1", "third@1")
