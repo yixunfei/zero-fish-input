@@ -94,6 +94,18 @@ class LocalWorkflowPlatformTest {
             .joinToString(",") { WorkflowDocuments.digest(it) })
     }
 
+    @Test fun reviewingThirtyThreeDestinationsConsumesOnlyTheFinalApproval() {
+        val page = openWorkflow()
+        review(page)
+        selectCsv(page, "fixture-a.csv")
+        read(page, """{"amount":21.75}""")
+        repeat(33) { selectDestination(page) }
+        assertEquals(0, count("writes"))
+        click(page, R.id.ai_workflow_write)
+        status(page, R.string.ai_workflow_saved)
+        assertEquals(1, count("writes"))
+    }
+
     @Test fun oversizedEditLeavesDraftIntactAndShowsTheValidationError() {
         val page = openWorkflow()
         val columns = page.findViewById<EditText>(R.id.ai_workflow_columns)

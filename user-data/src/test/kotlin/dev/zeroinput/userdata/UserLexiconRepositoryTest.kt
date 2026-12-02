@@ -92,6 +92,9 @@ class UserLexiconRepositoryTest {
         val repository = UserLexiconRepository(MemoryStore())
         val phrase = repository.addPhrase("greet", "Hello world", InputLanguage.ENGLISH)
         assertEquals(phrase.id, repository.searchPage("hello").items.single().id)
+        assertEquals(phrase.id, repository.searchPage("hello world").items.single().id)
+        val apostrophe = repository.addPhrase("cant", "Can't wait", InputLanguage.ENGLISH)
+        assertEquals(apostrophe.id, repository.searchPage("can't").items.single().id)
     }
 
     @Test fun `invalid edit duplicate or removed target never changes stored values`() {
@@ -235,6 +238,44 @@ class UserLexiconRepositoryTest {
         repository.clear()
         assertEquals(1, cipher.deleteAttempts)
         assertTrue(repository.list().isEmpty())
+    }
+
+    @Test fun encryptedImportChecksCiphertextPlaintextAndCancellationBeforeStorage() {
+        val store = MemoryStore()
+        val repository = UserLexiconRepository(store, TrackingExportCipher())
+        for (size in listOf(MAX_LEXICON_BACKUP_BYTES + 1, UserLexiconFormat.MAX_IMPORT_BYTES + 1)) {
+            assertEquals(UserDictionaryFailure.IMPORT_TOO_LARGE, assertThrows(UserDictionaryException::class.java) {
+                repository.importEncrypted(ByteArray(size), false)
+            }.failure)
+        }
+        val json = """{"format":1,"terms":[]}""".toByteArray()
+        var checks = 0
+        assertThrows(IllegalStateException::class.java) { repository.importEncrypted(json, false) { ++checks == 1 } }
+        assertNull(store.bytes)
+    }
+
+    @Test fun fullPlaintextBudgetRoundTripsWithEnvelopeOverhead() {
+        val terms = (0 until 12_000).map { i ->
+            UserTerm(java.util.UUID(0, i.toLong()).toString(), "key$i", "z", InputLanguage.ENGLISH, 1, 0L)
+        }
+        var remaining = UserLexiconFormat.MAX_IMPORT_BYTES - UserLexiconFormat.serialize(terms).toString().toByteArray().size
+        val filled = terms.map { term ->
+            val triples = minOf(127, remaining / 3)
+            val singles = minOf(127 - triples, remaining - 3 * triples)
+            remaining -= 3 * triples + singles
+            term.copy(value = "z" + "汉".repeat(triples) + "x".repeat(singles))
+        }
+        assertEquals(0, remaining)
+        val source = MemoryStore().apply { bytes = UserLexiconFormat.serialize(filled).toString().toByteArray() }
+        val cipher = object : EncryptedExportCipher by TrackingExportCipher() {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray) = byteArrayOf(1) + plaintext
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray) = payload.copyOfRange(1, payload.size)
+        }
+        val backup = UserLexiconRepository(source, cipher).exportEncrypted()
+        assertEquals(UserLexiconFormat.MAX_IMPORT_BYTES + 1, backup.size)
+        val restored = UserLexiconRepository(MemoryStore(), cipher)
+        assertEquals(filled.size, restored.importEncrypted(backup, false))
+        assertEquals(filled.map { it.shortcut to it.value }.toMap(), restored.list().associate { it.shortcut to it.value })
     }
 
     private class MemoryStore : EncryptedStore {

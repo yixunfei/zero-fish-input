@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.expressions
 
+import dev.zeroinput.ime.management.writeNewBackup
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -200,13 +201,9 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             val deletion = exportGeneration
             runOperation({ current ->
                 check(current() && deletion == repository.generation()) { "Export cancelled" }
-                val bytes = repository.exportEncrypted()
+                val bytes = repository.exportEncrypted(deletion, current)
                 try {
-                    check(current() && deletion == repository.generation()) { "Export cancelled" }
-                    contentResolver.openOutputStream(export, "wt")?.use {
-                        check(current() && deletion == repository.generation()) { "Export cancelled" }
-                        it.write(bytes)
-                    } ?: error("Unable to open export")
+                    writeNewBackup(contentResolver, export, bytes) { current() && deletion == repository.generation() }
                 } finally { bytes.fill(0) }
             }) {
                 exportInFlight = false

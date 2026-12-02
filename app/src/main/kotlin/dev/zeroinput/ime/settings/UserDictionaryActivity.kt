@@ -1,5 +1,7 @@
 package dev.zeroinput.ime.settings
 
+import dev.zeroinput.ime.management.writeNewBackup
+import dev.zeroinput.userdata.MAX_LEXICON_BACKUP_BYTES
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -54,17 +56,24 @@ class UserDictionaryActivity : AppCompatActivity() {
     private lateinit var promotionThreshold: com.google.android.material.button.MaterialButton
 
     private val exporter = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) runOperation({ exportTo(uri) }) { showMessage(R.string.user_dictionary_exported) }
+        if (uri != null) {
+            val expected = graph.userLexicon.generation()
+            runOperation({ current -> exportTo(uri, expected, current) }) {
+                showMessage(R.string.user_dictionary_exported)
+                refresh()
+            }
+        }
     }
 
     private val importer = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
+        val expected = graph.userLexicon.generation()
         runOperation(
-            operation = {
+            operation = { current ->
                 val input = contentResolver.openInputStream(uri) ?: error("Unable to open import")
-                val bytes = input.use { it.readBoundedBytes(MAX_IMPORT_BYTES) }
+                val bytes = input.use { it.readBoundedBytes(MAX_LEXICON_BACKUP_BYTES) }
                 try {
-                    graph.userLexicon.importEncrypted(bytes, replace = false)
+                    graph.userLexicon.importEncrypted(bytes, replace = false, expected = expected, isCurrent = current)
                 } finally {
                     bytes.fill(0)
                 }
@@ -227,11 +236,10 @@ class UserDictionaryActivity : AppCompatActivity() {
         }.also { it.show() }
     }
 
-    private fun exportTo(uri: Uri) {
-        val bytes = graph.userLexicon.exportEncrypted()
+    private fun exportTo(uri: Uri, expected: Long, current: () -> Boolean) {
+        val bytes = graph.userLexicon.exportEncrypted(expected, current)
         try {
-            val output = contentResolver.openOutputStream(uri, "wt") ?: error("Unable to open export")
-            output.use { it.write(bytes) }
+            writeNewBackup(contentResolver, uri, bytes) { current() && expected == graph.userLexicon.generation() }
         } finally {
             bytes.fill(0)
         }
@@ -314,9 +322,9 @@ class UserDictionaryActivity : AppCompatActivity() {
         refresh()
     }
 
-    private fun <T> runOperation(operation: () -> T, listRead: Boolean = false, onSuccess: (T) -> Unit) {
+    private fun <T> runOperation(operation: (() -> Boolean) -> T, listRead: Boolean = false, onSuccess: (T) -> Unit) {
         loadingList = listRead
-        tasks.execute({ operation() }) {
+        tasks.execute(operation) {
             onSuccess(it)
             if (searchPending && !busy) refresh()
         }
@@ -352,7 +360,6 @@ class UserDictionaryActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val MAX_IMPORT_BYTES = 5 * 1024 * 1024
         const val MENU_ADD = 1
         const val MENU_IMPORT = 2
         const val MENU_EXPORT = 3

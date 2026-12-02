@@ -54,6 +54,28 @@ class PartialCompositionFallbackTest {
         controller.close()
     }
 
+    @Test fun uncertainEnterIsNotReplayed() {
+        val editor = Editor(CommitTextResult.UNKNOWN)
+        val controller = controller(editor)
+        repeat(2) { controller.handle(InputCommand.Enter) }
+        assertEquals(listOf("nihso"), editor.commits)
+        assertEquals(CommitTextResult.UNKNOWN, controller.state.commitFailure)
+        assertEquals(0, editor.enters)
+    }
+
+    @Test fun failedFallbackBlocksNewKeyUntilOldEditIsResolved() {
+        for (result in listOf(CommitTextResult.REJECTED, CommitTextResult.UNKNOWN)) {
+            val editor = Editor(result)
+            val controller = controller(editor, fails = true)
+            controller.handle(InputCommand.Text("4"))
+            assertEquals(listOf("你hso"), editor.attempts)
+            assertEquals(result, controller.state.commitFailure)
+            editor.result = CommitTextResult.ACCEPTED
+            controller.handle(InputCommand.Enter)
+            assertEquals(listOf("你hso"), editor.commits)
+        }
+    }
+
     private fun controller(editor: Editor, fails: Boolean = false) =
         InputSessionController(editor, { PartialEngine(fails) }, Store).apply {
             start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
@@ -74,14 +96,20 @@ class PartialCompositionFallbackTest {
         override fun close() { reset() }
     }
 
-    private class Editor : EditorConnection {
+    private class Editor(var result: CommitTextResult = CommitTextResult.ACCEPTED) : EditorConnection {
+        val attempts = mutableListOf<String>()
         val commits = mutableListOf<String>()
         var enters = 0
         var finishes = 0
         var deletes = 0
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() { finishes++ }
-        override fun commitText(text: String): Boolean { commits += text; return true }
+        override fun commitText(text: String) = commitTextResult(text) == CommitTextResult.ACCEPTED
+        override fun commitTextResult(text: String): CommitTextResult {
+            attempts += text
+            if (result != CommitTextResult.REJECTED) commits += text
+            return result
+        }
         override fun deleteBeforeCursor() { deletes++ }
         override fun performEditorAction(actionId: Int) = false
         override fun sendEnterKey() { enters++ }

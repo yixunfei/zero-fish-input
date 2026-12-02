@@ -2,7 +2,7 @@ package dev.zeroinput.ime.expressions
 
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
+import dev.zeroinput.ime.management.fixtureBackupDocument
 import android.os.Bundle
 import android.os.Looper
 import dev.zeroinput.ime.R
@@ -32,7 +32,7 @@ class ExpressionExportLifecycleTest {
             val output = java.io.File(activity.cacheDir, "public-export-$beforeResume.zexp").apply { writeBytes(byteArrayOf()) }
             if (!beforeResume) controller.resume()
             assertTrue(activity.activityResultRegistry.dispatchResult(launched.requestCode, Activity.RESULT_OK,
-                Intent().setData(Uri.fromFile(output))))
+                Intent().setData(fixtureBackupDocument(output))))
             if (beforeResume) controller.resume()
             settle(activity)
             assertEquals(1, activity.encryptions)
@@ -68,7 +68,7 @@ class ExpressionExportLifecycleTest {
         activity.clearFixture()
         controller.restart().start()
         val output = java.io.File(activity.cacheDir, "revoked-export.zexp").apply { writeBytes(byteArrayOf()) }
-        activity.activityResultRegistry.dispatchResult(launched.requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(output)))
+        activity.activityResultRegistry.dispatchResult(launched.requestCode, Activity.RESULT_OK, Intent().setData(fixtureBackupDocument(output)))
         controller.resume()
         settle(activity)
         assertEquals(0, activity.encryptions)
@@ -98,7 +98,7 @@ class ExpressionExportLifecycleTest {
         launchExport(activity)
         val launched = shadowOf(activity).nextStartedActivityForResult
         val output = java.io.File(activity.cacheDir, "missing-parent/fixture.zexp")
-        activity.activityResultRegistry.dispatchResult(launched.requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(output)))
+        activity.activityResultRegistry.dispatchResult(launched.requestCode, Activity.RESULT_OK, Intent().setData(fixtureBackupDocument(output)))
         settle(activity)
         assertEquals(1, activity.encryptions)
         assertFalse(output.exists())

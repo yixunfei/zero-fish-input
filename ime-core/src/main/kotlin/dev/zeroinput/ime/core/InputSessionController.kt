@@ -222,8 +222,7 @@ class InputSessionController(
             // Native engines are optional and can fail after a session has
             // already started (for example when a JNI call loses its native
             // context).  Basic editing must remain usable in that case.
-            recoverFromEngineFailure(activeEngine)
-            handleEditorFallback(command)
+            if (recoverFromEngineFailure(activeEngine)) handleEditorFallback(command)
         }
     }
 
@@ -238,7 +237,7 @@ class InputSessionController(
             // Explicit switching preserves the user's unfinished input without learning.
             // commitText replaces the composing span; a rejected commit keeps this session.
             val raw = fallbackComposition(state.snapshot)
-            if (raw.isNotEmpty() && !connection.commitText(raw)) return
+            if (raw.isNotEmpty() && !commitRawComposition(raw)) return
         }
         language = target
         languagePackKey = packKey
@@ -320,11 +319,12 @@ class InputSessionController(
 
     private fun commitPredictableText(text: String, onConfirmed: (() -> Unit)? = null): Boolean {
         val committed = commitWithLearning(text, onConfirmed)
-        if (committed && associationsAllowed()) associations.committed(text, language) { value ->
+        if (!localCommitAccepted(text, committed)) return false
+        if (associationsAllowed()) associations.committed(text, language) { value ->
             (engine as? CandidateTextNormalizer)?.normalizeCandidateText(value) ?: value
         }
         else associations.clear()
-        return committed
+        return true
     }
 
     /** Main-thread-only handoff. A revision is consumed once and routes remain engine-owned. */
@@ -687,11 +687,29 @@ class InputSessionController(
         return { recoverable(write).onFailure { learningFailureCount++ } }
     }
 
-    private fun commitWithLearning(text: String, onConfirmed: (() -> Unit)?): Boolean {
+    private fun commitWithLearning(text: String, onConfirmed: (() -> Unit)?): CommitTextResult {
         if (onConfirmed != null && connection is CommitConfirmingEditorConnection) {
-            return connection.commitTextWithConfirmation(text, onConfirmed) == CommitTextResult.ACCEPTED
+            return connection.commitTextWithConfirmation(text, onConfirmed)
         }
-        return connection.commitText(text).also { if (it) onConfirmed?.invoke() }
+        return connection.commitTextResult(text).also { if (it == CommitTextResult.ACCEPTED) onConfirmed?.invoke() }
+    }
+
+    private fun localCommitAccepted(text: String, result: CommitTextResult, engineLost: Boolean = false): Boolean {
+        when {
+            result == CommitTextResult.ACCEPTED -> return true
+            result == CommitTextResult.UNKNOWN || engineLost -> {
+                associations.clear()
+                pendingCommit = PendingEngineCommit(EngineUpdate(EngineSnapshot.Empty, committedText = text),
+                    state.snapshot, "", false, result, "commit:retry:${state.candidateRevision + 1}")
+                publishPendingCommit()
+            }
+            else -> {
+                // A definite rejection leaves the original composition and candidate routes editable.
+                state = state.copy(directCommitFailure = result)
+                recoverable { onStateChanged(state) }
+            }
+        }
+        return false
     }
 
     private fun handleEnter(activeEngine: InputEngine, allowLearning: Boolean = implicitLearningAllowed()) {
@@ -794,7 +812,7 @@ class InputSessionController(
                 val record = if (learn && privacy.personalizationAllowed && privacy.learningAllowed) {
                     learnOnConfirmation { personalization.prepareLearning(selected.text, selected.text, language) }
                 } else null
-                commitPredictableText(selected.commitText, record)
+                if (!commitPredictableText(selected.commitText, record)) return
                 publish(EngineSnapshot.Empty)
             }
             is CandidateRoute.Kaomoji -> {
@@ -964,7 +982,7 @@ class InputSessionController(
         associations.clear()
         // commitText replaces the composing span atomically. Clearing it first
         // destroys the unfinished input even when the replacement is rejected.
-        return rawComposition.isNotEmpty() && commitWithLearning(rawComposition, onConfirmed)
+        return rawComposition.isNotEmpty() && localCommitAccepted(rawComposition, commitWithLearning(rawComposition, onConfirmed))
     }
 
     private fun rebuildRoutes(snapshot: EngineSnapshot) {
@@ -1035,16 +1053,17 @@ class InputSessionController(
         recoverable { onStateChanged(state) }
     }
 
-    private fun recoverFromEngineFailure(failedEngine: InputEngine) {
+    private fun recoverFromEngineFailure(failedEngine: InputEngine): Boolean {
         val snapshot = state.snapshot.takeIf(EngineSnapshot::isComposing)
         if (engine === failedEngine) closeEngine() else closeSafely(failedEngine)
         if (snapshot != null) {
             val raw = fallbackComposition(snapshot)
-            commitRawComposition(raw)
+            if (!localCommitAccepted(raw, connection.commitTextResult(raw), engineLost = true)) return false
         } else {
             connection.clearComposingText()
         }
         publish(EngineSnapshot.Empty)
+        return true
     }
 
     private sealed interface CandidateRoute {

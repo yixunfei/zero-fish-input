@@ -56,7 +56,7 @@ class WordAssociationControllerTest {
         assertEquals(CommitTextResult.REJECTED, f.controller.state.commitFailure)
     }
 
-    @Test fun `failed next word commit clears candidates without querying or learning`() {
+    @Test fun `rejected next word offers explicit retry without querying or learning`() {
         val f = Fixture()
         f.commit("hello")
         val old = f.controller.state.snapshot.candidates.single()
@@ -66,7 +66,11 @@ class WordAssociationControllerTest {
         assertEquals(listOf("hello"), f.editor.commits)
         assertEquals(1, f.queries)
         assertEquals(learns, f.learning)
-        assertTrue(f.controller.state.snapshot.candidates.isEmpty())
+        assertEquals(CommitTextResult.REJECTED, f.controller.state.directCommitFailure)
+        f.editor.accept = true
+        f.controller.handle(InputCommand.SelectCandidate(0, f.controller.state.snapshot.candidates.single().id))
+        assertEquals(listOf("hello", " world"), f.editor.commits)
+        assertEquals(learns + 1, f.learning)
     }
 
     @Test fun `space and enter never accept a next word even after paging`() {

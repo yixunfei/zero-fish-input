@@ -69,6 +69,21 @@ class LanguagePackDirectoryReplacementTest {
         assertEquals(listOf(destination), root.listFiles().orEmpty().toList())
     }
 
+    @Test fun `uninstall state failure restores intact directory and restart respects commit record`() = withDirectories { root ->
+        val destination = File(root, "v1").apply { mkdir() }
+        File(destination, "dictionary.txt").writeText("original")
+        assertThrows(IllegalStateException::class.java) { LanguagePackRemoval.remove(destination) { error("fixture") } }
+        assertEquals("original", File(destination, "dictionary.txt").readText())
+        val staged = File(root, ".remove-v1")
+        assertTrue(destination.renameTo(staged))
+        LanguagePackRemoval.recover(root) { true }
+        assertEquals("original", File(destination, "dictionary.txt").readText())
+        assertTrue(destination.renameTo(staged))
+        LanguagePackRemoval.recover(root) { false }
+        assertFalse(destination.exists())
+        assertFalse(staged.exists())
+    }
+
     private fun withDirectories(test: (File) -> Unit) {
         val root = Files.createTempDirectory("pack-replacement").toFile()
         try { test(root) } finally { assertTrue(root.deleteRecursively()) }

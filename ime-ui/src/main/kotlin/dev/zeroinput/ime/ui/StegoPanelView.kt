@@ -185,7 +185,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 StegoField.KEY_BITS -> value.randomKey && !value.decrypt
             }) VISIBLE else GONE
             row.render(value.fields[field], editing && field == value.field, !value.busy,
-                (field == StegoField.CREDENTIAL || field == StegoField.SECRET) && value.revealed)
+                (field == StegoField.CREDENTIAL || field == StegoField.SECRET) && field == value.field && !value.hasResult && value.revealed)
             row.body.isLongClickable = value.canPaste && !value.busy && field in
                 listOf(StegoField.COVER, StegoField.SECRET, StegoField.CARRIER)
             if (changedField && row.visibility == VISIBLE && field == value.field) row.post {

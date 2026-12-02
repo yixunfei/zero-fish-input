@@ -29,9 +29,11 @@ class PersonalExpressionRepository(
     fun read(): PersonalExpressions = snapshot().data
 
     /** Creates a device-bound encrypted export; plaintext is kept only in memory. */
-    fun exportEncrypted(): ByteArray {
-        val plaintext = synchronized(lock) { PersonalExpressionFormat.encode(load()) }
-        return try {
+    fun exportEncrypted(expected: Long = generation(), isCurrent: () -> Boolean = { true }): ByteArray = synchronized(lock) {
+        ensureCurrent(expected, isCurrent)
+        val plaintext = PersonalExpressionFormat.encode(load())
+        try {
+            ensureCurrent(expected, isCurrent)
             exportCipher.encrypt(plaintext, EXPORT_ASSOCIATED_DATA)
         } finally {
             plaintext.fill(0)

@@ -23,6 +23,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.CopyOnWriteArrayList
 
+const val MAX_LEXICON_BACKUP_BYTES = UserLexiconFormat.MAX_IMPORT_BYTES + dev.zeroinput.security.AES_GCM_MAX_OVERHEAD_BYTES
+
 /** All methods that access the store must run on a background worker. */
 class UserLexiconRepository(
     private val store: EncryptedStore,
@@ -137,7 +139,8 @@ class UserLexiconRepository(
     fun searchPage(query: String, language: InputLanguage? = null, offset: Int = 0, limit: Int = 50): UserTermPage {
         require(limit in 1..MAX_SUGGESTION_LIMIT && offset in 0..MAX_TERMS)
         require(query.length <= MAX_SHORTCUT_LENGTH)
-        val normalized = query.trim().lowercase(Locale.ROOT).filterNot { it == ' ' || it == '\'' }
+        val normalized = query.trim().lowercase(Locale.ROOT)
+        val reading = normalized.filterNot { it == ' ' || it == '\'' }
         return synchronized(lock) {
             loadTerms()
             val source = if (language == null) allListIndex else listIndex[language].orEmpty()
@@ -145,7 +148,7 @@ class UserLexiconRepository(
                 if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
                 normalized.isEmpty() || term.shortcut.lowercase(Locale.ROOT).startsWith(normalized) ||
                     term.value.startsWith(normalized, ignoreCase = true) ||
-                    term.language == InputLanguage.CHINESE && readingMatches(term.value, normalized)
+                    term.language == InputLanguage.CHINESE && reading.isNotEmpty() && readingMatches(term.value, reading)
             }.drop(offset).take(limit + 1).toList()
             UserTermPage(page.take(limit), page.size > limit)
         }
@@ -274,10 +277,16 @@ class UserLexiconRepository(
         UserLexiconFormat.serialize(loadTerms()).toString().toByteArray(StandardCharsets.UTF_8)
     }
 
-    /** Returns an application-KeyStore encrypted export; plaintext never leaves this repository. */
-    fun exportEncrypted(): ByteArray = synchronized(lock) {
+    fun generation(): Long = generation.get()
+
+    /** Returns a device-bound encrypted export. */
+    fun exportEncrypted(expected: Long = generation(), isCurrent: () -> Boolean = { true }): ByteArray = synchronized(lock) {
+        ensureCurrent(expected)
+        check(isCurrent())
         val plaintext = UserLexiconFormat.serialize(loadTerms()).toString().toByteArray(StandardCharsets.UTF_8)
         try {
+            ensureCurrent(expected)
+            check(isCurrent())
             exportCipher.encrypt(plaintext, EXPORT_ASSOCIATED_DATA)
         } finally {
             plaintext.fill(0)
@@ -285,17 +294,21 @@ class UserLexiconRepository(
     }
 
     /** Imports only payloads produced by [exportEncrypted]. */
-    fun importEncrypted(bytes: ByteArray, replace: Boolean): Int {
-        if (bytes.size > UserLexiconFormat.MAX_IMPORT_BYTES) {
+    fun importEncrypted(bytes: ByteArray, replace: Boolean, expected: Long = generation(), isCurrent: () -> Boolean = { true }): Int {
+        if (bytes.size > MAX_LEXICON_BACKUP_BYTES) {
             throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
         }
-        val expected = generation.get()
+        ensureCurrent(expected)
+        check(isCurrent())
         val plaintext = try {
             exportCipher.decrypt(bytes, EXPORT_ASSOCIATED_DATA)
         } catch (_: Exception) {
             throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
         }
         return try {
+            if (plaintext.size > UserLexiconFormat.MAX_IMPORT_BYTES) {
+                throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
+            }
             val imported = UserLexiconFormat.parse(plaintext)
             synchronized(lock) {
                 ensureCurrent(expected)
@@ -306,7 +319,7 @@ class UserLexiconRepository(
                     if (existing == null && target.size >= MAX_TERMS) capacityExceeded()
                     target[identity] = candidate.copy(id = existing?.id ?: UUID.randomUUID().toString())
                 }
-                persist(target.values.toList(), expected)
+                persist(target.values.toList(), expected, isCurrent)
             }
             imported.size
         } finally {
@@ -357,13 +370,14 @@ class UserLexiconRepository(
         }
     }
 
-    private fun persist(values: List<UserTerm>, expected: Long) {
+    private fun persist(values: List<UserTerm>, expected: Long, isCurrent: () -> Boolean = { true }) {
         check(!deletionPending) { "User dictionary deletion is incomplete" }
         ensureCurrent(expected)
         val bytes = UserLexiconFormat.serialize(values).toString().toByteArray(StandardCharsets.UTF_8)
         try {
             if (bytes.size > UserLexiconFormat.MAX_IMPORT_BYTES) capacityExceeded()
             ensureCurrent(expected)
+            check(isCurrent())
             try {
                 store.write(bytes)
             } catch (error: Throwable) {

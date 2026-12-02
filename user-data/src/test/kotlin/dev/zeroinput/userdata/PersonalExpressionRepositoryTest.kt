@@ -158,6 +158,25 @@ class PersonalExpressionRepositoryTest {
         assertThrows(ExpressionException::class.java) { target.importEncrypted(payload) }
     }
 
+    @Test fun revokedExportNeverCreatesKeyAfterClear() {
+        val store = MemoryStore()
+        var encryptions = 0
+        val cipher = object : EncryptedExportCipher by TestExportCipher() {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray {
+                encryptions++
+                return byteArrayOf(1)
+            }
+        }
+        val repo = PersonalExpressionRepository(store, cipher)
+        val old = repo.generation()
+        repo.clear()
+        failure(ExpressionFailure.CANCELLED) { repo.exportEncrypted(old) }
+        var current = true
+        store.onRead = { current = false }
+        failure(ExpressionFailure.CANCELLED) { repo.exportEncrypted(isCurrent = { current }) }
+        assertEquals(0, encryptions)
+    }
+
     private fun failure(expected: ExpressionFailure, block: () -> Unit) {
         assertEquals(expected, assertThrows(ExpressionException::class.java, block).failure)
     }

@@ -79,7 +79,10 @@ class LanguagePackInstaller(
             it.name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}--?[0-9]+"))
         }.forEach { it.deleteRecursively() }
         installedRoot.listFiles().orEmpty().filter { it.isDirectory && IDENTIFIER.matches(it.name) }
-            .forEach { LanguagePackDirectoryReplacement.recover(it) }
+            .forEach { parent ->
+                LanguagePackDirectoryReplacement.recover(parent)
+                LanguagePackRemoval.recover(parent) { version -> key(parent.name, version) in removalState() }
+            }
     }
 
     /**
@@ -130,17 +133,19 @@ class LanguagePackInstaller(
             recoverInterruptedInstallations()
             val directory = directoryFor(id, version)
             if (!directory.isDirectory) return@synchronized false
-            val removed = directory.deleteRecursively()
-            if (removed) {
-                val state = readEnabledState()
-                state.remove(key(id, version))
+            val packKey = key(id, version)
+            val state = removalState()
+            // An explicit flag distinguishes an interrupted move from a committed removal at restart.
+            if (packKey !in state) {
+                state[packKey] = true
                 writeEnabledState(state)
-                installedCache = installedCache?.filterNot { it.key == key(id, version) }
-                directory.parentFile?.let { parent ->
-                    if (parent.isDirectory && parent.listFiles().orEmpty().none()) parent.delete()
-                }
             }
-            removed
+            LanguagePackRemoval.remove(directory) {
+                state.remove(packKey)
+                writeEnabledState(state)
+            }
+            installedCache = installedCache?.filterNot { it.key == packKey }
+            true
         }
     }.getOrDefault(false)
 
@@ -312,6 +317,8 @@ class LanguagePackInstaller(
     }
 
     private fun readEnabledState(): MutableMap<String, Boolean> = enabledState.read()
+
+    private fun removalState() = readEnabledState().also { check(!enabledState.invalid && (!stateFile.exists() || stateFile.isFile)) }
 
     private fun writeEnabledState(state: Map<String, Boolean>) = enabledState.write(state)
 

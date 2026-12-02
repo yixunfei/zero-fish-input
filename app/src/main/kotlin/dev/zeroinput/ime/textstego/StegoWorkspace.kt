@@ -35,6 +35,10 @@ internal class StegoWorkspace(
     private val states = mutableMapOf<StegoField, InputSessionState>()
     private val carets = mutableMapOf<StegoField, DraftCaretUi>()
     private var field = StegoField.COVER
+        set(value) {
+            if (field != value) reveal = false
+            field = value
+        }
     private var decrypt = false
     private var reveal = false
     private var notice: Int? = null
@@ -961,7 +965,7 @@ internal class StegoWorkspace(
 
     private fun fieldDisplay(target: StegoField): StegoFieldUi {
         val hidden = target == StegoField.SECRET || target == StegoField.CREDENTIAL
-        if (hidden && !reveal) {
+        if (hidden && (!reveal || target != field || gate.phase == Phase.RESULT)) {
             val length = if (target == StegoField.CREDENTIAL) credential.length else drafts[target]?.length ?: 0
             return StegoFieldUi("•".repeat(length.coerceAtMost(32)))
         }

@@ -5,6 +5,8 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+const val AES_GCM_MAX_OVERHEAD_BYTES = AesGcmEnvelope.MAX_OVERHEAD
+
 /** Format 1 envelope; key ownership and platform access stay in AesGcmKeyStore. */
 internal object AesGcmEnvelope {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"

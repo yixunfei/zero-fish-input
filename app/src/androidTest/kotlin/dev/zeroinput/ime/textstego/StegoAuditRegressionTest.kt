@@ -51,6 +51,24 @@ class StegoAuditRegressionTest {
         }
     }
 
+    @Test fun revealingOneFieldKeepsTheOtherMaskedEvenAfterSwitching() = withWorkspace { _, view ->
+        val panel = view.textStegoPanel
+        fun contains(value: String) = texts(panel).any { value in it.text }
+        panel.onAction(StegoAction.SECRET)
+        view.dispatchKeyboardAction(KeyboardAction.LiteralText("secret fixture"))
+        panel.onAction(StegoAction.CREDENTIAL)
+        view.dispatchKeyboardAction(KeyboardAction.LiteralText("passfixture"))
+        panel.onAction(StegoAction.REVEAL)
+        assertTrue(contains("passfixture"))
+        assertFalse(contains("secret fixture"))
+        panel.onAction(StegoAction.SECRET)
+        assertFalse(contains("passfixture"))
+        assertFalse(contains("secret fixture"))
+        panel.onAction(StegoAction.REVEAL)
+        assertTrue(contains("secret fixture"))
+        assertFalse(contains("passfixture"))
+    }
+
     @Test fun typedChineseHitsByteLimitBeforeCryptoAndNewInputClearsTheNotice() = withLiveWorkspace { _, view ->
         val panel = view.textStegoPanel
         Device.onMain {

@@ -47,7 +47,6 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     private var uncertainWrite = false
     private var handoff: Handoff? = null
     private var outstanding: Any? = null
-    private val usedDestinations = mutableSetOf<String>()
     private val expiry = Runnable { reset(R.string.ai_workflow_expired, erase = true) }
     private val operationExpiry = Runnable { reset(R.string.ai_workflow_expired, erase = false) }
     private val pickerExpiry = Runnable { reset(R.string.ai_workflow_expired, erase = true) }
@@ -324,8 +323,7 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     }
 
     private fun reviewDocument(effect: WorkflowEffect, document: WorkflowDocument) {
-        if (effect == WorkflowEffect.WRITE &&
-            (input?.key == document.key || usedDestinations.size >= 32 || !usedDestinations.add(document.key))) {
+        if (effect == WorkflowEffect.WRITE && input?.key == document.key) {
             reset(R.string.ai_workflow_write_failed, erase = false)
             return
         }

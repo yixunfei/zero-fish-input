@@ -729,7 +729,7 @@ compact JSON. Learning retains its existing bounded frequency/recency eviction.
   remain unchanged; import still applies the existing size and schema limits.
 
   Transfer confirmations belong to the settings presentation layer. They explain
-  merge/overwrite behavior and device-bound export scope before opening the
+  merge behavior and the empty-destination requirement and device-bound export scope before opening the
 system document picker. Parser exceptions are converted to content-free failure
 codes; the UI uses localized messages and never displays raw exceptions. See
 [ADR 0005](adr/0005-user-lexicon-boundary.md).

@@ -76,7 +76,7 @@ class InputSessionControllerTest {
         for (pack in listOf(null, "fixture@1")) {
             var accepts = false
             val commits = mutableListOf<String>()
-            val connection = object : EditorConnection by RecordingConnection() {
+            val connection = object : RecordingConnection() {
                 override fun commitText(text: String): Boolean {
                     if (!accepts) return false
                     commits += text
@@ -88,7 +88,7 @@ class InputSessionControllerTest {
             controller.handle(InputCommand.Text("ni"))
             val before = controller.state
             controller.setLanguage(InputLanguage.ENGLISH, pack)
-            assertEquals(before, controller.state)
+            assertEquals(before.copy(directCommitFailure = CommitTextResult.REJECTED), controller.state)
             accepts = true
             controller.setLanguage(InputLanguage.ENGLISH, pack)
             assertEquals(listOf("ni"), commits)
@@ -114,7 +114,7 @@ class InputSessionControllerTest {
 
     @Test fun `declined character update cannot clear editor preedit before a rejected flush`() {
         var preedit = ""
-        val connection = object : EditorConnection by RecordingConnection() {
+        val connection = object : RecordingConnection() {
             override fun setComposingText(text: String) { preedit = text }
             override fun commitText(text: String) = false
         }
@@ -131,7 +131,7 @@ class InputSessionControllerTest {
     @Test fun `rejected or uncertain direct input reports feedback without opening a retry`() {
         val attempts = mutableListOf<String>()
         var result = CommitTextResult.REJECTED
-        val connection = object : EditorConnection by RecordingConnection() {
+        val connection = object : RecordingConnection() {
             override fun commitTextResult(text: String): CommitTextResult {
                 attempts += text
                 return result
@@ -158,7 +158,7 @@ class InputSessionControllerTest {
         var accept = false
         var preedit = ""
         val commits = mutableListOf<String>()
-        val connection = object : EditorConnection by RecordingConnection() {
+        val connection = object : RecordingConnection() {
             override fun setComposingText(text: String) { preedit = text }
             override fun commitText(text: String): Boolean {
                 if (!accept) return false
@@ -186,7 +186,7 @@ class InputSessionControllerTest {
         for (command in listOf(InputCommand.Backspace, InputCommand.Space, InputCommand.LiteralText("4"))) {
             val attempts = mutableListOf<String>()
             var deletes = 0
-            val connection = object : EditorConnection by RecordingConnection() {
+            val connection = object : RecordingConnection() {
                 override fun commitText(text: String): Boolean { attempts += text; return false }
                 override fun deleteBeforeCursor() { deletes++ }
             }
@@ -223,7 +223,7 @@ class InputSessionControllerTest {
     }
 
     @Test fun `rejected explicit language commit keeps composition and language`() {
-        val connection = object : EditorConnection by RecordingConnection() {
+        val connection = object : RecordingConnection() {
             override fun commitText(text: String) = false
         }
         val controller = InputSessionController(connection, { TestEngine() }, RecordingPersonalization())
@@ -508,7 +508,7 @@ class InputSessionControllerTest {
             var accept = false
             val editor = RecordingConnection()
             val connection = object : EditorConnection by editor {
-                override fun commitText(text: String) = accept && editor.commitText(text)
+                override fun commitTextResult(text: String) = if (accept) editor.commitTextResult(text) else CommitTextResult.REJECTED
             }
             val engine = object : InputEngine by TestEngine() {
                 override val descriptor = EngineDescriptor("rime.luna-pinyin", "Rime", "1", setOf(InputLanguage.CHINESE))
@@ -1264,7 +1264,7 @@ class InputSessionControllerTest {
         }
     }
 
-    private class RecordingConnection : EditorConnection {
+    private open class RecordingConnection : EditorConnection {
         val commits = mutableListOf<String>()
         val editorActions = mutableListOf<Int>()
         var enterKeys = 0

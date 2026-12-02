@@ -432,7 +432,7 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   `TYPE_NULL` and unknown variations are treated as sensitive before any user
   preference can allow suggestions or learning. Session replacement clears old
   composition/candidates and routes basic editing without creating an engine.
-- User dictionary import has a 5 MiB byte limit, 20,000-term limit, bounded scalar
+- User dictionary import has a 5 MiB plaintext limit plus bounded AES-GCM framing for encrypted input, 20,000-term limit, bounded scalar
   lengths and a fixed three-container JSON structure. Unknown/duplicate fields,
   nested scalar values, trailing documents, malformed UTF-8 and invalid language
   names fail closed without retaining parser messages or causes. All validation
@@ -449,8 +449,8 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   validated local data and are encrypted with separate Android Keystore export
   aliases. The formats are device-bound: clearing app data or deleting the
   corresponding alias makes an existing export unrecoverable. A confirmation
-  describes scope and overwrite behavior; existing destinations are explicitly
-  truncated only after encrypted data is available. Document providers can
+  requires a new destination. The worker verifies a zero-length descriptor opened
+  without truncation and checks the foreground generation before writing once. Document providers can
   expose/synchronize a user-selected destination outside ZeroInput's control.
   ZeroInput itself never uploads or shares the file.
 - Device tests use in-memory fault injection and isolated fixture directories/key
