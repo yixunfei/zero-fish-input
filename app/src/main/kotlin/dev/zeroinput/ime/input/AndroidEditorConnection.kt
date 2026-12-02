@@ -15,6 +15,7 @@ class AndroidEditorConnection(
     private val onCommitted: (String?) -> Unit = {},
     private val onContextInvalidated: () -> Unit = {},
     private val confirmationGeneration: () -> Long = { 0L },
+    private val onTextRejected: () -> Unit = onContextInvalidated,
     private val current: () -> InputConnection?,
 ) : CommitConfirmingEditorConnection, ReconversionEditorConnection {
     private val selection = EditorSelectionState(initialSelectionStart, initialSelectionEnd)
@@ -98,7 +99,9 @@ class AndroidEditorConnection(
         commit(text, trackContext = true, onConfirmed = onConfirmed)
 
     /** Track the cursor without forwarding private panel values to ranking or announcements. */
-    fun commitPanelText(text: String): Boolean = commit(text, trackContext = false) == CommitTextResult.ACCEPTED
+    fun commitPanelTextResult(text: String): CommitTextResult = commit(text, trackContext = false)
+
+    fun commitPanelText(text: String): Boolean = commitPanelTextResult(text) == CommitTextResult.ACCEPTED
 
     private fun commit(text: String, trackContext: Boolean, onConfirmed: (() -> Unit)? = null): CommitTextResult {
         cancelCommitConfirmation()
@@ -125,10 +128,11 @@ class AndroidEditorConnection(
             }
             return CommitTextResult.ACCEPTED
         }
-        if (result == false && !earlierCommitUnconfirmed) unconfirmedCommit = false
-        invalidateContext()
+        val rejected = result == false && connection === current()
+        if (rejected && !earlierCommitUnconfirmed) unconfirmedCommit = false
+        invalidateContext(if (rejected && trackContext) onTextRejected else onContextInvalidated)
         if (trackContext) onCommitted(null)
-        return if (result == false) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
+        return if (rejected) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }
 
     private fun reserveReceipt(length: Int) {
@@ -318,13 +322,13 @@ class AndroidEditorConnection(
         return true
     }
 
-    private fun invalidateContext() {
+    private fun invalidateContext(notify: () -> Unit = onContextInvalidated) {
         cancelCommitConfirmation()
         expectedReceipt = null
         composingAfterCommit = 0
         selection.unknown()
         committedConnection = null
-        onContextInvalidated()
+        notify()
     }
 
     /** Null distinguishes an uncertain throwing edit from a rejected Boolean edit. */

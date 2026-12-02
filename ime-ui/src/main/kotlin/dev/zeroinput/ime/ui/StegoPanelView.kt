@@ -277,7 +277,11 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 StegoAction.SAVE_COVER, StegoAction.SAVE_CIPHERTEXT -> if (editing || value.naturalWording || !value.outputHasCover) GONE else VISIBLE
                 StegoAction.SAVE_FIELD -> if (advanced && !value.busy && editing && value.canSaveField) VISIBLE else GONE
                 StegoAction.ADVANCED -> if (editing) VISIBLE else GONE
-                StegoAction.REVEAL -> if (editing && (value.credentialRequired || !value.decrypt) || value.hasResult) VISIBLE else GONE
+                StegoAction.REVEAL -> if (value.hasResult || editing && when (value.field) {
+                    StegoField.SECRET -> !value.decrypt
+                    StegoField.CREDENTIAL -> value.credentialRequired
+                    else -> false
+                }) VISIBLE else GONE
                 StegoAction.INSERT -> if (value.hasResult && value.canInsert) VISIBLE else GONE
                 else -> VISIBLE
             }

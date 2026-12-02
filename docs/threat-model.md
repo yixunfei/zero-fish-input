@@ -449,8 +449,9 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   validated local data and are encrypted with separate Android Keystore export
   aliases. The formats are device-bound: clearing app data or deleting the
   corresponding alias makes an existing export unrecoverable. A confirmation
-  requires a new destination. The worker verifies a zero-length descriptor opened
-  without truncation and checks the foreground generation before writing once. Document providers can
+  requires a new destination. The worker verifies an empty whole-file descriptor opened
+  without truncation, checks the foreground generation before writing once, and verifies
+  the size on the same descriptor before reporting success. Document providers can
   expose/synchronize a user-selected destination outside ZeroInput's control.
   ZeroInput itself never uploads or shares the file.
 - Device tests use in-memory fault injection and isolated fixture directories/key

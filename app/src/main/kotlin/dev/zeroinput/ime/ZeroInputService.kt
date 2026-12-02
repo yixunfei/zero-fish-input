@@ -1,5 +1,6 @@
 package dev.zeroinput.ime
 
+import dev.zeroinput.ime.core.CommitTextResult
 import android.content.Intent
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
@@ -490,6 +491,10 @@ class ZeroInputService : InputMethodService() {
         }
         val initialPackKey = graph.settings.lastLanguagePackKey
         sessionChineseOptions = configuredChineseOptions
+        val discardPredictions = {
+            glideInput?.invalidate()
+            modelRanking.invalidate()
+        }
         val editor = AndroidEditorConnection(attribute.initialSelStart, attribute.initialSelEnd,
             onCommitted = { committed ->
                 modelRanking.committed(committed)
@@ -497,10 +502,9 @@ class ZeroInputService : InputMethodService() {
                     inputView?.announceCommittedText(committed)
                 }
             }, onContextInvalidated = {
-                glideInput?.invalidate()
-                modelRanking.invalidate()
+                discardPredictions()
                 if (activeSession?.token == token) controller?.invalidateWordAssociations()
-            }, confirmationGeneration = personalizationWriteGeneration::get) {
+            }, onTextRejected = discardPredictions, confirmationGeneration = personalizationWriteGeneration::get) {
             if (activeSession?.token == token) connectionBinding.resolve(currentInputConnection) else null
         }
         editorConnection = editor
@@ -1213,9 +1217,14 @@ class ZeroInputService : InputMethodService() {
         registerInteraction()
         session.controller.reset()
         if (!isSessionActive(session, connection) || view !== inputView || !view.isHandwritingOpen) return false
-        val committed = editorConnection?.commitPanelText(value) == true
-        if (committed) view.clearHandwriting()
-        return committed
+        val result = editorConnection?.commitPanelTextResult(value) ?: return false
+        if (result != CommitTextResult.REJECTED) view.clearHandwriting()
+        if (result != CommitTextResult.ACCEPTED) {
+            val message = if (result == CommitTextResult.UNKNOWN) dev.zeroinput.ime.ui.R.string.direct_commit_uncertain
+                else dev.zeroinput.ime.ui.R.string.direct_commit_rejected
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+        return result == CommitTextResult.ACCEPTED
     }
 
     private fun canUseShapeLookup(view: ZeroInputView): Boolean =

@@ -437,7 +437,13 @@ internal class StegoWorkspace(
             StegoAction.EDIT -> dialogs.confirm(R.string.stego_edit_warning) {
                 clearPrepared(); gate.edit(); notice = null; render()
             }
-            StegoAction.REVEAL -> { touch(); reveal = !reveal; render() }
+            StegoAction.REVEAL -> if (gate.phase == Phase.RESULT || editable() && when (field) {
+                StegoField.SECRET -> !decrypt
+                StegoField.CREDENTIAL -> mode != MessageCredentialMode.KEY_FILE
+                else -> false
+            }) {
+                touch(); reveal = !reveal; render()
+            }
             else -> if (editable()) editAction(action)
         }
     }

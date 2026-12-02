@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ai
 
 import android.content.ContentResolver
+import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.CancellationSignal
 
@@ -24,7 +25,8 @@ internal object AiNewDocumentWriter {
             val descriptor = resolver.openAssetFileDescriptor(uri, "rw", signal) ?: error("Document unavailable")
             signal.setOnCancelListener { runCatching { descriptor.close() } }
             descriptor.use { asset ->
-                require(asset.startOffset == 0L && asset.parcelFileDescriptor.statSize == 0L)
+                require(asset.declaredLength == AssetFileDescriptor.UNKNOWN_LENGTH && asset.startOffset == 0L)
+                require(asset.parcelFileDescriptor.statSize == 0L)
                 asset.createOutputStream().use { stream ->
                     check(current())
                     signal.throwIfCanceled()
@@ -32,6 +34,7 @@ internal object AiNewDocumentWriter {
                     dispatched = true
                     stream.write(bytes)
                     stream.flush()
+                    check(asset.parcelFileDescriptor.statSize == bytes.size.toLong())
                 }
             }
             check(current())

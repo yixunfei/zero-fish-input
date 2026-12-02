@@ -2,6 +2,7 @@ package dev.zeroinput.ime.management
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.content.res.AssetFileDescriptor
 import java.io.IOException
 
 /** A provider failure after dispatch may leave a partial backup. Never reopen or retry it. */
@@ -14,12 +15,14 @@ internal fun writeNewBackup(resolver: ContentResolver, uri: Uri, bytes: ByteArra
     try {
         val descriptor = resolver.openAssetFileDescriptor(uri, "rw") ?: throw IOException()
         descriptor.use { asset ->
-            check(asset.startOffset == 0L && asset.parcelFileDescriptor.statSize == 0L)
+            check(asset.declaredLength == AssetFileDescriptor.UNKNOWN_LENGTH && asset.startOffset == 0L)
+            check(asset.parcelFileDescriptor.statSize == 0L)
             asset.createOutputStream().use { output ->
                 check(current())
                 dispatched = true
                 output.write(bytes)
                 output.flush()
+                check(asset.parcelFileDescriptor.statSize == bytes.size.toLong())
             }
         }
         check(current())

@@ -87,6 +87,11 @@ class StegoPanelInteractionTest {
 
     @Test fun workingAndResultStatesPreventEditingAndHideUnrelatedControls() = withWorkspace { keyboard, _ ->
         val panel = keyboard.textStegoPanel
+        for (field in StegoField.entries) {
+            panel.render(StegoUiState(field = field), null)
+            assertEquals(field == StegoField.SECRET || field == StegoField.CREDENTIAL,
+                button(panel, R.string.stego_reveal).isShown)
+        }
         panel.render(StegoUiState(busy = true, canInsert = true), null)
         nodes(panel).filterIsInstance<MaterialButton>().filter { it.isShown }.forEach {
             assertEquals(it.text.toString() == it.context.getString(R.string.stego_close), it.isEnabled)

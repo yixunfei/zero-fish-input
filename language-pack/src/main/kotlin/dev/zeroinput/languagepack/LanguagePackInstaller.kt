@@ -80,8 +80,12 @@ class LanguagePackInstaller(
         }.forEach { it.deleteRecursively() }
         installedRoot.listFiles().orEmpty().filter { it.isDirectory && IDENTIFIER.matches(it.name) }
             .forEach { parent ->
+                LanguagePackRemoval.recover(parent, { staged ->
+                    File(staged, MANIFEST_PATH).inputStream().use {
+                        LanguagePackParser.parse(LanguagePackManifestReader.read(it, MAX_MANIFEST_BYTES.toInt())).version
+                    }
+                }) { version -> key(parent.name, version) in removalState() }
                 LanguagePackDirectoryReplacement.recover(parent)
-                LanguagePackRemoval.recover(parent) { version -> key(parent.name, version) in removalState() }
             }
     }
 

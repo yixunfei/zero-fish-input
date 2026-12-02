@@ -105,6 +105,57 @@ class RejectedCommitRecoveryTest {
         } finally { controller.close() }
     }
 
+    @Test fun platformRejectionKeepsTheAssociationForOneExplicitRetry() {
+        lateinit var controller: InputSessionController
+        val writes = mutableListOf<String>()
+        var accept = true
+        val platform = object : android.view.inputmethod.BaseInputConnection(android.view.View(RuntimeEnvironment.getApplication()), false) {
+            override fun setComposingText(text: CharSequence, newCursorPosition: Int) = true
+            override fun finishComposingText() = true
+            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+                if (accept) writes += text.toString()
+                return accept
+            }
+        }
+        val editor = AndroidEditorConnection(onContextInvalidated = { controller.invalidateWordAssociations() },
+            onTextRejected = {}, current = { platform })
+        controller = InputSessionController(editor, { EnglishInputEngine() }, noStore,
+            nextWordPredictor = NextWordPredictor { _, _, _ -> listOf(NextWordSuggestion("world", "world")) },
+            wordAssociationsEnabled = { true })
+        try {
+            controller.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, InputLanguage.ENGLISH, PrivacyConfiguration())
+            controller.handle(InputCommand.Text("x"))
+            controller.handle(InputCommand.Space)
+            val next = controller.state.snapshot.candidates.single()
+            accept = false
+            controller.handle(InputCommand.SelectCandidate(0, next.id))
+            assertEquals(CommitTextResult.REJECTED, controller.state.directCommitFailure)
+            assertEquals(next, controller.state.snapshot.candidates.single())
+            assertEquals(listOf("x "), writes)
+            accept = true
+            controller.handle(InputCommand.SelectCandidate(0, next.id))
+            assertEquals(listOf("x ", "world"), writes)
+        } finally { controller.close() }
+    }
+
+    @Test fun panelCommitDistinguishesAnExplicitRejectionFromAnAppliedButUnacknowledgedEdit() {
+        var reject = true
+        val writes = mutableListOf<String>()
+        val platform = object : android.view.inputmethod.BaseInputConnection(android.view.View(RuntimeEnvironment.getApplication()), false) {
+            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+                if (reject) return false
+                writes += text.toString()
+                error("Public uncertain edit fixture")
+            }
+        }
+        val adapter = AndroidEditorConnection(onCommitted = { error("Panel text reached prediction context") }) { platform }
+        assertEquals(CommitTextResult.REJECTED, adapter.commitPanelTextResult("字"))
+        assertTrue(writes.isEmpty())
+        reject = false
+        assertEquals(CommitTextResult.UNKNOWN, adapter.commitPanelTextResult("字"))
+        assertEquals(listOf("字"), writes)
+    }
+
     @Test fun uncertainPlatformCommitIsNeverReplayedAndBackspaceDoesNotDeleteAcceptedText() {
         val application = RuntimeEnvironment.getApplication()
         var attempts = 0

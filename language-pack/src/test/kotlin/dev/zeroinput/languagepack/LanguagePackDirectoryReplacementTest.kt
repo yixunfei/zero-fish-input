@@ -74,15 +74,35 @@ class LanguagePackDirectoryReplacementTest {
         File(destination, "dictionary.txt").writeText("original")
         assertThrows(IllegalStateException::class.java) { LanguagePackRemoval.remove(destination) { error("fixture") } }
         assertEquals("original", File(destination, "dictionary.txt").readText())
-        val staged = File(root, ".remove-v1")
-        assertTrue(destination.renameTo(staged))
-        LanguagePackRemoval.recover(root) { true }
-        assertEquals("original", File(destination, "dictionary.txt").readText())
-        assertTrue(destination.renameTo(staged))
-        LanguagePackRemoval.recover(root) { false }
-        assertFalse(destination.exists())
-        assertFalse(staged.exists())
+        for (version in listOf("v1", "v1.backup-123")) {
+            val active = File(root, version).apply { mkdir() }
+            File(active, "dictionary.txt").writeText("original")
+            for (registered in listOf(true, false)) {
+                assertThrows(SimulatedProcessStop::class.java) {
+                    LanguagePackRemoval.remove(active) { throw SimulatedProcessStop() }
+                }
+                LanguagePackRemoval.recover(root, { error("Unambiguous stage") }) { it == version && registered }
+                LanguagePackDirectoryReplacement.recover(root)
+                assertEquals(registered, active.exists())
+                if (registered) assertEquals("original", File(active, "dictionary.txt").readText())
+                assertEquals(if (registered) listOf(active) else emptyList(), root.listFiles().orEmpty().toList())
+            }
+        }
     }
+
+    @Test fun `recovery identifies both owners of the older ambiguous stage name`() = withDirectories { root ->
+        for (owner in listOf("remove-v1", "v1.backup-123")) {
+            val staged = File(root, ".remove-v1.backup-123").apply { mkdir() }
+            File(staged, "version").writeText(owner)
+            LanguagePackRemoval.recover(root, { File(it, "version").readText() }) { it == owner }
+            LanguagePackDirectoryReplacement.recover(root)
+            val restored = File(root, owner)
+            assertEquals(owner, File(restored, "version").readText())
+            assertTrue(restored.deleteRecursively())
+        }
+    }
+
+    private class SimulatedProcessStop : Error()
 
     private fun withDirectories(test: (File) -> Unit) {
         val root = Files.createTempDirectory("pack-replacement").toFile()

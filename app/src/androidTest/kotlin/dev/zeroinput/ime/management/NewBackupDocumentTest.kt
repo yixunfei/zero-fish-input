@@ -22,13 +22,14 @@ class NewBackupDocumentTest {
             val uri = Uri.parse("content://public-backup/test")
             var current = true
             var revokeOnOpen = false
+            var declared = AssetFileDescriptor.UNKNOWN_LENGTH
             var opens = 0
             val resolver = ContentResolver.wrap(object : ContentProvider() {
                 override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor {
                     opens++
                     val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
                     if (revokeOnOpen) current = false
-                    return AssetFileDescriptor(fd, 0L, AssetFileDescriptor.UNKNOWN_LENGTH)
+                    return AssetFileDescriptor(fd, 0L, declared)
                 }
                 override fun onCreate() = true
                 override fun getType(uri: Uri) = "application/octet-stream"
@@ -47,9 +48,15 @@ class NewBackupDocumentTest {
             }
             current = true
             revokeOnOpen = false
+            for (length in listOf(0L, 1L)) {
+                declared = length
+                assertThrows(IllegalStateException::class.java) { writeNewBackup(resolver, uri, replacement) { current } }
+                assertEquals(0L, file.length())
+            }
+            declared = AssetFileDescriptor.UNKNOWN_LENGTH
             writeNewBackup(resolver, uri, replacement) { current }
             assertArrayEquals(replacement, file.readBytes())
-            assertEquals(3, opens)
+            assertEquals(5, opens)
         } finally { file.delete() }
     }
 }

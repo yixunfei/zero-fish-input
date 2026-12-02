@@ -146,6 +146,20 @@ class AiFileToolsPlatformTest {
         another.execute(call, { true }, results::add); selected!!(OTHER_URI); work.removeFirst().run()
         assertEquals(AiToolResultStatus.FAILED, results.last().status); assertTrue(work.isEmpty()); assertEquals(3, provider.opens)
     }
+    @Test fun boundedDestinationIsRejectedBeforeTheApprovedWriteIsDispatched() = fixture { provider, resolver ->
+        var dispatches = 0
+        for (bound in listOf(0L, 1L)) {
+            provider.declaredLength = bound
+            val result = AiNewDocumentWriter.write(resolver, URI, byteArrayOf(1, 2), android.os.CancellationSignal(), { true }) {
+                dispatches++
+                true
+            }
+            assertEquals(AiNewDocumentWriter.Result.FAILED, result)
+            assertEquals(0L, provider.file.length())
+        }
+        assertEquals(0, dispatches)
+    }
+
     @Test fun privateTaskEntryDropsIncomingDataAndClearsDraftOnFinish() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, AiToolTaskActivity::class.java)
@@ -176,6 +190,7 @@ class AiFileToolsPlatformTest {
     }
     private class Provider(val file: File) : ContentProvider() {
         var opens = 0; var failOpen = false
+        var declaredLength = AssetFileDescriptor.UNKNOWN_LENGTH
         override fun onCreate() = true
         override fun getType(uri: Uri) = "text/plain"
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
@@ -186,7 +201,7 @@ class AiFileToolsPlatformTest {
                 "rw" -> ParcelFileDescriptor.MODE_READ_WRITE
                 else -> error("Unexpected fixture access mode")
             }
-            return AssetFileDescriptor(ParcelFileDescriptor.open(file, flags), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+            return AssetFileDescriptor(ParcelFileDescriptor.open(file, flags), 0, declaredLength)
         }
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0

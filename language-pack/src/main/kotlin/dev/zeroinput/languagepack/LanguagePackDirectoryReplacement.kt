@@ -6,11 +6,13 @@ import java.io.File
 internal object LanguagePackDirectoryReplacement {
     private val backupName = Regex("\\.([A-Za-z0-9][A-Za-z0-9._-]{0,63})\\.backup--?[0-9]+")
 
+    fun backupVersion(name: String): String? = backupName.matchEntire(name)?.groupValues?.get(1)
+
     fun recover(parent: File) {
         parent.listFiles().orEmpty().filter { it.isDirectory }
             .sortedByDescending { it.lastModified() }
             .forEach { backup ->
-                val version = backupName.matchEntire(backup.name)?.groupValues?.get(1) ?: return@forEach
+                val version = backupVersion(backup.name) ?: return@forEach
                 val destination = File(parent, version)
                 if (!destination.exists()) {
                     check(backup.renameTo(destination)) { "Unable to restore the previous language pack" }
