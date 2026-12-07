@@ -46,7 +46,7 @@ internal object ClipboardDeviceTestSupport {
         check(context.getSharedPreferences("clipboard-guard-settings", android.content.Context.MODE_PRIVATE).edit().commit())
     }
 
-    fun showFixtureKeyboard(activity: InputFixtureActivity) {
+    fun showFixtureKeyboard(activity: InputFixtureActivity, restartBinding: Boolean = true) {
         var nextRequestAt = 0L
         await("Fixture keyboard did not become visible") {
             var focused = false
@@ -60,7 +60,7 @@ internal object ClipboardDeviceTestSupport {
                 // until a later input/show request triggers the platform reconnect timeout.
                 onMain {
                     activity.getSystemService(InputMethodManager::class.java).apply {
-                        restartInput(activity.editor)
+                        if (restartBinding) restartInput(activity.editor)
                         showSoftInput(activity.editor, 0)
                     }
                 }

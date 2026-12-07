@@ -128,7 +128,8 @@ class LanguagePackInstaller(
         }
     }.getOrDefault(false)
 
-    fun remove(pack: InstalledLanguagePack): Boolean = remove(pack.manifest.id, pack.manifest.version)
+    fun remove(pack: InstalledLanguagePack): Boolean =
+        remove(pack.manifest.id, pack.manifest.version, expected = pack.manifest)
 
     fun removeByKey(packKey: String): Boolean {
         val separator = packKey.lastIndexOf('@')
@@ -136,11 +137,14 @@ class LanguagePackInstaller(
         return remove(packKey.substring(0, separator), packKey.substring(separator + 1))
     }
 
-    fun remove(id: String, version: String): Boolean = recoverable {
+    fun remove(id: String, version: String): Boolean = remove(id, version, expected = null)
+
+    private fun remove(id: String, version: String, expected: LanguagePackManifest?): Boolean = recoverable {
         synchronized(lock) {
             recoverInterruptedInstallations()
             val directory = directoryFor(id, version)
             if (!directory.isDirectory) return@synchronized false
+            if (expected != null && readInstalled(directory, readEnabledState())?.manifest != expected) return@synchronized false
             val packKey = key(id, version)
             val state = removalState()
             // An explicit flag distinguishes an interrupted move from a committed removal at restart.

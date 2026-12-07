@@ -69,6 +69,20 @@ class SecureClipboardIndexTest {
         assertEquals(reads, body.reads)
     }
 
+    @Test fun aRevokedIndexReloadDropsItsResultWithoutReadingTheBody() {
+        val body = Store()
+        val index = Store()
+        val item = SecureClipboardVault(body, index).add("public label", "public text", grant())
+        val vault = SecureClipboardVault(body, index)
+        val reads = body.reads
+        var current = true
+        index.afterRead = { current = false }
+        assertThrows(CancellationException::class.java) { vault.summaries { current } }
+        assertEquals(reads, body.reads)
+        assertEquals(item.id, vault.summaries().single().id)
+        assertEquals("", vault.summaries().single().displayName)
+    }
+
     @Test fun authenticatedMetadataRepairsMissingCorruptOrStaleIndexOnlyOnce() {
         for (damage in listOf<ByteArray?>(null, "broken".toByteArray(), "{\"format\":1,\"entries\":[]}".toByteArray())) {
             val body = Store()

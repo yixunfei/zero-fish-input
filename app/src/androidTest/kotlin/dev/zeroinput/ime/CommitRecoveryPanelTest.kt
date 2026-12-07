@@ -1,0 +1,193 @@
+package dev.zeroinput.ime
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.SystemClock
+import android.text.InputType
+import android.view.ContextThemeWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
+import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.core.InputCommand
+import dev.zeroinput.ime.core.InputSessionController
+import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
+import dev.zeroinput.ime.input.AndroidEditorConnection
+import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
+import dev.zeroinput.ime.ui.ZeroInputView
+import java.util.Locale
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import dev.zeroinput.ime.ui.R as UiR
+
+@RunWith(AndroidJUnit4::class)
+class CommitRecoveryPanelTest {
+    @Test fun rejectedCommitRemainsActionableAndRetriesTheOriginalCandidateOnce() = withEditor { panel, controller, editor ->
+        editor.result = CommitTextResult.REJECTED
+        Device.onMain { submitHello(controller) }
+        SystemClock.sleep(3_800)
+        Device.onMain {
+            assertNotNull(label(panel, UiR.string.commit_recovery_rejected))
+            val retry = checkNotNull(label(panel, UiR.string.commit_retry))
+            assertTrue(retry.isClickable && retry.isFocusable)
+            assertEquals(retry.context.getString(UiR.string.commit_retry_description), retry.contentDescription)
+            controller.handle(InputCommand.Text("m"))
+            assertEquals(1, editor.attempts)
+            editor.result = CommitTextResult.ACCEPTED
+            assertTrue(retry.performClick())
+            retry.performClick()
+            assertEquals(2, editor.attempts)
+            assertEquals("你好", editor.received)
+            assertNull(label(panel, UiR.string.commit_retry))
+            controller.handle(InputCommand.Text("n"))
+            assertTrue(controller.state.snapshot.isComposing)
+        }
+    }
+
+    @Test fun unknownCommitCanOnlyBeDismissedAndOldActionsDisappearOnEditorChange() = withEditor { panel, controller, editor ->
+        editor.result = CommitTextResult.UNKNOWN
+        Device.onMain { submitHello(controller) }
+        SystemClock.sleep(3_800)
+        Device.onMain {
+            assertNotNull(label(panel, UiR.string.commit_recovery_uncertain))
+            assertNull(label(panel, UiR.string.commit_retry))
+            controller.handle(InputCommand.Text("m"))
+            controller.handle(InputCommand.Space)
+            assertEquals("你好", editor.received)
+            assertEquals(1, editor.attempts)
+            val end = checkNotNull(label(panel, UiR.string.commit_end_wait))
+            assertTrue(end.isClickable && end.isFocusable)
+            assertTrue(end.performClick())
+            assertEquals("你好", editor.received)
+            assertNull(label(panel, UiR.string.commit_end_wait))
+
+            editor.result = CommitTextResult.REJECTED
+            submitHello(controller)
+            val discard = checkNotNull(label(panel, UiR.string.commit_discard))
+            discard.performClick()
+            assertNull(label(panel, UiR.string.commit_discard))
+            submitHello(controller)
+            startEditor(controller, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            assertNull(label(panel, UiR.string.commit_retry))
+            discard.performClick()
+            assertEquals(3, editor.attempts)
+            assertEquals("你好", editor.received)
+        }
+    }
+
+    @Test fun bothOutcomesFitTheExistingHeaderAtLargeFontSizes() = Device.onMain {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        for (locale in listOf(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
+            for (night in listOf(false, true)) for ((width, height) in listOf(240 to 320, 360 to 640, 620 to 280)) {
+                val config = Configuration(base.resources.configuration).apply {
+                    setLocale(locale)
+                    fontScale = 1.5f
+                    uiMode = if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+                }
+                val context = ContextThemeWrapper(base.createConfigurationContext(config), R.style.Theme_ZeroInput)
+                val panel = ZeroInputView(context)
+                val density = panel.resources.displayMetrics.density
+                fun measure() {
+                    panel.measure(View.MeasureSpec.makeMeasureSpec((width * density).toInt(), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec((height * density).toInt(), View.MeasureSpec.AT_MOST))
+                    panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
+                }
+                measure()
+                val normalHeight = panel.measuredHeight
+                val compact = width == 240
+                val rejected = listOf(
+                    if (compact) UiR.string.commit_recovery_rejected_compact else UiR.string.commit_recovery_rejected,
+                    if (compact) UiR.string.commit_retry_compact else UiR.string.commit_retry,
+                    if (compact) UiR.string.commit_discard_compact else UiR.string.commit_discard,
+                )
+                val unknown = listOf(
+                    if (compact) UiR.string.commit_recovery_uncertain_compact else UiR.string.commit_recovery_uncertain,
+                    UiR.string.commit_end_wait,
+                )
+                val outcomes = mapOf(
+                    CommitTextResult.REJECTED to rejected,
+                    CommitTextResult.UNKNOWN to unknown,
+                )
+                for ((outcome, labels) in outcomes) {
+                    panel.renderSession(InputSessionState(commitFailure = outcome))
+                    measure()
+                    assertEquals(normalHeight, panel.measuredHeight)
+                    for (id in labels) {
+                        val item = checkNotNull(label(panel, id))
+                        val layout = checkNotNull(item.layout)
+                        val name = "${locale.language} $width x $height ${item.text} " +
+                            "layout=${layout.width}x${layout.height} view=${item.width}x${item.height}"
+                        assertTrue(name, layout.height <= item.height - item.compoundPaddingTop - item.compoundPaddingBottom)
+                        assertEquals(name, item.text.length, layout.getLineEnd(layout.lineCount - 1))
+                    }
+                }
+                panel.release()
+            }
+        }
+    }
+
+    private fun withEditor(block: (ZeroInputView, InputSessionController, ControlledEditor) -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val graph = (context.applicationContext as ZeroInputApplication).graph
+        val fixture = instrumentation.startActivitySync(Intent(context, KeyboardPreviewFixtureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
+        val panel = fixture.keyboard
+        val editor = ControlledEditor(panel)
+        val controller = InputSessionController(AndroidEditorConnection(current = { editor }), graph::createImmediateEngine,
+            graph.personalization, onStateChanged = panel::renderSession)
+        try {
+            Device.onMain {
+                panel.onCommitRecoveryRequested = controller::recoverPendingCommit
+                startEditor(controller, InputType.TYPE_CLASS_TEXT)
+            }
+            block(panel, controller, editor)
+        } finally {
+            Device.onMain { controller.close(); panel.release(); fixture.finish() }
+        }
+    }
+
+    private fun startEditor(controller: InputSessionController, type: Int) {
+        val info = EditorInfo().apply { inputType = type }
+        controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration(learningEnabled = false))
+    }
+
+    private fun submitHello(controller: InputSessionController) {
+        "nihao".forEach { controller.handle(InputCommand.Text(it.toString())) }
+        val index = controller.state.snapshot.candidates.indexOfFirst { it.text == "你好" }
+        assertTrue(index >= 0)
+        controller.handle(InputCommand.SelectCandidate(index))
+    }
+
+    private fun label(panel: ZeroInputView, resource: Int): TextView? = descendants(panel).filterIsInstance<TextView>()
+        .firstOrNull { it.text.toString() == panel.context.getString(resource) &&
+            generateSequence<View>(it) { view -> view.parent as? View }.all { view -> view.visibility == View.VISIBLE } }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) repeat(view.childCount) { yieldAll(descendants(view.getChildAt(it))) }
+    }
+
+    private class ControlledEditor(view: View) : BaseInputConnection(view, false) {
+        var result = CommitTextResult.ACCEPTED
+        var attempts = 0
+        var received = ""
+        override fun setComposingText(text: CharSequence, newCursorPosition: Int) = true
+        override fun finishComposingText() = true
+        override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+            attempts++
+            if (result == CommitTextResult.REJECTED) return false
+            received += text
+            check(result == CommitTextResult.ACCEPTED) { "Public editor receipt fixture" }
+            return true
+        }
+    }
+}

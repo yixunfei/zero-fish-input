@@ -210,6 +210,8 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   检查取消状态与删除代次，避免等待锁期间失效的请求仍读取正文。
 - 安全剪贴板不向 Android 系统剪贴板同步内容，也不导出内容 Provider 或管理组件。
 - 未认证面板只读取独立的无标签索引；安全剪贴板正文不会为生成列表摘要而解密。
+  列表重载复用同一索引。工作线程在获取库锁后检查请求是否仍有效，渲染前重新核对当前输入会话和功能状态。
+  索引修复仍需在管理页通过系统认证。
 - 安全剪贴板正文解密、索引读取和 emoji 历史读取均在 IME 主线程之外执行；仅无正文的展示模型
   缓存在进程内，并在会话或隐私状态变化时隐藏或清空。清除个性化数据会使已排队的 emoji
   历史写入失效；会话或隐私策略变化同样会使已排队的词组、词频和 emoji 写入失效。用户主动
@@ -237,6 +239,7 @@ clipboard, device grant, local root or arbitrary page-fetch capability is expose
   替换已安装语言包时，只有成功暂存旧包后
   才允许恢复备份；暂存失败保留原目录，新包激活后的备份清理失败不会回滚有效新包。
 - release 构建关闭调试，源码不得记录输入文本。
+- 首页试打框请求禁止个性化，并关闭自动填充、内容捕获和界面状态保存。它只核对自身编辑器的固定公开样例，离开练习后清空。
 - AI 工作台默认关闭，只有用户同时打开 AI 总开关和联网开关后才可发起网络请求。请求只携带
   用户在 AI 面板主动提交的文本与用户明确选择的会话历史；会话列表的显式加载会默认选中预算内
   的最近历史供继续对话，并可在上下文面板逐条撤选。不读取宿主编辑器周边内容或选区、系统
@@ -1536,6 +1539,12 @@ separate and are not implied by unit, privacy or lint checks. See [ADR 0025](adr
 and [the implementation plan](https://github.com/yixunfei/zero-fish-input/blob/379a463d8e5e2207815cd289c5c532d7211b99c2/docs/ai-device-agent-plan.md).
 
 ### Stage 6 direct-capability boundary
+
+Android runtime permission requests originate from an explicit operation in
+agent settings. The AI master switch, agent policy and selected capability are
+checked again before launching the system prompt. Entering the IME or AI panel
+and dismissing the disclosure cannot authorize a request. Android may retain
+previously granted permissions; execution still needs the task approval.
 
 Record-query cancellation is propagated to Android providers using a single
 signal per operation. Tests cover cancellation during a blocked provider read,

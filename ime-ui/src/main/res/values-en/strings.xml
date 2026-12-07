@@ -69,7 +69,6 @@
     <string name="expression_all">All</string>
     <string name="expression_search">Search expressions</string>
     <string name="expression_close_search">Close search</string>
-    <string name="expression_clear_search">Clear search</string>
     <string name="expression_search_hint">Search expressions</string>
     <string name="expression_manage">Manage custom kaomoji</string>
     <string name="expression_edit">Edit</string>
@@ -88,7 +87,7 @@
     <string name="keyboard_height_compact">Compact</string>
     <string name="keyboard_height_standard">Standard</string>
     <string name="keyboard_height_comfortable">Roomy</string>
-    <string name="keyboard_tools">Keyboard tools</string>
+    <string name="keyboard_tools">More</string>
     <string name="candidate_more_actions">More candidate actions</string>
     <string name="keyboard_return">Return to keyboard</string>
     <string name="keyboard_hide">Hide keyboard</string>
@@ -105,11 +104,11 @@
     <string name="key_next">Next</string>
     <string name="key_done">Done</string>
     <string name="key_previous">Prev</string>
-    <string name="secure_clipboard_copy_selection">Copy selection to ZeroInput</string>
-    <string name="secure_clipboard_disabled">Private clipboard is disabled</string>
+    <string name="secure_clipboard_copy_selection">Save selection to Secure Clipboard</string>
+    <string name="secure_clipboard_disabled">Secure Clipboard is disabled</string>
     <string name="secure_clipboard_empty">No private snippets</string>
-    <string name="secure_clipboard_manage">Manage private clipboard</string>
-    <string name="secure_clipboard_open">Private clipboard</string>
+    <string name="secure_clipboard_manage">Manage Secure Clipboard</string>
+    <string name="secure_clipboard_open">Secure Clipboard</string>
     <string name="secure_clipboard_confirm_hint">Check the current input field before pasting the selected snippet</string>
     <string name="secure_clipboard_confirm_paste">Confirm paste</string>
     <string name="secure_clipboard_cancel_paste">Cancel paste</string>
@@ -196,7 +195,11 @@
     <string name="handwriting_hint">Write one Chinese character below</string>
     <string name="handwriting_recognizing">Recognizing…</string>
     <string name="handwriting_no_match">No Chinese character found. Try again.</string>
-    <string name="handwriting_unavailable">Handwriting unavailable. Check handwriting resources in dictionary settings.</string>
+    <string name="handwriting_unavailable">Recognition failed</string>
+    <string name="handwriting_resource_unavailable">Missing or disabled</string>
+    <string name="handwriting_manage_resources">Manage resources</string>
+    <string name="handwriting_manage_resources_description">Manage handwriting resources</string>
+    <string name="handwriting_retry">Retry recognition</string>
     <string name="handwriting_undo">Undo</string>
     <string name="handwriting_clear">Clear</string>
     <string name="handwriting_delete">Delete</string>
@@ -212,7 +215,10 @@
     <string name="language_short_english">En</string>
     <string name="language_short_pack">Pack</string>
     <string name="ai_page_reference_item">Reference %1$d (characters: %2$d): %3$s</string>
-    <string name="secure_clipboard_load_failed">Unable to load snippets. Retry or open Manage and authenticate to recover.</string>
+    <string name="secure_clipboard_load_failed">Couldn’t load the snippet list</string>
+    <string name="secure_clipboard_loading">Loading snippets</string>
+    <string name="secure_clipboard_reload">Reload list</string>
+    <string name="secure_clipboard_open_management">Open management</string>
     <string name="symbol_page">%1$s %2$d/%3$d</string>
     <string name="symbol_group_common">Common</string>
     <string name="symbol_groups">Choose symbol group</string>
@@ -243,4 +249,14 @@
     <string name="direct_commit_uncertain">Input could not be confirmed. Check the editor.</string>
     <string name="commit_rejected">Not submitted. Tap the candidate, Space or Enter to retry, or Backspace to cancel before typing.</string>
     <string name="commit_uncertain">Submission could not be confirmed. Check the editor, then press Backspace to end the pending edit.</string>
+    <string name="commit_recovery_rejected">Not submitted</string>
+    <string name="commit_recovery_rejected_compact">Not sent</string>
+    <string name="commit_recovery_uncertain">Check the editor</string>
+    <string name="commit_recovery_uncertain_compact">Check editor</string>
+    <string name="commit_retry">Retry</string>
+    <string name="commit_retry_compact">Retry</string>
+    <string name="commit_retry_description">Retry submission</string>
+    <string name="commit_discard">Discard input</string>
+    <string name="commit_discard_compact">Discard</string>
+    <string name="commit_end_wait">End wait</string>
 </resources>

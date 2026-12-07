@@ -60,7 +60,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     private val composer = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
     private val queueRows = LinearLayout(context).apply { orientation = VERTICAL }
     private var queueBusy = false
-    private val readiness = label(14f)
+    private val readiness = label(14f).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
+    private val chatSettings = button(R.string.ai_chat_open_settings) { onSettings() }.apply { visibility = GONE }
     private val status = label(14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val workspace = button(R.string.ai_workspace_context) { onContextLibrary() }.apply { id = R.id.ai_workspace_context }
     private val transcript = label(15f)
@@ -133,6 +134,10 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         contextRows.isVisible = contextRows.isGone
         contextTools.visibility = contextRows.visibility
     }
+    private val localTools = label(14f).apply {
+        setText(R.string.ai_local_tools)
+        androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+    }
     private val localProgramButton = button(R.string.ai_local_program) { onLocalProgram() }.apply {
         id = R.id.ai_assistant_local_program
         isEnabled = false
@@ -151,7 +156,6 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(composer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(label(24f).apply { setText(R.string.ai_assistant_title) })
-        content.addView(label(14f).apply { setText(R.string.ai_assistant_notice) })
         content.addView(navigation.apply {
             orientation = HORIZONTAL
             listOf(
@@ -163,11 +167,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         content.addView(button(R.string.ai_capabilities) { onCapabilities() })
         content.addView(workspace)
         content.addView(button(R.string.ai_workspace_skills) { onSkills() })
-        content.addView(localProgramButton)
-        content.addView(localWorkflowButton)
         content.addView(button(R.string.ai_tool_task) { onToolTask() })
         content.addView(button(R.string.ai_native_assistant) { onNativeAssistant() })
-        content.addView(readiness)
+        content.addView(localTools)
+        content.addView(localProgramButton)
+        content.addView(localWorkflowButton)
         content.addView(row(
             button(R.string.ai_new_conversation) { onNewConversation(); prompt.text?.clear() },
             button(R.string.ai_conversations_title) {
@@ -184,6 +188,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         content.addView(result)
         content.addView(status)
         content.addView(queueRows)
+        composer.addView(LinearLayout(context).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(readiness, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(chatSettings, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        })
         composer.addView(prompt)
         content.addView(model, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(row(actionButton, targetButton, reasoningButton))
@@ -212,8 +221,9 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
-    fun ready(message: String, allowed: Boolean, showThinking: Boolean) {
-        readiness.text = message
+    fun ready(message: String, allowed: Boolean, showThinking: Boolean, showSettings: Boolean = false) {
+        if (readiness.text != message) readiness.text = message
+        chatSettings.isVisible = showSettings
         this.allowed = allowed
         thinkingVisible = showThinking
         thinking.visibility = if (showThinking && thoughts.isNotEmpty()) VISIBLE else GONE
@@ -221,6 +231,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun enableLocalTools(enabled: Boolean) {
+        localTools.setText(if (enabled) R.string.ai_local_tools_available else R.string.ai_local_tools)
         localProgramButton.isEnabled = enabled
         localWorkflowButton.isEnabled = enabled
     }

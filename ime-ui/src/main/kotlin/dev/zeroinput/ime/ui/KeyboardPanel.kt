@@ -36,6 +36,24 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private var page = KeyboardPage.LETTERS
     private var symbolPage = 0
     private var shift = Shift.OFF
+    private var automaticShift = false
+    private var manualCase = false
+
+    fun applySentenceCase(uppercase: Boolean) {
+        if (manualCase || shift == Shift.LOCKED) return
+        val requested = uppercase && !composing && page == KeyboardPage.LETTERS &&
+            language.language == InputLanguage.ENGLISH && !language.languagePack
+        if (automaticShift == requested) return
+        automaticShift = requested
+        shift = if (requested) Shift.ON else Shift.OFF
+        render(preserveCaseGestures = true)
+    }
+
+    private fun resetCase() {
+        automaticShift = false
+        manualCase = false
+        shift = Shift.OFF
+    }
     private var language = KeyboardLanguage(InputLanguage.CHINESE)
     private val languageLabel: String get() = context.getString(language.labelResource)
     private var symbolGroupsPopup: android.widget.PopupMenu? = null
@@ -89,7 +107,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         glide.onRecognize = { request ->
             val letterCase = when (shift) { Shift.OFF -> GlideLetterCase.LOWER; Shift.ON -> GlideLetterCase.INITIAL_CAPITAL; Shift.LOCKED -> GlideLetterCase.UPPER }
             onGlideRequest(request, letterCase)
-            if (shift == Shift.ON) { shift = Shift.OFF; render() }
+            if (shift == Shift.ON || manualCase && shift == Shift.OFF) { resetCase(); render() }
         }
     }
 
@@ -193,7 +211,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         val updated = KeyboardLanguage(value, languagePack)
         if (language == updated) return
         language = updated
-        shift = Shift.OFF
+        resetCase()
         render()
     }
 
@@ -230,7 +248,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         val preservePage = restarting && editor == value
         editor = value
         composing = false
-        shift = Shift.OFF
+        resetCase()
         if (!preservePage) {
             page = if (value.layout == EditorLayout.TEXT) KeyboardPage.LETTERS else KeyboardPage.NUMERIC
             symbolPage = 0
@@ -293,7 +311,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     fun setKeyboardLayout(value: ChineseKeyboardLayout) {
         if (keyboardLayout == value) return
         keyboardLayout = value
-        shift = Shift.OFF
+        resetCase()
         // Engine readiness may change the letter layout during a numeric/symbol
         // entry. Apply that layout without navigating away from the chosen page.
         render()
@@ -385,6 +403,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                 }
                 if (boundAction != KeyboardAction.Shift) return@setOnLongClickListener false
                 onUserInteraction()
+                manualCase = true
+                automaticShift = false
                 shift = if (shift == Shift.LOCKED) Shift.OFF else Shift.LOCKED
                 render()
                 true
@@ -399,28 +419,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private fun alternativesFor(spec: KeySpec): List<String>? {
         val value = (spec.action as? KeyboardAction.Text)?.value ?: return null
         if (value.length != 1 || !value[0].isLetterOrDigit()) return null
-        return when (value.lowercase()) {
-            "q" -> listOf("1")
-            "w" -> listOf("2")
-            "e" -> listOf("3", "€")
-            "r" -> listOf("4")
-            "t" -> listOf("5")
-            "y" -> listOf("6")
-            "u" -> listOf("7")
-            "i" -> listOf("8")
-            "o" -> listOf("9", "°")
-            "p" -> listOf("0")
-            "a" -> listOf("@")
-            "s" -> listOf("$", "§")
-            "d" -> listOf("#")
-            "f" -> listOf("%")
-            "g" -> listOf("&")
-            "h" -> listOf("-")
-            "j" -> listOf("+")
-            "k" -> listOf("(")
-            "l" -> listOf(")")
-            else -> null
-        }
+        return letterAlternatives(value)
     }
 
     private fun showAlternatives(anchor: View, values: List<String>) {
@@ -521,7 +520,13 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
 
     private fun handleAction(action: KeyboardAction) {
         when (action) {
-            KeyboardAction.Shift -> { onUserInteraction(); shift = if (shift == Shift.OFF) Shift.ON else Shift.OFF; render() }
+            KeyboardAction.Shift -> {
+                onUserInteraction()
+                manualCase = true
+                automaticShift = false
+                shift = if (shift == Shift.OFF) Shift.ON else Shift.OFF
+                render()
+            }
             KeyboardAction.ShowLetters -> showLetters()
             KeyboardAction.ShowNumbers -> showNumbers()
             KeyboardAction.ShowSymbols -> showSymbolPage(0)
@@ -530,11 +535,11 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             KeyboardAction.ShowPreviousSymbols -> showSymbolPage(symbolPage - 1)
             is KeyboardAction.Text -> {
                 onAction(action)
-                if (shift == Shift.ON) { shift = Shift.OFF; render(preserveCaseGestures = true) }
+                if (shift == Shift.ON || manualCase && shift == Shift.OFF) { resetCase(); render(preserveCaseGestures = true) }
             }
             is KeyboardAction.LiteralText -> {
                 onAction(action)
-                if (page == KeyboardPage.LETTERS && shift == Shift.ON) { shift = Shift.OFF; render() }
+                if (page == KeyboardPage.LETTERS && (shift == Shift.ON || manualCase && shift == Shift.OFF)) { resetCase(); render() }
             }
             is KeyboardAction.PairedText -> {
                 // An apostrophe inside an active Chinese composition is the

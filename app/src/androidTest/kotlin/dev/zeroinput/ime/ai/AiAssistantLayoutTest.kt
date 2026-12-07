@@ -35,7 +35,8 @@ class AiAssistantLayoutTest {
                     }
                     val context = ContextThemeWrapper(instrumentation.targetContext.createConfigurationContext(config), R.style.Theme_ZeroInput)
                     val panel = AiAssistantPanelView(context)
-                    panel.ready(context.getString(R.string.ai_assistant_network_disabled), false, true)
+                    panel.ready(context.getString(R.string.ai_assistant_chat_offline), false, true, showSettings = true)
+                    panel.enableLocalTools(true)
                     panel.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText("Public layout sample")
                     panel.render(AiStreamEvent.Completed((1..6).joinToString("\n\n") { "Public answer section $it" }))
                     val density = context.resources.displayMetrics.density

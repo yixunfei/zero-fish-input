@@ -11,6 +11,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.net.toUri
 import com.google.android.material.appbar.MaterialToolbar
 import androidx.appcompat.app.AppCompatActivity
@@ -22,6 +23,7 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
 import dev.zeroinput.languagepack.InstalledPublicDictionary
+import dev.zeroinput.languagepack.PublicResourceCatalog
 
 /** Foreground native catalog UI. Leaving the page cancels its outstanding network/parse request. */
 class DictionaryManagerActivity : AppCompatActivity() {
@@ -59,9 +61,11 @@ class DictionaryManagerActivity : AppCompatActivity() {
     private var refreshAfterStop = false
     private var revocationObserver: AutoCloseable? = null
     private var editEpoch = 0L
+    private var focusHandwriting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        focusHandwriting = intent.getBooleanExtra(EXTRA_HANDWRITING_RESOURCE, false)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         title = getString(R.string.public_dictionary_title)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -128,9 +132,16 @@ class DictionaryManagerActivity : AppCompatActivity() {
             label(getString(R.string.public_dictionary_builtin))
             label(getString(R.string.dictionary_management_notice))
             snapshot.builtin.forEach { management.builtIn(it, snapshot.names) }
-            ResourceSettingsRows(this, graph.publicResources, transport, content, ::command,
+            val focusId = if (focusHandwriting) PublicResourceCatalog.HANDWRITING_ID else null
+            val resourceRow = ResourceSettingsRows(this, graph.publicResources, transport, content, ::command,
                 { work, complete -> runTask(work) { complete() } }, { changed(); showInstalled() },
-                ::downloadProgress, ::showDialog).show(resources)
+                ::downloadProgress, ::showDialog).show(resources, focusId)
+            focusHandwriting = false
+            resourceRow?.let { row ->
+                scroll.doOnNextLayout {
+                    if (row.isAttachedToWindow) scroll.scrollTo(0, content.top + row.top)
+                }
+            }
             command(getString(R.string.public_dictionary_restore)) {
                 showDialog(MaterialAlertDialogBuilder(this).setMessage(R.string.public_dictionary_restore_confirm)
                     .setNegativeButton(android.R.string.cancel, null)
@@ -373,8 +384,9 @@ class DictionaryManagerActivity : AppCompatActivity() {
     }
     override fun onDestroy() { tasks.close(); worker.shutdownNow(); super.onDestroy() }
 
-    private companion object {
-        const val CATALOG_PAGE_SIZE = 64
-        const val MAX_CATALOG_HISTORY = 16
+    internal companion object {
+        const val EXTRA_HANDWRITING_RESOURCE = "dev.zeroinput.ime.HANDWRITING_RESOURCE"
+        private const val CATALOG_PAGE_SIZE = 64
+        private const val MAX_CATALOG_HISTORY = 16
     }
 }

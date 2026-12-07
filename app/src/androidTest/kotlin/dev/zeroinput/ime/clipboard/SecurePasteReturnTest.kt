@@ -16,7 +16,7 @@ class SecurePasteReturnTest {
     fun cancelTypingEditorSwitchSettingsAndDeletionRevokeTheReturnedPaste() {
         assumeTrue(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("clipboardTestPin") == "2468")
         for (case in listOf("cancel", "typing", "editor", "settings", "deletion",
-            "queuedTyping", "queuedHide", "queuedScreenOff")) withFixture { activity, id ->
+            "timeout", "queuedTyping", "queuedHide", "queuedScreenOff")) withFixture { activity, id ->
             val graph = (Device.context.applicationContext as ZeroInputApplication).graph
             val description = Device.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_open)
             Device.await { Device.roots().any { findDescription(it, description) != null } }
@@ -29,9 +29,10 @@ class SecurePasteReturnTest {
                         it.contains("mCurrentFocus=") && it.contains("BiometricPrompt}")
                     }
             }
-            Device.instrumentation.uiAutomation.waitForIdle(100, 3_000)
+            Device.instrumentation.uiAutomation.waitForIdle(450, 4_000)
             Device.shell("input text 2468")
             Device.shell("input keyevent KEYCODE_ENTER")
+            Device.showFixtureKeyboard(activity, restartBinding = false)
             val confirm = Device.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_confirm_paste)
             Device.await("Returned confirmation missing in $case case") { Device.findText(confirm) != null }
             val oldButton = checkNotNull(Device.findText(confirm))
@@ -51,6 +52,7 @@ class SecurePasteReturnTest {
                     "settings" -> Device.onMain { graph.settings.hapticFeedbackEnabled = !haptics }
                     "deletion" -> { graph.secureClipboard.remove(id, grant()); Device.click(confirm) }
                     "queuedTyping", "queuedHide", "queuedScreenOff" -> revokeBlockedPaste(activity, confirm, case)
+                    "timeout" -> android.os.SystemClock.sleep(31_000L)
                 }
                 Device.await("A revoked operation must remove the paste confirmation") { Device.findText(confirm) == null }
                 oldButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)

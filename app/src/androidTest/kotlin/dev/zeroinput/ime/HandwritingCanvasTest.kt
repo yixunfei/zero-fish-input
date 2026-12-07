@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
@@ -97,6 +98,37 @@ class HandwritingCanvasTest {
         toggle.performClick()
         remeasure(panel)
         assertEquals(panel.context.getString(UiR.string.handwriting_fullscreen), toggle.contentDescription)
+    }
+
+    @Test fun onlyMissingResourcesOpenManagementAndRetryKeepsTheSameStroke() = withCanvas { panel, canvas ->
+        val requests = mutableListOf<List<Float>>()
+        var opened = 0
+        panel.onHandwritingResourcesRequested = { opened++ }
+        panel.onHandwritingStrokesChanged = { strokes -> strokes.firstOrNull()?.let { requests += it.toList() } }
+        panel.renderHandwritingFailure(resourceUnavailable = true)
+        fun visible(label: Int) = descendants(panel).filterIsInstance<TextView>().firstOrNull {
+            it.isShown && it.text.toString() == panel.context.getString(label)
+        }
+        assertTrue(checkNotNull(visible(UiR.string.handwriting_manage_resources)).performClick())
+        assertEquals(1, opened)
+        assertTrue(requests.isEmpty())
+
+        canvas.layout(0, 0, 400, 200)
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        touch(canvas, MotionEvent.ACTION_UP, 200f, 100f)
+        panel.renderHandwritingCandidates(emptyList())
+        assertTrue(visible(UiR.string.handwriting_no_match) != null)
+        assertTrue(visible(UiR.string.handwriting_retry) == null)
+
+        panel.renderHandwritingFailure(resourceUnavailable = false)
+        val retry = checkNotNull(visible(UiR.string.handwriting_retry))
+        assertTrue(visible(UiR.string.handwriting_manage_resources) == null)
+        assertTrue(retry.performClick())
+        assertEquals(2, requests.size)
+        assertEquals(requests.first(), requests.last())
+        assertTrue(visible(UiR.string.handwriting_retry) == null)
+        assertTrue(panel.navigateBack())
+        assertFalse(panel.isHandwritingOpen)
     }
 
     private fun withCanvas(block: (ZeroInputView, View) -> Unit) {

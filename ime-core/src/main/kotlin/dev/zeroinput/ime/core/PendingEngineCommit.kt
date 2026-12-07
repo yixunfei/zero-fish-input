@@ -4,6 +4,8 @@ import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.engine.api.EngineUpdate
 
+enum class CommitRecoveryAction { RETRY, DISMISS }
+
 /** One failed edit owns the already-advanced engine until explicit retry or cancellation. */
 internal data class PendingEngineCommit(
     val update: EngineUpdate,

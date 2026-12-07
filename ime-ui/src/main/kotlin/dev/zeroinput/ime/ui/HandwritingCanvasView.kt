@@ -139,6 +139,10 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
     fun snapshot(): List<FloatArray> = strokes.map(FloatArray::clone)
     fun hasStrokes(): Boolean = strokes.isNotEmpty() || currentSize > 0
 
+    fun retry() {
+        if (activePointer == MotionEvent.INVALID_POINTER_ID && strokes.isNotEmpty()) notifyStrokes()
+    }
+
     private fun compactCurrent() {
         // Keep both endpoints and distribute the remaining samples over the full gesture.
         val sourcePoints = currentSize / 2

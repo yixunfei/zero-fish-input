@@ -40,9 +40,15 @@ class SecureClipboardVault private constructor(
 
     fun count(): Int = synchronized(lock) { loadIndexSafely().size + draftSummaries().size }
 
-    fun summaries(): List<SecureClipboardSummary> = synchronized(lock) {
-        (loadIndexSafely().map { SecureClipboardSummary(it.id, "", it.updatedAtEpochMillis) } +
-            draftSummaries()).sortedByDescending(SecureClipboardSummary::updatedAtEpochMillis)
+    fun summaries(isCurrent: () -> Boolean = { true }): List<SecureClipboardSummary> {
+        val expected = captureGeneration()
+        return synchronized(lock) {
+            checkOperationActive(expected, isCurrent)
+            val result = (loadIndexSafely().map { SecureClipboardSummary(it.id, "", it.updatedAtEpochMillis) } +
+                draftSummaries()).sortedByDescending(SecureClipboardSummary::updatedAtEpochMillis)
+            checkOperationActive(expected, isCurrent)
+            result
+        }
     }
 
     /** Revalidate after acquiring the vault lock; cancellation may occur while waiting. */

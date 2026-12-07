@@ -9,7 +9,7 @@
     <string name="user_dictionary_page_empty">No phrases on this page. Go to the previous page.</string>
     <string name="user_dictionary_page_range">Entries %1$d–%2$d</string>
     <string name="user_dictionary_delete_named">Delete phrase: %1$s</string>
-    <string name="secure_clipboard_load_failed">Could not load the private clipboard. Authenticate again to retry.</string>
+    <string name="secure_clipboard_load_failed">Could not load Secure Clipboard. Authenticate again to retry.</string>
     <string name="secure_clipboard_operation_failed">The operation did not complete. Authenticate again and reload the list to check its current state.</string>
     <string name="dictionary_source_other">Other public source</string>
     <string name="user_dictionary_export_uncertain">The backup may be incomplete. Check the destination file before creating a new backup.</string>

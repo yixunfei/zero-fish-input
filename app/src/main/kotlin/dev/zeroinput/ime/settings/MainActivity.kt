@@ -23,8 +23,8 @@ import dev.zeroinput.ime.clipboardguard.ClipboardGuardSettingsActivity
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.engine.rime.RimeRuntimeState
 import dev.zeroinput.engine.api.InputLanguage
-import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.languagepack.LanguagePackLanguage
+import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.userdata.AiConfiguration
 
 class MainActivity : AppCompatActivity() {
@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var aiReadGeneration = 0L
     private var aiDialog: AiProviderSettingsDialog? = null
     private var deletionDialog: androidx.appcompat.app.AlertDialog? = null
+    private var languagePackRemoval: Pair<InstalledLanguagePack, androidx.appcompat.app.AlertDialog>? = null
     private var languagePackOperationGeneration = 0L
     private val operations = SettingsTaskRunner(
         worker = worker,
@@ -99,7 +100,12 @@ class MainActivity : AppCompatActivity() {
         }
         languagePackObserver = graph.addLanguagePackListener {
             runOnUiThread {
-                if (!isFinishing && !isDestroyed) render()
+                if (!isFinishing && !isDestroyed) {
+                    languagePackRemoval?.let { (pack, dialog) ->
+                        if (!languagePackIsInstalled(pack)) dialog.dismiss()
+                    }
+                    render()
+                }
             }
         }
         lexiconFailureObserver = graph.userLexicon.addWriteFailureListener { failure ->
@@ -118,6 +124,9 @@ class MainActivity : AppCompatActivity() {
         // The system picker can change the default IME while this Activity stays resumed.
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD), false, defaultImeObserver,
+        )
+        contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS), false, defaultImeObserver,
         )
     }
 
@@ -264,19 +273,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        screen.onLanguagePackDeleteRequested = { key ->
-            val ticket = ++languagePackOperationGeneration
-            operations.execute({
-                val removed = graph.languagePacks.removeByKey(key)
-                graph.refreshLanguagePacks()
-                check(removed)
-            }) {
-                if (ticket == languagePackOperationGeneration) {
-                    Toast.makeText(this, R.string.language_pack_deleted, Toast.LENGTH_SHORT).show()
-                    render()
-                }
-            }
-        }
+        screen.onLanguagePackDeleteRequested = ::confirmRemoveLanguagePack
     }
 
     private fun setLanguagePackEnabled(pack: InstalledLanguagePack, enabled: Boolean) {
@@ -286,6 +283,50 @@ class MainActivity : AppCompatActivity() {
             graph.refreshLanguagePacks()
             check(changed)
         }) { if (ticket == languagePackOperationGeneration) render() }
+    }
+
+    private fun confirmRemoveLanguagePack(key: String) {
+        val pack = graph.installedLanguagePacks().firstOrNull { it.key == key } ?: return
+        val selected = graph.settings.lastLanguagePackKey == key
+        val message = buildString {
+            if (selected) {
+                val language = LanguagePackLanguage.fromTag(pack.manifest.languageTag)
+                append(getString(if (language == InputLanguage.ENGLISH) R.string.language_pack_remove_english_fallback
+                    else R.string.language_pack_remove_chinese_fallback))
+                append("\n\n")
+            }
+            append(getString(R.string.language_pack_remove_message))
+        }
+        languagePackRemoval?.second?.dismiss()
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.language_pack_remove_title, pack.manifest.displayName, pack.manifest.version))
+            .setMessage(message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.language_pack_remove_confirm) { _, _ ->
+                if (languagePackIsInstalled(pack) && selected == (graph.settings.lastLanguagePackKey == key)) {
+                    removeLanguagePack(pack)
+                }
+            }
+            .create()
+        languagePackRemoval = pack to dialog
+        dialog.setOnDismissListener { if (languagePackRemoval?.second === dialog) languagePackRemoval = null }
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
+
+    private fun languagePackIsInstalled(pack: InstalledLanguagePack): Boolean =
+        graph.installedLanguagePacks().any { it.manifest == pack.manifest }
+
+    private fun removeLanguagePack(pack: InstalledLanguagePack) {
+        operations.execute({
+            val removed = graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+            check(removed || !languagePackIsInstalled(pack))
+            removed
+        }) { removed ->
+            if (removed) Toast.makeText(this, R.string.language_pack_deleted, Toast.LENGTH_SHORT).show()
+            render()
+        }
     }
 
     private fun bindAiSettings() {
@@ -348,14 +389,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmClearPersonalData() {
         deletionDialog?.dismiss()
-        deletionDialog = MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.clear_personal_data)
             .setMessage(R.string.clear_personal_data_message)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete) { _, _ ->
+            .setPositiveButton(R.string.clear_personal_data) { _, _ ->
                 graph.settingsDeletions.submit(SettingsDeletion.PERSONALIZATION)
             }
-            .show()
+            .create()
+        deletionDialog = dialog
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
     private fun confirmClearSecureClipboard() {
@@ -447,6 +491,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        screen.closeKeyboardPractice()
+        languagePackRemoval?.second?.dismiss()
         deletionDialog?.dismiss()
         deletionDialog = null
         contentResolver.unregisterContentObserver(defaultImeObserver)

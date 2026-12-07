@@ -1,0 +1,13 @@
+<resources>
+    <string name="trust_about">About and feedback</string>
+    <string name="trust_releases">View releases</string>
+    <string name="trust_feedback">Report an issue</string>
+    <string name="trust_security">Security information</string>
+    <string name="trust_license">Open-source license</string>
+    <string name="trust_version">ZeroInput %1$s (%2$d)</string>
+    <string name="trust_summary">Licensed under Apache License 2.0. Ordinary typing works offline and needs no SMS, phone, contacts, calendar, camera or microphone permissions. The AI device agent is off by default. Android permission is requested only after you enable the capability, choose an operation and confirm. Each subsequent read or action still needs approval.</string>
+    <string name="trust_links">Project links (browser)</string>
+    <string name="trust_no_browser">No browser available</string>
+    <string name="agent_permission_confirm">Request system permission for %2$s under %1$s? Each actual operation still requires separate approval.</string>
+    <string name="agent_request_android_permission">Request Android permission</string>
+</resources>

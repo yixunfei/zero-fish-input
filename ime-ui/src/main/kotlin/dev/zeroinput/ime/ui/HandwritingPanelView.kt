@@ -3,9 +3,11 @@ package dev.zeroinput.ime.ui
 import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.isVisible
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 
@@ -15,6 +17,7 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     var onCandidateSelected: (String) -> Boolean = { false }
     var onEditAction: (KeyboardAction) -> Unit = {}
     var onFullScreenChanged: (Boolean) -> Unit = {}
+    var onResourcesRequested: () -> Unit = {}
     private val canvas = HandwritingCanvasView(context).apply { onChanged = { strokes ->
         renderCandidates(emptyList())
         onStrokesChanged(strokes)
@@ -23,6 +26,27 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     private val candidateScroll = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         addView(candidateRow)
+    }
+    private var resourceUnavailable = false
+    private val failureMessage = TextView(context).apply {
+        gravity = Gravity.CENTER
+        textSize = 13f
+        setPadding(dp(4), 0, dp(4), 0)
+        includeFontPadding = false
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val failureAction = button(R.string.handwriting_retry) {
+        if (resourceUnavailable) onResourcesRequested() else canvas.retry()
+    }.apply {
+        includeFontPadding = false
+        insetTop = 0
+        insetBottom = 0
+    }
+    private val failureRow = LinearLayout(context).apply {
+        isBaselineAligned = false
+        visibility = GONE
+        addView(failureMessage, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        addView(failureAction, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
     }
     private var candidates: List<String> = emptyList()
     private var fullScreen = false
@@ -33,7 +57,10 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (android.os.Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        addView(candidateScroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        addView(FrameLayout(context).apply {
+            addView(candidateScroll, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(failureRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         addView(canvas, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(controls(), LayoutParams(LayoutParams.MATCH_PARENT, dp(52)))
         renderCandidates(emptyList())
@@ -82,6 +109,8 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun renderCandidates(values: List<String>, completed: Boolean = false) {
+        failureRow.isVisible = false
+        candidateScroll.isVisible = true
         candidates = values.take(16)
         candidateRow.removeAllViews()
         candidateScroll.scrollTo(0, 0)
@@ -103,14 +132,16 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         }
     }
 
-    fun showFailure() {
+    fun showFailure(resourceUnavailable: Boolean) {
         candidates = emptyList()
         candidateRow.removeAllViews()
-        candidateRow.addView(TextView(context).apply {
-            text = context.getString(R.string.handwriting_unavailable)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), 0)
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)))
+        this.resourceUnavailable = resourceUnavailable
+        failureMessage.setText(if (resourceUnavailable) R.string.handwriting_resource_unavailable else R.string.handwriting_unavailable)
+        failureAction.setText(if (resourceUnavailable) R.string.handwriting_manage_resources else R.string.handwriting_retry)
+        failureAction.contentDescription = if (resourceUnavailable) context.getString(R.string.handwriting_manage_resources_description)
+            else failureAction.text
+        candidateScroll.isVisible = false
+        failureRow.isVisible = true
     }
 
     private fun buttonForCandidate(value: String) = button(R.string.handwriting_candidate) {

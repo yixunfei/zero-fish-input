@@ -7,6 +7,7 @@
     <string name="public_resource_bundled">Bundled</string>
     <string name="public_resource_downloaded">Downloaded</string>
     <string name="public_resource_missing">Not installed</string>
+    <string name="public_resource_disabled">Disabled</string>
     <string name="public_resource_item">%1$s · %2$s · Installed size %3$d MiB</string>
     <string name="public_resource_check">Check updates or download</string>
     <string name="public_resource_network_notice">Connect to GitHub to check public resource versions. No input or personal data is sent. Resources download only after confirmation.</string>

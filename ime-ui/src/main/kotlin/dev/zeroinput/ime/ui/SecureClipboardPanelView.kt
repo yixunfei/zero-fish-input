@@ -27,6 +27,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
 ) : ScrollView(context, attrs) {
     var onItemSelected: (String) -> Unit = {}
     var onManageRequested: () -> Unit = {}
+    var onReloadRequested: () -> Unit = {}
     var onCopySelectionRequested: () -> Unit = {}
     var onCopyConfirmationAction: () -> Unit = {}
     var onCopyConfirmationCancelled: () -> Unit = {}
@@ -37,6 +38,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     private var renderedCopyConfirmation: ClipboardCopyUi? = null
     private var enabled = false
     private var failed = false
+    private var loading = false
     private var items = emptyList<SecureClipboardItemUi>()
     private var renderedPasteConfirmation = false
     private val copySelection = MaterialButton(context).apply {
@@ -59,14 +61,16 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         addView(list)
     }
 
-    fun render(enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false) {
+    fun render(enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false, loading: Boolean = false) {
         if (list.isNotEmpty() && this.enabled == enabled && this.items == items && this.failed == failed &&
-            renderedPasteConfirmation == pasteConfirmation && renderedCopyConfirmation == copyConfirmation) return
+            this.loading == loading && renderedPasteConfirmation == pasteConfirmation &&
+            renderedCopyConfirmation == copyConfirmation) return
         renderedPasteConfirmation = pasteConfirmation
         renderedCopyConfirmation = copyConfirmation
         this.enabled = enabled
         this.items = items
         this.failed = failed
+        this.loading = loading
         list.removeAllViews()
         copyConfirmation?.let {
             renderCopyReview(it)
@@ -81,11 +85,16 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         list.addView(copySelection)
         when {
             !enabled -> addStatus(context.getString(R.string.secure_clipboard_disabled))
-            failed -> addStatus(context.getString(R.string.secure_clipboard_load_failed))
+            failed -> {
+                addStatus(context.getString(R.string.secure_clipboard_load_failed))
+                addCommand(R.string.secure_clipboard_reload) { onReloadRequested() }
+            }
+            loading -> addStatus(context.getString(R.string.secure_clipboard_loading))
             items.isEmpty() -> addStatus(context.getString(R.string.secure_clipboard_empty))
             else -> items.forEach(::addItem)
         }
-        list.addView(manageButton())
+        if (enabled && (failed || loading)) addCommand(R.string.secure_clipboard_open_management) { onManageRequested() }
+        else list.addView(manageButton())
     }
 
     fun renderCopyAvailable(available: Boolean) { copySelection.isEnabled = available }
@@ -94,7 +103,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         if (copyConfirmation == state) return
         copyConfirmation = state
         scrollTo(0, 0)
-        render(enabled, items, failed)
+        render(enabled, items, failed, loading)
     }
 
     private fun renderCopyReview(state: ClipboardCopyUi) {
@@ -118,7 +127,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     fun renderPasteConfirmation(visible: Boolean) {
         if (pasteConfirmation == visible) return
         pasteConfirmation = visible
-        render(enabled, items, failed)
+        render(enabled, items, failed, loading)
     }
 
     private fun addCommand(label: Int, action: () -> Unit) {
@@ -138,6 +147,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
             gravity = Gravity.CENTER
             textSize = 15f
             minHeight = dp(72)
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         })
     }

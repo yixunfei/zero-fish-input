@@ -8,6 +8,8 @@ import android.content.Context
 import android.os.Looper
 import java.nio.FloatBuffer
 
+class HandwritingResourceUnavailableException : IllegalStateException("Handwriting resource unavailable")
+
 /** Worker-owned, fully offline single-character handwriting recognizer. */
 class OfflineHandwritingRecognizer(context: Context, resources: dev.zeroinput.engine.api.PublicResourceSource? = null) : AutoCloseable {
     private val ownerThread = Thread.currentThread()
@@ -20,7 +22,7 @@ class OfflineHandwritingRecognizer(context: Context, resources: dev.zeroinput.en
     init {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Handwriting model requires worker thread" }
         resourceLease = resources?.acquire("handwriting")
-        check(resources == null || resourceLease != null) { "Handwriting resource not installed" }
+        if (resources != null && resourceLease == null) throw HandwritingResourceUnavailableException()
         try {
         val files = resourceLease?.files
         val model = HandwritingAssets.model(context, files)

@@ -41,6 +41,7 @@ class ClipboardSelectionCopyTest {
             assertEquals(0, graph.secureClipboard.count())
             Device.click(action)
             authenticateFixture()
+            Device.showFixtureKeyboard(activity, restartBinding = false)
             val save = Device.context.getString(UiR.string.secure_clipboard_copy_save)
             Device.await("Authentication must return to an explicit save in the keyboard") { Device.findText(save) != null }
             Device.onMain { assertTrue(activity.hasWindowFocus()) }
@@ -59,6 +60,7 @@ class ClipboardSelectionCopyTest {
             if (Device.findText(Device.context.getString(UiR.string.secure_clipboard_copy_selection)) == null) openPanel()
             Device.click(itemLabel)
             authenticateFixture()
+            Device.showFixtureKeyboard(activity, restartBinding = false)
             val confirm = Device.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_confirm_paste)
             Device.await("Returning from authentication must show a fresh paste confirmation") { Device.findText(confirm) != null }
             Device.onMain { assertEquals("", activity.editor.text.toString()) }
@@ -103,6 +105,36 @@ class ClipboardSelectionCopyTest {
         }
     }
 
+    @Test fun noSelectionAndDeclinedSystemAuthenticationCannotSave() {
+        assumeTrue(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("clipboardTestPin") == "2468")
+        val graph = (Device.context.applicationContext as ZeroInputApplication).graph
+        val count = graph.secureClipboard.count()
+        val enabled = graph.settings.secureClipboardEnabled
+        val activity = Device.instrumentation.startActivitySync(Intent(Device.context, InputFixtureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
+        try {
+            Device.showFixtureKeyboard(activity)
+            openPanel()
+            val copy = Device.context.getString(UiR.string.secure_clipboard_copy_selection)
+            val auth = Device.context.getString(if (enabled) UiR.string.secure_clipboard_copy_authenticate
+                else UiR.string.secure_clipboard_copy_enable)
+            Device.click(copy)
+            Device.instrumentation.uiAutomation.waitForIdle(300, 4_000)
+            assertNull(Device.findText(auth))
+            Device.onMain { activity.editor.setText("public selection fixture"); activity.editor.selectAll() }
+            Device.showFixtureKeyboard(activity)
+            if (Device.findText(copy) == null) openPanel()
+            Device.click(copy)
+            Device.click(auth)
+            awaitAuthentication()
+            Device.shell("input keyevent KEYCODE_BACK")
+            Device.showFixtureKeyboard(activity)
+            assertNull(Device.findText(Device.context.getString(UiR.string.secure_clipboard_copy_save)))
+            assertEquals(count, graph.secureClipboard.count())
+            assertEquals(enabled, graph.settings.secureClipboardEnabled)
+        } finally { Device.onMain { activity.finish() } }
+    }
+
     private fun openPanel(label: Int = UiR.string.secure_clipboard_open) {
         val description = Device.context.getString(label)
         Device.await { Device.roots().any { root -> findDescription(root, description) != null } }
@@ -116,6 +148,13 @@ class ClipboardSelectionCopyTest {
     }
 
     private fun authenticateFixture() {
+        awaitAuthentication()
+        Device.instrumentation.uiAutomation.waitForIdle(450, 4_000)
+        Device.shell("input text 2468")
+        Device.shell("input keyevent KEYCODE_ENTER")
+    }
+
+    private fun awaitAuthentication() {
         Device.await("System device-credential input should be visible") {
             Device.roots().any { it.packageName?.toString() in setOf("com.android.systemui", "com.android.settings") &&
                 it.window?.isFocused == true && hasPasswordField(it) } ||
@@ -123,9 +162,6 @@ class ClipboardSelectionCopyTest {
                     it.contains("mCurrentFocus=") && it.contains("BiometricPrompt}")
                 }
         }
-        Device.instrumentation.uiAutomation.waitForIdle(100, 3_000)
-        Device.shell("input text 2468")
-        Device.shell("input keyevent KEYCODE_ENTER")
     }
 
     private fun hasPasswordField(node: AccessibilityNodeInfo): Boolean = (node.isPassword && node.isFocused) ||

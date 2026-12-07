@@ -24,20 +24,25 @@ internal class ResourceSettingsRows(
     private val downloadProgress: () -> (Long, Long) -> Unit,
     private val showDialog: (androidx.appcompat.app.AlertDialog) -> Unit,
 ) {
-    fun show(items: List<PublicResourceStatus>) {
+    fun show(items: List<PublicResourceStatus>, focusId: String?): TextView? {
+        var focusRow: TextView? = null
         content.addView(TextView(context).apply { setText(R.string.public_resource_title); setPadding(0, 24, 0, 8) })
         items.forEach { item ->
             val title = title(item.pack.id)
             val state = when {
+                (item.downloaded || item.bundled) && !item.enabled -> R.string.public_resource_disabled
                 item.downloaded -> R.string.public_resource_downloaded
                 item.bundled -> R.string.public_resource_bundled
                 else -> R.string.public_resource_missing
             }
-            content.addView(TextView(context).apply {
+            val heading = TextView(context).apply {
                 text = context.getString(R.string.public_resource_item, title, context.getString(state),
                     item.pack.files.sumOf { it.bytes } / 1024 / 1024)
                 setPadding(0, 16, 0, 8)
-            })
+                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+            }
+            if (item.pack.id == focusId) focusRow = heading
+            content.addView(heading)
             content.addView(MaterialSwitch(context).apply {
                 setText(R.string.public_dictionary_enable)
                 isChecked = item.enabled && (item.downloaded || item.bundled)
@@ -51,6 +56,7 @@ internal class ResourceSettingsRows(
                     .setPositiveButton(android.R.string.ok) { _, _ -> run({ store.remove(item.pack.id) }, refresh) }.create())
             }
         }
+        return focusRow
     }
 
     private fun check(item: PublicResourceStatus) {

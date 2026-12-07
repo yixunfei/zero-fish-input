@@ -1,21 +1,39 @@
 package dev.zeroinput.ime
 
+import android.app.LocaleManager
+import android.os.Build
+import android.os.LocaleList
 import android.view.View
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.materialswitch.MaterialSwitch
+import dev.zeroinput.engine.api.EditorContext
+import dev.zeroinput.engine.api.EngineKey
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
 import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.settings.SettingsCategory
+import dev.zeroinput.ime.settings.SettingsDeletion
 import dev.zeroinput.ime.settings.SettingsScreenView
 import dev.zeroinput.languagepack.InstalledLanguagePack
+import dev.zeroinput.userdata.ExpressionException
+import dev.zeroinput.userdata.UserDictionaryException
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -23,6 +41,100 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = 29)
 class SettingsProductUxTest {
     private val graph get() = (Device.context.applicationContext as ZeroInputApplication).graph
+
+    @Test fun bothLocalesWarnBeforeClearingAndOnlyConfirmationInvalidatesTheOldFiles() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicProductUx") == "true")
+        assumeTrue(graph.userLexicon.list().isEmpty() && graph.expressions.read().custom.isEmpty())
+        val originalLocale = currentLocales()
+        val term = graph.userLexicon.addPhrase("public", "public fixture", InputLanguage.ENGLISH)
+        val expression = graph.expressions.save(null, "(public-fixture)", "Public fixture", "", "happy")
+        val lexiconFile = exportFile("public-lexicon-", graph.userLexicon.exportEncrypted())
+        val expressionFile = exportFile("public-kaomoji-", graph.expressions.exportEncrypted())
+        val completed = ArrayBlockingQueue<Boolean>(1)
+        try {
+            reviewClearIn("zh-CN", "无法再导入") { dialog ->
+                dialog.findViewById<View>(android.R.id.button2).performClick()
+            }
+            assertEquals(1, readFile(lexiconFile) { graph.userLexicon.importEncrypted(it, replace = false) })
+            assertEquals(1, readFile(expressionFile) { graph.expressions.importEncrypted(it) })
+            var observation: AutoCloseable? = null
+            try {
+                reviewClearIn("en", "previously exported dictionary or kaomoji") { dialog ->
+                    observation = graph.settingsDeletions.observe { result ->
+                        if (result.kind == SettingsDeletion.PERSONALIZATION) completed.offer(result.success)
+                    }
+                    dialog.findViewById<View>(android.R.id.button1).performClick()
+                }
+                assertEquals(true, completed.poll(12, TimeUnit.SECONDS))
+            } finally { observation?.close() }
+            assertTrue(lexiconFile.length() > 0 && expressionFile.length() > 0)
+            assertThrows(UserDictionaryException::class.java) {
+                readFile(lexiconFile) { graph.userLexicon.importEncrypted(it, replace = false) }
+            }
+            assertThrows(ExpressionException::class.java) {
+                readFile(expressionFile) { graph.expressions.importEncrypted(it) }
+            }
+            val replacement = graph.userLexicon.addPhrase("next", "new public fixture", InputLanguage.ENGLISH)
+            assertEquals(replacement, graph.userLexicon.list().single())
+            graph.userLexicon.remove(replacement.id)
+        } finally {
+            setLocales(originalLocale)
+            graph.userLexicon.remove(term.id)
+            graph.expressions.remove(expression.id)
+            lexiconFile.delete()
+            expressionFile.delete()
+        }
+    }
+
+    @Test fun removalNamesTheVersionAndSelectedFallbackAndDropsADisappearedTarget() {
+        val originalLanguage = graph.settings.lastLanguage
+        val originalKey = graph.settings.lastLanguagePackKey
+        val first = install("1")
+        val second = install("2")
+        try {
+            graph.refreshLanguagePacks()
+            assertTrue(graph.languagePackRegistry.contains(second.key))
+            graph.settings.selectLanguage(InputLanguage.CHINESE, second.key)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    screen(activity).navigateTo(SettingsCategory.DICTIONARIES)
+                    val dialog = openRemoval(activity, "2")
+                    assertTrue(hasText(dialog, activity.getString(R.string.language_pack_remove_title, "Public UX fixture", "2")))
+                    val message = dialog.findViewById<TextView>(android.R.id.message).text
+                    assertEquals(second.key, graph.settings.lastLanguagePackKey)
+                    assertTrue(message.toString(), message.contains(activity.getString(R.string.language_pack_remove_chinese_fallback)))
+                    dialog.findViewById<View>(android.R.id.button2).performClick()
+                }
+                assertTrue(listOf(first, second).all { pack -> graph.installedLanguagePacks().any { it.key == pack.key } })
+                assertEquals(second.key, graph.settings.lastLanguagePackKey)
+                scenario.onActivity { activity -> openRemoval(activity, "2").findViewById<View>(android.R.id.button1).performClick() }
+                Device.await("Only the confirmed version should be removed") {
+                    graph.settings.lastLanguagePackKey == null &&
+                        graph.installedLanguagePacks().none { it.key == second.key } &&
+                        graph.installedLanguagePacks().any { it.key == first.key }
+                }
+                assertEquals(InputLanguage.CHINESE, graph.settings.lastLanguage)
+                graph.createImmediateEngine(graph.settings.lastLanguage).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    "nihao".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    assertTrue(engine.snapshot.candidates.any { it.text == "你好" })
+                }
+                scenario.onActivity { activity -> openRemoval(activity, "1") }
+                assertTrue(graph.languagePacks.remove(first))
+                graph.refreshLanguagePacks()
+                Device.await("The disappeared version must dismiss its dialog") {
+                    var dismissed = false
+                    scenario.onActivity { dismissed = dialog() == null }
+                    dismissed
+                }
+            }
+        } finally {
+            graph.languagePacks.remove(first)
+            graph.languagePacks.remove(second)
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(originalLanguage, originalKey)
+        }
+    }
 
     @Test fun displayedSwitchCannotDisableAPackReplacedBeforeTheClick() {
         val original = install("toggle")
@@ -62,12 +174,61 @@ class SettingsProductUxTest {
         }
     }
 
+    private fun reviewClearIn(locale: String, warning: String, action: (View) -> Unit) {
+        setLocales(locale)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                screen(activity).navigateTo(SettingsCategory.PRIVACY)
+                val label = activity.getString(R.string.clear_personal_data)
+                descendants(activity.window.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick()
+                val window = checkNotNull(dialog())
+                val message = window.findViewById<TextView>(android.R.id.message).text
+                assertEquals(locale.substringBefore('-'), activity.resources.configuration.locales[0].language)
+                assertTrue(message.toString(), message.contains(warning))
+                assertEquals(label, window.findViewById<TextView>(android.R.id.button1).text.toString())
+                action(window)
+            }
+        }
+    }
+
+    private fun currentLocales(): String = if (Build.VERSION.SDK_INT >= 33) {
+        Device.context.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags()
+    } else AppCompatDelegate.getApplicationLocales().toLanguageTags()
+
+    private fun setLocales(tags: String) = Device.onMain {
+        if (Build.VERSION.SDK_INT >= 33) {
+            Device.context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(tags)
+        } else AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tags))
+    }
+
+    private fun openRemoval(activity: MainActivity, version: String): View {
+        val label = activity.getString(R.string.language_pack_remove_action, "Public UX fixture", version)
+        descendants(activity.window.decorView).single { it.contentDescription == label }.performClick()
+        return checkNotNull(dialog())
+    }
+
     private fun screen(activity: MainActivity) =
         descendants(activity.window.decorView).filterIsInstance<SettingsScreenView>().single()
+
+    private fun dialog(): View? = WindowInspector.getGlobalWindowViews().singleOrNull {
+        it.findViewById<View>(android.R.id.button1) != null && it.isShown
+    }
+
+    private fun hasText(root: View, label: String) =
+        descendants(root).filterIsInstance<TextView>().any { it.text.toString() == label }
 
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) repeat(view.childCount) { yieldAll(descendants(view.getChildAt(it))) }
+    }
+
+    private fun exportFile(prefix: String, ciphertext: ByteArray): File =
+        try { File.createTempFile(prefix, ".bin", Device.context.cacheDir).apply { writeBytes(ciphertext) } }
+        finally { ciphertext.fill(0) }
+
+    private fun <T> readFile(file: File, read: (ByteArray) -> T): T {
+        val ciphertext = file.readBytes()
+        return try { read(ciphertext) } finally { ciphertext.fill(0) }
     }
 
     private fun install(version: String, displayName: String = "Public UX fixture"): InstalledLanguagePack {

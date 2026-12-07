@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -24,6 +25,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ai.AiAssistantActivity
 import dev.zeroinput.ime.ai.AiAssistantLauncherActivity
 import dev.zeroinput.userdata.AiConfiguration
 import org.junit.After
@@ -176,13 +178,41 @@ class AiLocalProgramPlatformTest {
         await("Cleared task published a result") { page.empty() && !page.view(R.id.ai_local_run).isEnabled }
     }
 
-    private fun openFromDesktopWorkbench(): AiLocalProgramActivity {
-        val workbench = watch(dev.zeroinput.ime.ai.AiAssistantActivity::class.java) {
-            val launcher = ComponentName(context, AiAssistantLauncherActivity::class.java)
-            context.startActivity(Intent.makeMainActivity(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    @Test fun offlineChatStatusDistinguishesPrivacyRestrictionsFromTheAiSwitch() {
+        val workbench = openAssistant()
+        await("Offline local tools should be enabled") {
+            workbench.view(UiR.id.ai_assistant_local_program).isEnabled &&
+                !workbench.view(UiR.id.ai_assistant_send).isEnabled
         }
+        onMain { graph.settings.incognitoMode = true }
+        await("Privacy setting should disable local tools and chat") {
+            containsText(workbench.window.decorView, workbench.getString(R.string.ai_assistant_restricted)) &&
+                !workbench.view(UiR.id.ai_assistant_local_program).isEnabled &&
+                !workbench.view(UiR.id.ai_assistant_send).isEnabled
+        }
+        onMain { graph.settings.incognitoMode = false }
+        control { callback -> graph.updateAiConfiguration(AiConfiguration(), callback) }
+        await("Master switch should have a distinct state") {
+            containsText(workbench.window.decorView, workbench.getString(R.string.ai_assistant_disabled)) &&
+                !workbench.view(UiR.id.ai_assistant_local_workflow).isEnabled
+        }
+    }
+
+    private fun openAssistant(): AiAssistantActivity = watch(AiAssistantActivity::class.java) {
+        val launcher = ComponentName(context, AiAssistantLauncherActivity::class.java)
+        context.startActivity(Intent.makeMainActivity(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun openFromDesktopWorkbench(): AiLocalProgramActivity {
+        val workbench = openAssistant()
         await("Offline workbench did not offer local programs") {
             workbench.hasWindowFocus() && workbench.findViewById<View>(UiR.id.ai_assistant_local_program)?.isEnabled == true
+        }
+        onMain {
+            val root = workbench.window.decorView
+            assertTrue(containsText(root, workbench.getString(UiR.string.ai_local_tools_available)))
+            assertTrue(containsText(root, workbench.getString(R.string.ai_assistant_chat_offline)))
+            assertFalse(workbench.view(UiR.id.ai_assistant_send).isEnabled)
         }
         val page = watch(AiLocalProgramActivity::class.java) {
             val button = workbench.view(UiR.id.ai_assistant_local_program)
@@ -195,6 +225,12 @@ class AiLocalProgramPlatformTest {
         instrumentation.waitForIdleSync()
         assertTrue(onMain { page.empty() })
         return page
+    }
+
+    private fun containsText(view: View, label: String): Boolean {
+        if (!view.isShown) return false
+        if (view is TextView && view.text.toString() == label) return true
+        return view is ViewGroup && (0 until view.childCount).any { containsText(view.getChildAt(it), label) }
     }
 
     private fun runExample(page: Activity) {

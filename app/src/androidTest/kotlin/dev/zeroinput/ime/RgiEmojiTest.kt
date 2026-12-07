@@ -181,7 +181,7 @@ class RgiEmojiTest {
     }
 
     private fun search(panel: EmojiPanelView, value: String) {
-        onMain { panel.clearQuery(); panel.appendQuery(value) }
+        onMain { panel.renderQuery(value) }
     }
 
     private fun cell(panel: EmojiPanelView, entry: EmojiEntry): TextView? =

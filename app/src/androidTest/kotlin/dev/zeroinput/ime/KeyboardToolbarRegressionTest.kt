@@ -234,8 +234,17 @@ class KeyboardToolbarRegressionTest {
         } finally { onMain { activity.keyboard.release(); activity.finish() } }
     }
 
-    private fun tap(panel: ZeroInputView, label: Int) = dev.zeroinput.ime.testing.DeviceTouch.tap {
-        checkNotNull(find(panel, label)) { "Expected visible toolbar control" }
+    private fun tap(panel: ZeroInputView, label: Int) {
+        onMain {
+            val target = checkNotNull(find(panel, label))
+            val row = target.parent as? ViewGroup
+            val scroll = row?.parent as? HorizontalScrollView
+            if (scroll != null) {
+                val offset = (target.left + target.width / 2 - scroll.width / 2).coerceAtLeast(0)
+                scroll.scrollTo(offset, 0)
+            }
+        }
+        DeviceTouch.tapVisible { checkNotNull(find(panel, label)) }
     }
 
     private fun capturePublicPreview(name: String) {

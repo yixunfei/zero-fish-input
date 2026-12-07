@@ -26,6 +26,7 @@ import dev.zeroinput.engine.api.GlideLayout
 import dev.zeroinput.engine.api.GlideRequest
 import dev.zeroinput.engine.api.GlideCandidate
 import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.CommitRecoveryAction
 import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.EditorLayout
 import dev.zeroinput.ai.api.AiAction
@@ -43,7 +44,6 @@ class ZeroInputView @JvmOverloads constructor(
     var onEmojiSelected: (EmojiEntry) -> Unit = {}
     var onSearchVisibilityChanged: (Boolean) -> Unit = {}
     var onSearchAction: (KeyboardAction) -> Unit = {}
-    var onSearchClearRequested: () -> Unit = {}
     val isSearchEditing: Boolean get() = mode == PanelMode.EMOJI && emoji.isSearchActive
     private var searchSnapshot = EngineSnapshot.Empty
     private var searchCandidatesExpanded = false
@@ -73,6 +73,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onPasteCancelled: () -> Unit = {}
     var onSettingsRequested: () -> Unit = {}
     var onHideKeyboardRequested: () -> Unit = {}
+    var onCommitRecoveryRequested: (InputSessionState, CommitRecoveryAction) -> Unit = { _, _ -> }
     var onToolsNavigation: () -> Unit = { onUserInteraction() }
     var onGlideStarted: () -> Unit = {}
     var onGlideRequested: (GlideRequest, GlideLetterCase) -> Unit = { _, _ -> }
@@ -94,6 +95,7 @@ class ZeroInputView @JvmOverloads constructor(
     private var externalInsets = false
     var onClipboardGuardRequested: () -> Unit = {}
     var onSecureClipboardManagementRequested: () -> Unit = {}
+    var onSecureClipboardReloadRequested: () -> Unit = {}
     var onAiSubmit: (AiAction, String, String?) -> Unit = { _, _, _ -> }
     var onAiCancel: () -> Unit = {}
     var onAiInsert: (String, Boolean, List<Int>?) -> Unit = { _, _, _ -> }
@@ -163,10 +165,13 @@ class ZeroInputView @JvmOverloads constructor(
     var onHandwritingStrokesChanged: (List<FloatArray>) -> Unit = {}
     var onHandwritingCandidateSelected: (String) -> Boolean = { false }
     var onHandwritingVisibilityChanged: (Boolean) -> Unit = {}
+    var onHandwritingResourcesRequested: () -> Unit = {}
     val isHandwritingOpen: Boolean get() = mode == PanelMode.HANDWRITING
     fun containsHandwritingCandidate(value: String): Boolean = isHandwritingOpen && handwriting.containsCandidate(value)
     fun renderHandwritingCandidates(values: List<String>) { if (isHandwritingOpen) handwriting.renderCandidates(values, completed = true) }
-    fun renderHandwritingFailure() { if (isHandwritingOpen) handwriting.showFailure() }
+    fun renderHandwritingFailure(resourceUnavailable: Boolean) {
+        if (isHandwritingOpen) handwriting.showFailure(resourceUnavailable)
+    }
     fun clearHandwriting() { handwriting.clear() }
     fun closeHandwriting() {
         if (isHandwritingOpen) showMode(PanelMode.KEYBOARD, userInitiated = false)
@@ -196,6 +201,12 @@ class ZeroInputView @JvmOverloads constructor(
         dispatchKeyboardAction(KeyboardAction.SwitchLanguage)
     }
     private val candidateStrip = CandidateStripView(context)
+    private var commitRecoveryState: InputSessionState? = null
+    private val commitRecovery = CommitRecoveryView(context).apply {
+        onAction = { action ->
+            if (isShown) commitRecoveryState?.let { onCommitRecoveryRequested(it, action) }
+        }
+    }
     private val glideSuggestions = GlideSuggestionsView(context).apply {
         visibility = GONE
         onSelected = { onGlideCandidateSelected(it) }
@@ -208,6 +219,7 @@ class ZeroInputView @JvmOverloads constructor(
     private var currentLanguage = InputLanguage.CHINESE
     private var currentPack: String? = null
     private var sensitive = false
+    private var ordinaryCaseAllowed = false
     private var aiAvailable = false
     private var canReconvert = false
     private var renderedChineseOptions: ChineseInputOptions? = null
@@ -318,6 +330,7 @@ class ZeroInputView @JvmOverloads constructor(
         addView(returnButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
         addView(candidateStrip, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(glideSuggestions, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(commitRecovery, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(expansionButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
         addView(hideKeyboardButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
     }
@@ -367,7 +380,9 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun renderSession(state: InputSessionState) {
-        commitFailureNotice.render(state)
+        commitRecoveryState = state.takeIf { it.commitFailure != null && !it.privacy.isSensitive }
+        commitRecovery.render(commitRecoveryState?.commitFailure)
+        commitFailureNotice.render(state, pendingInHeader = commitRecoveryState != null)
         if (currentLanguage != state.language || currentPack != state.languagePackKey || sensitive != state.privacy.isSensitive) {
             cancelPendingGestures()
             if (mode == PanelMode.CANDIDATES) showMode(PanelMode.KEYBOARD)
@@ -375,6 +390,8 @@ class ZeroInputView @JvmOverloads constructor(
         currentLanguage = state.language
         currentPack = state.languagePackKey
         sensitive = state.privacy.isSensitive
+        ordinaryCaseAllowed = state.privacy.reason == dev.zeroinput.ime.core.privacy.PrivacyReason.NONE
+        if (!ordinaryCaseAllowed) keyboard.applySentenceCase(false)
         glidePolicyAllowed = state.privacy.suggestionsAllowed &&
             (state.language != InputLanguage.ENGLISH || state.privacy.predictionsAllowed)
         aiAvailable = !state.privacy.isSensitive && state.privacy.suggestionsAllowed && state.privacy.independentAiAllowed
@@ -390,7 +407,9 @@ class ZeroInputView @JvmOverloads constructor(
         if (mode != PanelMode.AI) readings.render(state.snapshot)
         updateKeyboardLayout()
         if (mode == PanelMode.CANDIDATES) {
-            if (state.snapshot.candidates.isEmpty()) showMode(PanelMode.KEYBOARD, userInitiated = false)
+            if (commitRecoveryState != null || state.snapshot.candidates.isEmpty()) {
+                showMode(PanelMode.KEYBOARD, userInitiated = false)
+            }
             else expandedCandidates.render(state.snapshot)
         }
         if (mode != PanelMode.AI && !isSearchEditing && !state.snapshot.isComposing) expandedCandidates.clear()
@@ -427,6 +446,8 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun startEditor(options: EditorInputOptions, restarting: Boolean = false) {
         val preservePage = restarting && mode == PanelMode.KEYBOARD
+        commitRecoveryState = null
+        commitRecovery.render(null)
         enginePreparation.resetEditor()
         editorOptions = options
         manualTools = false
@@ -602,6 +623,12 @@ class ZeroInputView @JvmOverloads constructor(
         keyboard.configureGlide(availableGlideLayout)
     }
 
+    val acceptsSentenceCase: Boolean get() = !released && mode == PanelMode.KEYBOARD && !manualTools &&
+        ordinaryCaseAllowed && !sensitive && currentLanguage == InputLanguage.ENGLISH && currentPack == null &&
+        !currentSnapshot.isComposing && editorOptions.layout == EditorLayout.TEXT
+
+    fun applySentenceCase(enabled: Boolean) = keyboard.applySentenceCase(enabled && acceptsSentenceCase)
+
     fun cancelPendingGestures() { keyboard.cancelPendingGestures() }
 
     /** Retire both public bindings and callbacks before replacing the themed view. */
@@ -624,7 +651,6 @@ class ZeroInputView @JvmOverloads constructor(
         onEmojiSelected = {}
         onSearchVisibilityChanged = {}
         onSearchAction = {}
-        onSearchClearRequested = {}
         onExpressionFavoriteRequested = { _, _ -> }
         onExpressionManagementRequested = {}
         onSecureClipboardSelected = {}
@@ -645,6 +671,10 @@ class ZeroInputView @JvmOverloads constructor(
         onPasteCancelled = {}
         onSettingsRequested = {}
         onHideKeyboardRequested = {}
+        onCommitRecoveryRequested = { _, _ -> }
+        commitRecoveryState = null
+        commitRecovery.render(null)
+        commitRecovery.visibility = GONE
         onToolsNavigation = {}
         onGlideStarted = {}
         onGlideRequested = { _, _ -> }
@@ -654,6 +684,7 @@ class ZeroInputView @JvmOverloads constructor(
         onPanelExpansionChanged = {}
         onClipboardGuardRequested = {}
         onSecureClipboardManagementRequested = {}
+        onSecureClipboardReloadRequested = {}
         clearAiCallbacks()
         onUserInteraction = {}
         keyboard.onPageChanged = {}
@@ -673,6 +704,7 @@ class ZeroInputView @JvmOverloads constructor(
         onHandwritingStrokesChanged = {}
         onHandwritingCandidateSelected = { false }
         onHandwritingVisibilityChanged = {}
+        onHandwritingResourcesRequested = {}
         currentSnapshot = EngineSnapshot.Empty
         candidateStrip.render(currentSnapshot)
         expandedCandidates.clear()
@@ -745,8 +777,10 @@ class ZeroInputView @JvmOverloads constructor(
         refreshHeader()
     }
 
-    fun renderSecureClipboard(enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false) {
-        secureClipboard.render(enabled, items, failed)
+    fun renderSecureClipboard(
+        enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false, loading: Boolean = false,
+    ) {
+        secureClipboard.render(enabled, items, failed, loading)
     }
 
     fun renderShapeLookup(query: String, seed: String?, choices: List<ShapeChoice>,
@@ -901,7 +935,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun updateCopySelectionButton() {
-        copySelectionButton.isVisible = copySelectionAvailable && manualTools &&
+        copySelectionButton.isVisible = !sensitive && copySelectionAvailable && manualTools &&
             (mode == PanelMode.KEYBOARD || mode == PanelMode.SECURE_CLIPBOARD)
     }
 
@@ -1011,11 +1045,11 @@ class ZeroInputView @JvmOverloads constructor(
             updateEmojiSearchLayout(searchActive)
             refreshHeader()
         }
-        emoji.onQueryClearRequested = { onSearchClearRequested() }
         emoji.onCaretRequested = { if (isSearchEditing) dispatchKeyboardAction(it) }
         emoji.onUserInteraction = { onUserInteraction() }
         handwriting.onStrokesChanged = { onHandwritingStrokesChanged(it) }
         handwriting.onCandidateSelected = { onHandwritingCandidateSelected(it) }
+        handwriting.onResourcesRequested = { if (isHandwritingOpen) onHandwritingResourcesRequested() }
         handwriting.onEditAction = { onKeyboardAction(it) }
         handwriting.onFullScreenChanged = { fullScreen ->
             changePanelExpansion(if (fullScreen) PanelExpansion.FULLSCREEN else PanelExpansion.COMPACT)
@@ -1034,6 +1068,9 @@ class ZeroInputView @JvmOverloads constructor(
         secureClipboard.onManageRequested = {
             onUserInteraction()
             onSecureClipboardManagementRequested()
+        }
+        secureClipboard.onReloadRequested = {
+            if (isSecureClipboardOpen) onSecureClipboardReloadRequested()
         }
         bindAiCallbacks()
     }
@@ -1278,19 +1315,21 @@ class ZeroInputView @JvmOverloads constructor(
             snapshot.canUndoSelection, snapshot.selection != null && snapshot.canSelectSyllable,
             snapshot.isComposing || snapshot.candidates.isNotEmpty(), engineStatus, currentLanguage,
             currentPack != null, sensitive, capabilities, editorOptions.layout, ai.editing, isSearchEditing,
-            glideSuggestionsActive, canNavigateBack)
+            glideSuggestionsActive, canNavigateBack, commitRecoveryState != null)
         if (renderedHeader == state) return
         renderedHeader = state
         if (additionalToolsFirst != manualTools) {
             additionalToolsFirst = manualTools
-            (if (manualTools) primaryTools else additionalTools).forEach(toolbarRow::bringChildToFront)
+            val trailingTools = if (manualTools) primaryTools - copySelectionButton else additionalTools
+            trailingTools.forEach(toolbarRow::bringChildToFront)
             toolbar.scrollTo(0, 0)
         }
         expansionButton.visibility = if (mode == PanelMode.KEYBOARD || isPrivateDraftOpen) GONE else VISIBLE
         expansionButton.setImageResource(if (mode == PanelMode.CANDIDATES) R.drawable.ic_handwriting_fullscreen else R.drawable.ic_panel_expand)
         expansionButton.rotation = if (isPanelExpanded) 180f else 0f
         expansionButton.contentDescription = context.getString(if (isPanelExpanded) R.string.panel_collapse else R.string.panel_expand)
-        hideKeyboardButton.visibility = if (mode == PanelMode.KEYBOARD || isPrivateDraftOpen) VISIBLE else GONE
+        val recoveringCommit = mode == PanelMode.KEYBOARD && state.pendingCommit
+        hideKeyboardButton.isVisible = !recoveringCommit && (mode == PanelMode.KEYBOARD || isPrivateDraftOpen)
         val reservedEnd = dp(48)
         updateHeaderMargin(toolbar, reservedEnd)
         if (candidateStrip.parent === header) updateHeaderMargin(candidateStrip, reservedEnd)
@@ -1311,7 +1350,7 @@ class ZeroInputView @JvmOverloads constructor(
             currentPack == null && !sensitive && EngineCapability.FUZZY_PINYIN in capabilities &&
             editorOptions.layout == EditorLayout.TEXT) VISIBLE else GONE
         // Explicit tool navigation takes priority over candidate refreshes.
-        val showCandidates = !manualTools && when (mode) {
+        val showCandidates = !recoveringCommit && !manualTools && when (mode) {
             PanelMode.AI -> false
             PanelMode.KEYBOARD, PanelMode.CANDIDATES -> hasCandidates || needsStatus
             PanelMode.EMOJI -> isSearchEditing && hasCandidates
@@ -1319,9 +1358,10 @@ class ZeroInputView @JvmOverloads constructor(
             PanelMode.SECURE_CLIPBOARD, PanelMode.HANDWRITING, PanelMode.SHAPE_LOOKUP -> false
         }
         candidateStrip.visibility = if (showCandidates) VISIBLE else GONE
-        toolbar.visibility = if (showCandidates && candidateStrip.parent === header) GONE else VISIBLE
-        glideSuggestions.visibility = if (glideSuggestionsActive && mode == PanelMode.KEYBOARD) VISIBLE else GONE
+        toolbar.isVisible = !recoveringCommit && (!showCandidates || candidateStrip.parent !== header)
+        glideSuggestions.isVisible = !recoveringCommit && glideSuggestionsActive && mode == PanelMode.KEYBOARD && !manualTools
         if (glideSuggestions.isVisible) { candidateStrip.visibility = GONE; toolbar.visibility = GONE }
+        commitRecovery.isVisible = recoveringCommit
         applyHeaderHeight()
         returnButton.visibility = if (toolbar.isVisible && canNavigateBack && !isPrivateDraftOpen) VISIBLE else GONE
         val toolbarParams = toolbar.layoutParams as FrameLayout.LayoutParams
@@ -1483,6 +1523,7 @@ class ZeroInputView @JvmOverloads constructor(
     private fun applyViewportPlan(plan: KeyboardViewportPlan) {
         if (viewportPlan == plan) return
         viewportPlan = plan
+        commitRecovery.setInline(plan.candidateInline)
         applyHeaderHeight()
         keyboard.setViewportLayout(plan.compactKeyboard, plan.landscapeKeyboard)
         updatePanelLayout()
@@ -1564,6 +1605,7 @@ class ZeroInputView @JvmOverloads constructor(
         val searchEditing: Boolean,
         val glideSuggestions: Boolean,
         val canNavigateBack: Boolean,
+        val pendingCommit: Boolean,
     )
 
     private enum class PanelMode {

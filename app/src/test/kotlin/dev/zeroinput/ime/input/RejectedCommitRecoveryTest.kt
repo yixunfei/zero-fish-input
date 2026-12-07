@@ -57,8 +57,10 @@ class RejectedCommitRecoveryTest {
             assertEquals(1, engine.selections)
             assertEquals(listOf("你"), editor.attempts)
             editor.accept = true
-            controller.handle(InputCommand.Enter)
+            val pending = controller.state
+            repeat(2) { controller.recoverPendingCommit(pending, CommitRecoveryAction.RETRY) }
             assertEquals(1, engine.selections)
+            assertEquals(listOf("你", "你"), editor.attempts)
             assertEquals("你", editor.committed)
             assertEquals("hao", editor.preedit)
             assertEquals(engine.snapshot, controller.state.snapshot)
@@ -92,14 +94,15 @@ class RejectedCommitRecoveryTest {
             controller.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, InputLanguage.ENGLISH, PrivacyConfiguration())
             controller.handle(InputCommand.Text("x"))
             controller.handle(InputCommand.Space)
-            val oldId = controller.state.snapshot.candidates.single().id
-            controller.handle(InputCommand.SelectCandidate(0, oldId))
-            val currentId = controller.state.snapshot.candidates.single().id
-            assertNotEquals(oldId, currentId)
+            val old = controller.state
+            controller.recoverPendingCommit(old, CommitRecoveryAction.RETRY)
+            val current = controller.state
+            assertNotEquals(old.snapshot.candidates.single().id, current.snapshot.candidates.single().id)
             editor.accept = true
-            controller.handle(InputCommand.SelectCandidate(0, oldId))
+            controller.recoverPendingCommit(old, CommitRecoveryAction.RETRY)
+            controller.recoverPendingCommit(old, CommitRecoveryAction.DISMISS)
             assertEquals(2, editor.attempts.size)
-            controller.handle(InputCommand.SelectCandidate(0, currentId))
+            controller.recoverPendingCommit(current, CommitRecoveryAction.RETRY)
             assertEquals("x ", editor.committed)
             assertEquals(3, editor.attempts.size)
         } finally { controller.close() }
@@ -178,9 +181,11 @@ class RejectedCommitRecoveryTest {
             assertEquals(CommitTextResult.UNKNOWN, controller.state.commitFailure)
             listOf(InputCommand.Space, InputCommand.Enter, InputCommand.SelectCandidate(0), InputCommand.Text("y"))
                 .forEach(controller::handle)
+            val pending = controller.state
+            controller.recoverPendingCommit(pending, CommitRecoveryAction.RETRY)
             assertEquals(1, attempts)
             assertEquals("x ", body)
-            controller.handle(InputCommand.Backspace)
+            controller.recoverPendingCommit(pending, CommitRecoveryAction.DISMISS)
             assertEquals("x ", body)
             assertNull(controller.state.commitFailure)
         } finally { controller.close() }

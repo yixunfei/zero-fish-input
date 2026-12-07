@@ -122,9 +122,9 @@ without retaining context. See ADR 0016/0017 and docs/threat-model.md.
 
 ## 支持边界
 
-- 管理页读取失败与空列表分别反馈，不显示原始异常。重新加载只读取列表，不重放保存、删除、
-  导入或下载；安全剪贴板失败后隐藏旧元数据，重试必须重新认证。离页撤销旧回调并清除个人词组
-  的可见内容及未保存草稿，过期的条目点击不能操作替代条目。
+- 管理页读取失败与空列表分别反馈。失败提示使用通用状态，重新加载只读取列表。
+  键盘安全剪贴板列表失败时隐藏旧条目，重新加载仅访问无标签索引。管理页读取和修复仍需系统认证。
+  离页撤销旧回调并清除个人词组的可见内容及未保存草稿。过期点击不能操作替代条目。
 
 - 个人联想默认仅从已被编辑器接受的候选点击学习。可选“从提交结果学习”默认关闭，开启后仍受全部隐私策略及写入代次限制，不读取编辑器已有正文。管理页使用安全窗口、禁用字段状态保存、自动填充和内容捕获；查询在后台执行且每页最多 50 项，拼音匹配只使用本地公开字音表，不建立额外明文词库。权重编辑和删除撤销旧排队学习；过期会话的异步刷新不能重显旧候选。
 
@@ -488,6 +488,12 @@ Reviewed Rime artifact build checks use explicit failures, including under Pytho
 optimization. Missing default shared build directories are recovered from checked
 APK assets before native verification; a surviving installation marker alone does
 not validate the cache. These changes add no download or personal-data access.
+
+Ordinary typing requires none of the ten device-agent runtime permissions. The
+agent settings expose a permission request only for the selected capability
+while AI and the disclosed agent scope are enabled. The user selects a single
+operation and confirms the Android prompt. The settings recheck eligibility at
+confirmation. An Android grant does not approve any subsequent task action.
 
 ## Stage 6 cancellation clarification (2026-10-24)
 

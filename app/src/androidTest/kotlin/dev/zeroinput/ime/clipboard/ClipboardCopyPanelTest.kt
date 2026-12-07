@@ -23,6 +23,12 @@ class ClipboardCopyPanelTest {
         val failure = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_load_failed)
         val empty = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_empty)
         val items = listOf(dev.zeroinput.ime.ui.SecureClipboardItemUi("fixture", "public row"))
+        val reload = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_reload)
+        val manage = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_open_management)
+        var reloads = 0
+        var opened = 0
+        panel.onReloadRequested = { reloads++; panel.render(true, emptyList(), loading = true) }
+        panel.onManageRequested = { opened++ }
         panel.render(true, items, failed = true)
         fun texts() = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }
         assertTrue(failure in texts())
@@ -31,6 +37,13 @@ class ClipboardCopyPanelTest {
         panel.renderPasteConfirmation(true)
         panel.renderPasteConfirmation(false)
         assertTrue(failure in texts())
+        val buttons = descendants(panel).filterIsInstance<MaterialButton>()
+        assertTrue(buttons.single { it.text == manage }.performClick())
+        assertTrue(buttons.single { it.text == reload }.performClick())
+        assertEquals(1, opened)
+        assertEquals(1, reloads)
+        assertFalse(reload in texts())
+        assertFalse("public row" in texts())
         panel.render(false, emptyList(), failed = true)
         assertFalse(failure in texts())
         panel.render(true, emptyList())

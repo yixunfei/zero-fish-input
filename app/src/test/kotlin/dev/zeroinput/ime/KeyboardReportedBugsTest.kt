@@ -5,8 +5,8 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
 import android.widget.ImageButton
+import android.widget.TextView
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -131,6 +131,39 @@ class KeyboardReportedBugsTest {
         panel.renderCopySelectionAvailable(false)
         assertFalse(copy.isShown)
         panel.release()
+    }
+
+    @Test fun sentenceHintChangesTheActualLetterAndRespectsManualShift() = withActivity { activity ->
+        val panel = KeyboardPanel(activity)
+        activity.setContentView(panel)
+        panel.setLanguage(dev.zeroinput.engine.api.InputLanguage.ENGLISH)
+        var action: KeyboardAction? = null
+        panel.onAction = { action = it }
+        fun tapLetter(label: String) = descendants(panel).filterIsInstance<TextView>().single { it.text.toString() == label }.performClick()
+        panel.applySentenceCase(true)
+        tapLetter("H")
+        assertEquals(KeyboardAction.Text("H"), action)
+        tapLetter("i")
+        assertEquals(KeyboardAction.Text("i"), action)
+        panel.applySentenceCase(true)
+        key(panel, UiR.string.key_shift).performClick()
+        panel.applySentenceCase(true)
+        tapLetter("a")
+        assertEquals(KeyboardAction.Text("a"), action)
+    }
+
+    @Test fun closingExpressionSearchReturnsToBrowsingAndDropsTheDraft() = withActivity { activity ->
+        val panel = dev.zeroinput.ime.ui.EmojiPanelView(activity)
+        activity.setContentView(panel)
+        key(panel, UiR.string.expression_search).performClick()
+        panel.appendQuery("ab")
+        panel.removeQueryCharacter()
+        assertEquals("a", (key(panel, UiR.string.expression_search_input) as TextView).text.toString())
+        key(panel, UiR.string.expression_close_search).performClick()
+        assertFalse(panel.isSearchActive)
+        key(panel, UiR.string.expression_search).performClick()
+        assertEquals(activity.getString(UiR.string.expression_search_hint),
+            (key(panel, UiR.string.expression_search_input) as TextView).text.toString())
     }
 
     private fun key(view: View, id: Int) = descendants(view).first { it.contentDescription == view.context.getString(id) }

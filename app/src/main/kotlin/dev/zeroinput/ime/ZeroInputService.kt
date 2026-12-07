@@ -40,7 +40,10 @@ import dev.zeroinput.ime.expressions.presentation
 import dev.zeroinput.ime.expressions.ExpressionManagerActivity
 import dev.zeroinput.ime.expressions.KaomojiCandidateIndex
 import dev.zeroinput.ime.handwriting.HandwritingCoordinator
+import dev.zeroinput.ime.handwriting.HandwritingResult
 import dev.zeroinput.ime.handwriting.OnnxHandwritingRecognizer
+import dev.zeroinput.ime.dictionaries.DictionaryManagerActivity
+import dev.zeroinput.languagepack.PublicResourceCatalog
 import dev.zeroinput.model.OfflineHandwritingRecognizer
 import java.util.Locale
 import java.util.concurrent.Future
@@ -121,11 +124,18 @@ class ZeroInputService : InputMethodService() {
         name = "zeroinput-local-data",
         queueCapacity = 2,
     )
+    private val clipboardIndex = dev.zeroinput.ime.clipboard.ClipboardIndexLoader(
+        localDataExecutor, mainHandler,
+        load = { current ->
+            graph.secureClipboard.summaries { current() && graph.settings.secureClipboardEnabled }
+                .mapIndexed { index, item ->
+                    SecureClipboardItemUi(item.id, getString(R.string.secure_clipboard_ordinal, index + 1))
+                }
+        },
+        render = { enabled, items, failed, loading -> inputView?.renderSecureClipboard(enabled, items, failed, loading) },
+    )
     @Volatile
     private var recentEmojiCache: List<String> = emptyList()
-    @Volatile
-    private var secureClipboardCache: List<SecureClipboardItemUi> = emptyList()
-    private var secureClipboardLoadFailed = false
     @Volatile
     private var localPanelRevision = 0L
     private var localPanelTask: Future<*>? = null
@@ -133,6 +143,7 @@ class ZeroInputService : InputMethodService() {
     private var sessionSequence = 0L
     /** Monotonic UI interaction counter used to invalidate pending pastes. */
     private var interactionSequence = 0L
+    private val sentenceCase = dev.zeroinput.ime.input.EditorSentenceCase()
     @Volatile
     private var activeSession: InputSession? = null
     private val shapeLookup by lazy {
@@ -156,6 +167,9 @@ class ZeroInputService : InputMethodService() {
                 inputView?.closeAuxiliaryInput()
                 privateDraftToggle?.close()
                 clipboardCopy.cancel()
+                clipboardIndex.clear()
+                handwritingCoordinator?.invalidate()
+                inputView?.clearHandwriting()
                 cancelPasteConsent()
                 cancelSecureClipboardRequest()
                 if (privateOpen) requestHideSelf(0)
@@ -516,7 +530,9 @@ class ZeroInputService : InputMethodService() {
             engineProvider = graph::createImmediateEngine,
             personalization = graph.personalization,
             onStateChanged = { state ->
+                val enteredEnglish = inputView?.acceptsSentenceCase == false
                 inputView?.renderSession(state)
+                if (enteredEnglish && inputView?.acceptsSentenceCase == true) refreshSentenceCase()
                 if (!state.canReconvert) {
                     mainHandler.removeCallbacks(reconversionExpiry)
                     reconversionExpiryScheduled = false
@@ -573,6 +589,31 @@ class ZeroInputService : InputMethodService() {
         bindPasteConsent()
         bindCopyConfirmation()
         openDefaultPrivateDraft()
+        refreshSentenceCase(info.initialCapsMode.takeIf { !restarting && info.initialSelStart == info.initialSelEnd })
+    }
+
+    private fun refreshSentenceCase(initialMode: Int? = null) {
+        sentenceCase.cancel()
+        val view = inputView ?: return
+        val session = activeSession ?: return
+        val info = currentInputEditorInfo ?: return
+        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return
+        if (!inputViewActive || !view.acceptsSentenceCase ||
+            !dev.zeroinput.ime.input.EditorSentenceCase.supported(info.inputType)) {
+            view.applySentenceCase(false)
+            return
+        }
+        val hint = android.text.TextUtils.CAP_MODE_SENTENCES
+        if (initialMode != null && initialMode and hint != 0) {
+            view.applySentenceCase(true)
+            return
+        }
+        view.applySentenceCase(false)
+        val interaction = interactionSequence
+        sentenceCase.query(connection, mainHandler) { uppercase ->
+            if (inputViewActive && inputView === view && interaction == interactionSequence &&
+                view.acceptsSentenceCase && isSessionActive(session, connection)) view.applySentenceCase(uppercase)
+        }
     }
 
     private fun deferVisibleWarmup() {
@@ -623,6 +664,7 @@ class ZeroInputService : InputMethodService() {
         controller?.clearModelRanking()
         controller?.invalidateReconversion()
         inputView?.cancelPendingGestures()
+        sentenceCase.cancel()
         inputViewActive = false
         pendingVisibleWarmup = null
         inputView?.closeAuxiliaryInput()
@@ -705,10 +747,12 @@ class ZeroInputService : InputMethodService() {
         engineWarmupCoordinator?.close()
         engineWarmupCoordinator = null
         cancelSecureClipboardRequest()
+        sentenceCase.close()
         secureClipboardExecutor.shutdownNow()
         selectionReader.close()
         BoundedExecutors.purge(secureClipboardExecutor)
         localPanelTask?.cancel(true)
+        clipboardIndex.clear()
         BoundedExecutors.purge(localDataExecutor)
         localDataExecutor.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
@@ -810,6 +854,12 @@ class ZeroInputService : InputMethodService() {
             controller?.finishCompositionForCursorMove()
             controller?.invalidateReconversion()
         }
+        if (newSelStart >= 0 && newSelStart == newSelEnd && candidatesStart < 0 && candidatesEnd < 0) {
+            refreshSentenceCase()
+        } else {
+            sentenceCase.cancel()
+            inputView?.applySentenceCase(false)
+        }
     }
 
     /**
@@ -895,7 +945,6 @@ class ZeroInputService : InputMethodService() {
             syncSessionPrivacy()
             if (searchInputAvailable()) searchDraft.handle(action)
         }
-        view.onSearchClearRequested = { searchDraft.clear() }
     }
 
     private fun searchInputAvailable(): Boolean = inputViewActive && inputView?.isSearchEditing == true &&
@@ -904,8 +953,7 @@ class ZeroInputService : InputMethodService() {
     private fun bindHandwritingView(view: ZeroInputView) {
         view.onHandwritingStrokesChanged = { strokes ->
             try {
-                if (view !== inputView || !view.isHandwritingOpen || !inputViewActive ||
-                    activeSession?.connectionBinding?.resolve(currentInputConnection) == null) {
+                if (!canUseHandwriting(view)) {
                     handwritingCoordinator?.invalidate()
                 } else handwriting().request(strokes)
             } finally { strokes.forEach { it.fill(0f) } }
@@ -916,10 +964,30 @@ class ZeroInputService : InputMethodService() {
             if (open) {
                 modelRanking.invalidate()
                 controller?.finishCompositionForCursorMove()
+                if (canUseHandwriting(view)) handwriting().checkResources {
+                    graph.publicResources.list().any { status ->
+                        status.pack.id == PublicResourceCatalog.HANDWRITING_ID && status.enabled &&
+                            (status.downloaded || status.bundled)
+                    }
+                }
             }
             updateScreenCapturePolicy()
         }
+        view.onHandwritingResourcesRequested = {
+            if (canUseHandwriting(view) && isDeviceUnlocked()) {
+                registerInteraction()
+                view.closeHandwriting()
+                requestHideSelf(0)
+                startActivity(Intent(this, DictionaryManagerActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(DictionaryManagerActivity.EXTRA_HANDWRITING_RESOURCE, true))
+            }
+        }
     }
+
+    private fun canUseHandwriting(view: ZeroInputView): Boolean =
+        view === inputView && inputViewActive && view.isHandwritingOpen &&
+            activeSession?.connectionBinding?.resolve(currentInputConnection) != null
 
     private fun bindInputActions(view: ZeroInputView) {
         val guard = graph.clipboardGuard.state
@@ -938,6 +1006,17 @@ class ZeroInputService : InputMethodService() {
         }
         view.onKeyboardAction = ::handleKeyboardAction
         view.onHideKeyboardRequested = { if (view === inputView && inputViewActive) requestHideSelf(0) }
+        view.onCommitRecoveryRequested = recoverCommit@{ expected, action ->
+            val session = activeSession ?: return@recoverCommit
+            if (view !== inputView || !inputViewActive || session.controller.state !== expected ||
+                session.connectionBinding.resolve(currentInputConnection) == null) return@recoverCommit
+            registerInteraction(preserveWordAssociations = true)
+            syncSessionPrivacy()
+            if (activeSession === session && session.connectionBinding.resolve(currentInputConnection) != null) {
+                session.controller.recoverPendingCommit(expected, action)
+                retryEngineWarmupIfIdle()
+            }
+        }
         view.onClearCompositionRequested = clearComposition@{
             if (view.isTextStegoOpen) return@clearComposition textStego?.clearComposition() == true
             if (view.isPrivateDraftOpen) return@clearComposition privateDraft.clearComposition()
@@ -1042,6 +1121,13 @@ class ZeroInputService : InputMethodService() {
         view.onSecureClipboardManagementRequested = {
             registerInteraction()
             launchActivity(SecureClipboardManagerActivity::class.java)
+        }
+        view.onSecureClipboardReloadRequested = {
+            if (view === inputView && inputViewActive && view.isSecureClipboardOpen) {
+                registerInteraction()
+                syncSessionPrivacy()
+                refreshClipboardIndex(view, retry = true)
+            }
         }
     }
 
@@ -1196,11 +1282,14 @@ class ZeroInputService : InputMethodService() {
         handler = mainHandler,
         createRecognizer = { OnnxHandwritingRecognizer(OfflineHandwritingRecognizer(applicationContext, graph.publicResources)) },
         resourceRevision = { graph.publicResources.revision },
-        deliver = { values, failed ->
+        deliver = { result ->
             val view = inputView
-            if (inputViewActive && view?.isHandwritingOpen == true &&
-                activeSession?.connectionBinding?.resolve(currentInputConnection) != null) {
-                if (failed) view.renderHandwritingFailure() else view.renderHandwritingCandidates(values.orEmpty())
+            if (view != null && canUseHandwriting(view)) {
+                when (result) {
+                    is HandwritingResult.Candidates -> view.renderHandwritingCandidates(result.values)
+                    HandwritingResult.ResourceUnavailable -> view.renderHandwritingFailure(resourceUnavailable = true)
+                    HandwritingResult.Retry -> view.renderHandwritingFailure(resourceUnavailable = false)
+                }
             }
         },
     ).also { handwritingCoordinator = it }
@@ -1932,23 +2021,27 @@ class ZeroInputService : InputMethodService() {
         view.setAiThinkingVisible(graph.settings.aiThinkingVisible)
         val session = activeSession
         val personalizationAllowed = inputViewActive && session?.controller?.state?.privacy?.personalizationAllowed == true
-        val sensitive = session?.controller?.state?.privacy?.isSensitive == true
-        // Do not offer authenticated private snippets from a password/PIN
-        // editor.  This prevents an accidental secure-clipboard paste into a
-        // credential field while preserving the feature in ordinary editors.
-        val enabled = session != null && graph.settings.secureClipboardEnabled && !sensitive
-        view.renderCopySelectionAvailable(inputViewActive && session != null && !sensitive)
+        view.renderCopySelectionAvailable(inputViewActive && session?.controller?.state?.privacy?.isSensitive == false)
         if (!personalizationAllowed) recentEmojiCache = emptyList()
         if (!personalizationAllowed || personalExpressionRevision != graph.expressions.revision()) {
             personalExpressionCache = PersonalExpressionsUi()
         }
-        if (!enabled) { secureClipboardCache = emptyList(); secureClipboardLoadFailed = false }
         view.renderExpressions(personalizationAllowed, personalExpressionCache, if (personalizationAllowed) recentEmojiCache else emptyList())
-        view.renderSecureClipboard(enabled, if (enabled) secureClipboardCache else emptyList(), enabled && secureClipboardLoadFailed)
-        scheduleLocalPanelRefresh(personalizationAllowed, enabled)
+        scheduleLocalPanelRefresh(personalizationAllowed)
+        refreshClipboardIndex(view)
     }
 
-    private fun scheduleLocalPanelRefresh(personalizationAllowed: Boolean, secureClipboardEnabled: Boolean) {
+    private fun refreshClipboardIndex(view: ZeroInputView, retry: Boolean = false) {
+        val session = activeSession
+        clipboardIndex.refresh(retry) {
+            inputView === view && inputViewActive && session != null && activeSession === session &&
+                session.connectionBinding.resolve(currentInputConnection) != null &&
+                !session.controller.state.privacy.isSensitive && graph.settings.secureClipboardEnabled &&
+                getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false
+        }
+    }
+
+    private fun scheduleLocalPanelRefresh(personalizationAllowed: Boolean) {
         val revision = ++localPanelRevision
         val session = activeSession
         val generation = personalizationWriteGeneration.get()
@@ -1968,38 +2061,18 @@ class ZeroInputService : InputMethodService() {
                 } else {
                     emptyList()
                 }
-                val secureItems = if (secureClipboardEnabled) {
-                    runCatching {
-                        graph.secureClipboard.summaries().mapIndexed { index, item ->
-                            SecureClipboardItemUi(item.id, getString(R.string.secure_clipboard_ordinal, index + 1))
-                        }
-                    }.getOrNull()
-                } else {
-                    emptyList()
-                }
                 mainHandler.post {
                     if (!current() || inputView == null) return@post
                     val currentPersonalizationAllowed =
                         inputViewActive && activeSession?.controller?.state?.privacy?.personalizationAllowed == true
-                    val currentSession = activeSession
-                    val currentSecureClipboardEnabled = currentSession != null &&
-                        graph.settings.secureClipboardEnabled &&
-                        currentSession.controller.state.privacy.isSensitive.not()
                     // Do not retain personal panel data in memory after the
                     // session has become private/disabled, even if the worker
                     // completed a read that started under the old policy.
                     recentEmojiCache = if (currentPersonalizationAllowed) recent else emptyList()
-                    secureClipboardCache = if (currentSecureClipboardEnabled) secureItems.orEmpty() else emptyList()
-                    secureClipboardLoadFailed = currentSecureClipboardEnabled && secureItems == null
                     personalExpressionRevision = personal?.revision ?: -1L
                     personalExpressionCache = if (currentPersonalizationAllowed && personal != null &&
                         personal.revision == graph.expressions.revision()) personal.data.presentation() else PersonalExpressionsUi()
                     inputView?.renderExpressions(currentPersonalizationAllowed, personalExpressionCache, recentEmojiCache)
-                    inputView?.renderSecureClipboard(
-                        currentSecureClipboardEnabled,
-                        if (currentSecureClipboardEnabled) secureClipboardCache else emptyList(),
-                        secureClipboardLoadFailed,
-                    )
                 }
             }
         }.getOrNull()
@@ -2008,10 +2081,7 @@ class ZeroInputService : InputMethodService() {
             recentEmojiCache = emptyList()
             personalExpressionCache = PersonalExpressionsUi()
             personalExpressionRevision = -1L
-            secureClipboardCache = emptyList()
-            secureClipboardLoadFailed = secureClipboardEnabled
             inputView?.renderExpressions(personalizationAllowed, personalExpressionCache, emptyList())
-            inputView?.renderSecureClipboard(secureClipboardEnabled, emptyList(), secureClipboardLoadFailed)
         }
     }
 
@@ -2182,8 +2252,7 @@ class ZeroInputService : InputMethodService() {
         personalExpressionCache = PersonalExpressionsUi()
         personalExpressionRevision = -1L
         inputView?.clearExpressionSession()
-        secureClipboardCache = emptyList()
-        secureClipboardLoadFailed = false
+        clipboardIndex.clear()
     }
 
     private fun reconcileLanguagePackSession(session: InputSession) {

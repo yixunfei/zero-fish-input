@@ -30,7 +30,7 @@ class LanguagePackJsonPlatformTest {
         val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
         val catalog = assets.open("public-resources/catalog.json").bufferedReader().use { it.readText() }
         val packs = PublicResourceCatalog.parse(catalog)
-        assertTrue(packs.any { it.id == "handwriting" })
+        assertTrue(packs.any { it.id == PublicResourceCatalog.HANDWRITING_ID })
         val formatField = Regex("""("format"\s*:\s*)1\b""")
         val fractional = formatField.replace(catalog) { it.value + ".00000000000000001" }
         assertTrue(catalog != fractional)
@@ -138,6 +138,7 @@ class LanguagePackJsonPlatformTest {
         assertEquals("[ \" { \" ]", replacement.manifest.displayName)
         assertEquals(original.key, replacement.key)
         assertEquals(listOf(replacement), installer.listInstalled())
+        assertFalse(installer.remove(original))
         assertArrayEquals(DICTIONARY, File(replacement.directory, DICTIONARY_PATH).readBytes())
         assertTrue(LanguagePackEngineFactory(replacement).isAvailable())
     }

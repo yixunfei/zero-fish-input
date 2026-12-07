@@ -9,8 +9,9 @@ import dev.zeroinput.ime.core.InputSessionState
 internal class CommitFailureNotice(private val context: Context) {
     private var toast: Toast? = null
 
-    fun render(state: InputSessionState?) {
+    fun render(state: InputSessionState?, pendingInHeader: Boolean = false) {
         clear()
+        if (pendingInHeader && state?.commitFailure != null) return
         val message = when (state?.commitFailure) {
             CommitTextResult.REJECTED -> R.string.commit_rejected
             CommitTextResult.UNKNOWN -> R.string.commit_uncertain

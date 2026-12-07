@@ -245,6 +245,18 @@ class InputSessionController(
         replaceEngine()
     }
 
+    /** An action from the recovery UI may only affect the displayed pending edit. */
+    fun recoverPendingCommit(expected: InputSessionState, action: CommitRecoveryAction) {
+        val pending = pendingCommit ?: return
+        if (state !== expected) return
+        when (action) {
+            CommitRecoveryAction.RETRY -> if (pending.result == CommitTextResult.REJECTED) {
+                handlePendingCommit(InputCommand.SelectCandidate(0))
+            }
+            CommitRecoveryAction.DISMISS -> reset()
+        }
+    }
+
     fun reset() {
         val uncertain = pendingCommit?.result == CommitTextResult.UNKNOWN
         pendingCommit = null

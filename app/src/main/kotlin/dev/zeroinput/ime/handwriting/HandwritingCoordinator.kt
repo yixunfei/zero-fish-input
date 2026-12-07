@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.model.OfflineHandwritingRecognizer
+import dev.zeroinput.model.HandwritingResourceUnavailableException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
@@ -17,6 +19,12 @@ internal class OnnxHandwritingRecognizer(private val delegate: OfflineHandwritin
     override fun recognize(strokes: List<FloatArray>, cancelled: () -> Boolean): List<String> =
         delegate.recognize(strokes, cancelled)
     override fun close() = delegate.close()
+}
+
+internal sealed interface HandwritingResult {
+    data class Candidates(val values: List<String>) : HandwritingResult
+    data object ResourceUnavailable : HandwritingResult
+    data object Retry : HandwritingResult
 }
 
 /** Owns each copied stroke buffer until it is cancelled or the worker finishes. */
@@ -56,7 +64,7 @@ internal class HandwritingRequest(private val strokes: List<FloatArray>) {
 internal class HandwritingCoordinator(
     private val handler: Handler,
     private val createRecognizer: () -> HandwritingRecognizer,
-    private val deliver: (List<String>?, Boolean) -> Unit,
+    private val deliver: (HandwritingResult) -> Unit,
     private val resourceRevision: () -> Long = { 0L },
 ) : AutoCloseable {
     private val worker = BoundedExecutors.singleThread("zeroinput-handwriting", queueCapacity = 1)
@@ -71,12 +79,30 @@ internal class HandwritingCoordinator(
     private var delivery: Runnable? = null
     @Volatile private var closed = false
 
+    fun checkResources(available: () -> Boolean) {
+        invalidate()
+        if (closed) return
+        val ticket = generation.get()
+        val resourceTicket = resourceRevision()
+        try {
+            task = worker.submit {
+                if (isCurrent(ticket) && runCatching(available).getOrNull() == false) {
+                    postResult(ticket) {
+                        if (resourceRevision() == resourceTicket) deliver(HandwritingResult.ResourceUnavailable)
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            // A stroke request can still start recognition once the worker is available.
+        }
+    }
+
     fun request(strokes: List<FloatArray>) {
         check(Looper.myLooper() == handler.looper)
         invalidate()
         if (closed || strokes.isEmpty()) return
         val request = HandwritingRequest.copyOf(strokes) ?: run {
-            deliver(emptyList(), false)
+            deliver(HandwritingResult.Candidates(emptyList()))
             return
         }
         val ticket = generation.get()
@@ -84,54 +110,19 @@ internal class HandwritingCoordinator(
         val runnable = Runnable {
             pending = null
             pendingRequest = null
-            if (closed || generation.get() != ticket) {
+            if (!isCurrent(ticket)) {
                 request.cancelQueued()
                 return@Runnable
             }
             try {
                 taskRequest = request
                 task = worker.submit {
-                    request.run { snapshot ->
-                        val cancelled = { closed || generation.get() != ticket || resourceRevision() != resourceTicket ||
-                            Thread.currentThread().isInterrupted }
-                        val outcome = runCatching {
-                            if (cancelled()) emptyList() else {
-                                val revision = resourceRevision()
-                                if (preparedResourceRevision != revision) {
-                                    recognizer?.close()
-                                    recognizer = null
-                                    preparedResourceRevision = revision
-                                }
-                                val engine = recognizer ?: createRecognizer().also { recognizer = it }
-                                engine.recognize(snapshot, cancelled)
-                            }
-                        }
-                        if (outcome.isFailure) {
-                            runCatching { recognizer?.close() }
-                            recognizer = null
-                        }
-                        if (!cancelled()) {
-                            lateinit var callback: Runnable
-                            callback = Runnable {
-                                synchronized(deliveryLock) { if (delivery === callback) delivery = null }
-                                if (!closed && generation.get() == ticket) {
-                                    deliver(outcome.getOrNull(), outcome.isFailure)
-                                }
-                            }
-                            synchronized(deliveryLock) {
-                                if (!closed && generation.get() == ticket) {
-                                    delivery?.let(handler::removeCallbacks)
-                                    delivery = callback
-                                    if (!handler.post(callback)) delivery = null
-                                }
-                            }
-                        }
-                    }
+                    request.run { snapshot -> recognize(snapshot, ticket, resourceTicket) }
                 }
             } catch (_: RejectedExecutionException) {
                 request.cancelQueued()
                 taskRequest = null
-                if (!closed && generation.get() == ticket) deliver(null, true)
+                if (isCurrent(ticket)) deliver(HandwritingResult.Retry)
             }
         }
         pending = runnable
@@ -140,6 +131,52 @@ internal class HandwritingCoordinator(
             pending = null
             pendingRequest = null
             request.cancelQueued()
+        }
+    }
+
+    private fun recognize(strokes: List<FloatArray>, ticket: Long, resourceTicket: Long) {
+        val cancelled = { !isCurrent(ticket) || resourceRevision() != resourceTicket ||
+            Thread.currentThread().isInterrupted }
+        val outcome = if (cancelled()) HandwritingResult.Retry else {
+            val result = runCatching {
+                if (preparedResourceRevision != resourceTicket) {
+                    recognizer?.close()
+                    recognizer = null
+                    preparedResourceRevision = resourceTicket
+                }
+                val engine = recognizer ?: createRecognizer().also { recognizer = it }
+                engine.recognize(strokes, cancelled)
+            }
+            result.fold({ HandwritingResult.Candidates(it) }, { error ->
+                runCatching { recognizer?.close() }
+                recognizer = null
+                when (error) {
+                    is HandwritingResourceUnavailableException -> HandwritingResult.ResourceUnavailable
+                    is InterruptedException -> { Thread.currentThread().interrupt(); return }
+                    is CancellationException -> HandwritingResult.Retry
+                    is Exception, is LinkageError -> HandwritingResult.Retry
+                    else -> throw error
+                }
+            })
+        }
+        postResult(ticket) {
+            deliver(if (resourceRevision() == resourceTicket) outcome else HandwritingResult.Retry)
+        }
+    }
+
+    private fun isCurrent(ticket: Long): Boolean = !closed && generation.get() == ticket
+
+    private fun postResult(ticket: Long, publish: () -> Unit) {
+        lateinit var callback: Runnable
+        callback = Runnable {
+            synchronized(deliveryLock) { if (delivery === callback) delivery = null }
+            if (isCurrent(ticket)) publish()
+        }
+        synchronized(deliveryLock) {
+            if (!isCurrent(ticket)) return
+            delivery?.let(handler::removeCallbacks)
+            delivery = callback
+            if (!handler.post(callback)) delivery = null
         }
     }
 

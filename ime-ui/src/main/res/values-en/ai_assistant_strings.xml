@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ai_assistant_title">AI assistant</string>
-    <string name="ai_assistant_notice">Start chats and device tasks yourself, using your configured model provider.</string>
+    <string name="ai_chat_open_settings">Settings</string>
+    <string name="ai_local_tools">Local tools</string>
+    <string name="ai_local_tools_available">Local tools · Available offline</string>
     <string name="ai_assistant_chat">Chat</string>
     <string name="ai_assistant_fullscreen">Full-screen AI assistant</string>
     <string name="ai_assistant_device">Device tasks</string>

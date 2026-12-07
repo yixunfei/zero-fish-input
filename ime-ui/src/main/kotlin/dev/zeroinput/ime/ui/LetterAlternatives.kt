@@ -1,0 +1,31 @@
+package dev.zeroinput.ime.ui
+
+internal fun letterAlternatives(value: String): List<String>? = when (value.lowercase()) {
+    "q" -> listOf("1")
+    "w" -> listOf("2")
+    "e" -> listOf("3", "€")
+    "r" -> listOf("4")
+    "t" -> listOf("5")
+    "y" -> listOf("6")
+    "u" -> listOf("7")
+    "i" -> listOf("8")
+    "o" -> listOf("9", "°")
+    "p" -> listOf("0")
+    "a" -> listOf("@")
+    "s" -> listOf("$", "§")
+    "d" -> listOf("#")
+    "f" -> listOf("%")
+    "g" -> listOf("&")
+    "h" -> listOf("-")
+    "j" -> listOf("+")
+    "k" -> listOf("(")
+    "l" -> listOf(")")
+    "z" -> listOf("*")
+    "x" -> listOf("#")
+    "c" -> listOf("/")
+    "v" -> listOf(":")
+    "b" -> listOf(";")
+    "n" -> listOf("!")
+    "m" -> listOf("?")
+    else -> null
+}

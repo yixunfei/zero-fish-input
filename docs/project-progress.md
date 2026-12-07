@@ -1,6 +1,59 @@
 # Project status
 
-Updated 2026-12-02.
+Updated 2026-12-04.
+
+## Keyboard toolbar restoration (2026-12-04)
+
+The original horizontal toolbar order and direct keyboard shortcuts have been
+restored. More shows secondary actions in the same header and keeps the keys
+in place. The labeled drawer and its resources have been removed. The AI
+permission prompts, About dialog, sentence capitalization, long-press symbols,
+commit recovery and single-toggle emoji search are retained.
+
+Validation: 700 app/UI host tests passed and two credential-dependent tests
+skipped. All 12 KeyboardToolbarRegressionTest cases passed on the read-only
+API 29 emulator, including direct AI access, private actions, secondary-tool
+order, consistent key positions, privacy revocation and panel return.
+
+## ARM64 test package and emoji search (2026-12-04)
+
+The 00:11 ARM64 APK contains the trust drawer, editor case hints, AI permission
+prompt and About dialog. Emoji search now uses one toggle: search while browsing,
+close while editing. Backspace edits the local draft. Closing returns to the
+emoji list. The focused host suite passed all nine tests. The 10:43 full ARM64
+Debug APK passed content and signature checks, and its DEX and resource table
+no longer contain the removed clear action. Physical ARM64 acceptance is pending.
+
+## Trust and keyboard UX (2026-12-02, zn/input-trust-ux)
+
+The current branch retains the existing single-APK distribution and its Stage 6
+manifest declarations. Ordinary typing and opening AI do not request those
+permissions. The agent settings expose the runtime request for an enabled
+category, with separate buttons for each operation. Confirmation checks the
+current AI configuration and agent policy again. About and feedback uses
+explicit browser links. The idle toolbar shows emoji, eligible private clipboard
+and More. The drawer groups labeled commands. Ordinary English editors can
+supply a sentence-case hint without exposing their text; the bottom QWERTY row
+offers seven long-press symbols.
+
+Reproduce the non-APK checks from the repository root:
+
+```powershell
+./gradlew.bat --offline --no-parallel :app:testDebugUnitTest :ime-ui:testDebugUnitTest `
+  :ime-core:testDebugUnitTest :engine-english:test privacyCheck :app:lintDebug `
+  :app:compileDebugAndroidTestKotlin :app:processReleaseMainManifest "-Pandroid.injected.build.abi=x86_64"
+```
+
+The four module suites reported 928 passes, two live-credential skips and zero
+failures. The privacy check, Debug lint and instrumentation-test compilation
+passed. Debug and Release merged manifests retained all ten Stage 6 permissions
+and disabled backup. Host UI regressions cover 320/360 dp, restricted drawer
+actions, permission cancellation and revocation, actual English letter case,
+and explicit browser feedback.
+
+APK assembly and device installation are deferred by request. When packaging
+resumes, verify fresh-install permission prompts, OEM editor capitalization,
+TalkBack, drawer scrolling and focus return on a device.
 
 ## Current-worktree audit (2026-12-02)
 
@@ -35,6 +88,51 @@ To reproduce the unit run, use the Gradle command below with `--rerun`
 after each unit-test task selector. Offline tooling tests use
 `python -m unittest discover -s <directory> -p 'test_*.py'` with
 `tools/dictionaries`, `tools/resources` and `tools/rime-prebuilt`.
+
+## Product UX review (2026-12-02)
+
+The clear-personalization dialog and export warnings explain when previously
+exported dictionaries and kaomoji can no longer be imported. The keyboard presents
+retry and discard after an editor rejection, and only an end-wait action when
+the receipt is uncertain. Settings Home follows the system IME state and offers
+offline practice for `nihao` and `hello` in a temporary non-learning field.
+
+Language-pack removal identifies the exact version and its fallback. Secure
+Clipboard names its selection-save action consistently and can reload the
+index when the list fails. Handwriting opens its resource row for missing or
+disabled resources and can retry the current strokes after a temporary failure.
+The standalone assistant shows online chat status beside Send and marks local
+tools as available offline when allowed.
+
+The API 37 x86_64 emulator passed 60 platform tests across the product,
+offline-tool and clipboard suites. Public fixtures covered both export
+languages, actual Chinese and English commits, the 240 dp and 360 dp recovery
+layouts at 1.5x font scale, the lite APK's handwriting resource flow, and the
+clipboard's system PIN, expiry and editor switch paths. Some clipboard runs
+with window animations disabled missed the return confirmation. Replays with
+standard animations passed. The local program measured zero model, device,
+document and network calls in its preview loop.
+
+The Android 10 x86_64 emulator passed seven tests covering activation, practice,
+exports, language-pack removal and commit recovery. A separate 240 dp device
+rotation cleared the visible practice draft and preserved the current IME status.
+
+Debug verification passed 1,316 unit tests and skipped two live-provider tests
+that require temporary credentials. Android Lint, `privacyCheck`, both merged
+manifests and the full and lite x86_64 APK content checks passed.
+The ARM64 Debug APK passed signature, ABI and content verification and is
+available locally at `.tmp-evidence/zero-fish-input-product-ux-arm64-v8a-debug.apk`.
+
+```powershell
+./gradlew.bat --offline --no-parallel :app:assembleDebug :app:assembleDebugAndroidTest `
+  testDebugUnitTest :engine-api:test :engine-english:test :engine-dictionary:test `
+  :ai-api:test :local-program:test privacyCheck lintDebug :app:processReleaseMainManifest `
+  -PrequireRime=true "-Pandroid.injected.build.abi=x86_64"
+```
+
+Physical ARM64, TalkBack and the report's participant study remain separate
+acceptance checks. The study results will determine whether candidate expansion
+needs a text label on narrow screens.
 
 ## Repository audit follow-up (2026-12-02)
 

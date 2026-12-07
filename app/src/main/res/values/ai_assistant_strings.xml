@@ -2,10 +2,15 @@
 <resources>
     <string name="ai_assistant_app_name">zero fish AI</string>
     <string name="ai_assistant_open">打开 AI 助手</string>
-    <string name="ai_assistant_ready">已就绪。发送时仅使用你填写的内容及选中的上下文。</string>
+    <string name="ai_assistant_ready">在线对话已就绪</string>
+    <string name="ai_assistant_disabled">AI 总开关已关闭</string>
+    <string name="ai_assistant_chat_offline">在线对话已关闭</string>
+    <string name="ai_assistant_locked">设备已锁定，AI 已暂停</string>
+    <string name="ai_assistant_restricted">当前隐私设置限制 AI 使用</string>
     <string name="ai_assistant_privacy_blocked">当前隐私设置或锁屏状态不允许使用 AI。</string>
     <string name="ai_assistant_configuration_loading">正在读取 AI 配置；暂不可发送。</string>
-    <string name="ai_assistant_configuration_failed">读取 AI 配置失败，请打开设置检查。</string>
+    <string name="ai_assistant_configuration_failed">无法读取 AI 配置</string>
+    <string name="ai_assistant_chat_setup_required">在线对话需要服务和模型</string>
     <string name="ai_assistant_network_disabled">请在 AI 设置中启用 AI 及联网。</string>
     <string name="ai_assistant_configuration_required">请先在 AI 设置中配置服务和模型。</string>
     <string name="ai_device_choose_app">选择目标应用</string>

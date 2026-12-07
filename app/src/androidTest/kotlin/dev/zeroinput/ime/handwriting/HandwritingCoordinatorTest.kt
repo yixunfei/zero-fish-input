@@ -23,9 +23,8 @@ class HandwritingCoordinatorTest {
             val coordinator = HandwritingCoordinator(Handler(Looper.getMainLooper()), {
                 created.incrementAndGet()
                 error("Invalid strokes must not initialize inference")
-            }, { values, failed ->
-                assertTrue(values?.isEmpty() == true)
-                assertTrue(!failed)
+            }, { result ->
+                assertEquals(HandwritingResult.Candidates(emptyList()), result)
                 delivered.incrementAndGet()
             })
             coordinator.request(List(49) { floatArrayOf(.2f, .3f) })
@@ -61,7 +60,10 @@ class HandwritingCoordinatorTest {
                     }
                     override fun close() { closed.countDown() }
                 }
-            }, { values, _ -> results.add(values.orEmpty()); delivered.countDown() })
+            }, { result ->
+                results.add((result as HandwritingResult.Candidates).values)
+                delivered.countDown()
+            })
             coordinator?.request(listOf(floatArrayOf(.2f, .3f)))
         }
         try {
@@ -96,9 +98,9 @@ class HandwritingCoordinatorTest {
                     }
                     override fun close() { closed.countDown() }
                 }
-            }, { values, unavailable ->
-                if (unavailable) failed.countDown()
-                else if (values == listOf("體")) recovered.countDown()
+            }, { result ->
+                if (result == HandwritingResult.Retry) failed.countDown()
+                else if (result == HandwritingResult.Candidates(listOf("體"))) recovered.countDown()
             })
             coordinator?.request(listOf(floatArrayOf(.2f, .3f)))
         }
@@ -132,7 +134,7 @@ class HandwritingCoordinatorTest {
                     }
                     override fun close() { closed.countDown() }
                 }
-            }, { _, _ -> delivered.incrementAndGet() })
+            }, { delivered.incrementAndGet() })
             coordinator?.request(listOf(floatArrayOf(0.2f, 0.3f)))
         }
         assertTrue(started.await(5, TimeUnit.SECONDS))
@@ -142,5 +144,34 @@ class HandwritingCoordinatorTest {
         assertTrue(closed.await(5, TimeUnit.SECONDS))
         instrumentation.waitForIdleSync()
         assertEquals(0, delivered.get())
+    }
+
+    @Test fun confirmedMissingResourceIsDifferentFromNoMatchOrTemporaryFailure() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val delivered = java.util.concurrent.LinkedBlockingQueue<HandwritingResult>()
+        val created = AtomicInteger()
+        lateinit var coordinator: HandwritingCoordinator
+        instrumentation.runOnMainSync {
+            coordinator = HandwritingCoordinator(Handler(Looper.getMainLooper()), {
+                if (created.incrementAndGet() == 1) throw dev.zeroinput.model.HandwritingResourceUnavailableException()
+                object : HandwritingRecognizer {
+                    override fun recognize(strokes: List<FloatArray>, cancelled: () -> Boolean) = emptyList<String>()
+                    override fun close() = Unit
+                }
+            }, { result -> delivered.add(result) })
+            coordinator.checkResources { false }
+        }
+        try {
+            assertEquals(HandwritingResult.ResourceUnavailable, delivered.poll(5, TimeUnit.SECONDS))
+            assertEquals(0, created.get())
+            repeat(2) { attempt ->
+                instrumentation.runOnMainSync { coordinator.request(listOf(floatArrayOf(.2f, .3f))) }
+                val expected = if (attempt == 0) HandwritingResult.ResourceUnavailable else HandwritingResult.Candidates(emptyList())
+                assertEquals(expected, delivered.poll(5, TimeUnit.SECONDS))
+            }
+            assertEquals(2, created.get())
+        } finally {
+            instrumentation.runOnMainSync { coordinator.close() }
+        }
     }
 }

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.InputFilter
 import android.view.View
 import android.view.WindowManager
@@ -272,25 +273,37 @@ class AiAssistantActivity : AppCompatActivity() {
 
     override fun onResume() { super.onResume(); if (::panel.isInitialized) refresh() }
 
-    private fun allowed() = started && !isFinishing && !isDestroyed && AiStandalonePolicy.allows(
-        graph.settings.learningEnabled, graph.settings.incognitoMode,
-        !getSystemService(KeyguardManager::class.java).isKeyguardLocked,
-    )
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refresh()
+    }
+
+    private fun unlocked() = getSystemService(PowerManager::class.java)?.isInteractive == true &&
+        getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+
+    private fun allowed(unlocked: Boolean = unlocked()) = started && !isFinishing && !isDestroyed &&
+        AiStandalonePolicy.allows(graph.settings.learningEnabled, graph.settings.incognitoMode, unlocked)
 
     private fun refresh() {
         if (!started) return
         val config = graph.aiConfigurationSnapshot()
-        val ready = allowed() && config?.enabled == true && config.networkAllowed && config.hasActiveKey()
+        val unlocked = unlocked()
+        val permitted = allowed(unlocked)
+        val localAllowed = permitted && config?.enabled == true
+        val ready = localAllowed && config?.networkAllowed == true && config.hasActiveKey()
         val message = when {
-            !allowed() -> R.string.ai_assistant_privacy_blocked
+            !unlocked -> R.string.ai_assistant_locked
+            !permitted -> R.string.ai_assistant_restricted
             config == null && configurationReadFailed -> R.string.ai_assistant_configuration_failed
             config == null -> R.string.ai_assistant_configuration_loading
-            !config.enabled || !config.networkAllowed -> R.string.ai_assistant_network_disabled
-            !config.hasActiveKey() -> R.string.ai_assistant_configuration_required
+            !config.enabled -> R.string.ai_assistant_disabled
+            !config.networkAllowed -> R.string.ai_assistant_chat_offline
+            !config.hasActiveKey() -> R.string.ai_assistant_chat_setup_required
             else -> R.string.ai_assistant_ready
         }
-        panel.ready(getString(message), ready, graph.settings.aiThinkingVisible)
-        panel.enableLocalTools(allowed() && config?.enabled == true)
+        val showSettings = permitted && !ready && (config != null || configurationReadFailed)
+        panel.ready(getString(message), ready, graph.settings.aiThinkingVisible, showSettings)
+        panel.enableLocalTools(localAllowed)
         workbench.refreshModels()
     }
 

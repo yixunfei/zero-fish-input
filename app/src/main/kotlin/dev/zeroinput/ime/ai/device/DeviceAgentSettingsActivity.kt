@@ -42,6 +42,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
     private val stage6Checks = linkedMapOf<DeviceStage6Capability, MaterialCheckBox>()
     private val stage6PermissionButtons = linkedMapOf<Stage6RuntimePermission, MaterialButton>()
     private var disclosureDialog: AlertDialog? = null
+    private var permissionDialog: AlertDialog? = null
     private val stage6RuntimePermissions = listOf(
         Stage6RuntimePermission(DeviceStage6Capability.CAMERA, R.string.ai_device_agent_stage6_capture, android.Manifest.permission.CAMERA),
         Stage6RuntimePermission(DeviceStage6Capability.MICROPHONE, R.string.ai_device_agent_stage6_capture, android.Manifest.permission.RECORD_AUDIO),
@@ -242,7 +243,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
                     stage6Label(request.capability),
                     getString(request.operationLabel),
                 )
-                setOnClickListener { requestStage6Permission(request) }
+                setOnClickListener { confirmStage6Permission(request) }
             }
             stage6PermissionButtons[request] = button
             content.addView(button)
@@ -274,7 +275,14 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         render()
     }
 
-    override fun onResume() { super.onResume(); if (::status.isInitialized) render() }
+    override fun onResume() {
+        super.onResume()
+        render()
+        // Android may restore this activity before the settings screen has loaded the AI configuration.
+        if (graph.aiConfigurationSnapshot() == null) graph.readAiConfiguration {
+            runOnUiThread { if (!isFinishing && !isDestroyed) render() }
+        }
+    }
 
     private fun spinner(labels: List<String>, height: Int, parent: LinearLayout, isScope: Boolean): Spinner = Spinner(this).apply {
         adapter = ArrayAdapter(this@DeviceAgentSettingsActivity, android.R.layout.simple_spinner_dropdown_item, labels)
@@ -321,7 +329,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
                 graph.settings.deviceAgentStage6DisclosureAccepted
         }
         stage6PermissionButtons.forEach { (capability, button) ->
-            button.isEnabled = capability.capability in stage6Capabilities && stage6Ready(capability.capability)
+            button.visibility = if (stage6Ready(capability.capability)) android.view.View.VISIBLE else android.view.View.GONE
         }
         if (!allowlist.hasFocus()) allowlist.setText(graph.settings.deviceAgentAllowedPackages.sorted().joinToString("\n"))
         enabled.isEnabled = graph.settings.deviceAgentDisclosureAccepted
@@ -457,6 +465,12 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
+    override fun onPause() {
+        permissionDialog?.dismiss()
+        permissionDialog = null
+        super.onPause()
+    }
+
     override fun onDestroy() {
         disclosureDialog?.dismiss()
         disclosureDialog = null
@@ -468,13 +482,17 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         openSystemPage(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
     }
 
-    private fun requestStage6Permission(request: Stage6RuntimePermission) {
-        if (!stage6Ready(request.capability)) return
-        if (ContextCompat.checkSelfPermission(this, request.permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            status.setText(R.string.ai_device_agent_stage6_permission_granted)
-            return
-        }
-        runtimePermissionRequest.launch(request.permission)
+    private fun confirmStage6Permission(request: Stage6RuntimePermission) {
+        val configuration = graph.aiConfigurationSnapshot() ?: return
+        val label = stage6Label(request.capability)
+        val message = getString(R.string.agent_permission_confirm, label, getString(request.operationLabel))
+        permissionDialog?.dismiss()
+        permissionDialog = confirmAgentPermission(this, label, message,
+            eligible = { graph.aiConfigurationSnapshot() === configuration && stage6Ready(request.capability) &&
+                !isFinishing && !isDestroyed },
+            granted = { ContextCompat.checkSelfPermission(this, request.permission) == android.content.pm.PackageManager.PERMISSION_GRANTED },
+            alreadyGranted = { status.setText(R.string.ai_device_agent_stage6_permission_granted) },
+            request = { runtimePermissionRequest.launch(request.permission) })
     }
 
     private fun openSystemWriteSettings() {
@@ -484,7 +502,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
     }
 
     private fun stage6Ready(capability: DeviceStage6Capability): Boolean =
-        graph.deviceAgentPolicySnapshot().permitsStage6(capability)
+        graph.aiConfigurationSnapshot()?.enabled == true && graph.deviceAgentPolicySnapshot().permitsStage6(capability)
 
     private fun openSystemPage(action: String) {
         runCatching { startActivity(Intent(action)) }

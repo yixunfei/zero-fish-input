@@ -57,7 +57,10 @@ class InternalSearchInputTest {
         } }
         await { (labelled(UiR.string.expression_search_input) as TextView).text.toString() == "你好" }
         onMain { assertTrue("Search must never compose or commit into the host editor", activity.editor.text.isEmpty()) }
-        DeviceTouch.tapVisible { labelled(UiR.string.expression_clear_search) }
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_close_search) }
+        await { panel()?.isSearchEditing == false }
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search) }
+        await { panel()?.isSearchEditing == true }
         await { (labelled(UiR.string.expression_search_input) as TextView).text.toString() != "你好" }
         DeviceTouch.tapVisible { views(checkNotNull(panel())).filterIsInstance<KeyboardPanel>().flatMap(::views)
             .filterIsInstance<TextView>().first { it.isShown && it.text.toString() == "n" } }

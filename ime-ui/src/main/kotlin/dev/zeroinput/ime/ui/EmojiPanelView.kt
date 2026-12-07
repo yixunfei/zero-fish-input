@@ -29,7 +29,6 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
     var onFavoriteRequested: (EmojiEntry, Boolean) -> Unit = { _, _ -> }
     var onManageRequested: (String?) -> Unit = {}
     var onSearchModeChanged: (Boolean) -> Unit = {}
-    var onQueryClearRequested: () -> Unit = {}
     var onCaretRequested: (KeyboardAction.MoveDraftCaret) -> Unit = {}
     fun renderCaret(value: DraftCaretUi, preeditLength: Int) {
         queryLabel.renderCaret(if (state.searchActive) value else null, preeditLength)
@@ -151,7 +150,6 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         state.replaceQuery(value)
         refresh()
     }
-    fun clearQuery() { onUserInteraction(); onQueryClearRequested(); state.clearQuery(); refresh() }
 
     fun closeSearch(): Boolean {
         if (!state.searchActive) return false
@@ -185,7 +183,6 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         gravity = Gravity.CENTER_VERTICAL
         addView(searchButton)
         addView(queryLabel)
-        addView(icon(R.drawable.ic_expression_close, R.string.expression_clear_search) { clearQuery() })
         addView(manageButton)
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(48))
     }
@@ -238,8 +235,12 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         }
         queryLabel.text = if (state.searchActive) state.query.ifEmpty { context.getString(R.string.expression_search_hint) }
             else context.getString(state.category.label)
-        searchButton.isSelected = state.searchActive
+        if (searchButton.isSelected != state.searchActive) {
+            searchButton.isSelected = state.searchActive
+            searchButton.setImageResource(if (state.searchActive) R.drawable.ic_expression_close else R.drawable.ic_expression_search)
+        }
         searchButton.contentDescription = context.getString(if (state.searchActive) R.string.expression_close_search else R.string.expression_search)
+        searchButton.tooltipText = searchButton.contentDescription
         manageButton.isEnabled = state.personalizationAllowed
         groups.visibility = if (state.category == EmojiCategory.KAOMOJI) VISIBLE else GONE
         categoryButtons.forEach { (category, button) -> select(button, category == state.category) }

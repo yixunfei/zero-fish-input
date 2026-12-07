@@ -13,7 +13,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
-import dev.zeroinput.ime.BuildConfig
 import dev.zeroinput.ime.R
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.EngineCapability
@@ -116,6 +115,15 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         private set
     var onCategoryChanged: (SettingsCategory) -> Unit = {}
     private val homeStatus = valueText()
+    private var homeActionLabel = R.string.home_keyboard_enable
+    private val homeAction = commandButton(context.getString(homeActionLabel)) {
+        when (homeActionLabel) {
+            R.string.home_keyboard_enable -> onEnableRequested()
+            R.string.home_keyboard_switch -> onSwitchRequested()
+            R.string.home_keyboard_practice -> openKeyboardPractice()
+        }
+    }
+    private val keyboardPractice = KeyboardPracticeView(context).apply { onClose = ::closeKeyboardPractice }
 
     private fun newPage() = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -133,6 +141,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     }
 
     private fun showCategory(target: SettingsCategory) {
+        if (target != SettingsCategory.HOME) closeKeyboardPractice()
         category = target
         scroll.removeAllViews()
         scroll.addView(pages.getValue(target))
@@ -170,6 +179,26 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
 
     fun showFuzzySettings() { navigateTo(SettingsCategory.INPUT); chineseSettings.showFuzzySettings() }
 
+    fun closeKeyboardPractice() {
+        keyboardPractice.close()
+        homeAction.visibility = VISIBLE
+    }
+
+    private fun openKeyboardPractice() {
+        homeAction.visibility = GONE
+        keyboardPractice.open()
+    }
+
+    private fun renderHomeAction(state: SettingsScreenState) {
+        homeActionLabel = when {
+            !state.isEnabled -> R.string.home_keyboard_enable
+            !state.isCurrent -> R.string.home_keyboard_switch
+            else -> R.string.home_keyboard_practice
+        }
+        if (homeActionLabel != R.string.home_keyboard_practice) closeKeyboardPractice()
+        homeAction.setText(homeActionLabel)
+    }
+
     /** Prevents a second AI mutation from racing the encrypted settings write. */
     fun setAiControlsEnabled(enabled: Boolean) {
         aiControlsEnabled = enabled
@@ -187,7 +216,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     private lateinit var promotionThreshold: MaterialButton
     private val modelSwitch = settingSwitch(context.getString(R.string.experimental_model_ranking)) { onModelRankingChanged(it) }
     private val incognitoSwitch = settingSwitch(context.getString(R.string.setting_incognito)) { onIncognitoChanged(it) }
-    private val secureClipboardSwitch = settingSwitch(context.getString(R.string.secure_clipboard)) { onSecureClipboardChanged(it) }
+    private val secureClipboardSwitch = settingSwitch(context.getString(R.string.secure_clipboard_enable_setting)) {
+        onSecureClipboardChanged(it)
+    }
     private val privateDraftSwitch = settingSwitch(context.getString(R.string.private_draft_default)) { onPrivateDraftChanged(it) }
     private val privateDraftCopySwitch = settingSwitch(context.getString(R.string.private_draft_keep_copy)) { onPrivateDraftCopyChanged(it) }
     private val hapticsSwitch = settingSwitch(context.getString(R.string.setting_haptics)) { onHapticsChanged(it) }
@@ -215,7 +246,8 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
@@ -233,8 +265,12 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         stegoSettings.render(state.stegoDefaults)
         enabledStatus.setText(if (state.isEnabled) R.string.setting_enabled else R.string.setting_disabled)
         currentStatus.setText(if (state.isCurrent) R.string.setting_current else R.string.setting_not_selected)
-        homeStatus.setText(if (state.isCurrent) R.string.setting_current else if (state.isEnabled)
-            R.string.setting_not_selected else R.string.setting_disabled)
+        homeStatus.setText(when {
+            !state.isEnabled -> R.string.setting_disabled
+            !state.isCurrent -> R.string.setting_not_selected
+            else -> R.string.setting_current
+        })
+        renderHomeAction(state)
         engineStatus.text = state.engineStatus
         promotionThreshold.text = context.getString(R.string.user_dictionary_threshold_value, state.personalPromotionThreshold)
         promotionThreshold.contentDescription = promotionThreshold.text
@@ -276,7 +312,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     private fun buildContent() {
         buildHome()
         page(SettingsCategory.GENERAL)
-        content.addView(valueText().apply { text = BuildConfig.VERSION_NAME; gravity = Gravity.START })
+        command(context.getString(R.string.trust_about)) { showAboutDialog(context) }
         section(context.getString(R.string.section_input_method))
         content.addView(TextView(context).apply {
             setText(R.string.interface_language)
@@ -302,7 +338,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         content.addView(secureClipboardSwitch)
         command(context.getString(R.string.clipboard_guard_title)) { onClipboardGuardRequested() }
 
-        command(context.getString(R.string.secure_clipboard)) { onSecureClipboardRequested() }
+        command(context.getString(R.string.secure_clipboard_manage_setting)) { onSecureClipboardRequested() }
         command(context.getString(R.string.clear_personal_data)) { onPersonalDataClearRequested() }
         command(context.getString(R.string.clear_secure_clipboard)) { onSecureClipboardClearRequested() }
 
@@ -367,10 +403,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     private fun buildHome() {
         page(SettingsCategory.HOME)
         statusRow(context.getString(R.string.setting_current_keyboard), homeStatus)
-        commandRow(
-            commandButton(context.getString(R.string.setting_enable)) { onEnableRequested() },
-            commandButton(context.getString(R.string.setting_switch)) { onSwitchRequested() },
-        )
+        homeAction.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        content.addView(homeAction)
+        content.addView(keyboardPractice, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         SettingsCategory.entries.filter { it != SettingsCategory.HOME }.forEach { destination ->
             categoryRow(destination.title, destination.summary) { navigateTo(destination) }
             if (destination == SettingsCategory.INPUT) {
@@ -525,7 +560,11 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
             val use = commandButton(context.getString(if (pack.selected) R.string.language_pack_in_use else R.string.language_pack_use)) {
                 if (pack.available) onLanguagePackSelected(pack.key)
             }.apply { isEnabled = pack.available }
-            val remove = commandButton(context.getString(R.string.language_pack_delete)) { onLanguagePackDeleteRequested(pack.key) }
+            val remove = commandButton(context.getString(R.string.language_pack_delete)) {
+                onLanguagePackDeleteRequested(pack.key)
+            }.apply {
+                contentDescription = context.getString(R.string.language_pack_remove_action, pack.displayName, pack.version)
+            }
             listOf(use, remove).forEach { button ->
                 button.minWidth = 0
                 button.minimumWidth = 0

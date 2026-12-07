@@ -1,0 +1,13 @@
+<resources>
+    <string name="trust_about">关于与反馈</string>
+    <string name="trust_releases">查看发布版本</string>
+    <string name="trust_feedback">反馈问题</string>
+    <string name="trust_security">安全说明</string>
+    <string name="trust_license">开源许可</string>
+    <string name="trust_version">ZeroInput %1$s（%2$d）</string>
+    <string name="trust_summary">采用 Apache License 2.0。普通输入完全离线，无需短信、电话、通讯录、日历、相机或麦克风权限。AI 设备代理默认关闭。仅在你开启对应能力、选择具体操作并确认后，才会向 Android 申请该项权限。授权后，每次读取或操作仍需确认。</string>
+    <string name="trust_links">项目链接（浏览器）</string>
+    <string name="trust_no_browser">没有可打开此链接的浏览器</string>
+    <string name="agent_permission_confirm">为“%1$s”的“%2$s”操作申请系统权限？授权后，每次实际操作仍需单独确认。</string>
+    <string name="agent_request_android_permission">向 Android 申请权限</string>
+</resources>
