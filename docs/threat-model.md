@@ -1899,6 +1899,60 @@ the prompt and generation checks reject stale callbacks. See
 
 ## Wrapped natural wording in Debug (2026-11-22)
 
+The [short metrical verse host study](natural-wording-steganography.md#short-metrical-verse)
+uses public fixtures and the separate research AEAD binding. Each envelope is
+sealed once. Its canonical stanza ranking binds the public table, scoring rules
+by version, and selection budget. The receiver re-renders the bounded surface
+to reject alternate spellings of the same ciphertext. The short arithmetic body
+is decoded after authentication, with a 128-byte stream limit, a 64-byte output
+limit and an exact canonical tail check. Observable rhyme and score selection
+change the distribution of the public carrier.
+
+The [compact verse feasibility study](natural-wording-steganography.md#compact-verse-budget)
+authenticates a fixed suite, public header and locally reconstructed profile.
+The Rust fixture checks public length bounds and the expected suite before the
+password KDF, then authenticates before reading the packet length or decompressing.
+Its 24-byte nonce is freshly sampled, and the passphrase suite adds an independent
+16-byte Argon2id salt. A public decoder can determine the exact envelope size
+from the poem. The tested padding preserves the previous compressed-packet length
+classes for a given body selector. Smaller alignments disclose finer classes.
+The fixed suite gives up independent wrapped layer keys and algorithm diversity.
+Persistent ratchet state would add rollback, synchronization and recovery risks.
+
+The [paired trial](natural-wording-steganography.md#compact-verse-paired-trial)
+found a fixed four-line ending at the 136-byte shared-key and 152-byte
+passphrase sizes. Each of these sizes accounted for 94 of 192 short carriers
+in its suite. Fresh nonces still mapped to the same ending within each affected
+size. This observable pattern contributed to withdrawing the candidate from
+Android consideration. The trial measured repetition on public samples.
+
+The [separate host ablations](natural-wording-steganography.md#compact-surface-ablation)
+authenticated the raw bypass bit inside the encrypted length field with a
+distinct profile binding. The receiver validates UTF-8 and size for raw and
+compressed bodies after authentication. The host length-routing trial requires
+one unique canonical interpretation with a matching public wire size and suite
+before deriving a key. The short route retained its fixed endings. Comparing
+surface arms used one shared study binding on public fixtures.
+
+The [original-table protocol review](natural-wording-steganography.md#compact-seven-protocol-review)
+binds one specific seven-character table, body model and compressed format.
+The public header permits identification of the candidate suite and size class.
+The random-key suite consumes the full decoded factor. The password suite
+uses a separate salt for Argon2id and the nonce for HKDF extraction.
+One AEAD protects the body. A compromised shared credential exposes retained
+messages and a valid carrier can be replayed. A separate Debug profile would
+need explicit selection to preserve the meaning of file factors, KDF settings
+and selected algorithm stages. The public fixture interop exercises the host
+implementations. Revocation and memory pressure on a device remain open.
+
+The [v2 host capacity fix](natural-wording-steganography.md#compact-seven-capacity-repair)
+binds the frozen GB18030 mapping and preset dictionary into key derivation and
+associated data. Both receivers reject messages sealed under the v1 binding.
+Only an authenticated packet reaches body decoding. For mode 4 the receiver
+checks the preset dictionary, limits inflation to four times the declared UTF-8
+size, requires an exact stream end and validates conversion to the declared
+1–2,048 UTF-8 bytes without NUL. An observer still sees the resulting size class.
+
 | Threat | Control |
 | --- | --- |
 | Offline guessing of a user-selected short passphrase | The preview flow accepts nonempty passphrases and shows the guessing risk. Password credentials use Argon2id and a fresh salt. A separately kept random key file supplies an additional independent factor. The credential protecting the metadata determines the cost of guessing it |

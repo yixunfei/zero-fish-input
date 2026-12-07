@@ -599,6 +599,11 @@ binding. The trial uses the existing foreground lifetime and private source
 controls. Its public text can expose the message's length bucket.
 [Proposed trial protocol and release gates](docs/adr/0041-natural-wording-trial.md)
 
+The host-only compact seven-character trial uses public fixtures. Its capacity
+fallback binds the frozen character mapping and dictionary and verifies the
+complete authentication tag before bounded decompression.
+[Host trial scope and checks](docs/natural-wording-steganography.md#compact-seven-capacity-repair)
+
 Only bounded editor selection, plain-text share/PROCESS_TEXT and newly authenticated
 private-vault reads supply carriers. On 2026-11-19 the user explicitly authorized
 one-shot system Paste through COVER/SECRET/CARRIER long-press source menus only

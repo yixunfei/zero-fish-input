@@ -451,6 +451,42 @@ class StegoKeyboardIntegrationTest {
         assertWordingNoticeIsVisible(dev.zeroinput.ime.R.string.stego_wording_key_ready)
     }
 
+    @Test fun verseOverflowShowsRecoveryBesideTheAction() =
+        assertCapacityNotice(mapped = false)
+
+    @Test fun mappingOverflowShowsRecoveryBesideTheAction() =
+        assertCapacityNotice(mapped = true)
+
+    private fun assertCapacityNotice(mapped: Boolean) = withEditor { activity ->
+        Device.onMain { keyboard().onTextStegoRequested() }
+        val resources = onMain { keyboard().resources }
+        if (mapped) {
+            Device.onMain { keyboard().textStegoPanel.onAction(StegoAction.TRANSPORT) }
+            Device.click(resources.getString(dev.zeroinput.ime.R.string.stego_mapping))
+            Device.click(resources.getStringArray(dev.zeroinput.ime.R.array.stego_mapping_names).first())
+        } else selectWording(dev.zeroinput.ime.R.string.stego_wording_seven)
+        val random = java.util.Random(8177)
+        val sample = String(CharArray(682) { (0x800 + random.nextInt(0x4e00 - 0x800)).toChar() })
+        Device.onMain {
+            val view = keyboard()
+            view.dispatchKeyboardAction(KeyboardAction.LiteralText(sample))
+            view.textStegoPanel.onAction(StegoAction.CREDENTIAL)
+            view.dispatchKeyboardAction(KeyboardAction.LiteralText("public capacity fixture"))
+            view.textStegoPanel.onAction(StegoAction.PREPARE)
+        }
+        val notice = if (mapped) dev.zeroinput.ime.R.string.stego_mapping_capacity
+            else dev.zeroinput.ime.R.string.stego_wording_capacity
+        await(45_000) { onMain { resources.getString(notice) in labels(keyboard().textStegoPanel) } }
+        assertWordingNoticeIsVisible(notice)
+        Device.onMain {
+            val panel = keyboard().textStegoPanel
+            assertEquals("", activity.editor.text.toString())
+            assertFalse(sample in labels(panel))
+            panel.onAction(StegoAction.REVEAL)
+            assertTrue(sample in labels(panel))
+        }
+    }
+
     private fun assertWordingNoticeIsVisible(label: Int) {
         Device.onMain {
             val panel = keyboard().textStegoPanel

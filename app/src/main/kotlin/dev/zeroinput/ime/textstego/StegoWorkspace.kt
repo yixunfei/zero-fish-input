@@ -135,7 +135,7 @@ internal class StegoWorkspace(
             val max = when (target) { StegoField.COVER -> 512; StegoField.SECRET -> 2048; else -> 8192 }
             val draft = LocalDraftInput(graph, { main.post(it) }, main::removeCallbacks,
                 render = { _, _, state -> states[target] = state; if (field == target) render() }, maxChars = max,
-                onLengthLimit = { notify(R.string.stego_length_limit) }, renderCaret = { carets[target] = it },
+                onLengthLimit = { notify(lengthLimitNotice(target)) }, renderCaret = { carets[target] = it },
                 maxUtf8Bytes = StegoPastePolicy.maxBytes(target), emitCommittedText = false,
                 preserveTextOnRejectedBackspace = true)
             drafts[target] = draft
@@ -686,7 +686,7 @@ internal class StegoWorkspace(
         val draft = drafts[input] ?: return
         val credentialIssue = wordingCredentialIssue()
         val problem = when {
-            draft.submissionBlockReason == LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT -> R.string.stego_length_limit
+            draft.submissionBlockReason == LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT -> lengthLimitNotice(input)
             draft.length == 0 && draft.submissionBlockReason == null ->
                 if (decrypt) R.string.stego_wording_carrier_required else R.string.stego_secret_required
             !decrypt && options.stages.isEmpty() -> R.string.stego_choose_algorithm
@@ -844,7 +844,9 @@ internal class StegoWorkspace(
                 val failure = if (naturalWordingSelected && delivery.failure == R.string.stego_failed) {
                     if (decrypt) R.string.stego_wording_open_failed else R.string.stego_wording_generate_failed
                 } else delivery.failure
-                if (naturalWordingSelected && decrypt && failure != R.string.stego_file_missing &&
+                if (!decrypt && (failure == R.string.stego_wording_capacity || failure == R.string.stego_mapping_capacity))
+                    field = StegoField.SECRET
+                else if (naturalWordingSelected && decrypt && failure != R.string.stego_file_missing &&
                     failure == wordingCredentialIssue()) field = StegoField.CREDENTIAL
                 notify(failure)
             }
@@ -924,7 +926,8 @@ internal class StegoWorkspace(
             else -> view.context.getString(notice ?: if (decrypt) R.string.stego_shared_ready else R.string.stego_intro)
         }
         val detached = decrypt && !naturalWordingSelected && StegoCarrierCodec.isDetached(drafts[StegoField.CARRIER]?.committedText().orEmpty())
-        val pinNotice = decrypt || naturalWordingSelected || notice == R.string.stego_system_paste_no_text
+        val pinNotice = decrypt || naturalWordingSelected || notice == R.string.stego_system_paste_no_text ||
+            notice == R.string.stego_secret_length_limit || notice == R.string.stego_mapping_capacity
         val weakPassword = !decrypt && !busy && !preview && !hasResult && mode.password && weakStegoPassphrase(credential)
         val actionNotice = if (weakPassword && notice == null) view.context.getString(R.string.stego_weak_passphrase)
         else if (pinNotice && !busy && !preview && !hasResult)
@@ -991,12 +994,16 @@ internal class StegoWorkspace(
         val draft = drafts[target] ?: return null
         val chars = draft.submittedChars()
         if (chars == null) {
+            field = target
             notify(if (draft.submissionBlockReason == LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT)
-                R.string.stego_length_limit else R.string.stego_composition_unfinished)
+                lengthLimitNotice(target) else R.string.stego_composition_unfinished)
             render()
         }
         return chars
     }
+
+    private fun lengthLimitNotice(target: StegoField) =
+        if (target == StegoField.SECRET) R.string.stego_secret_length_limit else R.string.stego_length_limit
 
     private fun editable(): Boolean = current() && gate.phase == Phase.EDITING
     private fun touch() { draftInteraction++; gate.touch(); onDraftActivity() }

@@ -52,7 +52,7 @@
     <string name="stego_system_paste_no_text">系统剪贴板中没有可用于此字段的单条纯文本。请复制完整内容后重试。</string>
     <string name="stego_wording_generate_failed">生成失败，请核对正文和凭据后重试。</string>
     <string name="stego_wording_open_failed">解密失败，请核对载体样式、原字、标点、换行和凭据。</string>
-    <string name="stego_wording_capacity">正文压缩后仍超出载体上限，请缩短正文后重试</string>
+    <string name="stego_wording_capacity">当前样式装不下整段正文。请把正文分段，每段单独生成，或在载体菜单改选「可见 Base64url」。</string>
     <string name="stego_wording_preview">正文 %1$d B / 全文 %2$d B（UTF-8）· 利用率 %3$.2f%%\n请检查全文，确认后插入输入框。</string>
     <string name="stego_wording_explanation">此版本提供 Unicode 和可见载体。两种载体都可被识别。</string>
     <string name="stego_wording_local_note">如需生成集句或窗边随笔，请返回键盘，在「隐」中选择自然措辞。</string>
@@ -109,6 +109,7 @@
     <string name="stego_invalid_bits">主密钥长度须为 256–4096 位，且为 8 的倍数；算法子密钥位数不变</string>
     <string name="stego_paste_return">已读取。返回原输入框后点击“隐”继续；原草稿已清除。</string>
     <string name="stego_length_limit">刚才的输入超出上限，尚未加入正文。按一次退格撤销此次输入，再提交已有正文，或缩短后重输。秘密正文最多 2048 个 UTF-8 字节（约 682 个汉字），公开文本最多 512 个 UTF-16 单位，待解密文本最多 8192 个单位 / 16384 字节。</string>
+    <string name="stego_secret_length_limit">每段秘密正文最多 2048 个 UTF-8 字节。刚才的输入超限。按一次退格可保留已输入的部分，其余正文请另起一段生成。</string>
     <string name="stego_composition_unfinished">当前组合输入尚未完成，请先选词完成输入，或按退格撤销后再试。</string>
     <plurals name="stego_expiry_warning">
         <item quantity="other">空闲草稿将在 %1$d 秒后清除；输入或点击字段可继续编辑</item>
@@ -152,7 +153,7 @@
         <item>第三个符号</item>
         <item>第四个符号</item>
     </string-array>
-    <string name="stego_mapping_capacity">映射结果过长。请缩短正文或选择较短的映射符号。</string>
+    <string name="stego_mapping_capacity">映射结果超出载体上限。请把正文分段，每段单独生成，或选择符号较短的映射。</string>
     <string name="stego_mapping_missing">本机缺少此消息使用的词典。请在隐写设置中添加相同顺序的四个符号，再重新打开全文。</string>
     <string name="stego_mapping_preview">%1$s预览（开头）\n%2$s\n全文 %3$d 个 UTF-16 单位</string>
 </resources>

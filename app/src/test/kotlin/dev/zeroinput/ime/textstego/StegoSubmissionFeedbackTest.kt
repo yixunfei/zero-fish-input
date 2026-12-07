@@ -46,6 +46,26 @@ class StegoSubmissionFeedbackTest {
         try { assertEquals("A".repeat(512), String(chars)) } finally { chars.fill('\u0000') }
     }
 
+    @Test fun retryFromCredentialRoutesBackspaceToTheOverBudgetSecret() = withWorkspace { workspace, cover, notices ->
+        assertTrue(cover.replaceCommittedText("public cover"))
+        workspaceAction(workspace, StegoAction.SECRET)
+        val accepted = "A".repeat(2048)
+        workspace.type(KeyboardAction.LiteralText(accepted))
+        workspace.type(KeyboardAction.LiteralText("x"))
+        workspaceAction(workspace, StegoAction.CREDENTIAL)
+        workspace.type(KeyboardAction.LiteralText("fixture"))
+        workspaceAction(workspace, StegoAction.REVEAL)
+        workspaceAction(workspace, StegoAction.PREPARE)
+        assertEquals(R.string.stego_secret_length_limit, notices.last())
+        assertEquals(StegoField.SECRET, field(workspace, "field"))
+        assertEquals(false, field(workspace, "reveal"))
+        workspace.type(KeyboardAction.Backspace)
+        val draft = (field(workspace, "drafts") as Map<*, *>)[StegoField.SECRET] as LocalDraftInput
+        val recovered = requireNotNull(draft.submittedChars())
+        try { assertEquals(accepted, String(recovered)) } finally { recovered.fill('\u0000') }
+        assertEquals("fixture", field(workspace, "credential").toString())
+    }
+
     private fun withWorkspace(check: (StegoWorkspace, LocalDraftInput, MutableList<Int>) -> Unit) {
         val app = RuntimeEnvironment.getApplication() as ZeroInputApplication
         val view = ZeroInputView(ContextThemeWrapper(app, R.style.Theme_ZeroInput))

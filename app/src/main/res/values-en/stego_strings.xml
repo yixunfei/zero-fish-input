@@ -52,7 +52,7 @@
     <string name="stego_system_paste_no_text">The system clipboard has no single plain-text item that fits this field. Copy the complete text and try again.</string>
     <string name="stego_wording_generate_failed">Generation failed. Check the secret text and credential, then try again.</string>
     <string name="stego_wording_open_failed">Decryption failed. Check the carrier style, original characters, punctuation, line breaks, and credential.</string>
-    <string name="stego_wording_capacity">The compressed text exceeds carrier capacity. Shorten the secret and try again.</string>
+    <string name="stego_wording_capacity">This style cannot fit the whole message. Split the secret text and generate each part separately, or choose Visible Base64url from the carrier menu.</string>
     <string name="stego_wording_preview">Secret %1$d B / full text %2$d B (UTF-8) · utilization %3$.2f%%\nReview the full text before inserting it.</string>
     <string name="stego_wording_explanation">This build offers Unicode and visible carriers. Both can be detected.</string>
     <string name="stego_wording_local_note">To generate verse or window observations, open hidden messages from the keyboard and select Natural wording.</string>
@@ -109,6 +109,7 @@
     <string name="stego_invalid_bits">Master key length must be 256–4096 bits in multiples of 8. Cipher key widths stay unchanged.</string>
     <string name="stego_paste_return">Read complete. Return to the original field and tap Stego to continue. Previous drafts were cleared.</string>
     <string name="stego_length_limit">The last input exceeded the limit and was not added. Press backspace once to discard it, then submit the accepted text or shorten it and retype. Secret: 2048 UTF-8 bytes (about 682 Chinese characters); cover: 512 UTF-16 units; carrier: 8192 units / 16384 bytes.</string>
+    <string name="stego_secret_length_limit">Each part can hold up to 2048 UTF-8 bytes of secret text. The last input exceeded that limit. Press Backspace once to keep the accepted text, then generate the rest separately.</string>
     <string name="stego_composition_unfinished">The current composition is unfinished. Select a candidate to finish it, or press backspace to cancel it, then try again.</string>
     <plurals name="stego_expiry_warning">
         <item quantity="one">Inactive draft clears in %1$d second. Type or tap a field to continue editing.</item>
@@ -153,7 +154,7 @@
         <item>Third token</item>
         <item>Fourth token</item>
     </string-array>
-    <string name="stego_mapping_capacity">The mapped result is too long. Shorten the message or choose shorter tokens.</string>
+    <string name="stego_mapping_capacity">The mapped text exceeds the carrier limit. Split the secret text and generate each part separately, or choose a mapping with shorter tokens.</string>
     <string name="stego_mapping_missing">Add the same four tokens in the same order in steganography settings, then reopen the complete message.</string>
     <string name="stego_mapping_preview">%1$s preview (beginning)\n%2$s\nFull message: %3$d UTF-16 units</string>
 </resources>

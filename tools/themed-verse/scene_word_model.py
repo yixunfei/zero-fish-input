@@ -97,16 +97,20 @@ def load_model(data):
     }
 
 
-def encode_body(raw, word, codecs):
+def word_packets(raw, word, codecs):
     tokens = word.tokenize(raw)
     streams = {5: word.encode_tokens(tokens),
                **{mode: codec.encode(tokens)[0] for mode, codec in codecs.items()}}
-    streams = {mode: data for mode, data in streams.items() if len(data) <= 2045}
-    if not streams:
+    packets = [bytes([mode]) + len(raw).to_bytes(2, "big") + stream
+               for mode, stream in streams.items() if len(stream) <= 2045]
+    if not packets:
         raise CapacityError("body capacity")
+    return packets
+
+
+def encode_body(raw, word, codecs):
     # Same padded-size and mode-order tie break as the current Debug body.
-    mode = min(streams, key=lambda i: ((len(streams[i]) + 39 + 63) // 64, i))
-    return bytes([mode]) + len(raw).to_bytes(2, "big") + streams[mode]
+    return min(word_packets(raw, word, codecs), key=lambda p: ((len(p) + 36 + 63) // 64, p[0]))
 
 
 def decode_body(packet, word, codecs):

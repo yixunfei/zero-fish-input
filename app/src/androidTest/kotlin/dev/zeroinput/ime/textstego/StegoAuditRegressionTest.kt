@@ -75,16 +75,16 @@ class StegoAuditRegressionTest {
             panel.onAction(StegoAction.SECRET)
             view.dispatchKeyboardAction(KeyboardAction.LiteralText("汉".repeat(682) + "ab"))
             view.dispatchKeyboardAction(KeyboardAction.LiteralText("汉"))
-            assertTrue(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_length_limit) })
+            assertTrue(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_secret_length_limit) })
             panel.onAction(StegoAction.PREPARE)
-            assertTrue(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_length_limit) })
+            assertTrue(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_secret_length_limit) })
             assertFalse(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_busy) })
             panel.onAction(StegoAction.CLEAR_FIELD); confirmDialog()
         }
         Device.instrumentation.waitForIdleSync()
         Device.onMain {
             view.dispatchKeyboardAction(KeyboardAction.LiteralText("short public fixture"))
-            assertFalse(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_length_limit) })
+            assertFalse(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_secret_length_limit) })
         }
     }
 

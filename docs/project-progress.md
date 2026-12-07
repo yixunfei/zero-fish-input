@@ -1,6 +1,91 @@
 # Project status
 
-Updated 2026-12-04.
+Updated 2026-12-07.
+
+## Keyboard capacity notices (2026-12-07)
+
+The send panel shows recovery guidance beside the action buttons. A natural
+wording overflow suggests generating the secret in separate parts or selecting
+Visible Base64url. A mapping overflow also offers shorter symbols. A rejected
+secret edit explains the 2,048-byte input limit and how to keep the accepted text.
+On an API 37 emulator a 2,046-byte public draft triggered both carrier errors.
+Capacity errors return editing focus to the secret field. A regression test
+starts from a revealed credential, retries an over-budget draft, and verifies
+that Backspace preserves both the accepted secret and the credential. Four
+device cases passed in portrait, narrow dark mode and a wide layout. The Debug
+build, 51 related JVM tests, two Rust tests, Lint and privacyCheck passed.
+[Keyboard usage](../README.md)
+
+## Compact seven-character protocol review (2026-12-07)
+
+The v2 host profile recovered the last capacity failure, pg-23835. Its complete
+random-key and passphrase envelopes fell from 1,416 and 1,432 bytes to 1,096 and
+1,112. Both fit below the original seven-character table's guaranteed 1,229-byte
+limit. Each sender and credential suite recovered 192/192 short and 40/40 long
+bodies. Each suite kept the original body packet for the other 231 inputs.
+The v2 binding includes the frozen GB18030 map and preset dictionary.
+The host batch also sends a 2,048-byte synthetic body with no legal ZWC1 packet.
+Both directions in both suites recovered it from the final carrier. An invalid
+credential or out-of-range data field in a JVM batch only rejects its own case.
+The review recommends a separately selected Debug profile. Keyboard integration,
+on-device cost and cancellation checks, and independent security review remain open.
+[Original wire review](natural-wording-steganography.md#compact-seven-protocol-review) ·
+[Capacity fix, regression results and commands](natural-wording-steganography.md#compact-seven-capacity-repair)
+
+## Compact envelope with the original seven-character table (2026-12-07)
+
+Holding the Debug body codec and seven-character table fixed raised long-text
+recovery from 28/40 to 39/40 with either compact credential suite. All 28
+previously successful carriers shortened and all nine previous regressions
+recovered. An authenticated raw bypass fired for 9/192 short bodies and 0/40
+long bodies. None crossed a padding bucket. Routing complete envelopes over
+256 bytes to the original table retained 39/40, while the 64-choice short
+route produced the same ending for all 97 larger short carriers in each suite.
+The original-table compact candidate merits protocol review. Automatic short
+metrical routing remains a host experiment.
+[Ablations and reproduction](natural-wording-steganography.md#compact-surface-ablation)
+
+## Compact verse profile evaluation (2026-12-07)
+
+The paired trial is complete. The fixed-suite, original-bucket, 64-choice
+combination was withdrawn from consideration for Android in this round.
+Against the compiled Debug seven-character codec, both compact suites shortened
+and recovered every one of the 192 short messages. Within each suite, 94
+messages ended with the same four lines. Across 40 locked calibration texts,
+the Debug codec recovered 28 and each compact suite recovered 19. Every one
+of those 19 texts grew longer. The paired tools and report are retained as
+host evidence. Android continues to use its wrapped seven-character profile.
+[Paired results and affected samples](natural-wording-steganography.md#compact-verse-paired-trial)
+
+With the same 192 public short bodies and 64 stanza choices, the host
+fixed-suite XChaCha20-Poly1305 candidate kept the existing compressed-packet
+length classes. Both the shared-key and standard Argon2id passphrase fixtures
+recovered all 192 originals. Median / P95 lengths were 14 / 27 stanzas with a
+shared key and 17 / 30 with a passphrase, compared with 52 / 64 for the wrapped
+host baseline. A simulated 16-byte alignment traded four observable sample
+sizes for a shorter tail. Eight and sixteen stanza choices retained the tested
+rhymes but reduced adjacent scenery matches to 47.3% and 60.4%.
+These earlier budget figures used the host metrical carrier on both sides.
+[Accounting, experiments and commands](natural-wording-steganography.md#compact-verse-budget)
+
+## Short messages in metrical verse (2026-12-07)
+
+A host experiment measured 192 public 12-, 15- and 16-Han sentences using the
+frozen word model. An integer bigram stream with EOF saved a 64 B wrapped bucket
+for three messages. The remaining 189 used the existing body writer. The current
+seven-character surface admits 60.29 bits across four lines. Four modern Mandarin
+metrical forms and four rhyme groups admit 47.67 bits, falling to 41.67 with
+64 canonical alternatives per digit. This raised adjacent scenery-family matches
+from 70.4% on the frozen control to 82.7%. Median complete UTF-8 length grew from
+3,491 to 5,043 B. The proposed one-stanza target exceeds the supported capacity.
+
+All four surfaces recovered the same 192 public transport fixtures. A fresh
+authenticated host run recovered all 192 messages with the 64-choice surface.
+Wrong keys, profile or tag changes, alternate spellings, truncation and bounds
+rejected. The existing Android wording/body and wrapped-envelope JVM suites
+passed 13 tests and privacyCheck passed. The experiments are host-only.
+Independent reading, detection and device cost remain open.
+[Results and reproduction commands](natural-wording-steganography.md#short-metrical-verse)
 
 ## Keyboard toolbar restoration (2026-12-04)
 
