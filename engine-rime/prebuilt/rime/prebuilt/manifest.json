@@ -1,11 +1,11 @@
 {
   "format": 1,
   "assetVersion": "11",
-  "sourceIdentity": "2d8ce9b008aa87fe4a77f0c5",
+  "sourceIdentity": "4c68bc8a32e5960431d84dce",
   "grammar": "none",
-  "generation": "ae165bd3c065ad102852eda9",
+  "generation": "7129a71846ca2c6192a8b7ae",
   "rime": "1.13.1",
-  "publicDictionaryMetadataSha256": "6e9cc9b7038698ad500fe75657bd7083cd148baac9261ed9d0703a31b539547f",
+  "publicDictionaryMetadataSha256": "51739bfa225840df169e07f30c5a52df6c5529ed98bcacb8b437ea8b38a487a8",
   "rimeCommit": "1c23358157934bd6e6d6981f0c0164f05393b497",
   "binaryFormats": {
     "zeroinput_public.table.bin": "Rime::Table/4.0",
@@ -15,26 +15,26 @@
   "sourceFiles": {
     "default.yaml": "062305b44bd744437e19785d796de8b58b6f9ee956c9fb95a179f4a9a58ff84b",
     "zeroinput_pinyin.schema.yaml": "559da5c64d27f57f1823226cc981550bebf0883d0a78e36907383c385aebfa3f",
-    "zeroinput_public.dict.yaml": "a24d250eda453f097d0b8bce51d2c670d9422efdc8cb38399683115ad4cb3156"
+    "zeroinput_public.dict.yaml": "883559db5801de2c4c6790de6e67c26f35b7962afb09d5cc966226b61ba36c48"
   },
   "files": {
     "zeroinput_public.table.bin.xz": {
-      "bytes": 74179788,
-      "sha256": "b71b535aee82b92a8da5bb45938868b8de486dacf9327e1db7f867f6d61227cb",
-      "archiveBytes": 25464232,
-      "archiveSha256": "9dccacda92ea8a72bae1df956cb7fe741df8d01a5b71086931a4e4ca3a471978"
+      "bytes": 78336656,
+      "sha256": "22e3cd12624d027aa485fe899464211d60c99bb40ec4d6f55480b5d7476c3145",
+      "archiveBytes": 26124208,
+      "archiveSha256": "08c9a4f49b08f14508d6d288a94e1eebd1938bc87170a913a5e5d0770784ddee"
     },
     "zeroinput_pinyin.prism.bin.xz": {
-      "bytes": 22192,
-      "sha256": "38366d7c2988fb201ef7de9f228496f1d1d19245d97536a5c26c1e4aabb1c893",
-      "archiveBytes": 3460,
-      "archiveSha256": "aa4b703adb320158bcdfd2b550a1612876feff9d86fa137dc5967a0d63852b00"
+      "bytes": 22232,
+      "sha256": "a9542c821ef820c36eb47f9aadf1b155754521fc77e60453d02cc888f7d57873",
+      "archiveBytes": 3352,
+      "archiveSha256": "62a978942812d96fb7d4aee3fc01b99064cae7d1c4d690103a57e13a0dc513e2"
     },
     "zeroinput_public.reverse.bin.xz": {
-      "bytes": 263796,
-      "sha256": "a2f1298e25f9f313689668191b8969746344c7f40437f112ad691692dfa53e7f",
-      "archiveBytes": 77240,
-      "archiveSha256": "b5d7d50ddca4daeff579f907edb477d109660b58cdb2490f08dd3993991cec3f"
+      "bytes": 263820,
+      "sha256": "3b0226fbeeed2112dca775add08e8041117a0da98da14603220cf839f04fba2f",
+      "archiveBytes": 77212,
+      "archiveSha256": "a96bbfb4470463a99a9b1e8554bce7111562ceec9fd9592365032942a8378490"
     }
   }
 }
