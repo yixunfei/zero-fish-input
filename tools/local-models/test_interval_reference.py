@@ -1,8 +1,12 @@
 import hashlib
 import hmac
+from pathlib import Path
 import unittest
 
 import interval_reference as codec
+from check_full_envelope import OPENING, PROFILE as FULL_PROFILE, SALT as FULL_SALT
+from check_full_envelope import encode as encode_full, fixture_render, fixture_row, fixture_tokenize
+from check_full_envelope import public_root as full_public_root
 
 
 BOOTSTRAP = bytes.fromhex('ad7ee4c4adc331c623f5fa58cabc284a')
@@ -187,6 +191,54 @@ class TestVisibleCarrier(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, 'Noncanonical visible fixture tokenization'):
             self.encode(tokenize=merge)
+
+
+class TestFullEnvelopeLimits(unittest.TestCase):
+    def frozen_envelope(self):
+        root = Path(__file__).resolve().parents[2]
+        path = root / 'security/src/test/resources/message/rustcrypto-v1.txt'
+        line = next(line for line in path.read_text(encoding='utf-8').splitlines()
+                    if line.startswith('# envelope-aes='))
+        return bytes.fromhex(line.partition('=')[2])
+
+    def test_full_independent_aes_vector_recovered_from_the_visible_fixture(self):
+        envelope = self.frozen_envelope()
+        self.assertEqual(len(envelope), 162)
+        carrier = encode_full(envelope)
+        self.assertTrue(carrier.startswith(OPENING + '\n\n'))
+        self.assertEqual(hashlib.sha256(carrier.encode('utf-8')).hexdigest(),
+                         'f15b9a8733ad37500c6a1f6b4d4367502abf27e58451f776cfac813dc0f80360')
+
+        def check_receive(value, salt, profile, opening):
+            self.assertEqual((value, salt, profile, opening),
+                             (envelope, FULL_SALT, FULL_PROFILE, (OPENING + '\n\n').encode('utf-8')))
+            return value
+
+        recovered = codec.decode_visible_carrier(carrier, FULL_PROFILE, full_public_root, fixture_row,
+                                                 check_receive, fixture_tokenize, fixture_render, max_envelope_bytes=162)
+        self.assertEqual(recovered, envelope)
+
+    def test_legacy_bound_rejects_full_vector_before_authentication(self):
+        carrier = encode_full(self.frozen_envelope())
+        with self.assertRaisesRegex(ValueError, 'length exceeds'):
+            codec.decode_visible_carrier(carrier, FULL_PROFILE, full_public_root, fixture_row,
+                                         lambda *_: self.fail('The legacy fixture accepted a wider frame'),
+                                         fixture_tokenize, fixture_render)
+
+    def test_wire_size_limit_and_invalid_profile_bounds(self):
+        envelope = bytes(range(255))
+        tokens = codec.encode_carrier(envelope, FULL_SALT, FULL_PROFILE, full_public_root, fixture_row,
+                                      max_envelope_bytes=255)
+        recovered = codec.decode_carrier(tokens, FULL_PROFILE, full_public_root, fixture_row,
+                                         lambda value, *_: value, max_envelope_bytes=255)
+        self.assertEqual(recovered, envelope)
+        for bound in (0, 256, True, 162.0):
+            with self.subTest(bound=bound), self.assertRaisesRegex(ValueError, 'envelope bound'):
+                codec.encode_carrier(envelope, FULL_SALT, FULL_PROFILE, full_public_root, fixture_row,
+                                      max_envelope_bytes=bound)
+        with self.assertRaisesRegex(ValueError, 'Invalid fixture framing'):
+            codec.encode_carrier(envelope + b'\x00', FULL_SALT, FULL_PROFILE, full_public_root, fixture_row,
+                                  max_envelope_bytes=255)
 
 
 if __name__ == '__main__':

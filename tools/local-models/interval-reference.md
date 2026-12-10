@@ -56,20 +56,19 @@ ending. If some frame bytes still require tokens, encoding or decoding raises
 after all blocks complete. A decoder that encounters an early ending stops
 before invoking the authenticator.
 
-The next block is one byte encoding an envelope length from 1 to 128. The
-length and envelope use separate HMAC ordering domains. The decoder uses this
-untrusted length only to bound recovery, then checks the full carrier and the
-envelope authenticator. The receiver does not need the envelope length from
-the sender.
+The next block is one byte encoding the envelope length. The original
+fixtures retain their limit of 128 bytes. A selected research profile can set
+a different bound up to 255 bytes. The receiver checks it before processing
+the envelope block. The length and envelope use separate HMAC ordering
+domains. The receiver obtains both blocks from the visible carrier.
 
 The eight-byte notice vectors need 25 encoded bytes including salt and length.
 The existing [single-stage AES envelope vector](../../security/src/test/resources/message/rustcrypto-v1.txt)
 is 162 bytes, including its own authenticated header, padded frame and tags.
-It exceeds the reference's 128-byte envelope limit. Carrying that envelope
-intact with the same outer salt and length would require 179 encoded bytes.
-The notice experiments did not test that size. Both short notices and both
-held-out, longer notices reached the model's natural ending before even the
-25-byte public frame completed. Two short notices completed when forced to
+It exceeds the original fixture's 128-byte envelope limit. Carrying it intact
+with the same outer salt and length requires 179 encoded bytes. Both short
+notices and both held-out, longer notices reached the model's natural ending
+before the 25-byte public frame completed. Two short notices completed when forced to
 continue, with unsupported factual claims in English and repeated commentary
 in Chinese. A release candidate needs evidence that it can preserve the source
 while transporting a full authenticated envelope.
@@ -81,6 +80,21 @@ authenticator, so it verifies the transport and failure boundary. The applicatio
 must reuse the existing authenticated envelope for real messages. The interval
 ordering provides no additional encryption strength.
 
+`check_full_envelope.py` connects the 162-byte research profile to the existing
+RustCrypto `verse-envelope` tool. It binds the exact visible opening, selected
+profile and outer salt in the envelope context. It encodes the complete
+envelope with synthetic integer rows, then decodes the surface and opens the
+envelope through the oracle. Re-encoded changes to the AES tag, a different
+profile, an edited opening and a wrong public key each reach the oracle and
+fail authentication. The four-symbol surface is intended for transport
+tests. The frozen AES vector from `rustcrypto-v1.txt` also recovers byte-for-byte
+and retains a fixed carrier digest in the reference tests.
+
+```powershell
+cargo build --manifest-path tools/stego-vectors/Cargo.toml --locked --bin verse-envelope
+python -B tools/local-models/check_full_envelope.py tools/stego-vectors/target/debug/verse-envelope.exe public-carrier.txt
+```
+
 Run the frozen vector and negative cases from the repository root.
 
 ```powershell
@@ -88,21 +102,22 @@ python -B -m unittest discover -s tools/local-models -p 'test_*.py'
 ```
 
 The public Qwen3-0.6B RoPE fixture provides the binary32 rotation coefficients
-for 256 or 512 positions, 128 dimensions and a frequency base of 1,000,000.
+for 256, 512 or 2,048 positions, 128 dimensions and a frequency base of 1,000,000.
 It fixes the per-pair scale to the binary32 word `3f4e4bac`. The
 generator advances the angle in binary32, evaluates sine and cosine in
 decimal arithmetic, and rounds each coefficient to the nearest binary32 word
 with ties to even. Rows are position-major with cosine followed by sine for
-each pair. The two little-endian tables have the following SHA-256 digests.
+each pair. The little-endian tables have the following SHA-256 digests.
 
 | Positions | Bytes | SHA-256 |
 | --- | ---: | --- |
 | 256 | 131,072 | `55bf6aa7bfd29a676e72e8d60746d70f0db130ca04840cf44d92bf8bd05b613f` |
 | 512 | 262,144 | `6a4d2a47618dd6589005686269a4f745082373bf60d12ede87a1da1b55f13024` |
+| 2,048 | 1,048,576 | `dae708936b18c4c93418d6b746717a7fd926d28b7eaca726b1ac317bbd99e525` |
 
 Run `python -B tools/local-models/rope_fixture.py <output.inc> --positions 512`
-to emit the extended table for the offline native comparison. The first 256
-rows have the original digest. Validate the pinned model and the
+to emit the extended table for the offline native comparison. The 2,048-row
+table preserves the first 512 rows. Validate the pinned model and the
 rotation parameters before using the table. Compare the same public token
 prefixes on each backend and verify all probability intervals. An exact match
 at one rotation node is evidence for that node only.

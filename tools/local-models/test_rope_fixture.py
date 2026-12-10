@@ -11,6 +11,7 @@ import rope_fixture
 
 BASE_DIGEST = "55bf6aa7bfd29a676e72e8d60746d70f0db130ca04840cf44d92bf8bd05b613f"
 EXTENDED_DIGEST = "6a4d2a47618dd6589005686269a4f745082373bf60d12ede87a1da1b55f13024"
+LONG_DIGEST = "dae708936b18c4c93418d6b746717a7fd926d28b7eaca726b1ac317bbd99e525"
 
 
 class TestRopeFixture(unittest.TestCase):
@@ -28,10 +29,10 @@ class TestRopeFixture(unittest.TestCase):
         # reviewed Windows and Android libm builds.
         self.assertEqual(rows[6][28:30], (0x3F752676, 0x3E937A16))
 
-    def test_both_tables_have_frozen_little_endian_digests(self):
+    def test_tables_have_frozen_little_endian_digests(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "fixed-rope.inc"
-            for positions, expected in ((256, BASE_DIGEST), (512, EXTENDED_DIGEST)):
+            for positions, expected in ((256, BASE_DIGEST), (512, EXTENDED_DIGEST), (2048, LONG_DIGEST)):
                 with self.subTest(positions=positions):
                     digest = rope_fixture.write_include(output, positions)
                     self.assertEqual(digest, expected)
@@ -45,6 +46,8 @@ class TestRopeFixture(unittest.TestCase):
                     )
                     self.assertEqual(hashlib.sha256(payload).hexdigest(), digest)
                     self.assertEqual(hashlib.sha256(payload[:256 * 128 * 4]).hexdigest(), BASE_DIGEST)
+                    if positions >= 512:
+                        self.assertEqual(hashlib.sha256(payload[:512 * 128 * 4]).hexdigest(), EXTENDED_DIGEST)
 
     def test_invalid_position_count_preserves_existing_output(self):
         with TemporaryDirectory() as directory:

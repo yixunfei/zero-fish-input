@@ -8,6 +8,7 @@ import hmac
 TOTAL = 1 << 16
 MAX_CHOICES = 256
 MAX_BYTES = 128
+MAX_WIRE_BYTES = 255
 MAX_TOKENS = 2048
 SALT_BYTES = 16
 PARAGRAPH_BREAK = '\n\n'
@@ -60,7 +61,7 @@ def identified(low, high, scale):
 
 
 def encode_block(data, predict, prefix=(), key=None, layer=0):
-    if not 1 <= len(data) <= MAX_BYTES:
+    if not 1 <= len(data) <= MAX_WIRE_BYTES:
         raise ValueError('Invalid fixture block size')
     scale = 1 << (8 * len(data))
     value = int.from_bytes(data, 'big')
@@ -83,7 +84,7 @@ def encode_block(data, predict, prefix=(), key=None, layer=0):
 
 
 def decode_block(tokens, length, predict, prefix=(), key=None, layer=0):
-    if not 1 <= length <= MAX_BYTES or len(tokens) > MAX_TOKENS:
+    if not 1 <= length <= MAX_WIRE_BYTES or len(tokens) > MAX_TOKENS:
         raise ValueError('Invalid fixture block size')
     scale = 1 << (8 * length)
     low, high = Fraction(0), Fraction(1)
@@ -108,20 +109,29 @@ def encode_payload(envelope, predict, prefix, key):
     return header + encode_block(envelope, predict, prefix + header, key, layer=2)
 
 
-def encode_carrier(envelope, salt, profile, root_for_salt, predict, prefix=()):
-    if len(salt) != SALT_BYTES or not 1 <= len(envelope) <= MAX_BYTES:
+def validate_envelope_limit(max_envelope_bytes):
+    if type(max_envelope_bytes) is not int or not 1 <= max_envelope_bytes <= MAX_WIRE_BYTES:
+        raise ValueError('Invalid fixture envelope bound')
+
+
+def encode_carrier(envelope, salt, profile, root_for_salt, predict, prefix=(), *, max_envelope_bytes=MAX_BYTES):
+    validate_envelope_limit(max_envelope_bytes)
+    if len(salt) != SALT_BYTES or not 1 <= len(envelope) <= max_envelope_bytes:
         raise ValueError('Invalid fixture framing')
     bootstrap = encode_block(salt, predict, prefix)
     key = interval_key(root_for_salt(salt), salt, profile)
     return bootstrap + encode_payload(envelope, predict, prefix + bootstrap, key)
 
 
-def decode_carrier(tokens, profile, root_for_salt, predict, authenticate, prefix=()):
+def decode_carrier(tokens, profile, root_for_salt, predict, authenticate, prefix=(), *, max_envelope_bytes=MAX_BYTES):
     """Return only the authenticator's complete value after exact regeneration."""
+    validate_envelope_limit(max_envelope_bytes)
     salt, offset = decode_block(tokens[:MAX_TOKENS], SALT_BYTES, predict, prefix)
     key = interval_key(root_for_salt(salt), salt, profile)
     bootstrap = tokens[:offset]
     size, header_length = decode_block(tokens[offset:offset + MAX_TOKENS], 1, predict, prefix + bootstrap, key, layer=1)
+    if not 1 <= size[0] <= max_envelope_bytes:
+        raise ValueError('Envelope length exceeds the selected fixture bound')
     offset += header_length
     envelope, used = decode_block(tokens[offset:], size[0], predict, prefix + tokens[:offset], key, layer=2)
     canonical = encode_block(salt, predict, prefix) + encode_payload(envelope, predict, prefix + bootstrap, key)
@@ -156,7 +166,8 @@ def visible_inputs(carrier, tokenize, render):
     return visible_bytes(context), prefix, tokens[len(prefix):]
 
 
-def encode_visible_carrier(opening, envelope, salt, profile, root_for_salt, predict, tokenize, render):
+def encode_visible_carrier(opening, envelope, salt, profile, root_for_salt, predict, tokenize, render, *,
+                           max_envelope_bytes=MAX_BYTES):
     """Use a public opening paragraph and an envelope already authenticated with that opening."""
     visible_bytes(opening)
     if not opening.strip() or PARAGRAPH_BREAK in opening:
@@ -166,15 +177,18 @@ def encode_visible_carrier(opening, envelope, salt, profile, root_for_salt, pred
     prefix = tuple(tokenize(context))
     if not 1 <= len(prefix) <= MAX_TOKENS or render(prefix) != context:
         raise ValueError('Noncanonical visible fixture tokenization')
-    continuation = encode_carrier(envelope, salt, profile, root_for_salt, predict, prefix)
+    continuation = encode_carrier(envelope, salt, profile, root_for_salt, predict, prefix,
+                                  max_envelope_bytes=max_envelope_bytes)
     carrier = render(prefix + continuation)
     if visible_inputs(carrier, tokenize, render) != (opening_bytes, prefix, continuation):
         raise ValueError('Noncanonical visible fixture tokenization')
     return carrier
 
 
-def decode_visible_carrier(carrier, profile, root_for_salt, predict, authenticate, tokenize, render):
+def decode_visible_carrier(carrier, profile, root_for_salt, predict, authenticate, tokenize, render, *,
+                           max_envelope_bytes=MAX_BYTES):
     """Recover the public prompt from the carrier and pass its exact bytes to authentication."""
     opening, prefix, continuation = visible_inputs(carrier, tokenize, render)
     return decode_carrier(continuation, profile, root_for_salt, predict,
-                          lambda envelope, salt, selected: authenticate(envelope, salt, selected, opening), prefix)
+                          lambda envelope, salt, selected: authenticate(envelope, salt, selected, opening), prefix,
+                          max_envelope_bytes=max_envelope_bytes)
