@@ -3,8 +3,8 @@
 Approved in the local-model work session on 2026-12-10. The three smaller
 models have pinned Hugging Face sources. The user also approved distributing
 both large GGUF models as split files through an independent release on
-`yixunfei/zero-fish-input`. Those download routes become available after the
-published assets and HTTPS hops are verified.
+`yixunfei/zero-fish-input`. The release has passed anonymous range and digest
+checks. Each model still has its own availability gate.
 
 ## Runtime and data
 
@@ -54,6 +54,11 @@ Large weights were split with the pinned llama.cpp revision using
 `llama-gguf-split --split --split-max-size 1800M`. The largest resulting file
 is 1,807,023,424 bytes. Split sizes include the new metadata. The source
 license and attribution accompany the four assets and their SHA-256 manifest.
+The adapter pins the release tag `resources-local-gguf-20261210-v1`. It accepts
+a direct HTTPS hop from that repository's `github.com` download entry to the
+observed `release-assets.githubusercontent.com` object path for repository
+ID `1358954728`. Anonymous 64 KiB range requests matched all four local shards.
+[GGUF resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261210-v1)
 
 The catalog pins each file's original name, exact length and SHA-256. The store
 stages and verifies files under `noBackupFilesDir` before switching the active

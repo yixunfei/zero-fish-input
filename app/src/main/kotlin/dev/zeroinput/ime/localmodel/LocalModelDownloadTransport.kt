@@ -17,9 +17,43 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal enum class LocalModelLicense { APACHE_2, FUN_ASR_1_1, MIT }
 
-internal data class LocalModelSource(val repository: String, val revision: String, val license: LocalModelLicense) {
+internal data class LocalModelSource(
+    val repository: String,
+    val revision: String,
+    val license: LocalModelLicense,
+    val projectRelease: Boolean = false,
+) {
     init {
-        require(repository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")) && revision.matches(Regex("[a-f0-9]{40}")))
+        if (projectRelease) {
+            require(repository == PROJECT && revision.matches(Regex("resources-local-gguf-[0-9]{8}-v[1-9][0-9]*")))
+        } else {
+            require(repository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")) && revision.matches(Regex("[a-f0-9]{40}")))
+        }
+    }
+
+    fun url(file: LocalModelFile) = if (projectRelease) {
+        "https://github.com/$repository/releases/download/$revision/${file.name}".toHttpUrl()
+    } else {
+        "https://huggingface.co/$repository/resolve/$revision/${file.name}".toHttpUrl()
+    }
+
+    fun allowsRedirect(current: HttpUrl, target: HttpUrl, file: LocalModelFile, hop: Int): Boolean {
+        if (!target.isHttps || target.port != 443 || target.username.isNotEmpty() ||
+            target.password.isNotEmpty() || target.fragment != null) return false
+        if (projectRelease) {
+            return current.host == "github.com" && hop == 0 && target.host == "release-assets.githubusercontent.com" &&
+                RELEASE_ASSET.matches(target.encodedPath)
+        }
+        return current.host == "huggingface.co" && when (target.host) {
+            "huggingface.co" -> hop == 0 && target.encodedPath == "/api/resolve-cache/models/$repository/$revision/${file.name}"
+            "us.aws.cdn.hf.co" -> target.encodedPath.startsWith("/xet-bridge-us/")
+            else -> false
+        }
+    }
+
+    private companion object {
+        const val PROJECT = "yixunfei/zero-fish-input"
+        val RELEASE_ASSET = Regex("/github-production-release-asset/1358954728/[a-f0-9-]{36}")
     }
 }
 
@@ -87,8 +121,7 @@ internal class LocalModelDownloadTransport {
 
     private fun requestRange(source: LocalModelSource, file: LocalModelFile, from: Long, until: Long,
         transfer: LocalModelTransfer): Response {
-        val start = "https://huggingface.co/${source.repository}/resolve/${source.revision}/${file.name}".toHttpUrl()
-        var address = start
+        var address = source.url(file)
         repeat(4) { hop ->
             transfer.checkActive()
             val request = Request.Builder().url(address).get()
@@ -99,7 +132,7 @@ internal class LocalModelDownloadTransport {
             val response = call.execute()
             if (response.code in REDIRECTS) {
                 response.use {
-                    address = redirect(start, address, source, file.name, it.header("Location"), hop)
+                    address = redirect(address, source, file, it.header("Location"), hop)
                     transfer.disconnect()
                 }
             } else {
@@ -119,17 +152,10 @@ internal class LocalModelDownloadTransport {
         throw IOException("Too many model download redirects")
     }
 
-    private fun redirect(start: HttpUrl, current: HttpUrl, source: LocalModelSource, name: String,
+    private fun redirect(current: HttpUrl, source: LocalModelSource, file: LocalModelFile,
         location: String?, hop: Int): HttpUrl {
         val target = location?.let(current::resolve) ?: throw IOException("Missing model download location")
-        val cachePath = "/api/resolve-cache/models/${source.repository}/${source.revision}/$name"
-        val allowed = current.host == start.host && when (target.host) {
-            start.host -> hop == 0 && target.encodedPath == cachePath
-            "us.aws.cdn.hf.co" -> target.encodedPath.startsWith("/xet-bridge-us/")
-            else -> false
-        }
-        if (!allowed || !target.isHttps || target.port != 443 || target.username.isNotEmpty() ||
-            target.password.isNotEmpty() || target.fragment != null) throw IOException("Unreviewed model download location")
+        if (!source.allowsRedirect(current, target, file, hop)) throw IOException("Unreviewed model download location")
         return target
     }
 

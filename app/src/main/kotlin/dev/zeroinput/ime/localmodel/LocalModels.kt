@@ -50,7 +50,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00002-of-00002.gguf", 684_851_040,
                     "1c4a039e28a78081450eda6974d3e9af827bab82f7b8b9be0cf1e5171747973c"),
             ),
-        ), LocalChatTemplate.PHI_4_MINI, source = null, openForDownloads = false),
+        ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = false),
         LocalModelEntry("Qwen3-4B", LocalModelRelease(
             "qwen3-4b", LocalModelFormat.GGUF_Q4_K_M, 2_497_280_448,
             digest(QWEN_CHAT_CONTRACT),
@@ -60,7 +60,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("Qwen3-4B-Q4_K_M-00002-of-00002.gguf", 702_421_280,
                     "897ed51c3fda8b719bd2601da7b76bdf28cf4cf883538e11539d8f5b65d0db91"),
             ),
-        ), LocalChatTemplate.QWEN3, source = null, openForDownloads = false),
+        ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = false),
     )
 
     private fun qwen(size: String, id: String, bytes: Long, hash: String, revision: String): LocalModelEntry {
@@ -73,6 +73,10 @@ internal object LocalModelCatalog {
     }
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()
+
+    private fun projectSource(license: LocalModelLicense) = LocalModelSource(
+        "yixunfei/zero-fish-input", "resources-local-gguf-20261210-v1", license, projectRelease = true,
+    )
 
     private const val QWEN_CHAT_CONTRACT = "llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/qwen3-chatml-v1/2048/1536/256/greedy"
 }
