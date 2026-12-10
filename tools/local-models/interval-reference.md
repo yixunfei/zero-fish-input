@@ -113,6 +113,29 @@ product. Using the same scalar accumulation order then matched that node and
 moved the first discrepancy to attention softmax. The replay still requires
 agreement on every interval before it can support a carrier profile.
 
+## Capacity with immutable public items
+
+An order-only comparison uses a list of distinct independent items. The
+receiver recovers the same exact items from the visible bullet lines. Changing
+an item's wording introduces another channel and is outside this comparison.
+With `n` items, at most `n!` orders can represent different values. A frame of
+`b` bytes needs at least `2^(8b)` distinct orders to encode every possible
+value. Model-weighted intervals and additional restrictions on natural order
+can reduce capacity further. They are subject to the same upper bound.
+
+| Exact encoded bytes | Minimum independent items at the permutation bound |
+| ---: | ---: |
+| 1 | 6 |
+| 25 | 48 |
+| 162 | 207 |
+| 179 | 225 |
+
+`item_order_capacity.py` checks this bound using integer arithmetic. The longer
+English and Chinese notices contain seven and six independent public items
+after splitting the original sentences into bullet lines. Each allows at
+most one whole byte, before any weight or fluency constraints. This rules out
+an order-only carrier for these notices at the authenticated envelope size.
+
 Before integration, compare per-step integer rows across ARM64 and x86_64, reject
 token sequences that fail byte-exact round trips, and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
