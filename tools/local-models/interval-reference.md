@@ -56,8 +56,29 @@ ordering provides no additional encryption strength.
 Run the frozen vector and negative cases from the repository root.
 
 ```powershell
-python -B -m unittest discover -s tools/local-models -p test_interval_reference.py
+python -B -m unittest discover -s tools/local-models -p 'test_*.py'
 ```
+
+The public Qwen3-0.6B RoPE fixture provides the binary32 rotation coefficients
+at positions 0 through 255 for 128 dimensions and a frequency base of
+1,000,000. It fixes the per-pair scale to the binary32 word `3f4e4bac`. The
+generator advances the angle in binary32, evaluates sine and cosine in
+decimal arithmetic, and rounds each coefficient to the nearest binary32 word
+with ties to even. Rows are position-major with cosine followed by sine for
+each pair. The 131,072 little-endian coefficient bytes have SHA-256
+`55bf6aa7bfd29a676e72e8d60746d70f0db130ca04840cf44d92bf8bd05b613f`.
+
+Run `python -B tools/local-models/rope_fixture.py <output.inc>` to emit the
+table for the offline native comparison. Validate the pinned model and the
+rotation parameters before using the table. Compare the same public token
+prefixes on each backend and verify all probability intervals. An exact match
+at one rotation node is evidence for that node only.
+
+In the first Windows and Android x86_64 replay, the table matched the layer
+zero query and key rotations. The next differing node was the attention dot
+product. Using the same scalar accumulation order then matched that node and
+moved the first discrepancy to attention softmax. The replay still requires
+agreement on every interval before it can support a carrier profile.
 
 Before integration, compare per-step integer rows across ARM64 and x86_64, reject
 token sequences that fail byte-exact round trips, and evaluate at least 1,000
