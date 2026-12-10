@@ -21,9 +21,14 @@ class LocalModelRangeReplayPlatformTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val fixtureRoot get() = context.noBackupFilesDir.resolve("local-model-cpu-probe")
 
-    @Test fun firstTwoCandidatesInstallFromRangesAndPreserveTheActiveVersionOnFailure() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("publicModelRangeReplay") == "true")
-        for (entry in LocalModelCatalog.entries.take(2)) exerciseInstall(entry)
+    @Test fun reviewedCandidatesInstallInOrderAndPreserveTheActiveVersionOnFailure() {
+        val arguments = InstrumentationRegistry.getArguments()
+        assumeTrue(arguments.getString("publicModelRangeReplay") == "true")
+        val through = arguments.getString("publicModelRangeReplayThrough") ?: "qwen3-0-6b"
+        val entries = LocalModelCatalog.entries
+        val index = entries.indexOfFirst { it.release.id == through }
+        require(index >= 0) { "Unknown reviewed model" }
+        for (entry in entries.take(index + 1)) exerciseInstall(entry)
     }
 
     private fun exerciseInstall(entry: LocalModelEntry) {
@@ -72,8 +77,11 @@ class LocalModelRangeReplayPlatformTest {
             LocalModelRangeReply(206, size, bytes.inputStream(), ranges = listOf("bytes $start-${until - 1}/${spec.bytes}"))
         }
         store.install(entry.release, { reader.open(source, it, transfer) }, { files ->
-            if (entry.chat == LocalChatTemplate.QWEN3) GgufMetadata.verify(files, "qwen3")
+            when (entry.chat) {
+                LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3")
+                LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3")
+                null -> Unit
+            }
         }, transfer::isStopped, progress)
     }
-
 }
