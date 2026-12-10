@@ -18,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.DataInputStream
 import java.security.MessageDigest
 
 @RunWith(AndroidJUnit4::class)
@@ -36,6 +37,32 @@ class LocalModelDownloadPlatformTest {
         val data = LocalModelDownloadTransport().open(source, file, transfer).use { it.readBytes() }
         assertTrue(data.size.toLong() == file.bytes)
         assertTrue(MessageDigest.getInstance("SHA-256").digest(data).modelHex() == file.sha256)
+    }
+
+    @Test fun reviewedProjectShardsHaveVerifiablePrefixesOverDeviceHttps() {
+        val id = InstrumentationRegistry.getArguments().getString("publicProjectShardProbe")
+        assumeTrue(id != null)
+        val hashes = when (id) {
+            "phi-4-mini-instruct" -> listOf(
+                "6306bb92dd92c6db6c65b6dae0093ed5d861a3ad7e9233e14ce025076f64733b",
+                "b0796a14bc99f4a71b6847d3b6bbd910b7dc3fc71bd32a104863fec1f7c8a832",
+            )
+            "qwen3-4b" -> listOf(
+                "6e4957babf2c311d27fc11f57a39206259828121dcc048bb35f6a0b715601fed",
+                "ae5ac480bc4e14b3a8fea0429847614267277d4f0bf2f125580346ab1f672c29",
+            )
+            else -> error("Select a reviewed project release")
+        }
+        val entry = LocalModelCatalog.entries.single { it.release.id == id }
+        val source = checkNotNull(entry.source).also { check(it.projectRelease) }
+        val files = entry.release.files
+        check(files.size == hashes.size)
+        val transport = LocalModelDownloadTransport()
+        for ((file, expected) in files.zip(hashes)) {
+            val sample = ByteArray(64 * 1024)
+            DataInputStream(transport.open(source, file, LocalModelTransfer())).use { it.readFully(sample) }
+            assertTrue(MessageDigest.getInstance("SHA-256").digest(sample).modelHex() == expected)
+        }
     }
 
     @Test fun offlineDownloadShowsNetworkFailureAndLeavesAConfirmedRetryAvailable() {

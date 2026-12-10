@@ -175,9 +175,22 @@ class LocalModelUiPlatformTest {
 
     private fun verifyPermissionAndRecording(editor: InputFixtureActivity) {
         fun microphone() = views().firstOrNull { it.contentDescription == it.context.getString(UiR.string.dictation_hold) }
-        await(15_000) { editor.hasWindowFocus() && microphone() != null }
-        DeviceTouch.tapVisible { checkNotNull(microphone()) }
-        instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_prompt", 1) })
+        fun requestPermission(attempt: Int) {
+            await(15_000) { editor.hasWindowFocus() && microphone() != null }
+            DeviceTouch.tapVisible { checkNotNull(microphone()) }
+            await(15_000) { !editor.hasWindowFocus() }
+            instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_prompt", attempt) })
+        }
+        requestPermission(1)
+        if (InstrumentationRegistry.getArguments().getString("publicLocalSpeechDenyFirst") == "true") {
+            await(30_000) {
+                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_DENIED &&
+                    editor.hasWindowFocus() && microphone() != null
+            }
+            onMain { assertTrue(editor.editor.text.isEmpty()) }
+            instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_denied_without_text", 1) })
+            requestPermission(2)
+        }
         await(30_000) { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         await(15_000) { editor.hasWindowFocus() && microphone() != null }
         SystemClock.sleep(500)
