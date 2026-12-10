@@ -50,6 +50,12 @@ token subinterval containing the midpoint `(b + 1/2) / 2^(8n)`. The decoder uses
 observed tokens to perform the same interval refinements. When the complete
 remaining interval lies within a single bin, that bin supplies the block bytes.
 Stop at the first such token. The bootstrap is exactly 16 random salt bytes.
+The predictor returns `None` when the current prefix has reached its natural
+ending. If some frame bytes still require tokens, encoding or decoding raises
+`CarrierCapacityError`. The visible encoder only renders the full carrier
+after all blocks complete. A decoder that encounters an early ending stops
+before invoking the authenticator.
+
 The next block is one byte encoding an envelope length from 1 to 128. The
 length and envelope use separate HMAC ordering domains. The decoder uses this
 untrusted length only to bound recovery, then checks the full carrier and the

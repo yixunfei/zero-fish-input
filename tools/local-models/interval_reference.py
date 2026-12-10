@@ -15,6 +15,10 @@ MAX_CARRIER_UTF8 = 16_384
 MAX_CARRIER_UTF16 = 8_192
 
 
+class CarrierCapacityError(ValueError):
+    """The public predictor cannot continue an incomplete carrier frame."""
+
+
 def interval_key(argon_root, salt, profile):
     if len(argon_root) != 32 or len(salt) != SALT_BYTES or len(profile) != 32:
         raise ValueError('Invalid mapping key inputs')
@@ -25,7 +29,10 @@ def interval_key(argon_root, salt, profile):
 
 
 def choices(predict, prefix, key, layer, index):
-    row = sorted(predict(prefix))
+    predicted = predict(prefix)
+    if predicted is None:
+        raise CarrierCapacityError('The carrier reached its natural end before the frame was complete')
+    row = sorted(predicted)
     if not 2 <= len(row) <= MAX_CHOICES or sum(weight for _, weight in row) != TOTAL:
         raise ValueError('Invalid probability row')
     previous = -1
@@ -72,7 +79,7 @@ def encode_block(data, predict, prefix=(), key=None, layer=0):
             start += weight
         if identified(low, high, scale) == value:
             return tuple(emitted)
-    raise ValueError('Fixture exceeds token budget')
+    raise CarrierCapacityError('Fixture exceeds token budget')
 
 
 def decode_block(tokens, length, predict, prefix=(), key=None, layer=0):

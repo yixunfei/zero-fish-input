@@ -74,6 +74,30 @@ class TestModelIntervals(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.decode(bootstrap + header, authenticate=lambda *_: self.fail('Unauthenticated input escaped'))
 
+    def test_natural_end_cannot_publish_or_authenticate_an_incomplete_frame(self):
+        tokens = self.encode()
+        _, bootstrap_end = codec.decode_block(tokens, len(BOOTSTRAP), fixture_distribution, PREFIX)
+        for stop in (0, bootstrap_end, len(tokens) - 1):
+            with self.subTest(stop=stop):
+                def predict(prefix):
+                    return None if len(prefix) >= len(PREFIX) + stop else fixture_distribution(prefix)
+
+                with self.assertRaisesRegex(codec.CarrierCapacityError, 'natural end'):
+                    codec.encode_carrier(ENVELOPE, BOOTSTRAP, PROFILE, public_root, predict, PREFIX)
+                with self.assertRaisesRegex(codec.CarrierCapacityError, 'natural end'):
+                    codec.decode_carrier(tokens, PROFILE, public_root, predict,
+                                         lambda *_: self.fail('Incomplete input reached authentication'), PREFIX)
+
+    def test_natural_end_after_the_complete_frame_is_valid(self):
+        tokens = self.encode()
+
+        def predict(prefix):
+            return None if len(prefix) >= len(PREFIX) + len(tokens) else fixture_distribution(prefix)
+
+        self.assertEqual(codec.encode_carrier(ENVELOPE, BOOTSTRAP, PROFILE, public_root, predict, PREFIX), tokens)
+        self.assertEqual(codec.decode_carrier(tokens, PROFILE, public_root, predict, self.authenticate, PREFIX),
+                         b'public fixture')
+
     def test_zero_and_all_one_boundaries_round_trip(self):
         for fixture in (b'\x00', b'\x01', b'\x7f', b'\x80', b'\xfe', b'\xff'):
             coded = codec.encode_block(fixture, fixture_distribution)
@@ -121,6 +145,22 @@ class TestVisibleCarrier(unittest.TestCase):
         self.assertEqual(hashlib.sha256(carrier.encode('utf-8')).hexdigest(),
                          '9c10905049fd95385844f704364754e1832b280b945891c4b691c1392831f1fe')
         self.assertEqual(self.decode(carrier), self.PUBLIC_PAYLOAD)
+
+    def test_capacity_error_does_not_render_a_partial_visible_carrier(self):
+        opening = self.OPENING + '\n\n'
+        prefix = self.tokenize(opening)
+        envelope = self.tag(BOOTSTRAP, self.PROFILE, opening.encode('utf-8'))
+
+        def predict(tokens):
+            return None if len(tokens) >= len(prefix) + 5 else self.predict(tokens)
+
+        def render(tokens):
+            self.assertEqual(tokens, prefix)
+            return self.render(tokens)
+
+        with self.assertRaises(codec.CarrierCapacityError):
+            codec.encode_visible_carrier(self.OPENING, envelope, BOOTSTRAP, self.PROFILE, public_root,
+                                         predict, self.tokenize, render)
 
     def test_editing_the_visible_opening_fails_authentication(self):
         carrier = self.encode().replace('周五', '周六', 1)
