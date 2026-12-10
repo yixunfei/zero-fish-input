@@ -28,8 +28,9 @@ authority. Rebuilds with a different toolchain/host may produce different bytes;
 they fail closed and require independent binary/numerical review and a reviewed
 lock update. Build tools never rewrite the lock to accept their own output.
 
-`operators.py` regenerates the operator list from hash-pinned Mini/handwriting
-graphs and CPU optimization levels using the pinned host runtime. Run it only
+`operators.py` regenerates the operator list from hash-pinned Mini, handwriting
+and SenseVoiceSmall 2024 graphs and CPU optimization levels using the pinned host runtime.
+Pass the verified, extracted SenseVoice `model.int8.onnx` as its positional argument. Run it only
 when reviewing a model/runtime change; inspect the resulting list, rebuild all
 ABIs and run native numerical and handwriting tests. Host optimization is not
 proof of all device graph paths, so device validation remains mandatory.

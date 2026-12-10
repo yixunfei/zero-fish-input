@@ -136,6 +136,7 @@ class RuntimeIntegrityTest(unittest.TestCase):
                 archive.writestr(f'assets/emoji/18.0/images/{index}.webp', b'public artwork fixture')
             archive.writestr(f'lib/{abi}/libzeroinput_rime.so', b'public Rime fixture')
             archive.writestr(f'lib/{abi}/libc++_shared.so', b'public C++ fixture')
+            archive.writestr(f'lib/{abi}/libzeroinput_local_inference.so', b'public local inference fixture')
             if runtime is not None:
                 archive.writestr(f'lib/{abi}/libonnxruntime.so', runtime)
             if jni is not None:
@@ -168,7 +169,7 @@ class RuntimeIntegrityTest(unittest.TestCase):
 
     def test_tampered_library_and_matching_generated_stamp_still_fail(self):
         for runtime, jni in [(b'tampered', self.jni), (self.runtime, b'tampered')]:
-            self.write_json('build/onnx-maven/dev/zeroinput/onnxruntime-reduced/1.26.0-zero1/verification.json',
+            self.write_json('build/onnx-maven/dev/zeroinput/onnxruntime-reduced/1.26.0-zero2/verification.json',
                             {'libraries': {'x86_64': self.digest(runtime)}, 'jni': {'x86_64': self.digest(jni)}})
             with self.assertRaises(ValueError):
                 VERIFIER.verify(self.apk(runtime, jni), 'lite')

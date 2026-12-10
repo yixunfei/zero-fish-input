@@ -14,7 +14,7 @@ from jni import build_jni
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'build/onnxruntime-src'
 REVISION = '8c546c37b43caaca1fa25db430dab94b901cf277'
-VERSION = '1.26.0-zero1'
+VERSION = '1.26.0-zero2'
 ABIS = ('arm64-v8a', 'armeabi-v7a', 'x86_64')
 CONFIG = Path(__file__).with_name('required-operators.config')
 MIRROR = ROOT / 'build/onnx-dependency-mirror'

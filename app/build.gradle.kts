@@ -7,6 +7,20 @@ plugins {
 }
 
 val includeTestUniversalApk = providers.gradleProperty("testUniversalApk").orNull == "true"
+val localCpuSourceRoot = rootProject.layout.buildDirectory.dir("local-model-sources").get().asFile
+val localCpuSourceTool = rootProject.file("tools/local-models/prepare-native.py")
+val localCpuSourceLock = rootProject.file("tools/local-models/native-sources.lock.json")
+val localCpuSources = (groovy.json.JsonSlurper().parse(localCpuSourceLock) as Map<*, *>).entries.associate { (key, value) ->
+    (key as String) to localCpuSourceRoot.resolve((value as Map<*, *>)["directory"] as String)
+}
+val prepareLocalCpuSources = tasks.register<Exec>("prepareLocalCpuSources") {
+    inputs.files(localCpuSourceTool, localCpuSourceLock)
+    outputs.dirs(localCpuSources.values)
+    commandLine("python", localCpuSourceTool.absolutePath, localCpuSourceRoot.absolutePath)
+}
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach {
+    dependsOn(prepareLocalCpuSources)
+}
 val poetrySource = layout.buildDirectory.dir("generated/stegoPoetry")
 val prepareStegoPoetry = tasks.register<Exec>("prepareStegoPoetry") {
     dependsOn(":engine-rime:verifyPublicDictionaryAssets")
@@ -116,6 +130,23 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DLLAMA_CPP_SOURCE=${localCpuSources.getValue("llama").invariantSeparatorsPath}",
+                    "-DFBANK_SOURCE=${localCpuSources.getValue("fbank").invariantSeparatorsPath}",
+                    "-DKISSFFT_SOURCE=${localCpuSources.getValue("fft").invariantSeparatorsPath}",
+                )
+                targets += "zeroinput_local_inference"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/localmodel/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {
@@ -205,6 +236,7 @@ tasks.matching {
 dependencies {
     implementation(libs.okhttp)
     implementation(libs.jsoup)
+    implementation(libs.onnxruntime.reduced)
     implementation(project(":engine-api"))
     implementation(project(":engine-english"))
     implementation(project(":engine-rime"))

@@ -114,7 +114,8 @@ fun toolingTransportViolation(path: String, text: String): String? {
         "tools/dictionaries/prepare.py", "tools/dictionaries/test_prepare.py", "tools/prepare-emoji.py",
         "tools/prepare-handwriting-model.py", "tools/prepare-handwriting-fixtures.py",
         "tools/prepare-handwriting-stroke-model.py", "tools/prepare-ocr-evaluation.py",
-        "tools/onnxruntime/build.py", "tools/resources/fetch-mini.py", "tools/resources/publish.py")
+        "tools/onnxruntime/build.py", "tools/local-models/prepare-native.py",
+        "tools/resources/fetch-mini.py", "tools/resources/publish.py")
     val forbidden = Regex("""(?i)\bsocket\s*\.|\b(?:TcpClient|UdpClient|WebClient|HttpClient|WebView)\b|\b(?:requests|httpx|aiohttp|http\.client)\s*[.(]|\b(?:curl|wget)\b""")
     if (forbidden.containsMatchIn(text)) return "Host tooling cannot add socket, browser or alternate HTTP clients"
     val fetch = Regex("""\burllib\.request\b|\burlopen\s*\(|\bInvoke-(?:WebRequest|RestMethod)\b""", RegexOption.IGNORE_CASE)

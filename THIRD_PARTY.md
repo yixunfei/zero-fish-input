@@ -10,6 +10,9 @@ ZeroInput 自有源码使用 Apache-2.0。下列运行时组件和数据保持�
 | Tink Android | 1.21.0 | Apache-2.0 | `Apache-2.0.txt` | Offline XChaCha20-Poly1305 with message-owned fresh nonces; no keyset storage or network adapters |
 | OkHttp / Okio JVM | 4.12.1 / 3.6.0 | Apache-2.0 | `Apache-2.0.txt` | E4 opt-in HTTPS tools with socket-bound public DNS checks; no initialization networking or Android components |
 | librime | 1.13.1 (`1c233581`) | BSD-3-Clause | `librime-BSD-3-Clause.txt` | 中文输入引擎 |
+| llama.cpp and ggml | b7415 (`c45f89d5`) | MIT | `llama.cpp-MIT.txt` | Pure CPU generation for explicitly selected GGUF data. Build disables runtime backends, RPC, HTTP, tools and server. |
+| kaldi-native-fbank | 1.22.3 | Apache-2.0 | `Apache-2.0.txt` | Offline log-mel feature extraction for keyboard dictation. |
+| KissFFT | `febd4cae` | BSD-3-Clause | `kissfft-BSD-3-Clause.txt` | CPU FFT for kaldi-native-fbank. |
 | darts-clone | librime bundled copy | BSD-3-Clause | `darts-clone-BSD-3-Clause.txt` | librime 数据结构 |
 | rime-luna-pinyin | `46acf031` | LGPL-3.0 | `rime-data-LGPL-3.0.txt`, `GPL-3.0.txt` | 全拼词典 |
 | rime-essay | `0766c929` | LGPL-3.0 | `rime-data-LGPL-3.0.txt`, `GPL-3.0.txt` | 词频数据 |

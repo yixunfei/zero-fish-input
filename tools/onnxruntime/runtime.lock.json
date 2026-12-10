@@ -1,12 +1,12 @@
 {
-  "version": "1.26.0-zero1",
-  "aar": "91a413c817fe07db18fa8e9b013b53170ffefcd7c7366edfff40305f67bd6fbe",
-  "config": "2b8904953543bb89203dfee0a7f519e6dfad92df455a3a97dcbc665f08893121",
+  "version": "1.26.0-zero2",
+  "aar": "0ca0169f4702636df4af9f19ba8a7ecc19e619b4e74fad6ba784533fa0b687f4",
+  "config": "108e1d190bdfe3e93da1c21165fd6661ef7a6204add8f8746c7d613c161faec5",
   "revision": "8c546c37b43caaca1fa25db430dab94b901cf277",
   "libraries": {
-    "arm64-v8a": "16ab0f1cd86768d8664430c24b42c920efdfef900a79442b46a07db5aca1ce25",
-    "armeabi-v7a": "980bae584c1b2fa3fdfac13a64b1c63ecb05670ab4058b6caf3b089ecd26628b",
-    "x86_64": "e6e1e31b3006cd9db6f3e7dab5b91a4a935d853b187ebee51bea2a3a2bbf8f59"
+    "arm64-v8a": "e4ce71633ef20198bed9beddde1fe01a6ec250c6639d9d3d8b76fc2eadbcb570",
+    "armeabi-v7a": "83379d7da3de5a2c7be179fe49b11bcc49f5229d5ce4627ece027fb3f41134c8",
+    "x86_64": "57d16f2dab1caa401a830de235650e60fe9e8198f6458d28274dcd09233579eb"
   },
   "jni": {
     "arm64-v8a": "dfb403265bcb7eb5c33f6b736b375320517123346fd2f900a2754241538feaab",

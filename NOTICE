@@ -10,6 +10,13 @@ Optional explicit remote tools include OkHttp 4.12.1 and Okio 3.6.0,
 Copyright Square, Inc., licensed under Apache-2.0.
 See LICENSES/Apache-2.0.txt and THIRD_PARTY.md.
 
+Local CPU inference includes llama.cpp and ggml, Copyright (c) 2023-2024
+The ggml authors, under MIT. The speech frontend uses kaldi-native-fbank,
+Copyright (c) 2022 Xiaomi Corporation and its contributors, under Apache-2.0,
+and KissFFT, Copyright (c) 2003-2010 Mark Borgerding, under BSD-3-Clause.
+See LICENSES/llama.cpp-MIT.txt, LICENSES/Apache-2.0.txt and
+LICENSES/kissfft-BSD-3-Clause.txt.
+
 Host-only Android unit tests use Robolectric 4.16.1 under MIT,
 Copyright (c) 2010 Xtreme Labs, Pivotal Labs and Google Inc.
 See LICENSES/robolectric-MIT.txt. Robolectric is not shipped in the application.

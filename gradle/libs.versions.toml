@@ -1,6 +1,6 @@
 [versions]
 xz = "1.10"
-onnxruntime-reduced = "1.26.0-zero1"
+onnxruntime-reduced = "1.26.0-zero2"
 okhttp = "4.12.1"
 jsoup = "1.18.3"
 snakeyaml = "2.4"

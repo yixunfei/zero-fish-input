@@ -38,7 +38,7 @@ android {
 }
 
 dependencies {
-    implementation(if (reducedRuntime) "dev.zeroinput:onnxruntime-reduced:1.26.0-zero1"
+    implementation(if (reducedRuntime) "dev.zeroinput:onnxruntime-reduced:1.26.0-zero2"
         else "com.microsoft.onnxruntime:onnxruntime-android:1.26.0")
 }
 

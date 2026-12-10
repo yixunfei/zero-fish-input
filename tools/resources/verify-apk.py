@@ -37,7 +37,8 @@ def verify_prebuilt(archive, names):
 
 
 REQUIRED_LIBRARIES = {'libzeroinput_rime.so', 'libc++_shared.so',
-                      'libonnxruntime.so', 'libonnxruntime4j_jni.so'}
+                      'libonnxruntime.so', 'libonnxruntime4j_jni.so',
+                      'libzeroinput_local_inference.so'}
 SUPPORTED_ABIS = {'arm64-v8a', 'armeabi-v7a', 'x86_64'}
 
 
@@ -178,6 +179,8 @@ def verify(path, bundle, expected_abis=None):
                 'Obsolete source dictionaries were packaged')
         require('assets/glide-zh.tsv' in names, 'Missing offline glide index')
         require(('assets/mini-int8/model.onnx' in names) == (bundle == 'full'), 'Incorrect full/lite model set')
+        require(not any(name.endswith(('.gguf', 'model.int8.onnx')) for name in names),
+                'Optional local model weights must stay outside APKs')
         emoji_images = [name for name in names if name.startswith('assets/emoji/18.0/images/')]
         require(len(emoji_images) == 3972, 'Emoji artwork set is incomplete')
         payload = sum(entry.compress_size for entry in entries)
