@@ -27,6 +27,7 @@ class LocalModelExecutorTest {
                 handle.cancel()
                 assertTrue(cancelled.await(2, TimeUnit.SECONDS))
                 assertNull(executor.submit("second", 5_000) {})
+            assertNull(executor.submitText("second", 5_000) {})
                 closed.countDown()
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
                 var next = executor.submit("second", 5_000) {}
@@ -37,6 +38,53 @@ class LocalModelExecutorTest {
                 assertNotNull(next)
             } finally {
                 closed.countDown()
+            }
+        }
+    }
+
+    @Test fun oneNewTextRequestCanWaitForCancelledTextCleanup() {
+        val running = CountDownLatch(1)
+        val cleanup = CountDownLatch(1)
+        val replacement = CountDownLatch(1)
+        LocalModelExecutor().use { executor ->
+            val first = checkNotNull(executor.submitText("first", 5_000) {
+                running.countDown()
+                cleanup.await(5, TimeUnit.SECONDS)
+            })
+            try {
+                assertTrue(running.await(2, TimeUnit.SECONDS))
+                assertNull(executor.submitText("second", 5_000) {})
+                first.cancel()
+                assertNull(executor.submit("speech", 5_000) {})
+                assertNotNull(executor.submitText("second", 5_000) { if (!it.cancelled) replacement.countDown() })
+                assertNull(executor.submitText("third", 5_000) {})
+                assertFalse(replacement.await(30, TimeUnit.MILLISECONDS))
+                cleanup.countDown()
+                assertTrue(replacement.await(2, TimeUnit.SECONDS))
+            } finally {
+                cleanup.countDown()
+            }
+        }
+    }
+
+    @Test fun modelRemovalCancelsTheWaitingTextRequest() {
+        val running = CountDownLatch(1)
+        val cleanup = CountDownLatch(1)
+        val cancellationSeen = CountDownLatch(1)
+        LocalModelExecutor().use { executor ->
+            val first = checkNotNull(executor.submitText("first", 5_000) {
+                running.countDown()
+                cleanup.await(5, TimeUnit.SECONDS)
+            })
+            try {
+                assertTrue(running.await(2, TimeUnit.SECONDS))
+                first.cancel()
+                assertNotNull(executor.submitText("second", 5_000) { if (it.cancelled) cancellationSeen.countDown() })
+                executor.cancel("second")
+                cleanup.countDown()
+                assertTrue(cancellationSeen.await(2, TimeUnit.SECONDS))
+            } finally {
+                cleanup.countDown()
             }
         }
     }

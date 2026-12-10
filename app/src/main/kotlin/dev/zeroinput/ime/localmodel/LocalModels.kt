@@ -176,7 +176,7 @@ internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable
     override fun generate(request: LocalTextRequest, listener: (AiStreamEvent) -> Unit): AiRequestHandle {
         val entry = catalog[request.modelId]?.takeIf { isInstalled(request.modelId) }
         val style = entry?.chat ?: throw AiProviderError.Configuration("Local AI model is unavailable")
-        return worker.submit(request.modelId, 120_000) { task ->
+        return worker.submitText(request.modelId, 120_000) { task ->
             val event = try {
                 checkActive(task)
                 val lease = store.acquire(request.modelId) { task.cancelled }

@@ -62,7 +62,7 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
-    @Test fun stoppingAnActiveLocalAnswerClearsOutputAndReleasesTheModel() = withPublicModel {
+    @Test fun stoppingAnActiveLocalAnswerAllowsAnImmediateFollowUp() = withPublicModel {
         val model = checkNotNull(graph.localModels.store.acquire("qwen3-0-6b") { false }).use {
             val file = it.files.single()
             "/${checkNotNull(file.parentFile).name}/${file.name}"
@@ -79,20 +79,9 @@ class LocalModelUiPlatformTest {
                 prompt.setText("Write a numbered list of 100 common animals, with one sentence about each.")
                 assertTrue(send.isEnabled && send.performClick())
             }
-            awaitModelMapping(model, mapped = true)
-            val stoppedAt = onMain {
-                val time = SystemClock.elapsedRealtime()
-                assertTrue(stop.isEnabled && stop.performClick())
-                assertTrue(result.text.isEmpty())
-                time
-            }
-            awaitModelMapping(model, mapped = false)
-            instrumentation.waitForIdleSync()
-            instrumentation.sendStatus(0, Bundle().apply {
-                putLong("local_cancel_release_ms", SystemClock.elapsedRealtime() - stoppedAt)
-            })
-            awaitLocalWorkerRelease()
+            awaitModelMapping(model)
             onMain {
+                assertTrue(stop.isEnabled && stop.performClick())
                 assertTrue(result.text.isEmpty() && !stop.isEnabled)
                 prompt.setText("What is the capital of France?")
                 assertTrue(send.isEnabled && send.performClick())
@@ -282,24 +271,13 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    private fun awaitModelMapping(pathSuffix: String, mapped: Boolean) {
+    private fun awaitModelMapping(pathSuffix: String) {
         // The version directory and filename identify the mapping across Android data path aliases.
-        val end = SystemClock.elapsedRealtime() + if (mapped) 25_000 else 10_000
-        while (File("/proc/self/maps").useLines { lines -> lines.any { it.endsWith(pathSuffix) } } != mapped) {
+        val end = SystemClock.elapsedRealtime() + 25_000
+        while (File("/proc/self/maps").useLines { lines -> lines.none { it.endsWith(pathSuffix) } }) {
             check(SystemClock.elapsedRealtime() < end) { "Timed out waiting for the public model mapping" }
             SystemClock.sleep(30)
         }
-    }
-
-    private fun awaitLocalWorkerRelease() {
-        val end = SystemClock.elapsedRealtime() + 5_000
-        val completed = CountDownLatch(1)
-        while (graph.localModels.worker.submit("qwen3-0-6b", 1_000) { completed.countDown() } == null) {
-            check(SystemClock.elapsedRealtime() < end) { "The cancelled request still holds the worker" }
-            SystemClock.sleep(80)
-        }
-        assertTrue(completed.await(1, TimeUnit.SECONDS))
-        instrumentation.waitForIdleSync()
     }
 
     private fun <T> onMain(action: () -> T): T {

@@ -18,7 +18,10 @@ from all APKs, including Debug and instrumentation packages.
 `ai-api/LocalTextGenerator` takes an explicit model identifier, a draft, one of
 three permitted actions, and selected chat turns. The desktop assistant and IME
 panel use this port for on-device responses. An app-wide worker admits one local
-model task, shared with dictation. Model loads and inference have input, output
+model task at a time, shared with dictation. One newly submitted text request
+can wait for a cancelled text request to release its native reader. The waiting
+request uses the same owner cancellation and deadline as other text requests.
+Model loads and inference have input, output
 and time bounds. The local model has no editor, clipboard, user dictionary,
 device-agent, tool or network interface. Conversation saving continues to
 require explicit opt-in. Local history uses a dedicated encrypted store, and

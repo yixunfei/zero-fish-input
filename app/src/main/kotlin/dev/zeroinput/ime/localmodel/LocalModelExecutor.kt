@@ -5,52 +5,77 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 /** A reservation covers the entire job, including capture, native release and lease closure. */
 internal class LocalModelExecutor : AutoCloseable {
-    private val active = AtomicReference<Task>()
+    private val monitor = Any()
+    private var active: Task? = null
+    private var waiting: Task? = null
+    private var closed = false
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "zeroinput-local-model") }
     private val deadlines = ScheduledThreadPoolExecutor(1) { Thread(it, "zeroinput-local-model-deadline") }
         .apply { removeOnCancelPolicy = true }
 
-    fun submit(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? {
+    fun submit(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? =
+        reserve(modelId, timeoutMillis, text = false, work = work)
+
+    fun submitText(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? =
+        reserve(modelId, timeoutMillis, text = true, work = work)
+
+    private fun reserve(modelId: String, timeoutMillis: Long, text: Boolean, work: (Task) -> Unit): AiRequestHandle? = synchronized(monitor) {
         require(timeoutMillis in 1..120_000)
-        val task = Task(modelId)
-        if (!active.compareAndSet(null, task)) return null
+        val current = active
+        // An explicit text request can wait for a cancelled text task to release its native reader.
+        if (closed || waiting != null || current != null && (!text || !current.text || !current.cancelled)) return null
+        val task = Task(modelId, text)
+        if (current == null) active = task else waiting = task
         val deadline = try {
             deadlines.schedule({ task.cancel() }, timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (_: RejectedExecutionException) {
-            active.compareAndSet(task, null)
+            release(task)
             return null
         }
-        return try {
+        try {
             worker.execute {
                 try { work(task) }
                 finally {
                     deadline.cancel(false)
-                    active.compareAndSet(task, null)
+                    synchronized(monitor) { release(task) }
                 }
             }
             task
         } catch (_: RejectedExecutionException) {
             deadline.cancel(false)
-            active.compareAndSet(task, null)
+            release(task)
             null
         }
     }
 
-    fun cancel(modelId: String) { active.get()?.takeIf { it.modelId == modelId }?.cancel() }
+    private fun release(task: Task) {
+        if (active === task) {
+            active = waiting
+            waiting = null
+        } else if (waiting === task) waiting = null
+    }
 
-    fun cancelActive() { active.get()?.cancel() }
+    fun cancel(modelId: String) {
+        val tasks = synchronized(monitor) { listOfNotNull(active, waiting).filter { it.modelId == modelId } }
+        tasks.forEach(Task::cancel)
+    }
+
+    fun cancelActive() {
+        val tasks = synchronized(monitor) { listOfNotNull(active, waiting) }
+        tasks.forEach(Task::cancel)
+    }
 
     override fun close() {
+        synchronized(monitor) { closed = true }
         cancelActive()
         deadlines.shutdownNow()
         worker.shutdownNow()
     }
 
-    internal class Task(val modelId: String) : AiRequestHandle {
+    internal class Task(val modelId: String, val text: Boolean = false) : AiRequestHandle {
         private val monitor = Any()
         private var onCancel: (() -> Unit)? = null
 
