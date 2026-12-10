@@ -55,14 +55,15 @@ class StegoDefaultsTest {
     }
 
     @Test fun everyPresetAuthenticatesTheOriginalCoverAndRejectsAnEditedCover() {
-        val dictionaries = MappingCatalog.choices(context, emptyList()).map { it.codec }
+        val presets = MappingCatalog.choices(context, emptyList()).map { it.codec }
+        val dictionaries = MappingCatalog.dictionaries(context, emptyList())
         val crypto = MessageEnvelope()
         val cover = "public cover"
         val plain = "public example".toCharArray()
         val material = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
         MessageCredential(MessageCredentialMode.RANDOM_KEY, material.toCharArray()).use { key ->
             val bytes = crypto.seal(cover.toCharArray(), plain, key, listOf(MessageStage(MessageCipher.AES)), MessageKdf.NONE)
-            for (dictionary in dictionaries) {
+            for (dictionary in presets + dictionaries.filter { it.formatVersion == 1 }) {
                 val encoded = dictionary.encode(cover, bytes)
                 fun open(text: String): CharArray {
                     val exact = dev.zeroinput.ime.core.stego.LanguageMapping.standard(text, dictionaries)
@@ -72,6 +73,48 @@ class StegoDefaultsTest {
                 }
                 assertArrayEquals(plain, open(encoded))
                 assertThrows(MessageFailure::class.java) { open(encoded.replace(cover, "public Cover")) }
+            }
+        }
+    }
+
+    @Test fun expandedPresetAlphabetsHalveUniformMappingPayloadAndRetainOldMessages() {
+        val current = MappingCatalog.choices(context, emptyList()).map { it.codec }
+        val old = MappingCatalog.dictionaries(context, emptyList()).filter { it.formatVersion == 1 }
+        assertEquals(6, current.size)
+        assertEquals(6, old.size)
+        assertTrue(current.all { it.formatVersion == 2 && it.tokens.size == 16 })
+
+        val envelope = ByteArray(256) { it.toByte() }
+        for (index in current.indices) {
+            val newMessage = current[index].encode("", envelope)
+            val oldMessage = old[index].encode("", envelope)
+            val oldPayloadBytes = old[index].tokens.sumOf { it.toByteArray(Charsets.UTF_8).size } * envelope.size
+            val newPayloadBytes = current[index].tokens.sumOf { it.toByteArray(Charsets.UTF_8).size } * envelope.size / 8
+            assertEquals(oldPayloadBytes - newPayloadBytes,
+                oldMessage.toByteArray(Charsets.UTF_8).size - newMessage.toByteArray(Charsets.UTF_8).size)
+            assertArrayEquals(envelope,
+                dev.zeroinput.ime.core.stego.StegoCarrierCodec.decode(
+                    dev.zeroinput.ime.core.stego.LanguageMapping.standard(oldMessage, current + old)
+                ).envelope)
+            assertArrayEquals(envelope,
+                dev.zeroinput.ime.core.stego.StegoCarrierCodec.decode(
+                    dev.zeroinput.ime.core.stego.LanguageMapping.standard(newMessage, current + old)
+                ).envelope)
+        }
+
+        val crypto = MessageEnvelope()
+        val keyText = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
+        MessageCredential(MessageCredentialMode.RANDOM_KEY, keyText.toCharArray()).use { key ->
+            for (index in current.indices) {
+                val sealed = crypto.seal(current[index].binding.toCharArray(), "你好".toCharArray(), key,
+                    listOf(MessageStage(MessageCipher.AES)), MessageKdf.NONE)
+                try {
+                    assertEquals(162, sealed.size)
+                    val oldMessage = old[index].encode("", sealed)
+                    val newMessage = current[index].encode("", sealed)
+                    assertTrue(newMessage.toByteArray(Charsets.UTF_8).size * 100 <
+                        oldMessage.toByteArray(Charsets.UTF_8).size * 55)
+                } finally { sealed.fill(0) }
             }
         }
     }

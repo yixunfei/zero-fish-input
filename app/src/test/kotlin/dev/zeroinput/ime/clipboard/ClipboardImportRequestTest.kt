@@ -7,9 +7,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClipboardImportRequestTest {
+    @Test fun delayedCleanupCannotExposeOrAdvanceAnExpiredRequest() {
+        var time = 0L
+        fun draft() = ClipboardImportRequest("fixture".toCharArray(), allowsAiImport = true, now = { time })
+        val before = draft()
+        time += 120_000L
+        assertNull(before.copyForAi())
+        assertFalse(before.beginAuthentication())
+        val after = draft()
+        assertTrue(after.beginAuthentication())
+        assertTrue(after.authorize())
+        time += 30_000L
+        assertNull(after.copyText())
+        assertFalse(after.beginSave())
+    }
+
+    @Test fun expiredGrantCannotBePreviewedOrCopiedByAQueuedSave() {
+        var time = 0L
+        val buffer = charArrayOf('A')
+        val request = ClipboardImportRequest(buffer, now = { time })
+        assertTrue(request.beginAuthentication())
+        assertTrue(request.authorize(grantDeadline = 5L))
+        assertTrue(request.beginSave())
+        time = 5L
+        assertNull(request.copyChars())
+        assertFalse(request.isSaving())
+        assertEquals(0, buffer.single().code)
+    }
+
     @Test
     fun explicitExternalImportCanEnterAiOnlyWhileInReview() {
-        val request = checkNotNull(ClipboardImportText.parse("public shared fixture", allowsAiImport = true))
+        val request = checkNotNull(ClipboardImportText.parse("public shared fixture", allowsAiImport = true, now = { 0L }))
         try {
             assertEquals("public shared fixture", request.copyForAi())
             request.beginAuthentication()
@@ -22,13 +50,13 @@ class ClipboardImportRequestTest {
 
     @Test
     fun privateSelectionDraftCannotBeCopiedIntoAiBeforeAuthentication() {
-        val request = checkNotNull(ClipboardImportText.parse("public selection fixture"))
+        val request = checkNotNull(ClipboardImportText.parse("public selection fixture", now = { 0L }))
         try { assertNull(request.copyForAi()) } finally { request.close() }
     }
 
     @Test
     fun authenticationAloneNeverStartsSavingAndDuplicateActionsAreRejected() {
-        val request = ClipboardImportRequest("public fixture".toCharArray())
+        val request = ClipboardImportRequest("public fixture".toCharArray(), now = { 0L })
         assertNull(request.copyText())
         assertFalse(request.beginSave())
         assertFalse(request.authorize())
@@ -50,7 +78,7 @@ class ClipboardImportRequestTest {
     fun cancellationAtEveryStageWipesDraftAndRejectsDelayedCallbacks() {
         for (stage in 0..3) {
             val buffer = "public fixture".toCharArray()
-            val request = ClipboardImportRequest(buffer)
+            val request = ClipboardImportRequest(buffer, now = { 0L })
             if (stage >= 1) request.beginAuthentication()
             if (stage >= 2) request.authorize()
             if (stage >= 3) request.beginSave()
@@ -67,10 +95,10 @@ class ClipboardImportRequestTest {
 
     @Test
     fun oldRequestCannotAuthorizeOrSaveItsReplacement() {
-        val old = ClipboardImportRequest("first fixture".toCharArray())
+        val old = ClipboardImportRequest("first fixture".toCharArray(), now = { 0L })
         old.beginAuthentication()
         old.close()
-        val replacement = ClipboardImportRequest("second fixture".toCharArray())
+        val replacement = ClipboardImportRequest("second fixture".toCharArray(), now = { 0L })
         assertFalse(old.authorize())
         assertFalse(old.beginSave())
         assertEquals(ClipboardImportRequest.Phase.REVIEW, replacement.phase)
@@ -81,7 +109,7 @@ class ClipboardImportRequestTest {
     @Test
     fun saveCopyUsesWipeableCharactersAndClosedRequestsRejectCopies() {
         val source = "private fixture".toCharArray()
-        val request = ClipboardImportRequest(source)
+        val request = ClipboardImportRequest(source, now = { 0L })
         request.beginAuthentication()
         request.authorize()
         request.beginSave()

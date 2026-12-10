@@ -86,9 +86,16 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
             render()
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.clipboard_guard_clear_automatic)
-                .setMessage(R.string.clipboard_guard_automatic_warning)
+                .setMessage(if (previous.foregroundImport) R.string.import_disable_for_automatic else R.string.clipboard_guard_automatic_warning)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.clipboard_guard_enable_automatic) { _, _ -> applyOptions(next) }
+                .setPositiveButton(R.string.clipboard_guard_enable_automatic) { _, _ ->
+                    if (foreground.get() && graph.clipboardGuardPreferences.options == previous) {
+                        applyOptions(next.copy(foregroundImport = false))
+                    } else if (foreground.get()) {
+                        render()
+                        Toast.makeText(this, R.string.clipboard_guard_settings_changed, Toast.LENGTH_SHORT).show()
+                    }
+                }
                 .show()
         } else applyOptions(next)
     }

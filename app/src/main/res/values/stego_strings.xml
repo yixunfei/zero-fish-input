@@ -13,7 +13,11 @@
     <string name="stego_settings_vault">允许从安全剪贴板粘贴</string>
     <string name="stego_settings_system">允许从系统剪贴板粘贴</string>
     <string name="stego_settings_paste_help">适用于公开文本、秘密正文和待解密文本，替换该字段内容；密钥／口令不支持粘贴。安全剪贴板每次读取仍需认证并确认，跳转会清除原草稿。系统来源默认开启，可在此关闭。仅在主动选择时读取一个纯文本条目，不自动采集或保存。</string>
-    <string name="stego_unavailable">此输入框或当前设备状态不能使用隐写模式</string>
+    <string name="stego_unsupported_editor">此类输入框不支持隐写。请在普通聊天或笔记正文中打开。</string>
+    <string name="stego_editor_opt_out">此输入框要求禁用个性化，隐写不可用。请换一个普通文本框。</string>
+    <string name="stego_incognito">隐身模式下无法打开隐写。</string>
+    <string name="stego_reselect_editor">键盘已离开原输入框。请重新点选输入框，再打开隐写。</string>
+    <string name="stego_unlock_device">请先点亮屏幕并解锁设备，再打开隐写。</string>
     <string name="stego_intro">填写文本和凭据后加密；使用密钥文件时请先选文件。离开、移动外部光标或空闲 2 分钟会清除草稿。长按文本框可选择粘贴来源。隐写字符可能被检测或移除。</string>
     <string name="stego_options_summary">%1$s\n%2$s · %3$s · %4$s</string>
     <string name="stego_passphrase">口令</string>
@@ -131,19 +135,19 @@
     <string name="stego_received_format">收到的文本格式</string>
     <string name="stego_help_button">\? 使用说明</string>
     <string name="stego_send_help">希望公开文本读起来自然，可选 Unicode 隐写。接收应用清理特殊字符时可能无法解密。跨应用转发可选可见 Base64url，编码会出现在文字之间。自然措辞适合较短的秘密正文，生成的全文通常更长。语言映射可将加密后的内容转换为动物叫声或符号。</string>
-    <string name="stego_receive_help">收到 Unicode 或 Base64url 文本，粘贴全文并选自动识别。收到集句或随笔，选择发送方使用的样式。若只有独立密文，还需提供逐字一致的原公开文本。映射文本需要收发双方使用相同顺序的四个符号。添加对应词典后会自动识别。</string>
+    <string name="stego_receive_help">收到 Unicode 或 Base64url 文本，粘贴全文并选自动识别。收到集句或随笔，选择发送方使用的样式。若只有独立密文，还需提供逐字一致的原公开文本。自定义映射需在收发双方配置相同顺序的四个符号；内置主题会自动识别。</string>
     <string name="stego_mapping">语言映射</string>
     <string name="stego_mapping_manage">管理映射词典</string>
     <string name="stego_mapping_add">添加词典</string>
     <string name="stego_mapping_delete">删除词典</string>
-    <string name="stego_mapping_delete_warning">删除后，之前的消息需要重新配置相同的四个符号才能解密。</string>
+    <string name="stego_mapping_delete_warning">删除后，之前的消息需要重新配置当时使用的符号顺序才能解密。</string>
     <string name="stego_mapping_invalid">请使用唯一名称和四个不同的符号。符号不能含空白，也不能互为前缀。</string>
     <string-array name="stego_mapping_names">
         <item>狗语</item>
         <item>猫语</item>
         <item>Unicode 标签</item>
         <item>颜文字</item>
-        <item>数字</item>
+        <item>十六进制数字</item>
         <item>罗马数字</item>
     </string-array>
     <string-array name="stego_mapping_fields">
@@ -154,6 +158,6 @@
         <item>第四个符号</item>
     </string-array>
     <string name="stego_mapping_capacity">映射结果超出载体上限。请把正文分段，每段单独生成，或选择符号较短的映射。</string>
-    <string name="stego_mapping_missing">本机缺少此消息使用的词典。请在隐写设置中添加相同顺序的四个符号，再重新打开全文。</string>
+    <string name="stego_mapping_missing">本机缺少此消息使用的自定义词典。请在隐写设置中添加相同顺序的四个符号，再重新打开全文。</string>
     <string name="stego_mapping_preview">%1$s预览（开头）\n%2$s\n全文 %3$d 个 UTF-16 单位</string>
 </resources>

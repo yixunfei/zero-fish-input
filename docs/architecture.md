@@ -595,6 +595,11 @@ Cancellation removes that request even when success is already queued; duplicate
 completion cannot deliver a second result. Delivery also checks the original
 30-second request lifetime against elapsed realtime, including device sleep;
 delayed Handler delivery cannot extend authentication eligibility.
+On API 26–29 with a configured device credential and no available strong
+biometric, the broker's authentication Activity launches the system credential
+screen for a result. The vault manager waits for initial window focus before
+requesting authentication. Recreating the authentication Activity or delivering
+a second Intent cancels the pending result.
 Private management dialogs separately
 protect their windows and discard editable drafts on dismissal.
 
@@ -608,6 +613,8 @@ their separate keys. Incomplete deletion blocks access in this vault instance
 until an explicit clear retry succeeds. A failed index refresh hides cached rows
 until authenticated reconciliation. No IME, engine or system clipboard dependency
 is introduced. See [ADR 0006](adr/0006-private-text-import.md).
+
+Automatic clipboard capture and replacement were withdrawn under [ADR 0047](adr/0047-opt-in-clipboard-capture.md). The production app has no clipboard-content observer, bait writer or capture batch. A user who needs text from a copy-only source opens the unlocked foreground import page and taps once to read the bounded current plain-text item under [ADR 0046](adr/0046-foreground-vault-import.md). Multi-part content is assembled from separately saved encrypted entries with per-item authentication. This path can operate on the current item only and cannot erase manufacturer, keyboard or cloud clipboard history.
 
 ## Security storage primitives
 
@@ -638,12 +645,12 @@ plain-text parsing without coercion, URI access, vault access or production
 wiring. Real clipboard tests require an explicit disposable-device runner flag
 and skip mutation when current-item metadata exists. The exact source exception
 in `privacyCheck` does not authorize any production payload read. See the
-[development plan](clipboard-product-repair-plan.md); P2/P3 remain pending.
+[development plan](clipboard-product-repair-plan.md). Production vault import and foreground fragment assembly follow [ADR 0046](adr/0046-foreground-vault-import.md).
 
 `app/clipboardguard` owns this platform-only feature, independently of the private
 vault. `ClipboardGuardOptions` and `ClipboardGuardSession` define a body-free
 policy with a minimal `SystemClipboardPort` (timestamp, clear, subscription).
-`AndroidSystemClipboard` is the sole production adapter allowed by privacyCheck.
+`AndroidSystemClipboard` owns production metadata observation and cleanup.
 No guard dependency is added to user-data, security, engine-api or ime-core.
 
 `ClipboardGuardRuntime` owns a bounded serial worker and immutable view state.
@@ -1622,4 +1629,4 @@ its separately entered authenticated cover.
 
 ## Mapped encrypted messages
 
-The workspace selects a local four-token dictionary for each outgoing mapped message. The core encoder writes a versioned ZIM1 header with the ordered-token SHA-256 identifier and UTF-16 cover length, followed by four tokens per envelope byte. New messages set cover length to zero and authenticate a public context derived from the dictionary identifier. Earlier messages may include an authenticated public cover after the header. Receivers match their local dictionaries by identifier. The existing message envelope authenticates the cover and ciphertext. Custom names and tokens are public settings. The typed drafts and credentials stay in the foreground workspace.
+The workspace selects one of six local 16-token theme alphabets or a four-token custom dictionary for outgoing mapped messages. ZIM2 maps one envelope byte to two four-bit tokens. ZIM1 remains readable with its original four two-bit tokens per byte, including the original built-in alphabets and custom dictionaries. Both markers carry an ordered-token SHA-256 identifier and UTF-16 cover length. New messages set cover length to zero and authenticate a public context derived from the dictionary identifier. Earlier messages may include an authenticated public cover after the header. Receivers match their local dictionaries by identifier and format version. The existing message envelope authenticates the cover and ciphertext. Custom names and tokens are public settings. The typed drafts and credentials stay in the foreground workspace.

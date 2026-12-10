@@ -27,7 +27,7 @@ class ClipboardSelectionCopyTest {
         try {
             Device.showFixtureKeyboard(activity)
             val baseline = clipboard.timestamp()
-            Device.onMain { activity.editor.setText("public selection fixture"); activity.editor.selectAll() }
+            selectPublicFixture(activity)
             Device.instrumentation.waitForIdleSync()
             openPanel(UiR.string.keyboard_tools)
             openPanel(UiR.string.secure_clipboard_copy_selection)
@@ -40,6 +40,7 @@ class ClipboardSelectionCopyTest {
             }
             assertEquals(0, graph.secureClipboard.count())
             Device.click(action)
+            if (!enabled) continueFromGuide()
             authenticateFixture()
             Device.showFixtureKeyboard(activity, restartBinding = false)
             val save = Device.context.getString(UiR.string.secure_clipboard_copy_save)
@@ -85,7 +86,7 @@ class ClipboardSelectionCopyTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
         try {
             Device.showFixtureKeyboard(activity)
-            Device.onMain { activity.editor.setText("public selection fixture"); activity.editor.selectAll() }
+            selectPublicFixture(activity)
             Device.instrumentation.waitForIdleSync()
             openPanel()
             val copy = Device.context.getString(UiR.string.secure_clipboard_copy_selection)
@@ -121,18 +122,49 @@ class ClipboardSelectionCopyTest {
             Device.click(copy)
             Device.instrumentation.uiAutomation.waitForIdle(300, 4_000)
             assertNull(Device.findText(auth))
-            Device.onMain { activity.editor.setText("public selection fixture"); activity.editor.selectAll() }
+            selectPublicFixture(activity)
             Device.showFixtureKeyboard(activity)
             if (Device.findText(copy) == null) openPanel()
             Device.click(copy)
             Device.click(auth)
+            if (!enabled) continueFromGuide()
             awaitAuthentication()
-            Device.shell("input keyevent KEYCODE_BACK")
+            // A first Back on older credential screens only dismisses the system keyboard.
+            if (android.os.Build.VERSION.SDK_INT < 30) {
+                Device.await("System credential Activity must finish opening before cancel") {
+                    Device.shell("dumpsys window").lineSequence().any { it.contains("mCurrentFocus=") && it.contains("ConfirmLock") }
+                }
+                Device.instrumentation.uiAutomation.waitForIdle(450, 4000)
+            }
+            val cancel = Device.roots().filter { it.window?.isFocused == true && it.packageName == "com.android.settings" }
+                .firstNotNullOfOrNull { root ->
+                    root.findAccessibilityNodeInfosByViewId("com.android.settings:id/cancelButton").firstOrNull()
+                        ?: root.findAccessibilityNodeInfosByText("Cancel").firstOrNull { it.isClickable }
+                }
+            if (cancel != null) assertTrue(cancel.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            else {
+                Device.shell("input keyevent KEYCODE_BACK")
+                Device.instrumentation.uiAutomation.waitForIdle(450, 4000)
+                if (Device.shell("dumpsys window").lineSequence().any { it.contains("mCurrentFocus=") && it.contains("ConfirmLock") })
+                    Device.shell("input keyevent KEYCODE_BACK")
+            }
             Device.showFixtureKeyboard(activity)
             assertNull(Device.findText(Device.context.getString(UiR.string.secure_clipboard_copy_save)))
             assertEquals(count, graph.secureClipboard.count())
             assertEquals(enabled, graph.settings.secureClipboardEnabled)
         } finally { Device.onMain { activity.finish() } }
+    }
+
+    /** Android 8/10 can coalesce programmatic setText/selectAll without reporting a selected range.
+     * Restart the public fixture editor after selection so EditorInfo publishes the actual range. */
+    private fun selectPublicFixture(activity: InputFixtureActivity) {
+        Device.onMain {
+            activity.editor.setText("public selection fixture")
+            activity.editor.selectAll()
+            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(activity.editor)
+        }
+        Device.showFixtureKeyboard(activity, restartBinding = false)
+        Device.instrumentation.waitForIdleSync()
     }
 
     private fun openPanel(label: Int = UiR.string.secure_clipboard_open) {
@@ -147,7 +179,20 @@ class ClipboardSelectionCopyTest {
         return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let { child -> findDescription(child, description) } }
     }
 
+    private fun continueFromGuide() {
+        val label = Device.context.getString(dev.zeroinput.ime.R.string.clipboard_guide_continue)
+        Device.await("Keyboard guide must expose its Continue button") { Device.findText(label) != null }
+        val bounds = android.graphics.Rect()
+        requireNotNull(Device.findText(label)).getBoundsInScreen(bounds)
+        assertFalse(bounds.isEmpty)
+        Device.shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+    }
+
     private fun authenticateFixture() {
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            dev.zeroinput.ime.textstego.StegoVaultPlatformTest().authenticate()
+            return
+        }
         awaitAuthentication()
         Device.instrumentation.uiAutomation.waitForIdle(450, 4_000)
         Device.shell("input text 2468")

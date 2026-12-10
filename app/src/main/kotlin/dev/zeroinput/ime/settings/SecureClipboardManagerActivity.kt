@@ -32,6 +32,8 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     )
     private lateinit var screen: SecureClipboardManagerView
     private var metadata: List<SecureClipboardMetadata> = emptyList()
+    private val enableGuide = dev.zeroinput.ime.clipboard.ClipboardEnableGuide()
+    private var initialOpenPending = true
     private var authenticationInProgress = false
     private var busy = false
     private var authenticationGeneration = 0L
@@ -64,7 +66,19 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
         }
         setContentView(screen)
         bindScreen()
-        openVault()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && initialOpenPending && !isFinishing) {
+            initialOpenPending = false
+            openVault()
+        }
+    }
+
+    override fun onPause() {
+        enableGuide.close()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -96,11 +110,53 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     private fun bindScreen() {
+        screen.onAssembleRequested = ::chooseFragments
         screen.onBackRequested = ::finish
         screen.onAddRequested = ::showAddDialog
-        screen.onEnableRequested = ::enableAndOpen
+        screen.onEnableRequested = { enableGuide.show(screen, onContinue = ::enableAndOpen) }
         screen.onDeleteRequested = ::confirmDelete
         screen.onReloadRequested = ::openVault
+    }
+
+    private fun chooseFragments() {
+        if (busy || metadata.isEmpty() || !hasWindowFocus() || !graph.settings.secureClipboardEnabled) return
+        val entries = metadata
+        val chosen = LinkedHashSet<String>()
+        val generation = graph.secureClipboard.captureGeneration()
+        val time = java.text.DateFormat.getDateTimeInstance()
+        val names = entries.mapIndexed { index, item ->
+            val ordinal = getString(R.string.secure_clipboard_ordinal, index + 1)
+            listOf(ordinal, item.label, time.format(java.util.Date(item.updatedAtEpochMillis)))
+                .filter(String::isNotBlank).joinToString(" · ")
+        }.toTypedArray()
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.assembly_select)
+            .setMultiChoiceItems(names, null) { owner, index, checked ->
+                val id = entries[index].id
+                if (!checked) chosen.remove(id)
+                else if (chosen.size < 8) chosen.add(id)
+                else {
+                    (owner as androidx.appcompat.app.AlertDialog).listView.setItemChecked(index, false)
+                    Toast.makeText(this, R.string.assembly_limit, Toast.LENGTH_SHORT).show()
+                }
+                (owner as androidx.appcompat.app.AlertDialog).getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = chosen.isNotEmpty()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.assembly_title) { _, _ ->
+                if (!graph.settings.secureClipboardEnabled) {
+                    metadata = emptyList()
+                    screen.renderDisabled()
+                } else if (chosen.isNotEmpty() && graph.secureClipboard.captureGeneration() == generation) {
+                    startActivity(dev.zeroinput.ime.clipboard.ClipboardAssemblyActivity.intent(this, chosen.toList(), generation))
+                }
+            }.create()
+        protectDialog(dialog)
+        dialog.setOnDismissListener { if (privateDialog === dialog) privateDialog = null }
+        dialog.show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).apply {
+            isEnabled = false
+            filterTouchesWhenObscured = true
+        }
     }
 
     private fun openVault() {

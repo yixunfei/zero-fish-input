@@ -160,7 +160,9 @@ without retaining context. See ADR 0016/0017 and docs/threat-model.md.
   隐身或关闭学习时隐藏个人表情且不记录使用；自定义管理页禁止截屏与最近任务预览，离开时
   清空显示和草稿。清除个人数据会同时删除收藏、自定义内容、最近记录及各自密钥。
   失效会话、过期条目、未知数据版本及写入/删除失败均不能绕过校验或恢复已删除的数据。
-- 安全剪贴板访问需要系统生物识别或设备凭据认证。
+- 前台导入须单独启用并逐次点读。认证预览后仅显式保存，组合清理可能误清最后核对后写入的新项。多段逐条认证读取，另存单独认证。见 [ADR 0046](docs/adr/0046-foreground-vault-import.md)。
+- 自动剪贴板采集与占位写入已依据 [ADR 0047](docs/adr/0047-opt-in-clipboard-capture.md) 撤销。误复制防护可按设置观察当前项的变化元信息，生产代码不会监听复制正文并自动入库。显式前台导入每次只读取当前的一份有界纯文本，并要求认证、预览和单独确认保存；它无法删除手机厂商、键盘或云同步服务保存的历史副本。[ADR 0046](docs/adr/0046-foreground-vault-import.md)
+- 安全剪贴板访问需要系统生物识别或设备凭据认证。Android 8 至 10 上已设置锁屏凭据、没有可用强生物识别时，验证页等待系统凭据界面返回。认证请求仍受原有时限约束，取消或重建验证页会撤销请求。
 - 私密临时输入默认关闭，开关需身份认证。普通文本框仅关闭预测建议时仍可使用隔离草稿。启用后，仅明确完成的独立草稿可追加为独立加密条目。追加不解密已有正文，读取与私密粘贴仍需各自认证。草稿在退出、锁屏和会话变化时清除。详见 [ADR 0036](docs/adr/0036-private-temporary-input.md)。
 - 认证成功已排队但尚未交付时，取消和超时仍使其失效，重复或迟到回调不能恢复授权。
   交付时按包含设备休眠的单调时钟复核原请求的 30 秒期限，不依赖定时回调及时执行。
@@ -525,7 +527,7 @@ The 2026-10-31 clipboard development plan's P1 prototype exists only in the
 androidTest APK. Its exact source exception permits fixed public samples on an
 explicitly selected disposable emulator; existing clipboard metadata causes the
 platform test to skip without reading, exporting or replacing the existing text.
-Production clipboard payload reads remain forbidden. No vault format, permission,
+Production vault reads follow [ADR 0046](docs/adr/0046-foreground-vault-import.md). No vault format, permission,
 AI access or unattended collection is enabled by this prototype.
 
 The audit hardens fixture cleanup against missing ownership/observed replacement

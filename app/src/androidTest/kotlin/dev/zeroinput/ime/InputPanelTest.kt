@@ -271,11 +271,15 @@ class InputPanelTest {
         measure(panel, 320)
         button(panel, panel.context.getString(dev.zeroinput.ime.ui.R.string.keyboard_tools)).performClick()
         button(panel, panel.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_open)).performClick()
-        panel.renderSecureClipboard(false, emptyList())
+        panel.renderSecureClipboard(true, (1..24).map { dev.zeroinput.ime.ui.SecureClipboardItemUi("id-$it", "Item $it") })
         measure(panel, 320)
         val manage = button(panel, panel.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_manage))
         assertTrue("Clipboard management must remain a compact toolbar action", manage.width <= dp(panel, 56))
         assertTrue("Clipboard management must remain inside the panel", manage.right <= panel.width)
+        val list = visible(panel).filterIsInstance<SecureClipboardPanelView>().single()
+        val bounds = android.graphics.Rect(0, 0, manage.width, manage.height)
+        list.offsetDescendantRectToMyCoords(manage, bounds)
+        assertTrue("Management must be reachable before scrolling through saved entries", bounds.top >= 0 && bounds.bottom <= list.height)
         panel.release()
     }
 

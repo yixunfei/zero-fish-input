@@ -38,6 +38,20 @@ class PrivateDraftPolicyTest {
         assertFalse(allows(InputType.TYPE_CLASS_TEXT, config = PrivacyConfiguration(incognitoMode = true)))
     }
 
+    @Test fun ordinaryChatCompletionAndSearchFiltersAllowOnlyAnIsolatedDraft() {
+        val chat = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE or InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE
+        val search = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER
+        for (type in listOf(chat, search)) {
+            assertTrue(allows(type))
+            assertFalse(allows(type, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+            assertFalse(allows(type, config = PrivacyConfiguration(incognitoMode = true)))
+        }
+        for (variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_PERSON_NAME)) {
+            assertFalse(allows(InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE))
+        }
+    }
+
     private fun allows(type: Int, options: Int = 0, config: PrivacyConfiguration = PrivacyConfiguration()): Boolean {
         val info = EditorInfo().apply { inputType = type; imeOptions = options }
         return isPrivateDraftEditor(info, EditorPrivacyPolicy().evaluate(info, config), config.incognitoMode)

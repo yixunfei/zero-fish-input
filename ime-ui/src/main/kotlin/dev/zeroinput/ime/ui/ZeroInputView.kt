@@ -94,6 +94,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onPanelExpansionChanged: () -> Unit = {}
     private var externalInsets = false
     var onClipboardGuardRequested: () -> Unit = {}
+    var onClipboardImportRequested: () -> Unit = {}
     var onSecureClipboardManagementRequested: () -> Unit = {}
     var onSecureClipboardReloadRequested: () -> Unit = {}
     var onAiSubmit: (AiAction, String, String?) -> Unit = { _, _, _ -> }
@@ -683,6 +684,7 @@ class ZeroInputView @JvmOverloads constructor(
         onPlacementRequested = {}
         onPanelExpansionChanged = {}
         onClipboardGuardRequested = {}
+        onClipboardImportRequested = {}
         onSecureClipboardManagementRequested = {}
         onSecureClipboardReloadRequested = {}
         clearAiCallbacks()
@@ -776,6 +778,8 @@ class ZeroInputView @JvmOverloads constructor(
         }
         refreshHeader()
     }
+
+    fun renderImportAvailable(available: Boolean) = secureClipboard.renderImportAvailable(available)
 
     fun renderSecureClipboard(
         enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false, loading: Boolean = false,
@@ -1065,6 +1069,7 @@ class ZeroInputView @JvmOverloads constructor(
         secureClipboard.onCopyConfirmationCancelled = { onCopyConfirmationCancelled() }
         secureClipboard.onPasteConfirmed = { onPasteConfirmed() }
         secureClipboard.onPasteCancelled = { onPasteCancelled() }
+        secureClipboard.onImportRequested = { if (isSecureClipboardOpen) onClipboardImportRequested() }
         secureClipboard.onManageRequested = {
             onUserInteraction()
             onSecureClipboardManagementRequested()

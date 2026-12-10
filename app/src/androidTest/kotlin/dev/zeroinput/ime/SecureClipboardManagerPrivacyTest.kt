@@ -73,6 +73,7 @@ class SecureClipboardManagerPrivacyTest {
                 screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
                 screen.onEnableRequested()
             }
+            dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport.click(activity.getString(R.string.clipboard_guide_continue))
             await { requestId.get() != null }
             val firstRequest = checkNotNull(requestId.getAndSet(null))
             onMain { AuthenticationBroker.complete(firstRequest, AuthenticationGrant.afterSuccessfulSystemAuthentication()) }
@@ -130,6 +131,8 @@ class SecureClipboardManagerPrivacyTest {
                         screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
                         screen.onEnableRequested()
                     }
+                    dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport.click(
+                        activity.getString(R.string.clipboard_guide_continue))
                     await { requestId.get() != null }
                     onMain { AuthenticationBroker.complete(checkNotNull(requestId.getAndSet(null)),
                         AuthenticationGrant.afterSuccessfulSystemAuthentication()) }

@@ -35,6 +35,7 @@ internal class ClipboardGuardRuntime(
 ) : AutoCloseable {
     private val submissionLock = Any()
     private val main = Handler(Looper.getMainLooper())
+    private val observedChanges = AtomicLong()
     private val revision = AtomicLong()
     private val imeAttached = AtomicBoolean()
     private val refreshQueued = AtomicBoolean()
@@ -47,6 +48,7 @@ internal class ClipboardGuardRuntime(
     private val notifications = ClipboardGuardNotifications(context)
     private val overlay = ClipboardGuardOverlay(context, currentState = { state })
     @Volatile private var options = ClipboardGuardOptions()
+    @Volatile private var optionsRevision = -1L
     @Volatile var state = ClipboardGuardState(options)
         private set
     private var lease = -1L
@@ -54,6 +56,7 @@ internal class ClipboardGuardRuntime(
     private var session: ClipboardGuardSession? = null
     private var registration: AutoCloseable? = null
     private var observingDefaultIme = false
+    private var retiredCaptureStateCleared = false
     private val defaultImeObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) { reconfigure() }
     }
@@ -81,6 +84,14 @@ internal class ClipboardGuardRuntime(
     fun retryMonitoring() { reconfigure() }
 
     fun previewOverlay(result: (Boolean) -> Unit) { main.post { result(overlay.preview(options)) } }
+
+    /** ADR 0012 permits an automatic check after an explicit private copy in a still-bound editor. */
+    fun protectAfterPrivateCopy(isActive: () -> Boolean) {
+        val configured = preferences.options
+        if (configured.listening && configured.clearMode == ClipboardClearMode.AUTOMATIC && state.options == configured) {
+            inspectCurrent(isActive, result = {}, automatic = true)
+        }
+    }
 
     fun inspectCurrent(isActive: () -> Boolean, result: (ClipboardGuardState) -> Unit, automatic: Boolean = false) {
         if (closed.get() || !inspectQueued.compareAndSet(false, true)) {
@@ -115,8 +126,12 @@ internal class ClipboardGuardRuntime(
     }
 
     fun clear(id: String, grant: AuthenticationGrant?, isActive: () -> Boolean, result: (ClipboardClearResult) -> Unit) {
-        if (closed.get() || !clearQueued.compareAndSet(false, true)) {
+        if (closed.get()) {
             main.post { result(ClipboardClearResult.EXPIRED) }
+            return
+        }
+        if (!clearQueued.compareAndSet(false, true)) {
+            main.post { result(ClipboardClearResult.BUSY) }
             return
         }
         val expected = revision.get()
@@ -139,7 +154,42 @@ internal class ClipboardGuardRuntime(
         }
     }
 
+    fun observationVersion(): Long = observedChanges.get()
+
+    /** Called only after the explicit combined action has committed the vault body. */
+    fun clearSavedImport(timestamp: Long?, observation: Long, isActive: () -> Boolean,
+                         result: (ClipboardClearResult) -> Unit) {
+        if (timestamp == null || timestamp <= 0) {
+            main.post { result(ClipboardClearResult.EXPIRED) }
+            return
+        }
+        if (!clearQueued.compareAndSet(false, true)) {
+            main.post { result(ClipboardClearResult.BUSY) }
+            return
+        }
+        val expected = revision.get()
+        val accepted = enqueue {
+            fun eligible(): Boolean {
+                val current = preferences.options
+                return !closed.get() && revision.get() == expected && observation == observationVersion() &&
+                    current.foregroundImport && !current.authenticate && isActive()
+            }
+            val outcome = try {
+                val port = clipboard ?: createClipboard().also { clipboard = it }
+                clearObservedImport(port, timestamp, ::eligible)
+            } catch (_: RuntimeException) {
+                ClipboardClearResult.FAILED
+            } finally { clearQueued.set(false) }
+            main.post { result(outcome) }
+        }
+        if (!accepted) {
+            clearQueued.set(false)
+            main.post { result(ClipboardClearResult.EXPIRED) }
+        }
+    }
+
     private fun reconfigure() {
+        observedChanges.incrementAndGet()
         if (closed.get()) return
         revision.incrementAndGet()
         main.post { overlay.hide() }
@@ -185,10 +235,12 @@ internal class ClipboardGuardRuntime(
         session = null
         detachPlatform()
         notifications.cancel()
+        clearRetiredCaptureState()
         // SharedPreferences can wait for its initial disk load; keep it off the IME thread.
-        val current = preferences.options
+        val (current, currentOptionsRevision) = preferences.snapshot()
         if (lease != revision.get()) return
         options = current
+        optionsRevision = currentOptionsRevision
         if (closed.get() || !current.listening) {
             publish(ClipboardGuardState(current))
             return
@@ -197,7 +249,9 @@ internal class ClipboardGuardRuntime(
         // Cleanup must own the observer before making that uncertain call.
         observingDefaultIme = true
         registerDefaultImeObserver(defaultImeObserver)
-        if (!isDefaultIme()) {
+        val defaultIme = isDefaultIme()
+        if (lease != revision.get() || currentOptionsRevision != preferences.revision()) return
+        if (!defaultIme) {
             publish(ClipboardGuardState(current, ClipboardGuardStatus.NOT_DEFAULT))
             return
         }
@@ -218,6 +272,7 @@ internal class ClipboardGuardRuntime(
     }
 
     private fun queueEvent(registeredRevision: Long) {
+        observedChanges.incrementAndGet()
         if (registeredRevision != revision.get() || !eventQueued.compareAndSet(false, true)) return
         enqueueEvent(registeredRevision, attempt = 0)
     }
@@ -251,7 +306,15 @@ internal class ClipboardGuardRuntime(
         return ClipboardGuardSession(port, ::mayAccess, { UUID.randomUUID().toString() }, ::mayMonitor)
     }
 
-    private fun mayAccess(): Boolean = !closed.get() && options.listening && lease == revision.get()
+    private fun clearRetiredCaptureState() {
+        if (retiredCaptureStateCleared) return
+        retiredCaptureStateCleared = true
+        recoverable { context.deleteSharedPreferences(RETIRED_CAPTURE_PREFERENCES) }
+        recoverable { notifications.clearRetiredCaptureNotification() }
+    }
+
+    private fun mayAccess(): Boolean = !closed.get() && options.listening && lease == revision.get() &&
+        preferences.revision() == optionsRevision
 
     private fun mayMonitor(): Boolean = mayAccess() && imeAttached.get() && isDefaultIme()
 
@@ -324,6 +387,7 @@ internal class ClipboardGuardRuntime(
     }
 
     private companion object {
+        const val RETIRED_CAPTURE_PREFERENCES = "clipboard-capture"
         const val REFRESH_RETRY_DELAY_MS = 50L
         const val MAX_REFRESH_RETRIES = 6
         const val MAX_REFRESH_RETRY_DELAY_MS = 1_000L

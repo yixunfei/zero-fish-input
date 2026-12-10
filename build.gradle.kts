@@ -8,8 +8,20 @@ plugins {
 fun systemClipboardViolation(path: String, text: String): String? {
     val prototype = "app/src/androidTest/kotlin/dev/zeroinput/ime/clipboard/SystemClipboardImportPrototypeTest.kt"
     val stegoPaste = "app/src/main/kotlin/dev/zeroinput/ime/textstego/StegoSystemPaste.kt"
-    if (path != prototype && path != stegoPaste && Regex("\\b(?:getPrimaryClip|primaryClip)\\b").containsMatchIn(text)) {
-        return "System clipboard payload reads are restricted to the approved stego paste adapter and P1 fixture"
+    val foregroundReader = "app/src/main/kotlin/dev/zeroinput/ime/clipboard/ForegroundClipboardImportReader.kt"
+    val foregroundPage = foregroundReader.replace("ForegroundClipboardImportReader", "ForegroundClipboardImportActivity")
+    val production = path.contains("/src/main/")
+    if (production && Regex("""\b(?:SessionClipboard|ClipboardCapture|addCapturedPart)\b""").containsMatchIn(text))
+        return "Automatic clipboard capture and captured-part writes have been removed"
+    if (production && path !in setOf(foregroundReader, foregroundPage) &&
+        Regex("""\bForegroundClipboardImportReader\b""").containsMatchIn(text)) return "Foreground imports are page-owned"
+    if (production && path != stegoPaste && path != stegoPaste.replace("StegoSystemPaste", "StegoWorkspace") &&
+        Regex("""\bStegoSystemPaste\b""").containsMatchIn(text)) return "Stego system paste is workspace-only"
+    if (path in setOf(foregroundReader, stegoPaste) &&
+        Regex("""\bprimaryClip\s*=(?!=)|\b(?:setText|getText|coerceToText|coerceToStyledText|OnPrimaryClipChangedListener|(?:add|remove)PrimaryClipChangedListener|(?:clear|set)PrimaryClip)\b""")
+            .containsMatchIn(text)) return "Payload adapters may only read direct text"
+    if (path != prototype && path != stegoPaste && path != foregroundReader && Regex("\\b(?:getPrimaryClip|primaryClip)\\b").containsMatchIn(text)) {
+        return "System clipboard payload reads are restricted to the approved foreground readers and P1 fixture"
     }
     if (path == stegoPaste && Regex("\\b(?:(?:add|remove)PrimaryClipChangedListener|(?:clear|set)PrimaryClip)\\b").containsMatchIn(text))
         return "The stego paste adapter must not listen or write"
@@ -17,7 +29,7 @@ fun systemClipboardViolation(path: String, text: String): String? {
     if (!capabilities.containsMatchIn(text)) return null
     val adapter = "app/src/main/kotlin/dev/zeroinput/ime/clipboardguard/AndroidSystemClipboard.kt"
     val fixture = "app/src/androidTest/kotlin/dev/zeroinput/ime/clipboardguard/SystemClipboardPlatformTest.kt"
-    if (path != adapter && path != fixture && path != prototype && path != stegoPaste) return "System clipboard capabilities are restricted to the approved adapters and fixtures"
+    if (path != adapter && path != fixture && path != prototype && path != stegoPaste && path != foregroundReader) return "System clipboard capabilities are restricted to the approved adapters and fixtures"
     val writes = Regex("\\bsetPrimaryClip\\s*\\(").findAll(text).count()
     val allowedWrite = if (path == adapter) {
         Regex("setPrimaryClip\\(ClipData\\.newPlainText\\(\"\", \"\"\\)\\)")
@@ -449,7 +461,7 @@ fun testManifestAndBackupBoundaries(root: File) {
 
 tasks.register("testPrivacyBoundary") {
     group = "verification"
-    description = "Checks that clipboard payload reads stay in the isolated public prototype and rejects arbitrary writes."
+    description = "Checks the exact paths and capabilities of the approved clipboard adapters and fixtures."
     doLast {
         val adapter = "app/src/main/kotlin/dev/zeroinput/ime/clipboardguard/AndroidSystemClipboard.kt"
         val fixture = "app/src/androidTest/kotlin/dev/zeroinput/ime/clipboardguard/SystemClipboardPlatformTest.kt"
@@ -471,7 +483,21 @@ tasks.register("testPrivacyBoundary") {
         for (path in listOf(adapter, fixture, business)) for (read in reads) {
             check(systemClipboardViolation(path, read) != null)
         }
+        val foregroundReader = "app/src/main/kotlin/dev/zeroinput/ime/clipboard/ForegroundClipboardImportReader.kt"
+        val removedCaptureAdapter = "app/src/main/kotlin/dev/zeroinput/ime/clipboard/SessionClipboard.kt"
+        for (read in reads) check(systemClipboardViolation(removedCaptureAdapter, read) != null)
+        check(systemClipboardViolation(business, "SessionClipboard(context)") != null)
+        check(systemClipboardViolation("user-data/src/main/kotlin/dev/zeroinput/userdata/SecureClipboardVault.kt",
+            "vault.addCapturedPart(text, generation, active)") != null)
+        check(systemClipboardViolation(removedCaptureAdapter, "manager.setPrimaryClip(publicCover(phrase, id))") != null)
         for (read in reads) {
+            check(systemClipboardViolation(foregroundReader, read) == null)
+            check(systemClipboardViolation("other/$foregroundReader", read) != null)
+            check(systemClipboardViolation(business, "ForegroundClipboardImportReader(context)") != null)
+            check(systemClipboardViolation(foregroundReader, "StegoSystemPaste(context)") != null)
+            for (operation in listOf("manager.primaryClip = clip", "clearPrimaryClip()", "setPrimaryClip(clip)",
+                "addPrimaryClipChangedListener", "removePrimaryClipChangedListener", "coerceToText(context)"))
+                check(systemClipboardViolation(foregroundReader, operation) != null)
             check(systemClipboardViolation(prototype, read) == null)
             val paste = "app/src/main/kotlin/dev/zeroinput/ime/textstego/StegoSystemPaste.kt"
             check(systemClipboardViolation(paste, read) == null)
@@ -741,7 +767,7 @@ fun Project.checkPrivacyResources(violations: MutableList<String>) {
 
 tasks.register("privacyCheck") {
     group = "verification"
-    description = "Rejects unexpected permissions, clipboard payload reads and capabilities outside the approved opt-in guard."
+    description = "Rejects unexpected permissions, clipboard payload reads and capabilities outside the approved adapters."
     dependsOn("testPrivacyBoundary", ":app:processDebugMainManifest", ":app:processReleaseMainManifest")
 
     doLast {

@@ -16,7 +16,7 @@ Reading a saved body retains the existing one-use grant and paste confirmation.
   The stored setting is consent for explicit draft writes, with no read capability.
   If the user turns off the secure clipboard independently, writes fail closed.
 - A separate local input controller accepts only input to the private keyboard
-  draft in supported plain text editors. The IME window is secure, the draft
+  draft in supported plain text editors, including ordinary chat and filter fields with app-supplied completions. The draft has no personalization port. Passwords, identifiers such as email and URI, unknown fields, incognito mode and an explicit editor opt-out exclude it. The IME window is secure, the draft
   display shows current composition and candidates while all committed characters
   are masked by default (user-requested change, 2026-11-19). An explicit display toggle reveals the full draft until it is
   masked again or the draft closes. Lifecycle changes clear the draft, reset

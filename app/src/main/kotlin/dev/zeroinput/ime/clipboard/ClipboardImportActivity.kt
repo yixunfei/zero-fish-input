@@ -13,6 +13,7 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.auth.AuthenticationBroker
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.security.AuthenticationGrant
+import dev.zeroinput.userdata.ClipboardFullException
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
 
@@ -26,8 +27,11 @@ class ClipboardImportActivity : AppCompatActivity() {
     private var authentication: AuthenticationBroker.RequestHandle? = null
     private var grant: AuthenticationGrant? = null
     private var settingsListener: AutoCloseable? = null
+    private val enableGuide = ClipboardEnableGuide()
     private var enabling = false
     private var resumed = false
+    private var previewShown = false
+    private var saving = false
     private var vaultGeneration = 0L
     private val expire = Runnable { discardAndFinish() }
 
@@ -70,9 +74,21 @@ class ClipboardImportActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        if (request?.phase == ClipboardImportRequest.Phase.AUTHORIZED) {
-            request?.copyText()?.let { screen?.showAuthorized(it) }
-        }
+        showPreviewIfFocused()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) showPreviewIfFocused()
+        else if (previewShown || saving) discardAndFinish()
+    }
+
+    private fun showPreviewIfFocused() {
+        if (previewShown || !resumed || !hasWindowFocus() || isFinishing ||
+            request?.phase != ClipboardImportRequest.Phase.AUTHORIZED) return
+        val text = request?.copyText() ?: return discardAndFinish()
+        previewShown = true
+        screen?.showAuthorized(text)
     }
 
     override fun onPause() {
@@ -106,7 +122,12 @@ class ClipboardImportActivity : AppCompatActivity() {
         if (!resumed || !hasWindowFocus() || isFinishing) return
         val current = request ?: return
         when (current.phase) {
-            ClipboardImportRequest.Phase.REVIEW -> authenticate(current)
+            ClipboardImportRequest.Phase.REVIEW -> {
+                if (graph.settings.secureClipboardEnabled) authenticate(current)
+                else screen?.let { view -> enableGuide.show(view) {
+                    if (resumed && !isFinishing && request === current) authenticate(current)
+                } }
+            }
             ClipboardImportRequest.Phase.AUTHORIZED -> save(current)
             else -> Unit
         }
@@ -151,7 +172,7 @@ class ClipboardImportActivity : AppCompatActivity() {
                 discardAndFinish()
                 return@requestCancellable
             }
-            if (!current.authorize()) {
+            if (!current.authorize(result.deadlineMillis)) {
                 discardAndFinish()
                 return@requestCancellable
             }
@@ -162,14 +183,15 @@ class ClipboardImportActivity : AppCompatActivity() {
             }
             grant = result
             mainHandler.removeCallbacks(expire)
-            mainHandler.postDelayed(expire, AUTHORIZED_TIMEOUT_MILLIS)
-            if (resumed) current.copyText()?.let { screen?.showAuthorized(it) }
+            mainHandler.postDelayed(expire, (result.deadlineMillis - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            showPreviewIfFocused()
         }
     }
 
     private fun save(current: ClipboardImportRequest) {
         val authorization = grant ?: return
         if (!graph.settings.secureClipboardEnabled || !current.beginSave()) return
+        saving = true
         grant = null
         val label = screen?.label().orEmpty()
         screen?.showBusy(authenticating = false)
@@ -179,29 +201,32 @@ class ClipboardImportActivity : AppCompatActivity() {
         val handler = mainHandler
         try {
             worker.execute {
-                val success = try {
+                val message = try {
                     val text = current.copyChars()
-                    if (text == null) false else try {
+                    if (text == null) R.string.operation_failed else try {
                         vault.add(label, text, authorization, generation, current::isSaving)
-                        true
+                        R.string.clipboard_import_saved
                     } finally {
                         text.fill('\u0000')
                     }
+                } catch (_: ClipboardFullException) {
+                    R.string.import_full
                 } catch (_: Exception) {
-                    false
+                    R.string.import_save_unknown
                 } finally {
                     current.close()
                 }
-                handler.post { owner.get()?.completeSave(current, success) }
+                handler.post { owner.get()?.completeSave(current, message) }
             }
         } catch (_: RejectedExecutionException) {
-            completeSave(current, false)
+            completeSave(current, R.string.operation_failed)
         }
     }
 
-    private fun completeSave(current: ClipboardImportRequest, success: Boolean) {
+    private fun completeSave(current: ClipboardImportRequest, message: Int) {
         if (request !== current || isFinishing || isDestroyed) return
-        if (resumed) showMessage(if (success) R.string.clipboard_import_saved else R.string.operation_failed)
+        saving = false
+        showMessage(message)
         discardAndFinish()
     }
 
@@ -211,8 +236,13 @@ class ClipboardImportActivity : AppCompatActivity() {
     }
 
     private fun discard() {
+        enableGuide.close()
         request?.close()
         request = null
+        if (saving) {
+            saving = false
+            showMessage(R.string.import_save_unknown)
+        }
         grant = null
         screen?.clearText()
         screen?.onAction = {}
@@ -228,11 +258,10 @@ class ClipboardImportActivity : AppCompatActivity() {
     }
 
     private fun showMessage(message: Int) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
     }
 
     private companion object {
         const val DRAFT_TIMEOUT_MILLIS = 120_000L
-        const val AUTHORIZED_TIMEOUT_MILLIS = 30_000L
     }
 }

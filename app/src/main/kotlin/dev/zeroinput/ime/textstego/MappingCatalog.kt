@@ -6,8 +6,8 @@ import dev.zeroinput.ime.core.stego.LanguageMapping
 import org.json.JSONArray
 import org.json.JSONException
 
-data class NamedMapping(val name: String, val symbols: List<String>) {
-    val codec = LanguageMapping(symbols)
+data class NamedMapping(val name: String, val symbols: List<String>, val formatVersion: Int = 1) {
+    val codec = LanguageMapping(symbols, formatVersion)
 
     init {
         require(name.length in 1..32 && name.isNotBlank() && name.none(Char::isISOControl))
@@ -16,19 +16,34 @@ data class NamedMapping(val name: String, val symbols: List<String>) {
 
 internal object MappingCatalog {
     const val MAX_CUSTOM = 12
-    private val presets = listOf(
+    private val legacyPresets = listOf(
         listOf("呜", "嗷", "汪", "～"), listOf("喵", "呜", "吆", "嗷"),
         (0xE0061..0xE0064).map { String(Character.toChars(it)) },
         listOf("(^o^)", "(>_<)", "(^_^)", "(o_o)"), listOf("0", "1", "2", "3"), listOf("Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"),
     )
+    private val expandedPresets = listOf(
+        listOf("汪", "嗷", "呜", "吠", "哼", "嚎", "嗥", "唔", "喔", "哦", "哈", "呵", "啊", "咕", "唧", "嘤"),
+        listOf("喵", "咪", "呜", "噜", "咕", "哈", "嘶", "嗷", "呼", "嗯", "哼", "啾", "哇", "喔", "呃", "嘤"),
+        (0xE0061..0xE0070).map { String(Character.toChars(it)) },
+        listOf("(^o^)", "(>_<)", "(^_^)", "(o_o)", "(^.^)", "(T_T)", "(x_x)", "(u_u)",
+            "(@_@)", "(=_=)", "(^w^)", "(;_;)", "(^3^)", "(^v^)", "(OwO)", "(>_>)"),
+        "0123456789abcdef".map(Char::toString),
+        listOf("Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ", "Ⅼ", "Ⅽ", "Ⅾ", "Ⅿ"),
+    )
+
+    private fun names(context: Context) = context.resources.getStringArray(R.array.stego_mapping_names).toList()
 
     fun choices(context: Context, custom: List<NamedMapping>) =
-        context.resources.getStringArray(R.array.stego_mapping_names).zip(presets).map { (name, symbols) ->
-            NamedMapping(name, symbols)
-        } + custom
+        names(context).zip(expandedPresets).map { (name, symbols) -> NamedMapping(name, symbols, 2) } + custom
+
+    fun dictionaries(context: Context, custom: List<NamedMapping>) =
+        (choices(context, custom).map(NamedMapping::codec) +
+            names(context).zip(legacyPresets).map { (_, symbols) -> LanguageMapping(symbols) })
+            .distinctBy { it.formatVersion to it.tokens }
 
     fun serialize(values: List<NamedMapping>): String {
-        require(values.size <= MAX_CUSTOM && values.distinctBy { it.name }.size == values.size)
+        require(values.size <= MAX_CUSTOM && values.all { it.formatVersion == 1 } &&
+            values.distinctBy { it.name }.size == values.size)
         return JSONArray().apply {
             values.forEach { put(JSONArray(listOf(it.name) + it.codec.tokens)) }
         }.toString()

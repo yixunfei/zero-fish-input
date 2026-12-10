@@ -13,7 +13,11 @@
     <string name="stego_settings_vault">Allow paste from private vault</string>
     <string name="stego_settings_system">Allow paste from system clipboard</string>
     <string name="stego_settings_paste_help">Replaces public cover, secret text or encoded message fields; keys and passphrases cannot be pasted. Each vault read still requires authentication and confirmation; navigation clears the original drafts. System paste is on by default and reads one plain-text item only when explicitly selected, without automatic collection or saving.</string>
-    <string name="stego_unavailable">Steganography is unavailable for this editor or device state</string>
+    <string name="stego_unsupported_editor">This type of field does not support steganography. Open it in a chat message or note.</string>
+    <string name="stego_editor_opt_out">This field disables personalization and cannot use steganography. Try another text field.</string>
+    <string name="stego_incognito">Steganography is unavailable in incognito mode.</string>
+    <string name="stego_reselect_editor">Tap the text field again to reconnect the keyboard, then open steganography.</string>
+    <string name="stego_unlock_device">Wake and unlock the device, then open steganography.</string>
     <string name="stego_intro">Enter text and credentials, then encrypt. Select a key file first if needed. Leaving, moving the external cursor or 2 minutes of inactivity clears drafts. Long press text fields to paste. Hidden characters can be detected or stripped.</string>
     <string name="stego_options_summary">%1$s\n%2$s · %3$s · %4$s</string>
     <string name="stego_passphrase">Passphrase</string>
@@ -132,19 +136,19 @@
     <string name="stego_received_format">Received text format</string>
     <string name="stego_help_button">\? Help</string>
     <string name="stego_send_help">Unicode keeps the message less noticeable. Use it when the receiving app preserves special characters. Visible Base64url is easier to see and suits channels that strip formatting. Natural wording needs more space for a short message. Language mapping converts the encrypted message into sounds or symbols.</string>
-    <string name="stego_receive_help">For Unicode or Base64url, paste the entire message and use auto-detect. For verse or prose, select the style used by the sender. A detached ciphertext also needs the exact original cover. Mapped messages are recognized once the same four tokens are configured in the same order.</string>
+    <string name="stego_receive_help">For Unicode or Base64url, paste the entire message and use auto-detect. For verse or prose, select the style used by the sender. A detached ciphertext also needs the exact original cover. Built-in mapped themes are detected automatically. Custom mappings need the same four tokens in the same order.</string>
     <string name="stego_mapping">Language mapping</string>
     <string name="stego_mapping_manage">Manage mapping dictionaries</string>
     <string name="stego_mapping_add">Add dictionary</string>
     <string name="stego_mapping_delete">Delete dictionary</string>
-    <string name="stego_mapping_delete_warning">Older messages will require the same four tokens to be configured again.</string>
+    <string name="stego_mapping_delete_warning">Older messages require the same ordered tokens to be configured again.</string>
     <string name="stego_mapping_invalid">Use a unique name and four distinct tokens without whitespace. No token may begin with another.</string>
     <string-array name="stego_mapping_names">
         <item>Dog</item>
         <item>Cat</item>
         <item>Unicode tags</item>
         <item>Kaomoji</item>
-        <item>Digits</item>
+        <item>Hexadecimal</item>
         <item>Roman numerals</item>
     </string-array>
     <string-array name="stego_mapping_fields">
@@ -155,6 +159,6 @@
         <item>Fourth token</item>
     </string-array>
     <string name="stego_mapping_capacity">The mapped text exceeds the carrier limit. Split the secret text and generate each part separately, or choose a mapping with shorter tokens.</string>
-    <string name="stego_mapping_missing">Add the same four tokens in the same order in steganography settings, then reopen the complete message.</string>
+    <string name="stego_mapping_missing">This custom mapping is missing. Add the same four tokens in the same order in steganography settings, then reopen the complete message.</string>
     <string name="stego_mapping_preview">%1$s preview (beginning)\n%2$s\nFull message: %3$d UTF-16 units</string>
 </resources>

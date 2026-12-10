@@ -43,6 +43,7 @@ data class SettingsScreenState(
     val interfaceLanguageTag: String = "",
     val learnFromCommittedText: Boolean = false,
     val personalPromotionThreshold: Int = 1,
+    val foregroundImport: Boolean = false,
     val privateDraftEnabled: Boolean = false,
     val savePrivateDraftOnSubmit: Boolean = true,
     val stegoDefaults: dev.zeroinput.ime.textstego.StegoDefaults = dev.zeroinput.ime.textstego.StegoDefaults(),
@@ -80,6 +81,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     var onPersonalDataClearRequested: () -> Unit = {}
     var onSecureClipboardRequested: () -> Unit = {}
     var onSecureClipboardClearRequested: () -> Unit = {}
+    var onImportChanged: (Boolean) -> Unit = {}
+    var onImportRequested: () -> Unit = {}
+    var onGuideRequested: () -> Unit = {}
     var onClipboardGuardRequested: () -> Unit = {}
     var onLanguagePackRequested: () -> Unit = {}
     var onLanguagePackSelected: (String) -> Unit = {}
@@ -214,8 +218,10 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         onLearnFromCommittedTextChanged(it)
     }
     private lateinit var promotionThreshold: MaterialButton
+    private lateinit var importAction: MaterialButton
     private val modelSwitch = settingSwitch(context.getString(R.string.experimental_model_ranking)) { onModelRankingChanged(it) }
     private val incognitoSwitch = settingSwitch(context.getString(R.string.setting_incognito)) { onIncognitoChanged(it) }
+    private val importSwitch = settingSwitch(context.getString(R.string.import_enable)) { onImportChanged(it) }
     private val secureClipboardSwitch = settingSwitch(context.getString(R.string.secure_clipboard_enable_setting)) {
         onSecureClipboardChanged(it)
     }
@@ -293,6 +299,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
             updateSwitch(committedLearningSwitch, state.learnFromCommittedText)
             updateSwitch(modelSwitch, state.experimentalModelRanking)
             updateSwitch(incognitoSwitch, state.incognitoMode)
+            updateSwitch(importSwitch, state.foregroundImport)
+            importSwitch.isEnabled = state.secureClipboardEnabled || state.foregroundImport
+            importAction.isEnabled = state.secureClipboardEnabled && state.foregroundImport
             updateSwitch(secureClipboardSwitch, state.secureClipboardEnabled)
             updateSwitch(privateDraftSwitch, state.privateDraftEnabled)
             updateSwitch(privateDraftCopySwitch, state.savePrivateDraftOnSubmit)
@@ -336,6 +345,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         content.addView(privateDraftSwitch)
         content.addView(privateDraftCopySwitch)
         content.addView(secureClipboardSwitch)
+        command(context.getString(R.string.clipboard_guide_title)) { onGuideRequested() }
+        content.addView(importSwitch)
+        importAction = command(context.getString(R.string.import_title)) { onImportRequested() }
         command(context.getString(R.string.clipboard_guard_title)) { onClipboardGuardRequested() }
 
         command(context.getString(R.string.secure_clipboard_manage_setting)) { onSecureClipboardRequested() }

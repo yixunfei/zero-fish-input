@@ -661,6 +661,27 @@ class StegoKeyboardIntegrationTest {
         }
     }
 
+    @Test fun toolbarOpensAnIsolatedDraftInChatAndSearchEditors() {
+        val types = listOf(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE or
+                InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+        )
+        for (type in types) withEditor(type) { activity ->
+            Device.onMain {
+                val view = keyboard()
+                val label = view.context.getString(dev.zeroinput.ime.ui.R.string.stego_open)
+                val button = views(view).single { it.isShown && it.contentDescription == label }
+                assertTrue(button.performClick())
+                assertTrue("Toolbar rejected eligible input type $type", view.isTextStegoOpen)
+                view.dispatchKeyboardAction(KeyboardAction.LiteralText("public fixture"))
+                assertTrue(labels(view).any { "public fixture" in it })
+                assertTrue(activity.editor.text.isEmpty())
+            }
+        }
+    }
+
     @Test fun passwordAndNoPersonalizationEditorsCannotOpenSteganography() {
         for ((type, flags) in listOf((InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) to 0,
             InputType.TYPE_CLASS_TEXT to android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)) {

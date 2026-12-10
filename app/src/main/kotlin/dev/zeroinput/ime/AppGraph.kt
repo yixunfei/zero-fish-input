@@ -529,6 +529,7 @@ class AppGraph(context: Context) : AutoCloseable {
         keyboardBackgrounds.close()
         securePaste.close()
         clipboardGuard.close()
+        clipboardGuardPreferences.close()
         engineExecutor.shutdownNow()
         engineMaintenanceExecutor.shutdownNow()
         aiConfigurationListeners.clear()

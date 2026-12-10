@@ -251,6 +251,23 @@ mode and reveal controls are inline, optional carrier/KDF settings secondary.
 All touch controls remain at least 48 dp; no platform editable/clipboard menu,
 autofill, capture, saved state or extra input connection is introduced.
 
+## Built-in mapping capacity update (2026-12-09)
+
+The six built-in themes use ordered 16-token alphabets for new messages. ZIM2
+encodes each envelope byte as two four-bit tokens. Theme tokens remain short,
+prefix-free UTF-8 text and the token order is part of the codebook. The hexadecimal
+theme is labeled explicitly. Four-token user dictionaries and their ZIM1 encoding
+remain unchanged.
+
+The ZIM2 identifier hashes a version domain and the ordered tokens. The marker,
+identifier, token alphabet and authenticated envelope jointly determine decoding.
+New builds retain the original six four-token built-ins and continue reading ZIM1
+messages. Share-boundary detection rejects both markers. No ciphertext, key,
+credential, authentication or plaintext handling changes. The 16-token expansion
+reduces mapped payload symbols by half for the same envelope; exact visible UTF-8
+savings vary with each theme's token lengths and fixed header share. Tests compare
+all six alphabets over every byte value and verify old and new round trips.
+
 ## Security and usability audit follow-up (2026-11-19)
 
 The user approved fixing verified defects and explaining intentional clearing.

@@ -27,6 +27,7 @@
     <string name="clipboard_guard_cleared">Current item cleanup requested; history not deleted</string>
     <string name="clipboard_guard_failed">Clipboard operation incomplete</string>
     <string name="clipboard_guard_expired">Request expired or clipboard changed. Confirm again.</string>
+    <string name="clipboard_guard_busy">Another cleanup is still running. Try again shortly.</string>
     <string name="clipboard_guard_automatic_warning">While monitoring is on, cleanup will be attempted for the existing current item and new changes, including when protection resumes, you return to this page, or you make a private copy from the keyboard. Ordinary copy and paste may stop working. System or keyboard history, pinned items and cloud copies are outside this cleanup scope. Earlier reads cannot be recalled; newly copied content may also be cleared. Content is not saved. This cannot be undone.</string>
     <string name="clipboard_guard_enable_automatic">Enable automatic cleanup</string>
     <string name="clipboard_guard_confirmation_warning">Only the current clipboard item will be targeted. History, pinned items and cloud copies kept by the system or other keyboards will not be deleted; manage them in the app that stores them.\n\nThis cannot be undone. New content may arrive between checking and clearing, so newly copied content could also be cleared. Content is not saved, and earlier copies cannot be recalled.</string>

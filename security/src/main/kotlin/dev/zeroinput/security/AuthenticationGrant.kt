@@ -7,6 +7,7 @@ class AuthenticationGrant private constructor(
     private val nonce: Long,
     issuedAtMillis: Long,
 ) {
+    val deadlineMillis = issuedAtMillis + AuthenticationLifetime.MAX_AGE_MILLIS
     private val lifetime = AuthenticationLifetime(issuedAtMillis)
 
     fun consume(maxAgeMillis: Long = AuthenticationLifetime.MAX_AGE_MILLIS): Boolean =

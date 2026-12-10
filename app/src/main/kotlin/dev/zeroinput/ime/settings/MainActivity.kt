@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private var languagePackObserver: AutoCloseable? = null
     private var lexiconFailureObserver: AutoCloseable? = null
     private var deletionObserver: AutoCloseable? = null
+    private val enableGuide = dev.zeroinput.ime.clipboard.ClipboardEnableGuide()
     private var clipboardAuthGeneration = 0L
     private var clipboardAuthRequest: AuthenticationBroker.RequestHandle? = null
     private var aiConfig = AiConfiguration()
@@ -220,9 +221,12 @@ class MainActivity : AppCompatActivity() {
             personalRankingDialog = PersonalRankingSettings.show(this, graph.settings, ::render)
         }
         screen.onIncognitoChanged = ::setIncognitoEnabled
-        screen.onSecureClipboardChanged = ::setSecureClipboardEnabled
-        screen.onPrivateDraftChanged = ::setPrivateDraftEnabled
+        screen.onSecureClipboardChanged = { enable -> confirmVaultEnable(enable) { setSecureClipboardEnabled(enable) } }
+        screen.onPrivateDraftChanged = { enable -> confirmVaultEnable(enable) { setPrivateDraftEnabled(enable) } }
+        screen.onGuideRequested = { enableGuide.show(screen) }
         screen.onPrivateDraftCopyChanged = { graph.settings.savePrivateDraftOnSubmit = it }
+        screen.onImportChanged = ::changeForegroundImport
+        screen.onImportRequested = { startActivity(Intent(this, dev.zeroinput.ime.clipboard.ForegroundClipboardImportActivity::class.java)) }
         screen.onClipboardGuardRequested = { startActivity(Intent(this, ClipboardGuardSettingsActivity::class.java)) }
         screen.onStegoDefaultsChanged = { graph.settings.stegoDefaults = it; render() }
         screen.onHapticsChanged = { graph.settings.hapticFeedbackEnabled = it; render() }
@@ -353,6 +357,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun changeForegroundImport(enable: Boolean) {
+        val prefs = graph.clipboardGuardPreferences
+        val before = prefs.options
+        if (!enable) {
+            prefs.options = before.copy(foregroundImport = false)
+            render()
+            return
+        }
+        render()
+        if (!graph.settings.secureClipboardEnabled) return
+        val automatic = before.clearMode == dev.zeroinput.ime.clipboardguard.ClipboardClearMode.AUTOMATIC
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.import_enable)
+            .setMessage(if (automatic) R.string.import_enable_conflict else R.string.import_disclosure)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.import_enable) { _, _ ->
+                if (prefs.options == before && graph.settings.secureClipboardEnabled) {
+                    prefs.options = before.copy(foregroundImport = true, clearMode = if (automatic)
+                        dev.zeroinput.ime.clipboardguard.ClipboardClearMode.NONE else before.clearMode)
+                }
+                render()
+            }.show()
+    }
+
+    private fun confirmVaultEnable(enable: Boolean, action: () -> Unit) {
+        if (enable && !graph.settings.secureClipboardEnabled) {
+            render()
+            if (clipboardAuthRequest != null || enableGuide.isShowing) return
+            enableGuide.show(screen, onContinue = action)
+        } else action()
+    }
+
     private fun setSecureClipboardEnabled(enabled: Boolean) {
         if (!enabled) {
             clipboardAuthGeneration++
@@ -368,7 +404,7 @@ class MainActivity : AppCompatActivity() {
             if (generation != clipboardAuthGeneration) return@authCallback
             clipboardAuthRequest = null
             if (isFinishing || isDestroyed) return@authCallback
-            graph.settings.secureClipboardEnabled = grant != null
+            if (grant?.consume() == true) graph.settings.secureClipboardEnabled = true
             render()
         }
     }
@@ -490,6 +526,11 @@ class MainActivity : AppCompatActivity() {
         return AutoCloseable { active.set(false); observer.close(); discovery.close() }
     }
 
+    override fun onPause() {
+        enableGuide.close()
+        super.onPause()
+    }
+
     override fun onStop() {
         screen.closeKeyboardPractice()
         languagePackRemoval?.second?.dismiss()
@@ -572,6 +613,7 @@ class MainActivity : AppCompatActivity() {
                 learnFromCommittedText = graph.settings.learnFromCommittedText,
                 personalPromotionThreshold = graph.settings.personalPromotionThreshold,
                 incognitoMode = graph.settings.incognitoMode,
+                foregroundImport = graph.clipboardGuardPreferences.options.foregroundImport,
                 secureClipboardEnabled = graph.settings.secureClipboardEnabled,
                 privateDraftEnabled = graph.settings.privateDraftEnabled,
                 savePrivateDraftOnSubmit = graph.settings.savePrivateDraftOnSubmit,

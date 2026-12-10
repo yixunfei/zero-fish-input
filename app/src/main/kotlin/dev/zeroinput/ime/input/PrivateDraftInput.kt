@@ -30,21 +30,28 @@ internal fun isPrivateDraftDeviceAvailable(context: Context): Boolean =
 
 internal fun isPrivateDraftEditor(info: EditorInfo, privacy: SessionPrivacy, incognito: Boolean): Boolean {
     val type = info.inputType
-    val ordinaryPolicy = privacy.reason == PrivacyReason.NONE || privacy.reason == PrivacyReason.USER_DISABLED
-    val onlyNoSuggestions = privacy.reason == PrivacyReason.EDITOR_REQUEST &&
-        type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
     if (incognito || privacy.isSensitive || type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT ||
-        type and InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE != 0 ||
         info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0 ||
-        !ordinaryPolicy && !onlyNoSuggestions) return false
-    return when (type and InputType.TYPE_MASK_VARIATION) {
-        InputType.TYPE_TEXT_VARIATION_NORMAL,
-        InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE,
-        InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
-        InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT -> true
+        type and InputType.TYPE_MASK_VARIATION !in ordinaryDraftVariations) return false
+    return when (privacy.reason) {
+        PrivacyReason.NONE, PrivacyReason.USER_DISABLED -> true
+        PrivacyReason.EDITOR_REQUEST -> type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
+        PrivacyReason.IDENTIFIER_FIELD -> info.usesAppCompletions()
         else -> false
     }
 }
+
+internal fun EditorInfo.usesAppCompletions(): Boolean =
+    inputType and InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE != 0 ||
+        inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_FILTER
+
+private val ordinaryDraftVariations = setOf(
+    InputType.TYPE_TEXT_VARIATION_NORMAL,
+    InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE,
+    InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
+    InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,
+    InputType.TYPE_TEXT_VARIATION_FILTER,
+)
 
 internal class PrivateDraftInput(
     private val graph: () -> AppGraph,

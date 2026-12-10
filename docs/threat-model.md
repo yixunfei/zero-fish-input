@@ -30,6 +30,20 @@ interprets server content as authority. Catalog changes revoke reviewed calls.
 Connection storage has its own key and is included in AI deletion. No input,
 clipboard, device grant, local root or arbitrary page-fetch capability is exposed.
 
+## Foreground vault import and assembly
+
+The foreground import page acquires one item per focused click. Frozen text bypasses external share, AI and stego routing. Auth detours clear visible views, hold only bounded in-process data and expire by elapsed time. Each vault operation validates the deletion generation under its lock. An observed clipboard change revokes cleanup. Equal timestamps cannot identify ownership and replacement can race the last check. Uncertain saves and cleanup attempts are never replayed. See [ADR 0046](adr/0046-foreground-vault-import.md).
+
+Clipboard import and keyboard selection check draft and grant expiry against
+the same elapsed clock, including device sleep. Losing focus during a private
+save revokes its foreground lease and clears the preview. A status-only message
+can direct the user to unlock the vault and check the outcome if the write
+may already have passed its last commit check.
+
+Automatic clipboard capture and replacement were withdrawn under [ADR 0047](adr/0047-opt-in-clipboard-capture.md). The implementation could observe and replace only the current clipboard item. It could not establish that a manufacturer history, pinned entry or cloud copy had been deleted, and a new copy racing the final check could be overwritten. Current production code has no capture listener, automatic vault write, bait item or capture notification. Explicit foreground import under [ADR 0046](adr/0046-foreground-vault-import.md) reads one bounded current plain-text item after a user click, then requires authentication, preview and a separate save confirmation. It cannot recover items already replaced or erase OEM history. Existing authenticated vault reads and keyboard paste remain unchanged.
+
+The enable guide displays static local text. Continuing starts the original authentication flow. Opening the guide confers no read or write authorization and does not renew a pending draft. The keyboard retains its editor and interaction checks. The exported share page reveals the authenticated preview only with window focus and revokes a visible preview on focus loss.
+
 ## Protected assets
 
 - 用户输入习惯、词组、词频和 emoji 最近使用记录。
@@ -532,8 +546,7 @@ Negative scan checks reject moving/renaming the exception into production or
 other tests, and reject arbitrary fixture writes. Test-local action probes cover
 missing, cancelled, expired, repeated and mid-read revoked requests, null and
 SecurityException results; these are not evidence of production authorization or
-OEM permission behavior. P2 must establish the production runtime boundary before
-any product body-read entry can be introduced.
+OEM permission behavior. Production vault import follows the separately approved ADR 0046.
 
 The P1 self-audit adds live eligibility revalidation after acquisition and
 metadata-guarded cleanup only after fixture writes, never after empty preflight
@@ -549,12 +562,12 @@ The direct-selection handoff independently checks its five-second monotonic
 deadline on consumption and wipes expired drafts, even when main-thread expiry
 callbacks have been delayed.
 
-- Monitoring and all active behaviors default off. Only the approved adapter may
+- Guard monitoring and all active behaviors default off. Its metadata adapter may
   register callbacks, inspect timestamp/empty metadata and clear the clipboard.
   It never requests text, labels, source packages or URIs. The guard cannot query,
   decrypt or populate the private vault. Metadata is not persisted or logged.
-- The new POST_NOTIFICATIONS permission serves an independently enabled generic
-  reminder only. Permission denial and disabled channels are visible in settings.
+- The guard uses POST_NOTIFICATIONS for independently enabled generic
+  reminders. Permission denial and disabled channels are visible in settings.
   Notifications hide on the lock screen and contain no clipboard preview. Their
   immutable PendingIntents open nonexported pages and cannot directly clear data.
   A bounded channel, notification and cancelled stale intents prevent accumulation.
@@ -1612,8 +1625,7 @@ compatible with explicit private import but never enables personal learning.
 
 Private temporary input accepts only keys directed to the eligible keyboard
 draft, with an empty personalization port and a screenshot-protected IME window.
-An ordinary text editor that requests only no predictive suggestions can use
-the isolated draft. Incognito and the no-personalized-learning flag still
+Ordinary text, chat and search fields can use the isolated draft with predictions disabled or with app-supplied completions. The keyboard shortcut for system clipboard import continues to exclude completion and filter fields. Incognito and the no-personalized-learning flag still
 prevent opening the draft.
 The secure IME shows the current composition and candidates while editing.
 The default draft display masks every committed character, including one- and
@@ -1807,6 +1819,7 @@ Explicit warnings explain this; no new retention/export/credential-paste path ex
 | Rapid cancellation/reopen or blocked file provider | One process-wide slot per crypto/source worker until work exits; revocable operation lease, cancellation signal/descriptor close, late owned buffers cleared |
 | Stale preview, cursor/session/connection change or duplicate tap | Exact live binding and interaction checks; consume before one external commit; no Send, retry, reread, learning or plaintext fallback |
 | External input-engine warmup finishes during isolated editing | Dispose and defer that adoption until ordinary input resumes; the separate draft engine is unaffected and a valid prepared commit keeps its interaction binding |
+| An editor combines auto-complete or filter mode with a restricted field or privacy request | The stego workspace checks the text class, allowed variation, explicit no-personalization flag and session privacy before opening, importing a selection or committing. Only eligible ordinary text fields can use isolated drafts on an unlocked device. |
 | Selected carrier overwritten when entering mode | Clear only a real existing composition; never issue an empty composing replacement for a plain selection |
 | Private candidates reappear after closing the mode | Replace the shared strip with the external editor snapshot before status rendering; clear the stego snapshot on close/release and retain no extra panel text-state object |
 | Malicious external Intent or AI crossover | Existing bounded plain-text-only gateway, explicit local branch and denied AI permission for carrier markers; private nonexported host returns no plaintext |
@@ -2022,4 +2035,4 @@ components and destination apps retaining a message are outside this boundary.
 
 ## Mapped carrier validation
 
-Dictionary order and symbols are public configuration. The receiver bounds the full text, requires an exact dictionary identifier and canonical cover length, and rejects ambiguous prefixes, unknown tokens, incomplete groups and oversized decoded envelopes. The envelope verifier authenticates the recovered bytes against the dictionary-specific context for coverless messages, or against the exact public cover for older mapped messages. Short or predictable passphrases remain vulnerable to offline guessing. The sender sees an advisory and can continue with any nonempty passphrase within the existing input limits. Share imports reserve the ZIM1 marker for encrypted content. A transport that strips tags can make a message unrecoverable.
+Dictionary order and symbols are public configuration. The receiver bounds the full text, requires an exact dictionary identifier and canonical cover length, and rejects ambiguous prefixes, unknown tokens, incomplete groups and oversized decoded envelopes. ZIM1 retains the original four-token/two-bit encoding; ZIM2 uses a version-bound 16-token/four-bit encoding. New builds retain the original built-in dictionaries for ZIM1 reads while sending with the expanded ZIM2 alphabets. The envelope verifier authenticates the recovered bytes against the dictionary-specific context for coverless messages, or against the exact public cover for older mapped messages. Short or predictable passphrases remain vulnerable to offline guessing. The sender sees an advisory and can continue with any nonempty passphrase within the existing input limits. Share imports reserve both ZIM1 and ZIM2 markers for encrypted content. A transport that strips tags can make a message unrecoverable.

@@ -133,6 +133,7 @@ class ClipboardClearActivity : AppCompatActivity() {
                     Toast.makeText(activity, when (outcome) {
                         ClipboardClearResult.CLEARED -> R.string.clipboard_guard_cleared
                         ClipboardClearResult.FAILED -> R.string.clipboard_guard_failed
+                        ClipboardClearResult.BUSY -> R.string.clipboard_guard_busy
                         else -> R.string.clipboard_guard_expired
                     }, Toast.LENGTH_SHORT).show()
                 }

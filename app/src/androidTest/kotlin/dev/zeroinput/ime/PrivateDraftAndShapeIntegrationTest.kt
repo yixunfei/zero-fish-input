@@ -1,6 +1,7 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -27,16 +28,59 @@ import dev.zeroinput.ime.ui.R as UiR
 class PrivateDraftAndShapeIntegrationTest {
     private val graph get() = (Device.context.applicationContext as ZeroInputApplication).graph
 
+    @Test fun keyboardOffersForegroundImportInAppCompletionMessageFields() {
+        val previousVaultState = graph.settings.secureClipboardEnabled
+        val previousGuardOptions = graph.clipboardGuardPreferences.options
+        val activity = startEditor(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE or
+            InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE)
+        try {
+            Device.onMain {
+                graph.settings.secureClipboardEnabled = true
+                graph.clipboardGuardPreferences.options = previousGuardOptions.copy(
+                    listening = false,
+                    clearMode = dev.zeroinput.ime.clipboardguard.ClipboardClearMode.NONE,
+                    foregroundImport = true,
+                )
+            }
+            Device.showFixtureKeyboard(activity)
+            clickDescription(UiR.string.secure_clipboard_open)
+            Device.await("App completion message fields should show the explicit import action") {
+                onMain { Device.context.getString(R.string.import_title) in labels(keyboard()) }
+            }
+        } finally {
+            Device.onMain {
+                graph.clipboardGuardPreferences.options = previousGuardOptions
+                graph.settings.secureClipboardEnabled = previousVaultState
+                activity.finish()
+            }
+        }
+    }
+
     @Test fun privateDraftAuthenticatesToggleAndWritesOnlyOnExplicitCompletion() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("clipboardTestPin") == "2468")
         assumeTrue(!graph.settings.privateDraftEnabled && graph.secureClipboard.count() == 0)
         val clipboardEnabled = graph.settings.secureClipboardEnabled
         val saveCopy = graph.settings.savePrivateDraftOnSubmit
         val monitor = Device.instrumentation.addMonitor(SecureClipboardUnlockActivity::class.java.name, null, false)
-        val activity = startEditor()
+        val activity = startEditor(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE or
+            InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE)
         try {
             Device.showFixtureKeyboard(activity)
             clickDescription(UiR.string.private_draft_open)
+            if (!clipboardEnabled) {
+                val continueLabel = Device.context.getString(R.string.clipboard_guide_continue)
+                Device.await { Device.findText(continueLabel)?.isVisibleToUser == true }
+                fun guideWindow() = WindowInspector.getGlobalWindowViews().single { root ->
+                    root.findViewById<TextView>(android.R.id.message)?.isShown == true &&
+                        root.findViewById<TextView>(android.R.id.button1)?.text == continueLabel
+                }
+                Device.onMain {
+                    val guide = guideWindow()
+                    keyboard().onPrivateDraftRequested(true)
+                    assertSame(guide, guideWindow())
+                }
+                Device.click(continueLabel)
+            }
             authenticate()
             Device.await("Authenticated toggle should enable private input") { graph.settings.privateDraftEnabled }
             Device.showFixtureKeyboard(activity)
@@ -169,9 +213,9 @@ class PrivateDraftAndShapeIntegrationTest {
         }
     }
 
-    private fun startEditor() = Device.instrumentation.startActivitySync(
+    private fun startEditor(type: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE) = Device.instrumentation.startActivitySync(
         Intent(Device.context, InputFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra("ordinary_fixture", true),
+            .putExtra("ordinary_fixture", true).putExtra("input_type", type),
     ) as InputFixtureActivity
 
     private fun reopenDraft(activity: InputFixtureActivity) {

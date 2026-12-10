@@ -92,7 +92,7 @@ internal class StegoWorkspace(
         valid.set(true)
         val defaults = graph().settings.stegoDefaults
         mappingChoices = MappingCatalog.choices(view.context, defaults.mappings).map { it.name to it.codec }
-        dictionaries = mappingChoices.map { it.second }
+        dictionaries = MappingCatalog.dictionaries(view.context, defaults.mappings)
         options.stages = defaults.stages.toList()
         options.mode = if (localNote) MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD else MessageCredentialMode.PASSPHRASE
         options.kdf = MessageKdf.STANDARD

@@ -109,6 +109,7 @@ class StegoVaultPlatformTest {
                 keyboard.textStegoPanel.onAction(StegoAction.SAVE)
             }
             Device.click(Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save))
+            if (!graph.settings.secureClipboardEnabled) confirmEnableGuide()
             authenticate()
             await {
                 onMain { nodes(source.window.decorView).filterIsInstance<TextView>().any {
@@ -133,6 +134,7 @@ class StegoVaultPlatformTest {
         val activity = startSave()
         try {
             Device.click(Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save))
+            if (!graph.settings.secureClipboardEnabled) confirmEnableGuide()
             awaitPrompt()
             Device.shell("input keyevent KEYCODE_BACK")
             Device.await { Device.findText(Device.context.getString(dev.zeroinput.ime.R.string.stego_retry_authentication)) != null }
@@ -152,12 +154,18 @@ class StegoVaultPlatformTest {
         val enabled = graph.settings.secureClipboardEnabled
         val activity = startSave()
         try {
-            // Reach the old draft boundary without a two-minute test sleep.
+            val save = Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save)
+            val start = if (enabled) save else {
+                Device.click(save)
+                Device.context.getString(dev.zeroinput.ime.R.string.clipboard_guide_continue)
+            }
+            Device.await { Device.findText(start) != null }
+            // Place the reviewed draft near expiry immediately before starting authentication.
             Device.onMain {
                 activity.javaClass.getDeclaredField("deadline").apply { isAccessible = true }
                     .setLong(activity, SystemClock.elapsedRealtime() + 5000)
             }
-            Device.click(Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save))
+            if (enabled) Device.click(start) else confirmEnableGuide()
             authenticate()
             Device.await { Device.findText(Device.context.getString(dev.zeroinput.ime.R.string.stego_confirm_save)) != null }
             SystemClock.sleep(16_000)
@@ -179,6 +187,7 @@ class StegoVaultPlatformTest {
         val activity = startSave()
         try {
             Device.click(Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save))
+            if (!graph.settings.secureClipboardEnabled) confirmEnableGuide()
             authenticate()
             Device.await { Device.findText(Device.context.getString(dev.zeroinput.ime.R.string.stego_confirm_save)) != null }
             Device.onMain { graph.settings.incognitoMode = !old }
@@ -194,6 +203,7 @@ class StegoVaultPlatformTest {
         val activity = startSave()
         try {
             Device.click(Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save))
+            if (!graph.settings.secureClipboardEnabled) confirmEnableGuide()
             authenticate()
             Device.await { Device.findText(Device.context.getString(dev.zeroinput.ime.R.string.stego_confirm_save)) != null }
             assertTrue(graph.secureClipboard.remove(fixture, grant()))
@@ -205,6 +215,16 @@ class StegoVaultPlatformTest {
             Device.onMain { activity.finish(); graph.stegoHandoff.close() }
             if (graph.secureClipboard.summaries().any { it.id == fixture }) graph.secureClipboard.remove(fixture, grant())
         }
+    }
+
+    private fun confirmEnableGuide() {
+        val text = Device.context.getString(dev.zeroinput.ime.R.string.clipboard_guide_continue)
+        Device.await("Wait for the guide, which owns a separate window") {
+            Device.findText(text)?.let { it.isVisibleToUser && it.isEnabled && it.window?.isFocused == true } == true
+        }
+        val bounds = android.graphics.Rect()
+        requireNotNull(Device.findText(text)).getBoundsInScreen(bounds)
+        Device.shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
     }
 
     private fun startSave(): StegoSourceActivity {
@@ -223,9 +243,15 @@ class StegoVaultPlatformTest {
 
     internal fun authenticate() {
         awaitPrompt()
-        Device.instrumentation.uiAutomation.waitForIdle(100, 3000)
+        // SystemUI exposes clickable digits during the entrance animation. Submitting
+        // the PIN in that interval can dismiss the API 37 prompt as a cancellation.
+        Device.instrumentation.uiAutomation.waitForIdle(600, 4_000)
         for (label in listOf("Use PIN", "USE PIN", "Use screen lock", "使用 PIN 码")) {
-            if (Device.findText(label) != null) { Device.click(label); Device.instrumentation.uiAutomation.waitForIdle(100, 3000); break }
+            if (Device.findText(label) != null) {
+                Device.click(label)
+                Device.instrumentation.uiAutomation.waitForIdle(600, 4_000)
+                break
+            }
         }
         // The API 37 credential prompt owns a numeric keypad rather than an EditText.
         // Search its virtual children directly; text-search IPC misses these controls.

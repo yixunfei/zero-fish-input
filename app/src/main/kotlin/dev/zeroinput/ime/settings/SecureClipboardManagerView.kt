@@ -14,6 +14,7 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.userdata.SecureClipboardMetadata
 
 internal class SecureClipboardManagerView(context: Context) : LinearLayout(context) {
+    var onAssembleRequested: () -> Unit = {}
     var onBackRequested: () -> Unit = {}
     var onAddRequested: () -> Unit = {}
     var onEnableRequested: () -> Unit = {}
@@ -22,6 +23,12 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
 
     private val adapter = SecureClipboardAdapter { onDeleteRequested(it) }
     private val toolbar = createToolbar()
+    private val assemble = MaterialButton(context).apply {
+        setText(R.string.assembly_title)
+        isAllCaps = false
+        filterTouchesWhenObscured = true
+        setOnClickListener { onAssembleRequested() }
+    }
     private val list = RecyclerView(context).apply {
         layoutManager = LinearLayoutManager(context)
         adapter = this@SecureClipboardManagerView.adapter
@@ -68,6 +75,7 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
             importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
         addView(toolbar, LayoutParams(LayoutParams.MATCH_PARENT, dp(56)))
+        addView(assemble, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(FrameLayout(context).apply {
             addView(list)
             addView(state, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -96,6 +104,7 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
     }
 
     fun renderEntries(items: List<SecureClipboardMetadata>) {
+        assemble.visibility = if (items.isEmpty()) GONE else VISIBLE
         adapter.submitList(items)
         val isEmpty = items.isEmpty()
         stateText.setText(R.string.secure_clipboard_empty)
@@ -116,6 +125,7 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
     }
 
     fun setActionsEnabled(enabled: Boolean) {
+        assemble.isEnabled = enabled
         toolbar.menu.findItem(MENU_ADD)?.isEnabled = enabled
         enableButton.isEnabled = enabled
         reloadButton.isEnabled = enabled
@@ -130,6 +140,7 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
     }
 
     private fun clearItemsImmediately() {
+        assemble.visibility = GONE
         // Detach so RecyclerView drops attached and cached holders now; scrub
         // recycled holders before clearing the pool, then restore the adapter.
         list.adapter = null
@@ -148,8 +159,11 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
             setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
         }
         setOnMenuItemClickListener {
-            if (it.itemId == MENU_ADD) onAddRequested()
-            it.itemId == MENU_ADD
+            when (it.itemId) {
+                MENU_ADD -> onAddRequested()
+                else -> return@setOnMenuItemClickListener false
+            }
+            true
         }
     }
 

@@ -175,6 +175,11 @@
             android:taskAffinity=""
             android:theme="@style/Theme.ZeroInput.Authentication" />
 
+        <activity android:name=".clipboard.ForegroundClipboardImportActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="" android:theme="@style/Theme.ZeroInput.PrivateImport" />
+        <activity android:name=".clipboard.ClipboardAssemblyActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="" android:theme="@style/Theme.ZeroInput.PrivateImport" />
+
         <activity
             android:name=".clipboard.ClipboardImportActivity"
             android:label="@string/copy_to_zeroinput"

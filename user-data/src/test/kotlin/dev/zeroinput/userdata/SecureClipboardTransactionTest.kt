@@ -13,6 +13,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class SecureClipboardTransactionTest {
+    @Test fun assemblyChecksSourceMembershipAndDeletionUnderTheVaultLock() {
+        val vault = SecureClipboardVault(Store(), Store())
+        val first = vault.add("", "first", grant())
+        val second = vault.add("", "second", grant())
+        val selected = listOf(first.id, second.id)
+        val generation = vault.captureGeneration()
+        val once = grant()
+        assertEquals("first", vault.readForAssembly(first.id, selected, once, generation) { true })
+        assertThrows(IllegalArgumentException::class.java) { vault.readForAssembly(second.id, selected, once, generation) { true } }
+        assertThrows(IllegalArgumentException::class.java) {
+            vault.addAssembly(listOf("missing"), charArrayOf('a'), grant(), generation) { true }
+        }
+        vault.remove(second.id, grant())
+        assertThrows(CancellationException::class.java) { vault.addAssembly(selected, charArrayOf('a'), grant(), generation) { true } }
+        assertEquals(1, vault.count())
+    }
+
     @Test fun indexFailureRollsBackWithoutSavingTheAddition() {
         val body = Store()
         val index = Store()

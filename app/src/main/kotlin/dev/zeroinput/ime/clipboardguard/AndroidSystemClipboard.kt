@@ -6,7 +6,7 @@ import android.content.Context
 import android.app.KeyguardManager
 import android.os.Build
 
-/** The only production system-clipboard adapter. It never requests the payload. */
+/** Metadata observation and cleanup for the independent clipboard guard. */
 internal class AndroidSystemClipboard(private val context: Context) : SystemClipboardPort {
     private val manager = context.applicationContext.getSystemService(ClipboardManager::class.java)
     private val ownEmpty = OwnEmptyClipboardStamp()

@@ -11,9 +11,10 @@ class LanguageMappingTest {
     @Test fun allByteValuesAndExactCoverRoundTripAcrossIndependentDictionaries() {
         val bytes = ByteArray(256) { it.toByte() }
         val cover = "鱼🐟：[]"
-        for (mapping in listOf(digits, tags, LanguageMapping(listOf("(o)", "(O)", "(^)", "(_)")))) {
+        val expanded = LanguageMapping((0 until 16).map { "t${it.toString(16).padStart(2, '0')}" }, 2)
+        for (mapping in listOf(digits, tags, expanded, LanguageMapping(listOf("(o)", "(O)", "(^)", "(_)")))) {
             val encoded = mapping.encode(cover, bytes)
-            val canonical = LanguageMapping.standard(encoded, listOf(LanguageMapping(mapping.tokens)))
+            val canonical = LanguageMapping.standard(encoded, listOf(LanguageMapping(mapping.tokens, mapping.formatVersion)))
             val decoded = StegoCarrierCodec.decode(canonical)
             assertEquals(cover, decoded.cover)
             assertArrayEquals(bytes, decoded.envelope)
@@ -31,6 +32,29 @@ class LanguageMappingTest {
         assertThrows(StegoFormatFailure::class.java) { LanguageMapping.standard(mapped.replace(":0]", ":00]"), listOf(digits)) }
     }
 
+    @Test fun expandedFormatHalvesUniformPayloadSymbolsAndKeepsLegacyDecoder() {
+        val bytes = ByteArray(256) { it.toByte() }
+        val old = LanguageMapping(listOf("呜", "嗷", "汪", "～"))
+        val expanded = LanguageMapping(listOf("汪", "嗷", "呜", "吠", "哼", "嚎", "嗥", "唔",
+            "喔", "哦", "哈", "呵", "啊", "咕", "唧", "嘤"), 2)
+        val dictionaries = listOf(old, expanded)
+
+        val oldText = old.encode("", bytes)
+        val newText = expanded.encode("", bytes)
+        assertTrue(oldText.startsWith(LanguageMapping.START))
+        assertTrue(newText.startsWith(LanguageMapping.V2_START))
+        assertEquals(bytes.size * 2 * 3,
+            oldText.toByteArray(Charsets.UTF_8).size - newText.toByteArray(Charsets.UTF_8).size)
+
+        val recoveredOld = StegoCarrierCodec.decode(LanguageMapping.standard(oldText, dictionaries))
+        val recoveredNew = StegoCarrierCodec.decode(LanguageMapping.standard(newText, dictionaries))
+        assertArrayEquals(bytes, recoveredOld.envelope)
+        assertArrayEquals(bytes, recoveredNew.envelope)
+        assertThrows(MappingUnavailable::class.java) {
+            LanguageMapping.standard(newText.replace("[ZIM2:", "[ZIM1:"), dictionaries)
+        }
+    }
+
     @Test fun incompleteUnknownOversizeAndAmbiguousInputIsRejected() {
         val text = digits.encode("public", byteArrayOf(7))
         for (bad in listOf(text.dropLast(1), text + "?", text.replace(":6]", ":06]"), text + "0".repeat(8192))) {
@@ -41,6 +65,11 @@ class LanguageMappingTest {
         for (tokens in listOf(listOf("a", "a", "b", "c"), listOf("a", "abc", "b", "c"),
             listOf("a", " ", "b", "c"), listOf("a", "\uD800", "b", "c"))) {
             assertThrows(IllegalArgumentException::class.java) { LanguageMapping(tokens) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { LanguageMapping(listOf("a", "b", "c", "d"), 2) }
+        val validExpanded = LanguageMapping((0 until 16).map { "t${it.toString(16).padStart(2, '0')}" }, 2)
+        assertThrows(StegoFormatFailure::class.java) {
+            LanguageMapping.standard(validExpanded.encode("", byteArrayOf(1)).dropLast(1), listOf(validExpanded))
         }
     }
 }

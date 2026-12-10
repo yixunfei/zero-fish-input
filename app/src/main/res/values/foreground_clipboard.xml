@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_title">从系统剪贴板导入</string>
+    <string name="import_enable">允许从系统剪贴板导入</string>
+    <string name="import_disable_for_automatic">开启自动清理会同时关闭前台导入，并可能清除当前项和之后复制的内容。</string>
+    <string name="import_disclosure">普通复制会把文字放入系统剪贴板。其他应用、厂商历史和云同步已取得的副本无法追回。</string>
+    <string name="import_enable_conflict">启用导入将同时关闭自动清理。普通复制已进入系统，其他应用、厂商历史和云同步已取得的副本无法追回。</string>
+    <string name="import_interrupted">操作已中断。如已点保存，请认证查看库中结果。</string>
+    <string name="import_read_timeout">读取已超时，请重新打开导入页面后再试。</string>
+    <string name="clipboard_guard_settings_changed">剪贴板设置已更改，请重新选择清理方式。</string>
+    <string name="import_disabled">请先在隐私与剪贴板设置中启用所需功能。</string>
+    <string name="import_read">读取当前文字</string>
+    <string name="import_working">正在处理…</string>
+    <string name="import_unavailable">当前没有可导入的文字，或系统限制了访问。可重新复制后再点读取。</string>
+    <string name="import_start">选段起点</string>
+    <string name="import_end">选段终点</string>
+    <string name="import_race">清理针对原系统整项。即使刚核对过，仍可能误清随后复制的新项。</string>
+    <string name="import_save_clear">保存并尝试清理当前项</string>
+    <string name="import_clear_tried">已保存，已尝试清理。</string>
+    <string name="import_clear_failed">已保存，清理失败。</string>
+    <string name="import_clear_skipped">已保存，当前项已变化或无法确认，已跳过清理。</string>
+    <string name="import_clear_busy">已保存，另一项清理仍在处理，本次未清理。</string>
+    <string name="import_save_unknown">保存结果未确认，请认证查看库中结果。</string>
+    <string name="import_full">安全剪贴板已满。</string>
+    <string name="import_empty_range">所选范围只有空白，请重新选段。</string>
+    <string name="assembly_title">整理已保存的条目</string>
+    <string name="assembly_select">按顺序选择最多八条</string>
+    <string name="assembly_limit">最多选择八条。</string>
+    <string name="assembly_join">将第 %1$d 份加入预览</string>
+    <string name="assembly_part">第 %1$d 份</string>
+    <string name="assembly_up">上移</string>
+    <string name="assembly_down">下移</string>
+    <string name="assembly_remove">移出</string>
+    <string name="assembly_undo">撤销上次调整</string>
+    <string name="assembly_undo_read">为控制内存，已释放移出片段的正文；撤销后需重新认证读取。</string>
+    <string name="assembly_no_separator">取消换行分隔</string>
+    <string name="assembly_newline">用换行分隔</string>
+    <string name="assembly_trial">试拼相邻重叠文字</string>
+    <string name="assembly_restore">恢复原样拼接</string>
+    <string name="assembly_omitted">试拼省略的重叠文字：%1$s</string>
+    <string name="assembly_preview">另存预览</string>
+    <string name="assembly_size">整理内容超过 8192 个 UTF-16 单元。</string>
+    <string name="assembly_auth_save">验证身份以另存</string>
+    <string name="assembly_save">确认另存为一条</string>
+</resources>

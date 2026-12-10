@@ -108,7 +108,7 @@ class ClipboardSelectionReaderTest {
 
     private fun withReader(test: (ClipboardSelectionReader, LinkedBlockingQueue<() -> Unit>) -> Unit) {
         val posts = LinkedBlockingQueue<() -> Unit>()
-        val reader = ClipboardSelectionReader({ posts.add(it) })
+        val reader = ClipboardSelectionReader({ posts.add(it) }, now = { 0L })
         try { test(reader, posts) } finally { reader.close() }
     }
 

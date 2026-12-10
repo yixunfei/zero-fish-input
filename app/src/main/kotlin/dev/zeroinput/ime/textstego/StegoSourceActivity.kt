@@ -50,6 +50,7 @@ class StegoSourceActivity : AppCompatActivity() {
     private var selectedUri: Uri? = null
     private var resumed = false
     private var detour = false
+    private val enableGuide = dev.zeroinput.ime.clipboard.ClipboardEnableGuide()
     private var enabling = false
     private var initialVaultList = false
     private val active = AtomicBoolean(true)
@@ -239,7 +240,14 @@ class StegoSourceActivity : AppCompatActivity() {
     }
 
     private fun authenticate(save: Boolean) {
-        if (!current()) { return }
+        if (!current()) return
+        if (save && !graph.settings.secureClipboardEnabled) {
+            enableGuide.show(window.decorView) { startAuthentication(save) }
+        } else startAuthentication(save)
+    }
+
+    private fun startAuthentication(save: Boolean) {
+        if (!current()) return
         resetDeadline(30_000, R.string.stego_authentication_expired)
         detour = true
         workspace?.close(); keyboard?.closeAuxiliaryInput()
@@ -484,6 +492,7 @@ class StegoSourceActivity : AppCompatActivity() {
     } catch (_: RejectedExecutionException) { message(R.string.stego_worker_busy); discard(); false }
     private fun message(id: Int) { Toast.makeText(this, id, Toast.LENGTH_LONG).show() }
     private fun discard() {
+        enableGuide.close()
         active.set(false); operation++; grant = null; authorizedSave = null; selectedUri = null
         workspace?.close(); dialog?.close(); request?.close(); closeFile()
         finish()

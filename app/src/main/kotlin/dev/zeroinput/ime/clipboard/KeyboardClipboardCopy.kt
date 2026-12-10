@@ -27,6 +27,7 @@ internal class KeyboardClipboardCopy(
     private val expire = Runnable { cancel() }
     val awaitingReturn: Boolean get() = pending?.let { it.session == null } == true
     val isAuthenticating: Boolean get() = pending?.draft?.phase == Phase.AUTHENTICATING
+    val reviewEnablesVault: Boolean get() = pending?.let { it.enable && it.draft.phase == Phase.REVIEW } == true
 
     fun offer(draft: ClipboardImportRequest, generation: Long, source: PasteEditorIdentity, session: Long, enabled: Boolean) {
         cancel()
@@ -34,7 +35,8 @@ internal class KeyboardClipboardCopy(
             draft.close()
             return
         }
-        pending = Copy(draft, generation, source, session, enable = !enabled).also { startDeadline(it, 120_000L) }
+        pending = Copy(draft, generation, source, session, enable = !enabled)
+            .also { setDeadline(it, SystemClock.elapsedRealtime() + 120_000L) }
         render(ClipboardCopyUi.Review(draft.length, !enabled))
     }
 
@@ -87,18 +89,18 @@ internal class KeyboardClipboardCopy(
     private fun requestAuthentication(copy: Copy) {
         if (!copy.draft.beginAuthentication()) return
         copy.session = null
-        startDeadline(copy, 30_000L)
+        setDeadline(copy, SystemClock.elapsedRealtime() + 30_000L)
         render(ClipboardCopyUi.Authenticating)
         authentication = authenticate { grant ->
             if (current() !== copy) return@authenticate
             authentication = null
-            if (grant == null || !copy.draft.authorize()) {
+            if (grant == null || !copy.draft.authorize(grant.deadlineMillis)) {
                 cancel()
                 onAuthenticationFailed()
                 return@authenticate
             }
             copy.grant = grant
-            startDeadline(copy, 30_000L)
+            setDeadline(copy, grant.deadlineMillis)
             onAuthenticated()
         }
     }
@@ -143,10 +145,10 @@ internal class KeyboardClipboardCopy(
         return copy
     }
 
-    private fun startDeadline(copy: Copy, duration: Long) {
-        copy.deadline = SystemClock.elapsedRealtime() + duration
+    private fun setDeadline(copy: Copy, deadline: Long) {
+        copy.deadline = deadline
         main.removeCallbacks(expire)
-        main.postDelayed(expire, duration)
+        main.postDelayed(expire, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
     }
 
     private class Copy(
@@ -157,7 +159,7 @@ internal class KeyboardClipboardCopy(
         val enable: Boolean,
     ) {
         var grant: AuthenticationGrant? = null
-        var deadline = 0L
+        @Volatile var deadline = 0L
     }
 
     private companion object {

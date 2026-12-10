@@ -96,7 +96,7 @@ class SecureClipboardVault private constructor(
         null
     }
 
-    /** Capture before queuing an addition; deletion invalidates older requests. */
+    /** Record the deletion generation before queuing an addition; deletion invalidates older requests. */
     fun captureGeneration(): Long = generation.get()
 
     fun add(
@@ -131,7 +131,7 @@ class SecureClipboardVault private constructor(
         val cleanValue = validateValue(String(value))
         val previous = load()
         val entries = previous.toMutableList()
-        require(entries.size + draftSummaries().size < MAX_ENTRIES) { "Secure clipboard is full" }
+        if (entries.size + draftSummaries().size >= MAX_ENTRIES) throw ClipboardFullException()
         val entry = SecureClipboardEntry(
             id = UUID.randomUUID().toString(),
             label = label.trim().also {
@@ -148,9 +148,31 @@ class SecureClipboardVault private constructor(
         entry.toMetadata()
     }
 
+    fun readForAssembly(id: String, selected: List<String>, grant: AuthenticationGrant,
+                        expectedGeneration: Long, isActive: () -> Boolean): String? = synchronized(lock) {
+        require(id in selected)
+        checkAssemblySources(selected, expectedGeneration, isActive)
+        read(id, grant, expectedGeneration, isActive)
+    }
+
+    fun addAssembly(selected: List<String>, chars: CharArray, grant: AuthenticationGrant,
+                    expectedGeneration: Long, isActive: () -> Boolean): SecureClipboardMetadata = synchronized(lock) {
+        checkAssemblySources(selected, expectedGeneration, isActive)
+        add("", chars, grant, expectedGeneration, isActive)
+    }
+
+    private fun checkAssemblySources(selected: List<String>, generation: Long, isActive: () -> Boolean) {
+        checkOperationActive(generation, isActive)
+        require(selected.size in 1..8 && selected.distinct().size == selected.size)
+        val available = loadIndexSafely().map { it.id } + draftSummaries().map { it.id }
+        require(available.containsAll(selected))
+    }
+
     /** Explicit private draft completion, authorized by the authenticated feature setting. */
-    fun addPrivateDraft(value: CharArray, expectedGeneration: Long, isActive: () -> Boolean) = synchronized(lock) {
-        val allowed = { privateDraftWritesAllowed() && isActive() }
+    fun addPrivateDraft(value: CharArray, expectedGeneration: Long, isActive: () -> Boolean) =
+        appendEntry(value, expectedGeneration) { privateDraftWritesAllowed() && isActive() }
+
+    private fun appendEntry(value: CharArray, expectedGeneration: Long, allowed: () -> Boolean) = synchronized(lock) {
         checkOperationActive(expectedGeneration, allowed)
         require(value.size <= MAX_VALUE_LENGTH && value.any { !it.isWhitespace() } && '\u0000' !in value &&
             StandardCharsets.UTF_8.newEncoder().canEncode(java.nio.CharBuffer.wrap(value))) { "Invalid private draft" }
@@ -160,7 +182,7 @@ class SecureClipboardVault private constructor(
             throw IOException("Secure clipboard index needs repair")
         }
         val drafts = draftSummaries()
-        require(loadIndexSafely().size + drafts.size < MAX_ENTRIES) { "Secure clipboard is full" }
+        if (loadIndexSafely().size + drafts.size >= MAX_ENTRIES) throw ClipboardFullException()
         checkNotNull(draftEntries).add(UUID.randomUUID().toString(), value, allowKeyCreation = drafts.isEmpty()) {
             checkOperationActive(expectedGeneration, allowed)
         }
@@ -475,8 +497,7 @@ class SecureClipboardVault private constructor(
         }
         val bytes = root.toString().toByteArray(StandardCharsets.UTF_8)
         try {
-            beforeWrite()
-            store.write(bytes)
+            store.writeGuarded(bytes, beforeWrite)
         } finally {
             bytes.fill(0)
         }
@@ -548,6 +569,8 @@ class SecureClipboardVault private constructor(
         val updatedAtEpochMillis: Long,
     )
 }
+
+class ClipboardFullException : IllegalArgumentException("Secure clipboard is full")
 
 data class SecureClipboardEntry(
     val id: String,

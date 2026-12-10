@@ -62,9 +62,19 @@ internal class ClipboardGuardNotifications(private val context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
     }
 
+    fun clearRetiredCaptureNotification() {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(RETIRED_CAPTURE_NOTIFICATION_ID)
+        if (manager.getNotificationChannel(RETIRED_CAPTURE_CHANNEL) != null) {
+            manager.deleteNotificationChannel(RETIRED_CAPTURE_CHANNEL)
+        }
+    }
+
     private companion object {
         const val CHANNEL = "system-clipboard-changes"
         const val NOTIFICATION_ID = 610
         const val REQUEST_CODE = 610
+        const val RETIRED_CAPTURE_CHANNEL = "private-clipboard-capture"
+        const val RETIRED_CAPTURE_NOTIFICATION_ID = 614
     }
 }

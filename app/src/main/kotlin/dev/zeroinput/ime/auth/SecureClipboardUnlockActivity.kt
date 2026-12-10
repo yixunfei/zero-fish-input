@@ -2,7 +2,7 @@ package dev.zeroinput.ime.auth
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -16,13 +16,20 @@ import dev.zeroinput.security.AuthenticationGrant
 class SecureClipboardUnlockActivity : AppCompatActivity() {
     private var requestId = ""
     private var completed = false
+    private var credentialPending = false
+    private val credential = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        if (credentialPending && !completed && !isFinishing) {
+            credentialPending = false
+            complete(if (it.resultCode == RESULT_OK) AuthenticationGrant.afterSuccessfulSystemAuthentication() else null)
+        }
+    }
     private var finishedGrant: AuthenticationGrant? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         requestId = intent.getStringExtra(EXTRA_REQUEST_ID).orEmpty()
-        if (requestId.isEmpty()) {
+        if (requestId.isEmpty() || savedInstanceState != null) {
             finish()
             return
         }
@@ -40,19 +47,37 @@ class SecureClipboardUnlockActivity : AppCompatActivity() {
         finishedGrant = null
     }
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (requestId.isNotEmpty()) AuthenticationBroker.complete(requestId, null)
-        completed = false
+        val previous = requestId
+        val incoming = intent.getStringExtra(EXTRA_REQUEST_ID)
+        requestId = ""
+        setIntent(Intent())
+        credentialPending = false
         finishedGrant = null
-        requestId = intent.getStringExtra(EXTRA_REQUEST_ID).orEmpty()
-        setIntent(intent)
-        if (requestId.isEmpty()) finish() else authenticate()
+        if (previous.isNotEmpty()) AuthenticationBroker.complete(previous, null)
+        if (!incoming.isNullOrEmpty() && incoming != previous) AuthenticationBroker.complete(incoming, null)
+        complete(null)
     }
 
     private fun authenticate() {
         if (!canAuthenticate()) {
             complete(null)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && hasSecureDeviceCredential() &&
+            BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
+                BiometricManager.BIOMETRIC_SUCCESS) {
+            // Bind the legacy credential result to this Activity. A transient biometric
+            // prompt can otherwise cancel its caller while Settings is still showing the PIN.
+            @Suppress("DEPRECATION")
+            val confirm = getSystemService(KeyguardManager::class.java)
+                ?.createConfirmDeviceCredentialIntent(getString(promptTitle()), null)
+            if (confirm == null) complete(null) else try {
+                credentialPending = true
+                credential.launch(confirm)
+            } catch (_: RuntimeException) { complete(null) }
             return
         }
 
@@ -74,13 +99,8 @@ class SecureClipboardUnlockActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun createPromptInfo(): BiometricPrompt.PromptInfo {
-        val title = when (val requested = intent.getIntExtra(EXTRA_PROMPT_TITLE, 0)) {
-            R.string.clipboard_guard_authentication_title, R.string.private_draft_enable,
-            R.string.private_draft_disable -> requested
-            else -> R.string.unlock_secure_clipboard
-        }
         val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(getString(title))
+            .setTitle(getString(promptTitle()))
             .setSubtitle(getString(R.string.app_name))
             .setConfirmationRequired(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -95,6 +115,12 @@ class SecureClipboardUnlockActivity : AppCompatActivity() {
         return builder.build()
     }
 
+    private fun promptTitle() = when (val requested = intent.getIntExtra(EXTRA_PROMPT_TITLE, 0)) {
+        R.string.clipboard_guard_authentication_title, R.string.private_draft_enable,
+        R.string.private_draft_disable -> requested
+        else -> R.string.unlock_secure_clipboard
+    }
+
     private fun canAuthenticate(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return BiometricManager.from(this).canAuthenticate(COMBINED_AUTHENTICATORS) ==
@@ -107,7 +133,7 @@ class SecureClipboardUnlockActivity : AppCompatActivity() {
     }
 
     private fun hasSecureDeviceCredential(): Boolean =
-        (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure
+        getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
     private fun complete(grant: AuthenticationGrant?) {
         if (completed) return

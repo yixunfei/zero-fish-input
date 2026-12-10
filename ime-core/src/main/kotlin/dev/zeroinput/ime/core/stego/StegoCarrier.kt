@@ -22,7 +22,7 @@ object StegoCarrierCodec {
     private const val MAX_FRAMES = 16
 
     fun hasMarker(value: CharSequence): Boolean = DENSE_START in value || DENSE_END in value ||
-        "[ZIS1" in value || "[ZIM1" in value
+        "[ZIS1" in value || "[ZIM1" in value || "[ZIM2" in value
 
     fun ciphertext(envelope: ByteArray): String {
         if (envelope.size !in 1..MAX_ENVELOPE) throw StegoFormatFailure()

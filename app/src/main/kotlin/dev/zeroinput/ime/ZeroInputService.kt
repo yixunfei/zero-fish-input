@@ -99,13 +99,17 @@ class ZeroInputService : InputMethodService() {
         name = "zeroinput-secure-clipboard",
         queueCapacity = 1,
     )
+    private val clipboardGuide = dev.zeroinput.ime.clipboard.ClipboardEnableGuide()
     private val clipboardCopy by lazy {
         dev.zeroinput.ime.clipboard.KeyboardClipboardCopy(
             mainHandler, secureClipboardExecutor, graph.secureClipboard, packageName,
             authenticate = { callback ->
                 dev.zeroinput.ime.auth.AuthenticationBroker.requestCancellable(this, callback = callback)
             },
-            render = { inputView?.renderCopyConfirmation(it) },
+            render = {
+                if (it == null) clipboardGuide.close()
+                inputView?.renderCopyConfirmation(it)
+            },
             onAuthenticated = ::bindCopyConfirmation,
             onAuthenticationFailed = { Toast.makeText(this, R.string.authentication_failed, Toast.LENGTH_SHORT).show() },
             onSaved = { success, enable ->
@@ -322,6 +326,7 @@ class ZeroInputService : InputMethodService() {
         graph.clipboardGuard.attachIme()
         clipboardGuardObserver = graph.clipboardGuard.observe { state ->
             inputView?.renderClipboardGuard(state.options.listening && state.options.keyboardReminder, state.ticket != null)
+            inputView?.let { it.renderImportAvailable(state.options.foregroundImport && eligibleForClipboardImport(it)) }
         }
         engineWarmupDelivery = EngineWarmupResultDelivery(
             post = { runnable -> mainHandler.post(runnable) },
@@ -651,6 +656,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        clipboardGuide.close()
         editorConnection?.cancelCommitConfirmation()
         textStego?.close()
         graph.stegoHandoff.leavePasteEditor()
@@ -694,6 +700,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        clipboardGuide.close()
         graph.stegoHandoff.cancelPaste()
         clipboardCopy.cancel()
         inputView?.closeAuxiliaryInput()
@@ -1118,6 +1125,14 @@ class ZeroInputService : InputMethodService() {
             registerInteraction()
             launchActivity(MainActivity::class.java)
         }
+        view.onClipboardImportRequested = {
+            syncSessionPrivacy()
+            if (view.isSecureClipboardOpen && graph.settings.secureClipboardEnabled &&
+                graph.clipboardGuardPreferences.options.foregroundImport && eligibleForClipboardImport(view)) {
+                registerInteraction()
+                launchActivity(dev.zeroinput.ime.clipboard.ForegroundClipboardImportActivity::class.java)
+            }
+        }
         view.onSecureClipboardManagementRequested = {
             registerInteraction()
             launchActivity(SecureClipboardManagerActivity::class.java)
@@ -1330,19 +1345,34 @@ class ZeroInputService : InputMethodService() {
             editorConnection?.commitPanelText(value) == true
     }
 
+    private fun boundDraftSession(view: ZeroInputView): InputSession? {
+        val session = activeSession ?: return null
+        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return null
+        return session.takeIf { view === inputView && inputViewActive && isSessionActive(it, connection) && window?.window != null }
+    }
+
     private fun eligibleForPrivateDraft(view: ZeroInputView): Boolean {
-        val session = activeSession ?: return false
-        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return false
+        val session = boundDraftSession(view) ?: return false
         val info = currentInputEditorInfo ?: return false
-        return view === inputView && inputViewActive && isSessionActive(session, connection) &&
-            dev.zeroinput.ime.input.isPrivateDraftEditor(info, session.controller.state.privacy, configuredPrivacy.incognitoMode) &&
-            window?.window != null
+        return dev.zeroinput.ime.input.isPrivateDraftEditor(info, session.controller.state.privacy, configuredPrivacy.incognitoMode)
+    }
+
+    private fun eligibleForClipboardImport(view: ZeroInputView): Boolean =
+        eligibleForPrivateDraft(view)
+
+    private fun textStegoRestriction(view: ZeroInputView): Int? {
+        val session = boundDraftSession(view) ?: return R.string.stego_reselect_editor
+        val info = currentInputEditorInfo ?: return R.string.stego_reselect_editor
+        val restriction = dev.zeroinput.ime.textstego.stegoEditorRestriction(info, session.controller.state.privacy,
+            configuredPrivacy.incognitoMode)
+        if (restriction != null) return restriction
+        return if (isDeviceUnlocked()) null else R.string.stego_unlock_device
     }
 
     private fun bindTextStego(view: ZeroInputView) {
         textStego?.close()
         val workspace = dev.zeroinput.ime.textstego.StegoWorkspace({ graph }, mainHandler, view,
-            canUse = { eligibleForPrivateDraft(view) && isDeviceUnlocked() },
+            canUse = { textStegoRestriction(view) == null },
             commitTarget = { textStegoCommitTarget(view) },
             notifyUser = { Toast.makeText(this, it, Toast.LENGTH_LONG).show() },
             onSource = { action ->
@@ -1367,8 +1397,11 @@ class ZeroInputService : InputMethodService() {
         textStego = workspace
         view.onTextStegoRequested = {
             syncSessionPrivacy()
-            if (eligibleForPrivateDraft(view) && isDeviceUnlocked()) { registerInteraction(preserveStegoPaste = true); view.openTextStego() }
-            else Toast.makeText(this, R.string.stego_unavailable, Toast.LENGTH_SHORT).show()
+            val restriction = textStegoRestriction(view)
+            if (restriction == null) {
+                registerInteraction(preserveStegoPaste = true)
+                view.openTextStego()
+            } else Toast.makeText(this, restriction, Toast.LENGTH_SHORT).show()
         }
         view.onTextStegoVisibilityChanged = { visible ->
             updateScreenCapturePolicy()
@@ -1392,17 +1425,17 @@ class ZeroInputService : InputMethodService() {
     private fun workspaceDetachedCarrier(): CharArray? = textStego?.detachedCarrierForPaste()
 
     private fun textStegoCommitTarget(view: ZeroInputView): ((String) -> Boolean)? {
-        if (!view.isTextStegoOpen || !eligibleForPrivateDraft(view) || !isDeviceUnlocked()) return null
+        if (!view.isTextStegoOpen || textStegoRestriction(view) != null) return null
         val session = activeSession ?: return null
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return null
         val interaction = interactionSequence
-        return { value -> view.isTextStegoOpen && eligibleForPrivateDraft(view) && isDeviceUnlocked() &&
+        return { value -> view.isTextStegoOpen && textStegoRestriction(view) == null &&
             interaction == interactionSequence && isSessionActive(session, connection) &&
             editorConnection?.commitPanelText(value) == true }
     }
 
     private fun readStegoSelection(view: ZeroInputView) {
-        if (!view.isTextStegoOpen || !eligibleForPrivateDraft(view) || !isDeviceUnlocked()) return
+        if (!view.isTextStegoOpen || textStegoRestriction(view) != null) return
         val workspace = textStego ?: return
         val authorized = workspace.selectionAuthorization() ?: return
         val session = activeSession ?: return
@@ -1411,7 +1444,7 @@ class ZeroInputService : InputMethodService() {
         val length = editorConnection?.selectedLength() ?: 0
         selectionReader.read(length, { connection.getSelectedText(0) }, {
             view === inputView && view.isTextStegoOpen && isSessionActive(session, connection) &&
-                interactionSequence == interaction && eligibleForPrivateDraft(view) && isDeviceUnlocked() &&
+                interactionSequence == interaction && textStegoRestriction(view) == null &&
                 editorConnection?.selectedLength() == length && textStego === workspace && authorized()
         }, naturalWording = workspace.acceptsUnmarkedCarrier) { draft ->
             val chars = draft?.takeForStego()
@@ -1450,7 +1483,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun requestPrivateDraft(view: ZeroInputView, enabled: Boolean) {
         syncSessionPrivacy()
-        if (view !== inputView || privateDraftToggle != null) return
+        if (view !== inputView || privateDraftToggle != null || clipboardGuide.isShowing) return
         if (!eligibleForPrivateDraft(view) || !isDeviceUnlocked()) {
             Toast.makeText(this, R.string.private_draft_unavailable, Toast.LENGTH_SHORT).show()
             return
@@ -1461,6 +1494,17 @@ class ZeroInputService : InputMethodService() {
             return
         }
         if (enabled == graph.settings.privateDraftEnabled) return
+        if (enabled && !graph.settings.secureClipboardEnabled) {
+            val session = activeSession
+            val interaction = interactionSequence
+            clipboardGuide.show(view, attachedToIme = true) {
+                if (activeSession === session && interaction == interactionSequence && eligibleForPrivateDraft(view) &&
+                    isDeviceUnlocked() && !graph.settings.privateDraftEnabled) authenticatePrivateDraft(true)
+            }
+        } else authenticatePrivateDraft(enabled)
+    }
+
+    private fun authenticatePrivateDraft(enabled: Boolean) {
         val title = if (enabled) R.string.private_draft_enable else R.string.private_draft_disable
         privateDraftToggle = dev.zeroinput.ime.auth.AuthenticationBroker.requestCancellable(this, title) { grant ->
             if (privateDraftToggle == null) return@requestCancellable
@@ -1973,7 +2017,7 @@ class ZeroInputService : InputMethodService() {
                 Toast.makeText(this, R.string.clipboard_selection_unavailable, Toast.LENGTH_SHORT).show()
             } else {
                 clipboardCopy.offer(draft, generation, source, session.token, graph.settings.secureClipboardEnabled)
-                protectSystemClipAfterPrivateCopy(session)
+                graph.clipboardGuard.protectAfterPrivateCopy { activeSession === session }
             }
         }
     }
@@ -1997,30 +2041,24 @@ class ZeroInputService : InputMethodService() {
             clipboardCopy.cancel()
             return
         }
-        clipboardCopy.act(session.token, source)
+        if (clipboardCopy.reviewEnablesVault) {
+            val view = inputView ?: return
+            clipboardGuide.show(view, attachedToIme = true) {
+                if (inputViewActive && activeSession === session && isDeviceUnlocked() &&
+                    view === inputView && !session.controller.state.privacy.isSensitive &&
+                    session.connectionBinding.resolve(currentInputConnection) != null && pasteEditorIdentity() == source) {
+                    clipboardCopy.act(session.token, source)
+                }
+            }
+        } else clipboardCopy.act(session.token, source)
     }
 
-    /**
-     * An explicit private copy is a foreground authorization moment for
-     * automatic-mode current-item protection (ADR 0012): once the selection
-     * is captured for the private vault, a stale system clip left behind by
-     * a source-app copy is cleared when the user opted into listening plus
-     * automatic clearing. The session lease revokes the queued operation if
-     * the editing context changes first; the guard never reads the payload.
-     */
-    private fun protectSystemClipAfterPrivateCopy(session: InputSession) {
-        val options = graph.clipboardGuardPreferences.options
-        if (!options.listening ||
-            options.clearMode != dev.zeroinput.ime.clipboardguard.ClipboardClearMode.AUTOMATIC ||
-            graph.clipboardGuard.state.options != options
-        ) return
-        graph.clipboardGuard.inspectCurrent(isActive = { activeSession === session }, result = {}, automatic = true)
-    }
 
     private fun renderLocalPanels(view: ZeroInputView) {
         view.setAiThinkingVisible(graph.settings.aiThinkingVisible)
         val session = activeSession
         val personalizationAllowed = inputViewActive && session?.controller?.state?.privacy?.personalizationAllowed == true
+        view.renderImportAvailable(graph.clipboardGuardPreferences.options.foregroundImport && eligibleForClipboardImport(view))
         view.renderCopySelectionAvailable(inputViewActive && session?.controller?.state?.privacy?.isSensitive == false)
         if (!personalizationAllowed) recentEmojiCache = emptyList()
         if (!personalizationAllowed || personalExpressionRevision != graph.expressions.revision()) {
@@ -2385,6 +2423,7 @@ class ZeroInputService : InputMethodService() {
         modelRanking.interaction()
         interactionSequence++
         if (!preservePasteConsent) cancelPasteConsent()
+        clipboardGuide.close()
         if (!preserveCopyConfirmation) clipboardCopy.cancel()
         cancelSecureClipboardRequest()
         if (!preserveReconversion) controller?.invalidateReconversion()

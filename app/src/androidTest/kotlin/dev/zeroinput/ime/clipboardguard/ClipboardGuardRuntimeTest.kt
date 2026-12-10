@@ -1,6 +1,9 @@
 package dev.zeroinput.ime.clipboardguard
 
 import android.content.Context
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,6 +35,76 @@ class ClipboardGuardRuntimeTest {
         assertTrue(restored.keyboardReminder && restored.authenticate)
         assertFalse(restored.listening || restored.notificationReminder)
         assertEquals(ClipboardClearMode.NONE, restored.clearMode)
+    }
+
+    @Test
+    fun optionSetterPublishesAConsistentSnapshotBeforeMainThreadPreferenceCallback() = withFixture { fixture ->
+        val initial = ClipboardGuardOptions(keyboardReminder = true)
+        fixture.configure(initial)
+        await { fixture.runtime.state.options == initial }
+
+        val updated = initial.copy(keyboardReminder = false, notificationReminder = true)
+        val snapshot = AtomicReference<Pair<ClipboardGuardOptions, Long>>()
+        instrumentation.runOnMainSync {
+            val writer = Thread { fixture.preferences.options = updated }
+            writer.start()
+            writer.join(5_000)
+            assertFalse(writer.isAlive)
+            snapshot.set(fixture.preferences.snapshot())
+        }
+
+        assertEquals(updated, snapshot.get().first)
+        await { fixture.runtime.state.options == updated }
+    }
+
+    @Test
+    fun upgradeCleanupRemovesOnlyRetiredCaptureState() {
+        val context = instrumentation.targetContext
+        val legacyPreferencesName = "clipboard-capture"
+        val legacyPreferences = context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE)
+        val preservedPreferencesName = "clipboard-cleanup-test-${UUID.randomUUID()}"
+        val runtimePreferencesName = "clipboard-cleanup-runtime-${UUID.randomUUID()}"
+        val preservedPreferences = context.getSharedPreferences(preservedPreferencesName, Context.MODE_PRIVATE)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val legacyChannel = "private-clipboard-capture"
+        val preservedChannel = "clipboard-cleanup-test-${UUID.randomUUID()}"
+        val preferences = ClipboardGuardPreferences(context.getSharedPreferences(runtimePreferencesName, Context.MODE_PRIVATE))
+        var runtime: ClipboardGuardRuntime? = null
+
+        try {
+            legacyPreferences.edit()
+                .putBoolean("enabled", true)
+                .putBoolean("spaced_public_replacements", true)
+                .commit()
+            preservedPreferences.edit().putBoolean("keep", true).commit()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(NotificationChannel(
+                    legacyChannel, "Retired clipboard capture", NotificationManager.IMPORTANCE_LOW,
+                ))
+                manager.createNotificationChannel(NotificationChannel(
+                    preservedChannel, "Unrelated test channel", NotificationManager.IMPORTANCE_LOW,
+                ))
+            }
+
+            val runtimeUnderTest = ClipboardGuardRuntime(context, preferences)
+            runtime = runtimeUnderTest
+            runtimeUnderTest.retryMonitoring()
+            await {
+                !context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE).contains("enabled") &&
+                    (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || manager.getNotificationChannel(legacyChannel) == null)
+            }
+
+            assertTrue(preservedPreferences.getBoolean("keep", false))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                assertTrue(manager.getNotificationChannel(preservedChannel) != null)
+            }
+        } finally {
+            runtime?.close()
+            preferences.close()
+            context.deleteSharedPreferences(preservedPreferencesName)
+            context.deleteSharedPreferences(runtimePreferencesName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) manager.deleteNotificationChannel(preservedChannel)
+        }
     }
 
     @Test
@@ -269,14 +342,20 @@ class ClipboardGuardRuntimeTest {
         val preferences = ClipboardGuardPreferences(preferencesFile)
         val port = FakeClipboard()
         val selected = AtomicBoolean(true)
+        val defaultImeObserved = AtomicBoolean()
         val created = AtomicInteger()
         val failCreation = AtomicBoolean()
         val failUnregister = AtomicBoolean()
         val worker = BoundedExecutors.singleThread("guard-runtime-test", 1)
         val runtime = ClipboardGuardRuntime(instrumentation.targetContext, preferences,
-            createClipboard = { check(!failCreation.get()); created.incrementAndGet(); port }, isDefaultIme = selected::get,
-            worker = worker, registerDefaultImeObserver = {},
-            unregisterDefaultImeObserver = { check(!failUnregister.get()) })
+            createClipboard = { check(!failCreation.get()); created.incrementAndGet(); port },
+            isDefaultIme = { check(defaultImeObserved.get()); selected.get() },
+            worker = worker,
+            registerDefaultImeObserver = { defaultImeObserved.set(true) },
+            unregisterDefaultImeObserver = {
+                check(!failUnregister.get())
+                defaultImeObserved.set(false)
+            })
 
         fun configure(options: ClipboardGuardOptions) {
             instrumentation.runOnMainSync { preferences.options = options }

@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.clipboard
 
+import android.os.SystemClock
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.textstego.StegoPastePolicy
 import dev.zeroinput.ime.ui.StegoField
@@ -12,6 +13,7 @@ import java.util.concurrent.RejectedExecutionException
 internal class ClipboardSelectionReader(
     private val post: (() -> Unit) -> Unit,
     private val worker: ExecutorService = BoundedExecutors.singleThread("zeroinput-copy-selection", 1),
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : AutoCloseable {
     private var pending: Read? = null
 
@@ -31,7 +33,7 @@ internal class ClipboardSelectionReader(
                 if (request.cancelled) return@submit
                 val value = try {
                     selectedText()?.takeIf { it.length == length }?.let { value ->
-                        if (naturalWording) parseWordingSelection(value) else ClipboardImportText.parse(value)
+                        if (naturalWording) parseWordingSelection(value) else ClipboardImportText.parse(value, now = now)
                     }
                 } catch (_: RuntimeException) { null }
                 request.offer(value)
@@ -51,7 +53,7 @@ internal class ClipboardSelectionReader(
 
     private fun parseWordingSelection(value: CharSequence): ClipboardImportRequest? {
         if (value.isBlank() || !StegoPastePolicy.accepts(StegoField.CARRIER, value)) return null
-        return ClipboardImportRequest(CharArray(value.length) { value[it] }, allowsStegoImport = true)
+        return ClipboardImportRequest(CharArray(value.length) { value[it] }, allowsStegoImport = true, now = now)
     }
 
     fun cancel() {

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_title">Import from system clipboard</string>
+    <string name="import_enable">Allow system clipboard import</string>
+    <string name="import_disable_for_automatic">Automatic cleanup turns off foreground import and may clear the current item and future copies.</string>
+    <string name="import_disclosure">Ordinary copies enter the system clipboard. Copies already held by other apps, device history or cloud sync cannot be recalled.</string>
+    <string name="import_enable_conflict">Enabling import also turns off automatic cleanup. Copies already held by other apps, device history or cloud sync cannot be recalled.</string>
+    <string name="import_interrupted">Session interrupted. If you pressed Save, unlock the vault to check the result.</string>
+    <string name="import_read_timeout">Reading timed out. Reopen clipboard import to try again.</string>
+    <string name="clipboard_guard_settings_changed">Clipboard settings changed. Choose the cleanup mode again.</string>
+    <string name="import_disabled">Enable the feature in Privacy and clipboard first.</string>
+    <string name="import_read">Read current text</string>
+    <string name="import_working">Working…</string>
+    <string name="import_unavailable">No importable text is available, or system access is restricted. Copy again and tap Read.</string>
+    <string name="import_start">Selection start</string>
+    <string name="import_end">Selection end</string>
+    <string name="import_race">Cleanup applies to the whole system item. It can clear a newer copy made after the last check.</string>
+    <string name="import_save_clear">Save and try to clear current item</string>
+    <string name="import_clear_tried">Saved. Cleanup attempted.</string>
+    <string name="import_clear_failed">Saved. Cleanup failed.</string>
+    <string name="import_clear_skipped">Saved. The current item changed or could not be verified. Cleanup skipped.</string>
+    <string name="import_clear_busy">Saved. Another cleanup is still running. This item was not cleared.</string>
+    <string name="import_save_unknown">Save result unconfirmed. Unlock the vault to check it.</string>
+    <string name="import_full">The secure clipboard is full.</string>
+    <string name="import_empty_range">The selection contains only whitespace. Choose another range.</string>
+    <string name="assembly_title">Arrange saved entries</string>
+    <string name="assembly_select">Select up to eight entries in order</string>
+    <string name="assembly_limit">Select up to eight entries.</string>
+    <string name="assembly_join">Add fragment %1$d to preview</string>
+    <string name="assembly_part">Fragment %1$d</string>
+    <string name="assembly_up">Move up</string>
+    <string name="assembly_down">Move down</string>
+    <string name="assembly_remove">Remove from assembly</string>
+    <string name="assembly_undo">Undo last change</string>
+    <string name="assembly_undo_read">The removed text was released to stay within the memory limit. Authenticate to read it again after undo.</string>
+    <string name="assembly_no_separator">Remove newline separators</string>
+    <string name="assembly_newline">Separate with newlines</string>
+    <string name="assembly_trial">Preview exact overlaps</string>
+    <string name="assembly_restore">Restore original joins</string>
+    <string name="assembly_omitted">Overlap omitted in preview • %1$s</string>
+    <string name="assembly_preview">Combined preview</string>
+    <string name="assembly_size">The assembly exceeds 8,192 UTF-16 units.</string>
+    <string name="assembly_auth_save">Authenticate to save a new entry</string>
+    <string name="assembly_save">Confirm save as one new entry</string>
+</resources>

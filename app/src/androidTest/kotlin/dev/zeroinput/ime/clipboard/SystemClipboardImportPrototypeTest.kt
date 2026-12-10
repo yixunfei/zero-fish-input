@@ -463,7 +463,9 @@ class SystemClipboardImportPrototypeTest {
         val activity = instrumentation.startActivitySync(Intent(context, InputFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("ordinary_fixture", ordinaryEditor))
-        val manager = context.getSystemService(ClipboardManager::class.java)
+        lateinit var manager: ClipboardManager
+        // Android 8 constructs a Handler when first resolving this service.
+        instrumentation.runOnMainSync { manager = context.getSystemService(ClipboardManager::class.java) }
         val ownership = FixtureOwnership()
         try {
             await { activity.hasWindowFocus() && !locked() }
