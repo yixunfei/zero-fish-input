@@ -22,6 +22,16 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 
+internal fun awaitMappedModel(file: File, timeoutMillis: Long = 25_000) {
+    // The version directory and filename identify the mapping across Android data path aliases.
+    val pathSuffix = "/${checkNotNull(file.parentFile).name}/${file.name}"
+    val end = SystemClock.elapsedRealtime() + timeoutMillis
+    while (File("/proc/self/maps").useLines { lines -> lines.none { it.endsWith(pathSuffix) } }) {
+        check(SystemClock.elapsedRealtime() < end) { "Timed out waiting for the public model mapping" }
+        SystemClock.sleep(30)
+    }
+}
+
 /** Opt-in public fixtures supplied to the sandbox before the test. Weights never enter either APK. */
 @RunWith(AndroidJUnit4::class)
 class LocalModelCpuPlatformTest {

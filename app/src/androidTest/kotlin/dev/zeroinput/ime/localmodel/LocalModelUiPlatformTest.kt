@@ -28,7 +28,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import dev.zeroinput.ime.ui.R as UiR
@@ -64,8 +63,7 @@ class LocalModelUiPlatformTest {
 
     @Test fun stoppingAnActiveLocalAnswerAllowsAnImmediateFollowUp() = withPublicModel {
         val model = checkNotNull(graph.localModels.store.acquire("qwen3-0-6b") { false }).use {
-            val file = it.files.single()
-            "/${checkNotNull(file.parentFile).name}/${file.name}"
+            it.files.single()
         }
         val assistant = instrumentActivity(AiAssistantActivity::class.java)
         try {
@@ -79,7 +77,7 @@ class LocalModelUiPlatformTest {
                 prompt.setText("Write a numbered list of 100 common animals, with one sentence about each.")
                 assertTrue(send.isEnabled && send.performClick())
             }
-            awaitModelMapping(model)
+            awaitMappedModel(model)
             onMain {
                 assertTrue(stop.isEnabled && stop.performClick())
                 assertTrue(result.text.isEmpty() && !stop.isEnabled)
@@ -268,15 +266,6 @@ class LocalModelUiPlatformTest {
         while (!onMain(predicate)) {
             check(SystemClock.elapsedRealtime() < end) { "Timed out waiting for the offline model interface" }
             SystemClock.sleep(80)
-        }
-    }
-
-    private fun awaitModelMapping(pathSuffix: String) {
-        // The version directory and filename identify the mapping across Android data path aliases.
-        val end = SystemClock.elapsedRealtime() + 25_000
-        while (File("/proc/self/maps").useLines { lines -> lines.none { it.endsWith(pathSuffix) } }) {
-            check(SystemClock.elapsedRealtime() < end) { "Timed out waiting for the public model mapping" }
-            SystemClock.sleep(30)
         }
     }
 
