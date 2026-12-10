@@ -43,7 +43,9 @@ and applicable license. `LocalModelDownloadTransport` issues bounded public GET
 requests from the fixed catalog. `huggingface.co` may serve a pinned `resolve`
 path or its exact resolve-cache path. The reviewed large-file redirect is to
 `us.aws.cdn.hf.co` on HTTPS port 443. Requests carry no credentials, cookies,
-drafts or device content. The transport validates each redirect and range.
+drafts or device content. The transport validates each redirect and requires
+unambiguous range and encoding headers. Each HTTP call is bounded by the time
+remaining in the 45-minute transfer window and the normal per-call limit.
 
 | Source | Revision | Bytes | License |
 | --- | --- | ---: | --- |

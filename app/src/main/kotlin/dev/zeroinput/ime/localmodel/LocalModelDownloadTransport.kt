@@ -6,7 +6,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.net.Proxy
@@ -57,26 +57,27 @@ internal data class LocalModelSource(
     }
 }
 
-/** Explicit requests for the approved public model files. */
-internal class LocalModelDownloadTransport {
-    private val client = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
-        .cookieJar(CookieJar.NO_COOKIES)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(75, TimeUnit.SECONDS)
-        .build()
+internal class LocalModelRangeReply(
+    val code: Int,
+    val length: Long,
+    val input: InputStream,
+    val locations: List<String> = emptyList(),
+    val ranges: List<String> = emptyList(),
+    val encodings: List<String> = emptyList(),
+) : Closeable {
+    override fun close() = input.close()
+}
 
+/** Explicit requests for the approved public model files. */
+internal class LocalModelDownloadTransport(
+    private val request: (address: String, from: Long, until: Long, transfer: LocalModelTransfer) -> LocalModelRangeReply =
+        PublicModelRequests()::get,
+) {
     fun open(source: LocalModelSource, file: LocalModelFile, transfer: LocalModelTransfer): InputStream =
         object : InputStream() {
             private var offset = 0L
             private var until = 0L
-            private var response: Response? = null
-            private var input: InputStream? = null
+            private var response: LocalModelRangeReply? = null
             private var closed = false
 
             override fun read(): Int {
@@ -94,59 +95,54 @@ internal class LocalModelDownloadTransport {
                     if (offset == file.bytes) return -1
                     until = minOf(offset + RANGE_BYTES, file.bytes)
                     response = requestRange(source, file, offset, until, transfer)
-                    input = checkNotNull(response?.body).byteStream()
                 }
-                val size = sourceIo { checkNotNull(input).read(bytes, start, minOf(count.toLong(), until - offset).toInt()) }
+                val input = checkNotNull(response).input
+                val size = sourceIo { input.read(bytes, start, minOf(count.toLong(), until - offset).toInt()) }
                 if (size <= 0) throw ModelSourceUnavailable()
                 offset += size
                 return size
             }
 
             private fun finishChunk() {
-                val stream = input ?: return
+                val stream = response?.input ?: return
                 try {
                     if (sourceIo { stream.read() } != -1) throw UnverifiedModelResponse()
                 } finally { closeResponse() }
             }
 
             private fun closeResponse() {
-                response?.close()
-                transfer.disconnect()
-                input = null
-                response = null
+                try { response?.close() }
+                finally {
+                    transfer.disconnect()
+                    response = null
+                }
             }
 
             override fun close() { closed = true; closeResponse() }
         }
 
     private fun requestRange(source: LocalModelSource, file: LocalModelFile, from: Long, until: Long,
-        transfer: LocalModelTransfer): Response {
+        transfer: LocalModelTransfer): LocalModelRangeReply {
         var address = source.url(file)
         repeat(4) { hop ->
             transfer.checkActive()
-            val request = Request.Builder().url(address).get()
-                .header("Range", "bytes=$from-${until - 1}")
-                .header("Accept-Encoding", "identity").build()
-            val call = client.newCall(request)
-            transfer.connect(call)
-            val response = sourceIo { call.execute() }
+            val response = sourceIo { request(address.toString(), from, until, transfer) }
             if (response.code in REDIRECTS) {
                 response.use {
-                    address = redirect(address, source, file, it.header("Location"), hop)
-                    transfer.disconnect()
+                    address = redirect(address, source, file, it.locations.singleOrNull(), hop)
                 }
+                transfer.disconnect()
             } else {
-                val body = response.body
                 val length = until - from
                 val contentRange = "bytes $from-${until - 1}/${file.bytes}"
-                val expectedRange = response.code == 206 && response.header("Content-Range") == contentRange
-                val entireSmallFile = response.code == 200 && from == 0L && until == file.bytes && file.bytes <= RANGE_BYTES
-                val encoding = response.header("Content-Encoding")
-                if (body != null && (expectedRange || entireSmallFile) &&
-                    (body.contentLength() < 0 || body.contentLength() == length) && (encoding == null || encoding == "identity")) return response
+                val expectedRange = response.code == 206 && response.ranges.singleOrNull() == contentRange
+                val entireSmallFile = response.code == 200 && from == 0L && until == file.bytes &&
+                    file.bytes <= RANGE_BYTES && response.ranges.isEmpty()
+                val identity = response.encodings.isEmpty() || response.encodings.singleOrNull()?.equals("identity", ignoreCase = true) == true
+                if ((expectedRange || entireSmallFile) && (response.length < 0 || response.length == length) && identity) return response
                 response.close()
                 transfer.disconnect()
-                if (!response.isSuccessful) throw ModelSourceUnavailable()
+                if (response.code !in 200..299) throw ModelSourceUnavailable()
                 throw UnverifiedModelResponse()
             }
         }
@@ -169,13 +165,38 @@ internal class LocalModelDownloadTransport {
     }
 }
 
+private class PublicModelRequests {
+    private val client = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(75, TimeUnit.SECONDS)
+        .build()
+
+    fun get(address: String, from: Long, until: Long, transfer: LocalModelTransfer): LocalModelRangeReply {
+        val request = Request.Builder().url(address).get().header("Range", "bytes=$from-${until - 1}")
+            .header("Accept-Encoding", "identity").build()
+        val call = client.newCall(request)
+        transfer.connect(call)
+        val response = call.execute()
+        val body = checkNotNull(response.body)
+        return LocalModelRangeReply(response.code, body.contentLength(), body.byteStream(),
+            response.headers.values("Location"), response.headers.values("Content-Range"), response.headers.values("Content-Encoding"))
+    }
+}
+
 internal class ModelSourceUnavailable : IOException("Model source is unavailable")
 internal class UnverifiedModelResponse : IOException("Model source response did not match the catalog")
 
-internal class LocalModelTransfer {
+internal class LocalModelTransfer(private val nanoTime: () -> Long = System::nanoTime) {
     private val cancelled = AtomicBoolean()
     private val active = AtomicReference<Call>()
-    private val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(45)
+    private val deadline = nanoTime() + TimeUnit.MINUTES.toNanos(45)
 
     fun hasTimedOut() = deadlineReached() && !cancelled.get()
 
@@ -184,14 +205,22 @@ internal class LocalModelTransfer {
     fun checkActive() { if (isStopped() || Thread.currentThread().isInterrupted) throw CancellationException() }
 
     fun connect(call: Call) {
+        val timeout = call.timeout()
+        timeout.timeout(remainingCallTime(timeout.timeoutNanos()), TimeUnit.NANOSECONDS)
         active.set(call)
         if (isStopped()) call.cancel()
         checkActive()
+    }
+
+    fun remainingCallTime(callLimit: Long): Long {
+        val remaining = deadline - nanoTime()
+        if (remaining <= 0 || cancelled.get() || Thread.currentThread().isInterrupted) throw CancellationException()
+        return if (callLimit == 0L) remaining else minOf(callLimit, remaining)
     }
 
     fun disconnect() { active.set(null) }
 
     fun cancel() { if (cancelled.compareAndSet(false, true)) active.getAndSet(null)?.cancel() }
 
-    private fun deadlineReached() = System.nanoTime() - deadline >= 0
+    private fun deadlineReached() = nanoTime() - deadline >= 0
 }

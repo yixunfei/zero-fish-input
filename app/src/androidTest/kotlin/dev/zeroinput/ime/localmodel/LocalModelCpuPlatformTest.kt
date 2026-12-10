@@ -12,6 +12,7 @@ import dev.zeroinput.model.RobertaMiniScorer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -87,6 +88,46 @@ class LocalModelCpuPlatformTest {
         }
         assertEquals("开放时间早上9点至下午5点。", text)
         assertTrue(samples.all { it == 0.toShort() })
+    }
+
+    @Test fun reviewedSpeechSamplesPassThroughTheAndroidCaptureGate() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("localModelSpeechVariants") == "true")
+        val model = fixture("model.int8.onnx", 239_233_841L,
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
+        val tokens = fixture("tokens.txt", 315_894L, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
+        val mandarin = fixture("zh-noise.wav", 178_988L, "9eef1dfce21cd34bd16e7c6b25b87282efba691ac7f1b52474d4c3470de72c0f")
+        val cantonese = fixture("2024-07-17-yue.wav", 164_780L, "0960b2db54ae202071d250e6462fbf74a3c863f0e3e7f01273e4939c996875a0")
+        val silence = fixture("silence.wav", 64_044L, "20eaebffe1816e0ffa6f7f854f5ef4ea80d5349faaf0ce1fec1b713e7fde58fa")
+        assertSame(DictationCaptureResult.NoSpeech, capturePcm(silence))
+        checkTranscript(listOf(model, tokens), mandarin, "sensevoice_mandarin_noise", "开放时间早上9点至下午5点。")
+        checkTranscript(listOf(model, tokens), cantonese, "sensevoice_cantonese", "呢几个字都表达唔到我想讲嘅意思。")
+    }
+
+    private fun checkTranscript(files: List<File>, wave: File, caseId: String, expected: String) {
+        val capture = capturePcm(wave) as DictationCaptureResult.Audio
+        val text = capture.use {
+            sample(caseId) { SenseVoiceRuntime().transcribe(files, it, LocalModelExecutor.Task(LocalModelCatalog.DICTATION_ID)) }
+        }
+        assertEquals(expected, text)
+        assertTrue(capture.samples.all { it == 0.toShort() })
+    }
+
+    private fun capturePcm(wave: File): DictationCaptureResult {
+        val hold = DictationHold { 0L }
+        val pcm = readPcm(wave)
+        val source = object : DictationMicrophone {
+            private var position = 0
+            override fun start() = Unit
+            override fun read(samples: ShortArray, offset: Int, maximum: Int): Int {
+                val count = minOf(pcm.size - position, maximum)
+                if (count == 0) hold.release()
+                pcm.copyInto(samples, offset, position, position + count)
+                position += count
+                return count
+            }
+            override fun close() { pcm.fill(0) }
+        }
+        return DictationCapture { source }.record(hold) { true }
     }
 
     private fun sample(name: String, run: () -> String?): String? {
