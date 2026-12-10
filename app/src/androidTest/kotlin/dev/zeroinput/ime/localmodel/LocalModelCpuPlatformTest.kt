@@ -48,7 +48,9 @@ class LocalModelCpuPlatformTest {
         val id = arguments.getString("localModelTextId") ?: "qwen3-0-6b"
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
         val template = checkNotNull(entry.chat)
-        val model = entry.release.files.map { fixture(it.name, it.bytes, it.sha256) }.first()
+        val files = entry.release.files.map { fixture(it.name, it.bytes, it.sha256) }
+        GgufMetadata.verify(files, if (template == LocalChatTemplate.QWEN3) "qwen3" else "phi3")
+        val model = files.first()
         val runtime = LlamaTextRuntime()
         val question = LocalTextRequest(id, AiAction.ASK, "What is the capital of France?")
         val answer = sample("local_question") { runtime.generate(model, template, question, LocalModelExecutor.Task(id)) }
@@ -57,6 +59,18 @@ class LocalModelCpuPlatformTest {
         val revised = sample("local_polish") { runtime.generate(model, template, polish, LocalModelExecutor.Task(id)) }
         assertNotNull(revised)
         assertTrue(revised!!.contains("Friday") && revised.contains("Riverside Library") && '9' in revised)
+        if (arguments.getString("localModelChineseProbe") == "true") checkChineseText(model, template, id)
+    }
+
+    private fun checkChineseText(model: File, template: LocalChatTemplate, id: String) {
+        val runtime = LlamaTextRuntime()
+        val question = LocalTextRequest(id, AiAction.ASK, "中国的首都是哪里？")
+        val answer = sample("local_question_zh") { runtime.generate(model, template, question, LocalModelExecutor.Task(id)) }
+        assertTrue(answer?.contains("北京") == true)
+        val polish = LocalTextRequest(id, AiAction.POLISH, "我们定在星期五上午9点在河畔图书馆见面。")
+        val revised = sample("local_polish_zh") { runtime.generate(model, template, polish, LocalModelExecutor.Task(id)) }.orEmpty()
+        assertTrue("河畔图书馆" in revised && "上午" in revised && ('9' in revised || '九' in revised) &&
+            listOf("周五", "星期五", "礼拜五").any(revised::contains))
     }
 
     @Test fun installedSenseVoiceTranscribesPublicMandarinWithPunctuation() {

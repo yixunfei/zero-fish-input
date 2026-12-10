@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.security.MessageDigest
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -24,6 +25,17 @@ class LocalModelDownloadPlatformTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val models = (context.applicationContext as ZeroInputApplication).graph.localModels
+
+    @Test fun reviewedSpeechTokenTableIsReachableOverDeviceHttps() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicSpeechSourceProbe") == "true")
+        val entry = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
+        val source = checkNotNull(entry.source)
+        val file = entry.release.files.single { it.name == "tokens.txt" }
+        val transfer = LocalModelTransfer()
+        val data = LocalModelDownloadTransport().open(source, file, transfer).use { it.readBytes() }
+        assertTrue(data.size.toLong() == file.bytes)
+        assertTrue(MessageDigest.getInstance("SHA-256").digest(data).modelHex() == file.sha256)
+    }
 
     @Test fun confirmCancelAndInstallReviewedModelFromSettings() {
         val id = InstrumentationRegistry.getArguments().getString("publicModelDownloadId")

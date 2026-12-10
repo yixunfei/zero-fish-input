@@ -13,9 +13,11 @@ import android.view.inspector.WindowInspector
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ActivityScenario
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ai.AiAssistantActivity
 import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.InputFixtureActivity
@@ -93,6 +95,26 @@ class LocalModelUiPlatformTest {
             onMain { editor.finish() }
             if (original.matches(Regex("[A-Za-z0-9._]+/[A-Za-z0-9._]+"))) shell("ime set $original")
         }
+    }
+
+    @Test fun settingsRemoveModelWhileAnExistingReaderKeepsItsLease() = withPublicModel {
+        val id = "qwen3-0-6b"
+        val lease = checkNotNull(graph.localModels.store.acquire(id) { false })
+        val files = lease.files
+        lease.use {
+            ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+                clickView("remove installed Qwen") {
+                    it.contentDescription == it.context.getString(R.string.local_model_remove_named, "Qwen3-0.6B")
+                }
+                clickView("confirm model removal") {
+                    it is TextView && it.contentDescription == null && it.text == it.context.getString(R.string.local_model_remove)
+                }
+                await(15_000) { !graph.localModels.isInstalled(id) }
+                assertTrue(files.all { it.isFile })
+                assertTrue(graph.localModels.store.acquire(id) { false } == null)
+            }
+        }
+        assertTrue(files.none { it.exists() })
     }
 
     @Test fun firstMicrophonePermissionRequiresANewHold() {
