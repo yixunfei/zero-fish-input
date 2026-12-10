@@ -28,10 +28,13 @@ token subinterval containing the midpoint `(b + 1/2) / 2^(8n)`. The decoder uses
 observed tokens to perform the same interval refinements. When the complete
 remaining interval lies within a single bin, that bin supplies the block bytes.
 Stop at the first such token. The bootstrap is exactly 16 random salt bytes.
-The fixture uses a fixed payload length. Variable length requires a bounded
-authenticated header with a separately reviewed framing rule.
+The next block is one byte encoding an envelope length from 1 to 128. The
+length and envelope use separate HMAC ordering domains. The decoder uses this
+untrusted length only to bound recovery, then checks the full carrier and the
+envelope authenticator. The receiver does not need the envelope length from
+the sender.
 
-After the decoder recovers the envelope, it regenerates both blocks and compares
+After the decoder recovers the envelope, it regenerates all three blocks and compares
 the exact carrier tokens. It returns only the complete value from the delegated
 authenticator. The fixture substitutes a fixed public root and a deterministic
 authenticator, so it verifies the transport and failure boundary. The application

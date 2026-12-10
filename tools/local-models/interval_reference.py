@@ -93,21 +93,28 @@ def decode_block(tokens, length, predict, prefix=(), key=None, layer=0):
     raise ValueError('Truncated fixture block')
 
 
+def encode_payload(envelope, predict, prefix, key):
+    header = encode_block(bytes([len(envelope)]), predict, prefix, key, layer=1)
+    return header + encode_block(envelope, predict, prefix + header, key, layer=2)
+
+
 def encode_carrier(envelope, salt, profile, root_for_salt, predict, prefix=()):
-    if len(salt) != SALT_BYTES:
-        raise ValueError('Invalid salt length')
+    if len(salt) != SALT_BYTES or not 1 <= len(envelope) <= MAX_BYTES:
+        raise ValueError('Invalid fixture framing')
     bootstrap = encode_block(salt, predict, prefix)
     key = interval_key(root_for_salt(salt), salt, profile)
-    return bootstrap + encode_block(envelope, predict, prefix + bootstrap, key, layer=1)
+    return bootstrap + encode_payload(envelope, predict, prefix + bootstrap, key)
 
 
-def decode_carrier(tokens, length, profile, root_for_salt, predict, authenticate, prefix=()):
+def decode_carrier(tokens, profile, root_for_salt, predict, authenticate, prefix=()):
     """Return only the authenticator's complete value after exact regeneration."""
     salt, offset = decode_block(tokens[:MAX_TOKENS], SALT_BYTES, predict, prefix)
     key = interval_key(root_for_salt(salt), salt, profile)
     bootstrap = tokens[:offset]
-    envelope, used = decode_block(tokens[offset:], length, predict, prefix + bootstrap, key, layer=1)
-    canonical = encode_block(salt, predict, prefix) + encode_block(envelope, predict, prefix + bootstrap, key, layer=1)
+    size, header_length = decode_block(tokens[offset:offset + MAX_TOKENS], 1, predict, prefix + bootstrap, key, layer=1)
+    offset += header_length
+    envelope, used = decode_block(tokens[offset:], size[0], predict, prefix + tokens[:offset], key, layer=2)
+    canonical = encode_block(salt, predict, prefix) + encode_payload(envelope, predict, prefix + bootstrap, key)
     if offset + used != len(tokens) or canonical != tokens:
         raise ValueError('Noncanonical fixture carrier')
     verified = authenticate(envelope, salt, profile)
