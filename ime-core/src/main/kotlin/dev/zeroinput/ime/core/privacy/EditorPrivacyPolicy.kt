@@ -38,6 +38,11 @@ enum class PrivacyReason {
 }
 
 class EditorPrivacyPolicy {
+    /** An explicit foreground dictation gesture grants no learning or editor read access. */
+    fun allowsLocalDictation(editorInfo: EditorInfo, configuration: PrivacyConfiguration): Boolean =
+        !configuration.incognitoMode && !editorRequestsNoLearning(editorInfo) &&
+            isKnownEditor(editorInfo.inputType) && !isPasswordField(editorInfo.inputType)
+
     fun evaluate(editorInfo: EditorInfo, configuration: PrivacyConfiguration): SessionPrivacy {
         if (isPasswordField(editorInfo.inputType)) return restricted(PrivacyReason.PASSWORD_FIELD, true)
         if (!isKnownEditor(editorInfo.inputType)) return restricted(PrivacyReason.UNKNOWN_EDITOR, true)

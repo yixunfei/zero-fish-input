@@ -51,6 +51,24 @@ The enable guide displays static local text. Continuing starts the original auth
 - 当前敏感输入会话中的文本。
 - 本地导入的语言包和用户主动导出的数据。
 
+## Local dictation capture
+
+The worker-only capture component accepts one held foreground gesture. Its caller
+must supply a current, separately enabled keyboard session and revoke it on focus,
+editor, settings, lock or model changes. A permission result grants no gesture.
+The editor policy rejects credentials, unknown fields, incognito mode and an
+explicit editor opt-out from personalized learning. Email, URI and global learning
+preferences grant no editor read access and do not prevent explicit dictation.
+
+Once wired into the input surface, the permitted data flow is single-channel
+16 kHz PCM to the local recognizer. The recorder stops at release, interruption
+or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal
+release transfers a single closeable buffer to the caller. Digital silence is
+rejected before decoding. The consuming IME must revalidate the original editor
+binding and interaction before committing one transcript without learning.
+This capture component has no network, workspace, provider attachment or storage
+port. The keyboard entry is pending runtime and integration acceptance.
+
 ## Enforced controls
 
 - Engine selection can advance before an editor rejects its commit. One session-local

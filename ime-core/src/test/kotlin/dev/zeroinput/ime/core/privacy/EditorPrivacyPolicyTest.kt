@@ -24,6 +24,7 @@ class EditorPrivacyPolicyTest {
             assertTrue(result.isSensitive)
             assertFalse(result.suggestionsAllowed)
             assertFalse(result.personalizationAllowed)
+            assertFalse(policy.allowsLocalDictation(EditorInfo().apply { inputType = type }, PrivacyConfiguration()))
         }
     }
 
@@ -40,6 +41,21 @@ class EditorPrivacyPolicyTest {
             assertTrue(result.isSensitive)
             assertFalse(result.suggestionsAllowed)
             assertFalse(result.personalizationAllowed)
+            assertFalse(policy.allowsLocalDictation(EditorInfo().apply { inputType = type }, PrivacyConfiguration()))
+        }
+    }
+
+    @Test fun `local dictation permits explicit use without learning and rejects privacy overrides`() {
+        val variations = listOf(InputType.TYPE_TEXT_VARIATION_NORMAL,
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI)
+        for (variation in variations) {
+            val editor = EditorInfo().apply {
+                inputType = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            assertTrue(policy.allowsLocalDictation(editor, PrivacyConfiguration(learningEnabled = false)))
+            assertFalse(policy.allowsLocalDictation(editor, PrivacyConfiguration(incognitoMode = true)))
+            editor.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            assertFalse(policy.allowsLocalDictation(editor, PrivacyConfiguration()))
         }
     }
 
