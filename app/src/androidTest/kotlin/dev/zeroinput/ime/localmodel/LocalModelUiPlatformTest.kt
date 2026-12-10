@@ -28,6 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import dev.zeroinput.ime.ui.R as UiR
@@ -43,9 +44,11 @@ class LocalModelUiPlatformTest {
         val assistant = instrumentActivity(AiAssistantActivity::class.java)
         try {
             selectLocalModel()
+            val send = assistant.findViewById<View>(UiR.id.ai_assistant_send)
+            await(15_000) { send.isEnabled && assistant.hasWindowFocus() }
             onMain {
                 assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText("What is the capital of France?")
-                assertTrue(assistant.findViewById<View>(UiR.id.ai_assistant_send).performClick())
+                assertTrue(send.isEnabled && send.performClick())
             }
             await(100_000) {
                 assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.contains("Paris", ignoreCase = true)
@@ -56,6 +59,47 @@ class LocalModelUiPlatformTest {
             }
             click(UiR.string.ai_remote_mode)
             await(15_000) { assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.isEmpty() }
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun stoppingAnActiveLocalAnswerClearsOutputAndReleasesTheModel() = withPublicModel {
+        val model = checkNotNull(graph.localModels.store.acquire("qwen3-0-6b") { false }).use {
+            val file = it.files.single()
+            "/${checkNotNull(file.parentFile).name}/${file.name}"
+        }
+        val assistant = instrumentActivity(AiAssistantActivity::class.java)
+        try {
+            selectLocalModel()
+            val prompt = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+            val send = assistant.findViewById<View>(UiR.id.ai_assistant_send)
+            val stop = assistant.findViewById<View>(UiR.id.ai_assistant_stop)
+            val result = assistant.findViewById<TextView>(UiR.id.ai_assistant_result)
+            await(15_000) { send.isEnabled && assistant.hasWindowFocus() }
+            onMain {
+                prompt.setText("Write a numbered list of 100 common animals, with one sentence about each.")
+                assertTrue(send.isEnabled && send.performClick())
+            }
+            awaitModelMapping(model, mapped = true)
+            val stoppedAt = onMain {
+                val time = SystemClock.elapsedRealtime()
+                assertTrue(stop.isEnabled && stop.performClick())
+                assertTrue(result.text.isEmpty())
+                time
+            }
+            awaitModelMapping(model, mapped = false)
+            instrumentation.waitForIdleSync()
+            instrumentation.sendStatus(0, Bundle().apply {
+                putLong("local_cancel_release_ms", SystemClock.elapsedRealtime() - stoppedAt)
+            })
+            awaitLocalWorkerRelease()
+            onMain {
+                assertTrue(result.text.isEmpty() && !stop.isEnabled)
+                prompt.setText("What is the capital of France?")
+                assertTrue(send.isEnabled && send.performClick())
+                assertTrue("The follow-up request must actually start", stop.isEnabled)
+            }
+            await(25_000) { !stop.isEnabled }
+            onMain { assertTrue("The follow-up request must return the expected answer", result.text.contains("Paris", ignoreCase = true)) }
         } finally { onMain { assistant.finish() } }
     }
 
@@ -236,6 +280,26 @@ class LocalModelUiPlatformTest {
             check(SystemClock.elapsedRealtime() < end) { "Timed out waiting for the offline model interface" }
             SystemClock.sleep(80)
         }
+    }
+
+    private fun awaitModelMapping(pathSuffix: String, mapped: Boolean) {
+        // The version directory and filename identify the mapping across Android data path aliases.
+        val end = SystemClock.elapsedRealtime() + if (mapped) 25_000 else 10_000
+        while (File("/proc/self/maps").useLines { lines -> lines.any { it.endsWith(pathSuffix) } } != mapped) {
+            check(SystemClock.elapsedRealtime() < end) { "Timed out waiting for the public model mapping" }
+            SystemClock.sleep(30)
+        }
+    }
+
+    private fun awaitLocalWorkerRelease() {
+        val end = SystemClock.elapsedRealtime() + 5_000
+        val completed = CountDownLatch(1)
+        while (graph.localModels.worker.submit("qwen3-0-6b", 1_000) { completed.countDown() } == null) {
+            check(SystemClock.elapsedRealtime() < end) { "The cancelled request still holds the worker" }
+            SystemClock.sleep(80)
+        }
+        assertTrue(completed.await(1, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
     }
 
     private fun <T> onMain(action: () -> T): T {
