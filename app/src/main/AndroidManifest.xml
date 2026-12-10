@@ -65,6 +65,15 @@
         </activity>
 
         <activity
+            android:name=".localmodel.LocalModelSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".localmodel.DictationPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+
+        <activity
             android:name=".ai.AiAssistantActivity"
             android:exported="false"
             android:excludeFromRecents="true"

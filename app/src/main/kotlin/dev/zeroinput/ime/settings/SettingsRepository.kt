@@ -56,6 +56,14 @@ class SettingsRepository(context: Context) {
         get() = preferences.getBoolean("ai.pageReferences", false)
         set(value) = edit("ai.pageReferences", value)
 
+    var localAiEnabled: Boolean
+        get() = preferences.getBoolean("ai.localModels", false)
+        set(value) = edit("ai.localModels", value)
+
+    var localDictationEnabled: Boolean
+        get() = preferences.getBoolean("input.localDictation", false)
+        set(value) = edit("input.localDictation", value)
+
     /** Controls only local reasoning visibility; reasoning is never insertable. */
     var aiThinkingVisible: Boolean
         get() = aiDisplayPreferences.getBoolean(KEY_AI_THINKING_VISIBLE, true)

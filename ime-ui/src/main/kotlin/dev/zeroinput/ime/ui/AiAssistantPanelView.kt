@@ -41,6 +41,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     var onDeviceAgent: () -> Unit = {}
     var onSettings: () -> Unit = {}
     var onModelSelected: (String) -> Unit = {}
+    var onModelModeSelected: (Boolean) -> Unit = {}
+    var onLocalModelSettings: () -> Unit = {}
     var onReasoningChanged: (AiReasoningMode) -> Unit = {}
     var onConversationsRequested: () -> Unit = {}
     var onConversationSelected: (String) -> Unit = {}
@@ -93,7 +95,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val modelMenu = AiModelMenu(model, { onModelSelected(it) }, { onSettings() })
+    private val modelMenu = AiModelMenu(model, { onModelSelected(it) }, { onSettings() },
+        { onModelModeSelected(it) }, { onLocalModelSettings() })
     private val actionButton = button(R.string.ai_action_ask) { showActions() }
     private var targetLanguage = resources.getStringArray(R.array.ai_target_languages).first()
     private val targetButton: MaterialButton = button(R.string.ai_target_language_hint) {
@@ -221,10 +224,12 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
-    fun ready(message: String, allowed: Boolean, showThinking: Boolean, showSettings: Boolean = false) {
+    fun ready(message: String, allowed: Boolean, showThinking: Boolean, showSettings: Boolean = false,
+        canChooseModel: Boolean = allowed) {
         if (readiness.text != message) readiness.text = message
         chatSettings.isVisible = showSettings
         this.allowed = allowed
+        modelChoiceAvailable = canChooseModel
         thinkingVisible = showThinking
         thinking.visibility = if (showThinking && thoughts.isNotEmpty()) VISIBLE else GONE
         updateActions()
@@ -274,6 +279,16 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun renderModels(models: List<String>, selected: String?) = modelMenu.render(models, selected)
+
+    fun renderLocalModelMode(local: Boolean) {
+        localMode = local
+        modelMenu.renderMode(local)
+        if (local && action !in dev.zeroinput.ai.api.LocalTextRequest.SUPPORTED_ACTIONS) {
+            action = AiAction.ASK
+            actionButton.setText(actionLabel(action))
+            targetButton.visibility = GONE
+        }
+    }
     fun compactionState(available: Boolean, undoAvailable: Boolean) {
         compact.isEnabled = available
         undoCompaction.isEnabled = undoAvailable
@@ -332,8 +347,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         stop.isEnabled = streaming || queueBusy
         interrupt.visibility = if (streaming || queueBusy) VISIBLE else GONE
         interrupt.isEnabled = allowed
-        model.isEnabled = allowed && !streaming && !queueBusy
+        model.isEnabled = modelChoiceAvailable && !streaming && !queueBusy
     }
+
+    private var modelChoiceAvailable = false
+    private var localMode = false
     private fun reasoningButtonText() = reasoningButton.setText(when (reasoning) {
         AiReasoningMode.DEFAULT -> R.string.ai_reasoning_default
         AiReasoningMode.FAST -> R.string.ai_reasoning_fast
@@ -342,9 +360,10 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
 
     private fun showActions() {
         PopupMenu(context, actionButton).apply {
-            AiAction.entries.forEach { menu.add(0, it.ordinal, it.ordinal, actionLabel(it)).isChecked = it == action }
+            val choices = if (localMode) dev.zeroinput.ai.api.LocalTextRequest.SUPPORTED_ACTIONS else AiAction.entries
+            choices.forEach { menu.add(0, it.ordinal, it.ordinal, actionLabel(it)).isChecked = it == action }
             setOnMenuItemClickListener {
-                AiAction.entries.getOrNull(it.itemId)?.let { selected ->
+                AiAction.entries.getOrNull(it.itemId)?.takeIf { value -> value in choices }?.let { selected ->
                     action = selected
                     actionButton.setText(actionLabel(selected))
                     targetButton.visibility = if (selected == AiAction.TRANSLATE) VISIBLE else GONE

@@ -109,6 +109,12 @@ Debug 版在键盘「隐 → 载体 → 自然措辞」提供五言集句、七�
 
 详见 [安全说明](SECURITY.md)、[威胁模型](docs/threat-model.md) 和 [架构说明](docs/architecture.md)。
 
+### 开发版的本地模型
+
+在 AI 设置中打开「本地模型」，查看每项模型的下载大小、来源和使用条款。下载需要联网并逐项确认，模型权重保存在本机。桌面助手和键盘 AI 面板可在「选择模型」中切到本地模式，用已安装模型问答、润笔和改写。开启 AI 总开关及本地对话开关后，即可断网使用，键盘结果由你确认插入。
+
+本地听写在同一页单独开启。安装 SenseVoiceSmall 后，在支持的输入框里按住键盘麦克风开始说话，松开后在本机转写。首次授予录音权限后，请回到输入框重新按住。可以在模型设置页删除权重，AI 数据清除另外管理对话与凭据。[本地模型范围与来源](docs/adr/0048-optional-local-models.md)
+
 ## 从源码构建
 
 以下命令从仓库根目录运行，使用 Windows PowerShell。需要 Git、`tar`、Python 3.11+、JDK 17、Android SDK Platform 36、Build Tools 36.0.0、NDK `28.2.13676358` 和 CMake。设置 `JAVA_HOME` 和 `ANDROID_SDK_ROOT`，或在本机 `local.properties` 中配置 `sdk.dir`。Gradle 由仓库 Wrapper 提供。

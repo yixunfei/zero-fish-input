@@ -116,6 +116,11 @@ class ZeroInputView @JvmOverloads constructor(
     var onAiConversationRename: (String, String) -> Unit = { _, _ -> }
     var onAiRenameCancelled: () -> Unit = {}
     var onAiModelSelected: (String) -> Unit = {}
+    var onAiModelModeSelected: (Boolean) -> Unit = {}
+    var onLocalModelSettings: () -> Unit = {}
+    var onDictationPress: () -> Unit = {}
+    var onDictationRelease: (Boolean) -> Unit = {}
+    var onDictationHint: () -> Unit = {}
     var onAiVisibilityChanged: (Boolean) -> Unit = {}
     var onAiDraftChanged: (KeyboardAction) -> Unit = {}
     var onAiDeviceAgentDraftChanged: (KeyboardAction) -> Unit = {}
@@ -282,6 +287,12 @@ class ZeroInputView @JvmOverloads constructor(
     }
     private val aiButton = aiEntryButton(context, ::requestAi)
         .apply { layoutParams = LayoutParams(dp(48), dp(48)) }
+    private val dictationTouch = DictationTouch({ onDictationPress() }, { onDictationRelease(it) })
+    private val dictationButton = toolbarButton(context.getString(R.string.dictation_short), context.getString(R.string.dictation_hold)) {
+        onDictationHint()
+    }.apply { visibility = GONE; filterTouchesWhenObscured = true; setOnTouchListener(dictationTouch) }
+    private var dictationEnabled = false
+    val dictationSurfaceAvailable: Boolean get() = mode == PanelMode.KEYBOARD && dictationButton.isShown
     private val secondaryTools = mutableListOf<View>()
     private val toolsButton = toolbarButton("☰", context.getString(R.string.keyboard_tools), ::showTools)
     private val stegoButton = toolbarButton(context.getString(R.string.stego_short), context.getString(R.string.stego_open)) {
@@ -307,7 +318,7 @@ class ZeroInputView @JvmOverloads constructor(
         onCopySelectionRequested()
     }.apply { visibility = GONE; filterTouchesWhenObscured = true }
     private var copySelectionAvailable = false
-    private val primaryTools: List<View> = listOf(shapeButton, stegoButton, privateDraftButton, secureClipboardButton,
+    private val primaryTools: List<View> = listOf(dictationButton, shapeButton, stegoButton, privateDraftButton, secureClipboardButton,
         aiButton, numbersButton, emojiButton, copySelectionButton, toolsButton)
     private val toolbarRow = createToolbar()
     private val additionalTools = (primaryTools.size until toolbarRow.childCount).map(toolbarRow::getChildAt)
@@ -344,6 +355,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        dictationTouch.finish(dictationButton, false)
         commitFailureNotice.clear()
         backNavigation.clear()
         super.onDetachedFromWindow()
@@ -742,6 +754,11 @@ class ZeroInputView @JvmOverloads constructor(
         onAiConversationRename = { _, _ -> }
         onAiRenameCancelled = {}
         onAiModelSelected = {}
+        onAiModelModeSelected = {}
+        onLocalModelSettings = {}
+        onDictationPress = {}
+        onDictationRelease = {}
+        onDictationHint = {}
         onAiVisibilityChanged = {}
         onAiDraftChanged = {}
         onAiSettingsRequested = {}
@@ -859,6 +876,32 @@ class ZeroInputView @JvmOverloads constructor(
     fun setAiThinkingVisible(value: Boolean) { ai.setThinkingVisible(value) }
 
     fun renderAiModels(models: List<String>, selected: String?) { ai.renderModels(models, selected) }
+    fun renderLocalModelMode(local: Boolean) { ai.renderLocalModelMode(local) }
+
+    fun renderDictationAvailability(enabled: Boolean) {
+        if (dictationEnabled == enabled) return
+        dictationEnabled = enabled
+        updateDictationButton()
+    }
+
+    fun renderDictationProgress(seconds: Int?, transcribing: Boolean = false) {
+        dictationButton.text = when {
+            seconds != null -> context.getString(R.string.dictation_elapsed, seconds)
+            transcribing -> context.getString(R.string.dictation_processing_short)
+            else -> context.getString(R.string.dictation_short)
+        }
+        dictationButton.contentDescription = when {
+            seconds != null -> context.getString(R.string.dictation_elapsed_description, seconds)
+            transcribing -> context.getString(R.string.dictation_processing)
+            else -> context.getString(R.string.dictation_hold)
+        }
+    }
+
+    private fun updateDictationButton() {
+        val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive
+        if (!visible) dictationTouch.finish(dictationButton, false)
+        dictationButton.isVisible = visible
+    }
 
     fun renderAiImportedContent(available: Boolean, names: List<String>) {
         ai.renderImportedContent(available, names)
@@ -1106,6 +1149,8 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onConversationRename = { id, title -> onAiConversationRename(id, title) }
         ai.onRenameCancelled = { onAiRenameCancelled() }
         ai.onModelSelected = { onAiModelSelected(it) }
+        ai.onModelModeSelected = { onAiModelModeSelected(it) }
+        ai.onLocalModelSettings = { onLocalModelSettings() }
         ai.onSettings = { onAiSettingsRequested() }
         ai.onOpenAssistant = { onAiAssistantRequested() }
         ai.onDeviceAgent = { onAiDeviceAgentRequested() }
@@ -1382,6 +1427,7 @@ class ZeroInputView @JvmOverloads constructor(
             mode == PanelMode.KEYBOARD && !sensitive && editorOptions.layout == EditorLayout.TEXT
         secureClipboardButton.isVisible = !sensitive && (mode == PanelMode.KEYBOARD || manualTools)
         numbersButton.isVisible = mode == PanelMode.KEYBOARD && editorOptions.layout == EditorLayout.TEXT
+        updateDictationButton()
         secondaryTools.forEach { it.isVisible = manualTools }
         val chineseTools = manualTools && mode != PanelMode.AI && !isSearchEditing &&
             currentLanguage == InputLanguage.CHINESE && currentPack == null && !sensitive &&

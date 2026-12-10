@@ -18,6 +18,14 @@ class AiConversationRepository(private val store: EncryptedStore) {
         EncryptedFileStore(context, "ai-conversations.bin", SecurityAliases.AI_CONVERSATIONS),
     )
 
+    companion object {
+        fun localModels(context: Context) = AiConversationRepository(
+            EncryptedFileStore(context, "ai-local-conversations.bin", SecurityAliases.AI_LOCAL_CONVERSATIONS),
+        )
+
+        private const val MAX_STORE_BYTES = 4 * 1024 * 1024
+    }
+
     private val lock = Any()
     private var deletionFailed = false
 
@@ -207,5 +215,4 @@ class AiConversationRepository(private val store: EncryptedStore) {
             store.write(bytes)
         } finally { bytes.fill(0) }
     }
-    private companion object { const val MAX_STORE_BYTES = 4 * 1024 * 1024 }
 }

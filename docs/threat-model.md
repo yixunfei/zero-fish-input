@@ -60,14 +60,32 @@ The editor policy rejects credentials, unknown fields, incognito mode and an
 explicit editor opt-out from personalized learning. Email, URI and global learning
 preferences grant no editor read access and do not prevent explicit dictation.
 
-Once wired into the input surface, the permitted data flow is single-channel
-16 kHz PCM to the local recognizer. The recorder stops at release, interruption
+The permitted data flow is single-channel 16 kHz PCM to the local recognizer.
+The recorder stops at release, interruption
 or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal
 release transfers a single closeable buffer to the caller. Digital silence is
 rejected before decoding. The consuming IME must revalidate the original editor
 binding and interaction before committing one transcript without learning.
-This capture component has no network, workspace, provider attachment or storage
-port. The keyboard entry is pending runtime and integration acceptance.
+The capture component has no network, workspace, provider attachment or storage
+port.
+
+## Optional local model data and generation
+
+An incorrect, oversized or interrupted HTTP response cannot publish weights.
+The independent download transport only requests reviewed public paths and
+validates range responses and every permitted HTTPS hop. Private files, drafts
+and credentials stay outside this transport. The model store verifies source
+content hashes and split metadata before publishing, then verifies leased
+files before passing them to a native parser. Invalid replacement leaves the
+previous verified release available. Download and inference can be cancelled.
+
+Local generation sees bounded drafts and user-selected history from its own
+route. The app rechecks authorization after worker completion. Explicit IME
+insertion checks the active editor binding. The app uses the existing remote
+provider for requests only after switching to the remote route and authorizing
+it. Models carry no tool calls or executable libraries. Native parsers still
+share the application process and require updates if upstream fixes parsing or
+CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 
 ## Enforced controls
 

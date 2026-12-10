@@ -95,6 +95,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     var onAiNetworkChanged: (Boolean) -> Unit = {}
     var onAiThinkingVisibleChanged: (Boolean) -> Unit = {}
     var onAiSettingsRequested: () -> Unit = {}
+    var onLocalModelSettingsRequested: () -> Unit = {}
     var onAiAssistantRequested: () -> Unit = {}
     var onAiDataClearRequested: () -> Unit = {}
     var onAiPageSettingsRequested: () -> Unit = {}
@@ -365,6 +366,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         content.addView(valueText().apply { setText(R.string.ai_privacy_notice) })
         statusRow(context.getString(R.string.ai_configuration), aiStatus)
         command(context.getString(R.string.ai_settings)) { onAiSettingsRequested() }
+        command(context.getString(R.string.local_model_settings)) { onLocalModelSettingsRequested() }
         command(context.getString(R.string.ai_assistant_open)) { onAiAssistantRequested() }
         command(context.getString(R.string.ai_page_access_title)) { onAiPageSettingsRequested() }
         command(context.getString(R.string.ai_device_agent_settings)) { onAiDeviceAgentSettingsRequested() }

@@ -484,6 +484,16 @@ Resource publication uses hash-pinned wheels, reviewed main ancestry, and separa
 read-only build/write publication jobs. See the [threat model](docs/threat-model.md)
 for verification limits.
 
+## Optional on-device inference
+
+Public model downloads are confined to the pinned revisions and HTTPS routes
+in ADR 0048. A download carries only the public file request. Staged sizes,
+hashes and GGUF metadata determine activation. Model selection, encrypted local
+history, editor-bound previews and recording authorization stay at the app
+boundary. The keyboard stops on cancellation and clears its audio buffers.
+Public weights are removed separately from AI drafts, history and credentials.
+The model-conditioned carrier protocol remains host research. [ADR 0048](docs/adr/0048-optional-local-models.md)
+
 ## Reviewed Rime cache verification (2026-10-26)
 
 Reviewed Rime artifact build checks use explicit failures, including under Python

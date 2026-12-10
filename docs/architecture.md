@@ -1092,6 +1092,22 @@ publishing its lock/output; the bot job regenerates matching default artifacts
 before opening/updating the review PR. Android runtime/category contracts remain
 unchanged, and host verification does not replace device acceptance.
 
+## Optional on-device inference
+
+`LocalTextGenerator` is the app's offline generation port. The desktop and IME
+controllers authorize the route and send a bounded draft plus explicitly
+selected conversation turns. `LocalModels` owns the verified model store and
+the shared text and speech task reservation. It passes leased data files to
+the CPU runtime on a worker. The keyboard recorder produces one bounded PCM
+buffer for its SenseVoice frontend and recognizer. IME rendering and editor
+binding checks stay on the main thread.
+
+The model settings screen uses an independent network adapter and a serial
+storage worker. The weight manifest fixes exact bytes, per-file hashes and the
+inference contract. Downloads stage under `noBackupFilesDir`; activation is an
+atomic pointer update and leases pin files while native sessions are open.
+[ADR 0048](adr/0048-optional-local-models.md)
+
 ## Dictionary management
 
 ADR [0023](adr/0023-dictionary-management.md) extends public dictionaries with

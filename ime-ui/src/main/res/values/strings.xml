@@ -179,6 +179,17 @@
     <string name="word_associations">联想</string>
     <string name="ai_new_conversation">新会话</string>
     <string name="ai_switch_model">选择模型</string>
+    <string name="ai_local_mode">使用本地模型</string>
+    <string name="ai_remote_mode">使用联网模型</string>
+    <string name="ai_local_choose_model">选择本地模型</string>
+    <string name="ai_local_model_named">离线 · %1$s</string>
+    <string name="ai_local_manage_models">管理本地模型</string>
+    <string name="dictation_short">听写</string>
+    <string name="dictation_hold">按住听写</string>
+    <string name="dictation_elapsed">%1$d 秒</string>
+    <string name="dictation_elapsed_description">正在录音，已录 %1$d 秒。松开开始转写，移开手指取消。</string>
+    <string name="dictation_processing_short">转写</string>
+    <string name="dictation_processing">正在本机转写</string>
     <string name="ai_current_model">%1$s ▾</string>
     <string name="ai_switch_named_model">当前模型 %1$s，点击切换并新开会话</string>
     <string name="ai_delete_conversation">删除</string>

@@ -11,20 +11,21 @@ internal class AiConfigurationStorage(
     private val contextLibrary: dev.zeroinput.userdata.AiContextLibraryRepository? = null,
     private val skills: dev.zeroinput.userdata.AiSkillRepository? = null,
     private val connections: dev.zeroinput.userdata.AiConnectionRepository? = null,
+    private val localHistory: AiConversationRepository? = null,
 ) {
     fun read(): AiConfiguration = configuration.read().also {
         // Retry an interrupted/failed purge before publishing a disabled setting.
-        if (!it.saveConversations) conversations.clear()
+        if (!it.saveConversations) clearHistories()
     }
 
     fun write(value: AiConfiguration) {
         configuration.write(value)
-        if (!value.saveConversations) conversations.clear()
+        if (!value.saveConversations) clearHistories()
     }
 
     fun clear() {
         val config = runCatching { configuration.clear() }
-        val history = runCatching { conversations.clear() }
+        val history = runCatching(::clearHistories)
         val context = runCatching { contextLibrary?.clear() }
         val skillData = runCatching { skills?.clear() }
         val connectionData = runCatching { connections?.clear() }
@@ -33,5 +34,12 @@ internal class AiConfigurationStorage(
         context.getOrThrow()
         skillData.getOrThrow()
         connectionData.getOrThrow()
+    }
+
+    private fun clearHistories() {
+        val remote = runCatching { conversations.clear() }
+        val local = runCatching { localHistory?.clear() }
+        remote.getOrThrow()
+        local.getOrThrow()
     }
 }

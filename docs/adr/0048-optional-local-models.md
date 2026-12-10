@@ -1,0 +1,70 @@
+# ADR 0048 — Optional on-device models
+
+Approved in the local-model work session on 2026-12-10. The three smaller
+models have pinned Hugging Face sources. The user also approved distributing
+both large GGUF models as split files through an independent release on
+`yixunfei/zero-fish-input`. Those download routes become available after the
+published assets and HTTPS hops are verified.
+
+## Runtime and data
+
+The app compiles a CPU-only llama.cpp core for text generation. SenseVoiceSmall
+2024 INT8 uses the existing reduced ONNX Runtime with the required speech
+operators, plus kaldi-native-fbank and KissFFT for waveform features. The native
+source archive, runtime and operator locks are kept under `tools/`. All three
+Android ABI builds use these inputs. The five optional weight sets are separate
+from all APKs, including Debug and instrumentation packages.
+
+`ai-api/LocalTextGenerator` takes an explicit model identifier, a draft, one of
+three permitted actions, and selected chat turns. The desktop assistant and IME
+panel use this port for on-device responses. An app-wide worker admits one local
+model task, shared with dictation. Model loads and inference have input, output
+and time bounds. The local model has no editor, clipboard, user dictionary,
+device-agent, tool or network interface. Conversation saving continues to
+require explicit opt-in. Local history uses a dedicated encrypted store, and
+changing routes clears the current draft and output. AI-data clearing cancels
+inference and clears both histories. Model files have their own removal action.
+
+Dictation has an independent switch that starts off. The permission activity
+returns without starting a recording. The keyboard requires another press and
+holds mono 16 kHz PCM in memory for at most 30 seconds. A regular release permits
+transcription. Cancellation, an ineligible editor, a lost binding or an expired
+hold discards the recording. Transcription rechecks the editor and interaction
+sequence before a single direct commit without learning. See the local
+dictation capture section of the threat model for the editor restrictions.
+
+## Download authority
+
+The user confirms each download after seeing the source, revision, exact sizes
+and applicable license. `LocalModelDownloadTransport` issues bounded public GET
+requests from the fixed catalog. `huggingface.co` may serve a pinned `resolve`
+path or its exact resolve-cache path. The reviewed large-file redirect is to
+`us.aws.cdn.hf.co` on HTTPS port 443. Requests carry no credentials, cookies,
+drafts or device content. The transport validates each redirect and range.
+
+| Source | Revision | Bytes | License |
+| --- | --- | ---: | --- |
+| `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `2365baeacb507f821a0c8120fcee3d484dba7a07` | 239,549,735 | FunASR Model Open Source License 1.1 |
+| `unsloth/Qwen3-0.6B-GGUF` | `50968a4468ef4233ed78cd7c3de230dd1d61a56b` | 396,705,472 | Apache-2.0 |
+| `unsloth/Qwen3-1.7B-GGUF` | `d7f544eead698dbd1f15126ef60b45a1e1933222` | 1,107,409,472 | Apache-2.0 |
+| `unsloth/Phi-4-mini-instruct-GGUF`, split for ZeroInput | `78eb92a46fc37e6b524df991ed9aca9bc6aa7b80` | 2,491,874,464 | MIT |
+| `Qwen/Qwen3-4B-GGUF`, split for ZeroInput | `bc640142c66e1fdd12af0bd68f40445458f3869b` | 2,497,280,448 | Apache-2.0 |
+
+Large weights were split with the pinned llama.cpp revision using
+`llama-gguf-split --split --split-max-size 1800M`. The largest resulting file
+is 1,807,023,424 bytes. Split sizes include the new metadata. The source
+license and attribution accompany the four assets and their SHA-256 manifest.
+
+The catalog pins each file's original name, exact length and SHA-256. The store
+stages and verifies files under `noBackupFilesDir` before switching the active
+pointer. Cancellation or an invalid update preserves the last verified
+version. Removing a model unpublishes it and postpones deletion for any native
+reader that still has a lease. Release availability is checked in ascending
+download order after real-device-runtime and model-management verification.
+
+## Model-conditioned carriers
+
+The public interval reference is retained under `tools/local-models/`. It is a
+host research artifact with no app entry point. Production eligibility requires
+independent protocol review, corpus and cross-ABI evidence, and explicit
+approval.

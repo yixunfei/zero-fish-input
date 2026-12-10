@@ -1,0 +1,207 @@
+package dev.zeroinput.ime.localmodel
+
+import android.content.Context
+import dev.zeroinput.ai.api.AiProviderError
+import dev.zeroinput.ai.api.AiRequestHandle
+import dev.zeroinput.ai.api.AiStreamEvent
+import dev.zeroinput.ai.api.LocalTextGenerator
+import dev.zeroinput.ai.api.LocalTextRequest
+import dev.zeroinput.ime.BuildConfig
+import dev.zeroinput.ime.concurrency.BoundedExecutors
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
+
+internal data class LocalModelEntry(val name: String, val release: LocalModelRelease, val chat: LocalChatTemplate?,
+    val source: LocalModelSource?, val openForDownloads: Boolean,
+    val previousReleases: List<LocalModelRelease> = emptyList()) {
+    init {
+        require(previousReleases.all { it.id == release.id && it.format == release.format &&
+            it.inferenceContractSha256 == release.inferenceContractSha256 })
+    }
+}
+
+internal object LocalModelCatalog {
+    const val DICTATION_ID = "sensevoice-small-2024"
+
+    val entries = listOf(
+        LocalModelEntry("SenseVoiceSmall", LocalModelRelease(
+            DICTATION_ID, LocalModelFormat.SENSE_VOICE_INT8, 239_549_735,
+            digest("sensevoice-2024/ort-1.26.0/fbank-1.22.3/16000/hamming/80/lfr7x6/auto/itn/ctc-v1"),
+            listOf(
+                LocalModelFile("model.int8.onnx", 239_233_841, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
+                LocalModelFile("tokens.txt", 315_894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+            ),
+        ), null, LocalModelSource("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+            "2365baeacb507f821a0c8120fcee3d484dba7a07", LocalModelLicense.FUN_ASR_1_1), openForDownloads = BuildConfig.DEBUG),
+        qwen("0.6B", "qwen3-0-6b", 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+            "50968a4468ef4233ed78cd7c3de230dd1d61a56b"),
+        qwen("1.7B", "qwen3-1-7b", 1_107_409_472, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+            "d7f544eead698dbd1f15126ef60b45a1e1933222"),
+        LocalModelEntry("Phi-4-mini-instruct", LocalModelRelease(
+            "phi-4-mini-instruct", LocalModelFormat.GGUF_Q4_K_M, 2_491_874_464,
+            digest("llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/phi4-mini-chat-v1/2048/1536/256/greedy"),
+            listOf(
+                LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00001-of-00002.gguf", 1_807_023_424,
+                    "aed9360aa53314dfd2dddec5ac30f33a4a7ce8515585155c178f2812bb1850ee"),
+                LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00002-of-00002.gguf", 684_851_040,
+                    "1c4a039e28a78081450eda6974d3e9af827bab82f7b8b9be0cf1e5171747973c"),
+            ),
+        ), LocalChatTemplate.PHI_4_MINI, source = null, openForDownloads = false),
+        LocalModelEntry("Qwen3-4B", LocalModelRelease(
+            "qwen3-4b", LocalModelFormat.GGUF_Q4_K_M, 2_497_280_448,
+            digest(QWEN_CHAT_CONTRACT),
+            listOf(
+                LocalModelFile("Qwen3-4B-Q4_K_M-00001-of-00002.gguf", 1_794_859_168,
+                    "8aa6f4943297ed4411872827b794d72b66f0ef718f6c9a85cba4c04eedb494e9"),
+                LocalModelFile("Qwen3-4B-Q4_K_M-00002-of-00002.gguf", 702_421_280,
+                    "897ed51c3fda8b719bd2601da7b76bdf28cf4cf883538e11539d8f5b65d0db91"),
+            ),
+        ), LocalChatTemplate.QWEN3, source = null, openForDownloads = false),
+    )
+
+    private fun qwen(size: String, id: String, bytes: Long, hash: String, revision: String): LocalModelEntry {
+        val name = "Qwen3-$size"
+        return LocalModelEntry(name, LocalModelRelease(id, LocalModelFormat.GGUF_Q4_K_M, bytes,
+            digest(QWEN_CHAT_CONTRACT),
+            listOf(LocalModelFile("$name-Q4_K_M.gguf", bytes, hash)),
+        ), LocalChatTemplate.QWEN3, LocalModelSource("unsloth/$name-GGUF", revision, LocalModelLicense.APACHE_2),
+            openForDownloads = false)
+    }
+
+    private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()
+
+    private const val QWEN_CHAT_CONTRACT = "llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/qwen3-chatml-v1/2048/1536/256/greedy"
+}
+
+/** App-scoped owner for public model files and the single local inference worker. */
+internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable {
+    private val catalog = LocalModelCatalog.entries.associateBy { it.release.id }
+    val store by lazy {
+        LocalModelStore(File(context.noBackupFilesDir, "local-models"), catalog.values.flatMap { listOf(it.release) + it.previousReleases })
+    }
+    private val installed = AtomicReference<Map<String, LocalModelRelease>>(emptyMap())
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    private val management = BoundedExecutors.singleThread("zeroinput-model-storage", 4, idleTimeoutMillis = 15_000)
+    private val transfer = AtomicReference<LocalModelTransfer>()
+    private val download by lazy { LocalModelDownloadTransport() }
+    val worker = LocalModelExecutor()
+
+    fun installedChatModels(): List<LocalModelEntry> = installed.get().keys.mapNotNull { id -> catalog[id]?.takeIf { it.chat != null } }
+
+    fun installedRelease(id: String): LocalModelRelease? = installed.get()[id]
+
+    fun isInstalled(id: String): Boolean = installedRelease(id) != null
+
+    fun refresh() {
+        try { management.execute(::reload) } catch (_: RejectedExecutionException) { /* Refresh on the next foreground request. */ }
+    }
+
+    fun remove(id: String, completed: (Boolean) -> Unit) {
+        require(id in catalog)
+        worker.cancel(id)
+        try {
+            management.execute {
+                val removed = runCatching { store.remove(id) }.isSuccess
+                reload()
+                completed(removed)
+            }
+        } catch (_: RejectedExecutionException) { completed(false) }
+    }
+
+    fun observe(listener: () -> Unit): AutoCloseable {
+        listeners += listener
+        return AutoCloseable { listeners -= listener }
+    }
+
+    private fun reload() {
+        val next = catalog.keys.mapNotNull { id -> store.installed(id)?.let { id to it } }.toMap()
+        if (installed.getAndSet(next) != next) listeners.forEach { it() }
+    }
+
+    fun install(id: String, progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
+        val entry = catalog[id]?.takeIf { it.openForDownloads } ?: return null
+        val source = entry.source ?: return null
+        val task = LocalModelTransfer()
+        if (!transfer.compareAndSet(null, task)) return null
+        return try {
+            management.execute {
+                val result = install(entry, source, task, progress)
+                transfer.compareAndSet(task, null)
+                reload()
+                completed(result)
+            }
+            task
+        } catch (_: RejectedExecutionException) {
+            transfer.compareAndSet(task, null)
+            null
+        }
+    }
+
+    private fun install(entry: LocalModelEntry, source: LocalModelSource, task: LocalModelTransfer,
+        progress: (Long) -> Unit): InstallResult = try {
+        store.install(entry.release, open = { download.open(source, it, task) },
+            validate = { files ->
+                when (entry.chat) {
+                    LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3")
+                    LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3")
+                    null -> Unit // The supported ONNX graph and token table are fixed by both file hashes.
+                }
+            }, cancelled = task::isCancelled, progress = progress)
+        InstallResult.INSTALLED
+    } catch (_: CancellationException) {
+        InstallResult.CANCELLED
+    } catch (_: ModelSpaceUnavailable) {
+        InstallResult.NO_SPACE
+    } catch (_: Exception) {
+        if (task.isCancelled()) InstallResult.CANCELLED else InstallResult.FAILED
+    }
+
+    enum class InstallResult { INSTALLED, CANCELLED, NO_SPACE, FAILED }
+
+    override fun generate(request: LocalTextRequest, listener: (AiStreamEvent) -> Unit): AiRequestHandle {
+        val entry = catalog[request.modelId]?.takeIf { isInstalled(request.modelId) }
+        val style = entry?.chat ?: throw AiProviderError.Configuration("Local AI model is unavailable")
+        return worker.submit(request.modelId, 120_000) { task ->
+            val event = try {
+                checkActive(task)
+                val lease = store.acquire(request.modelId) { task.cancelled }
+                    ?: throw AiProviderError.Configuration("Local AI model is unavailable")
+                lease.use {
+                    checkActive(task)
+                    val text = LlamaTextRuntime().generate(lease.files.first(), style, request, task)
+                    checkActive(task)
+                    if (text == null) AiStreamEvent.Failed(AiProviderError.Response("Local inference failed"))
+                    else AiStreamEvent.Completed(text)
+                }
+            } catch (_: CancellationException) {
+                AiStreamEvent.Cancelled
+            } catch (error: AiProviderError) {
+                AiStreamEvent.Failed(error)
+            } catch (_: Exception) {
+                AiStreamEvent.Failed(AiProviderError.Response("Local inference failed"))
+            } catch (_: LinkageError) {
+                AiStreamEvent.Failed(AiProviderError.Configuration("Local AI runtime is unavailable"))
+            }
+            listener(if (task.cancelled) AiStreamEvent.Cancelled else event)
+        } ?: throw AiProviderError.Policy("Another local model task is running")
+    }
+
+    fun cancelActive() = worker.cancelActive()
+
+    fun cancelChat() { catalog.values.filter { it.chat != null }.forEach { worker.cancel(it.release.id) } }
+
+    override fun close() {
+        transfer.get()?.cancel()
+        worker.close()
+        management.shutdownNow()
+        listeners.clear()
+    }
+
+    private fun checkActive(task: LocalModelExecutor.Task) {
+        if (task.cancelled) throw CancellationException()
+    }
+}

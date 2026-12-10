@@ -47,6 +47,7 @@ class AiAssistantActivity : AppCompatActivity() {
     private var configurationReadFailed = false
     private var settingsObserver: AutoCloseable? = null
     private var configurationObserver: AutoCloseable? = null
+    private var localModelObserver: AutoCloseable? = null
     private var renameDialog: androidx.appcompat.app.AlertDialog? = null
     private var queueTurn = 0L
     private var dispatching = false
@@ -93,6 +94,8 @@ class AiAssistantActivity : AppCompatActivity() {
                 panel.compactionState(workbench.canCompact, workbench.canUndoCompaction)
             }, renderHistoryStatus = panel::renderHistoryStatus,
             storageFailed = { Toast.makeText(this, dev.zeroinput.ime.ui.R.string.ai_storage_failed, Toast.LENGTH_LONG).show() },
+            localModels = graph.localModels, localConversations = graph.localAiConversations,
+            localEnabled = { graph.settings.localAiEnabled },
         )
     }
 
@@ -121,7 +124,9 @@ class AiAssistantActivity : AppCompatActivity() {
         }
         panel.onCancel = { queueTurn++; queue.failed(); workbench.cancelRequest() }
         panel.onNewConversation = { queue.reset(); workbench.newConversation() }
-        panel.onModelSelected = { queue.reset(); workbench.selectModel(it) }
+        panel.onModelSelected = { queue.reset(); workbench.selectModel(it); refresh() }
+        panel.onModelModeSelected = ::selectModelMode
+        panel.onLocalModelSettings = ::openLocalModelSettings
         panel.onReasoningChanged = { queue.reset(); workbench.setReasoningMode(it) }
         panel.onConversationsRequested = workbench::refreshConversations
         panel.onConversationSelected = { queue.reset(); workbench.selectConversation(it) }
@@ -180,9 +185,27 @@ class AiAssistantActivity : AppCompatActivity() {
         panel.onDeviceAgent = { startActivity(Intent(this, AiDeviceAgentActivity::class.java)) }
     }
 
+    private fun selectModelMode(local: Boolean) {
+        if (local && !graph.settings.localAiEnabled) { openLocalModelSettings(); return }
+        queue.reset()
+        if (workbench.selectMode(local)) {
+            contextLibraryDialog?.close()
+            compactionDialog?.close()
+            skillSelectionDialog?.close()
+            panel.clear()
+            panel.renderLocalModelMode(local)
+            refresh()
+        }
+    }
+
+    private fun openLocalModelSettings() {
+        if (allowed()) startActivity(Intent(this, dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java))
+    }
+
     private fun send(message: AiChatQueue.Message, interrupt: Boolean) {
         val config = graph.aiConfigurationSnapshot()
-        if (!hasWindowFocus() || !allowed() || config?.enabled != true || !config.networkAllowed || !config.hasActiveKey() ||
+        val routeReady = if (workbench.localMode) workbench.canSubmitLocal else config?.networkAllowed == true && config.hasActiveKey()
+        if (!hasWindowFocus() || !allowed() || config?.enabled != true || !routeReady ||
             (queue.busy || queue.hasEntries) && (config != queueConfiguration || !graph.aiDataGeneration.isCurrent(queueGeneration))) {
             queue.reset()
             refresh()
@@ -207,7 +230,7 @@ class AiAssistantActivity : AppCompatActivity() {
     }
 
     private fun showContextLibrary() {
-        if (!allowed()) return
+        if (!allowed() || workbench.localMode) return
         queue.reset(); workbench.stop(); contextLibraryDialog?.close()
         var contextRevision = workbench.contextState.revision
         contextLibraryDialog = AiContextLibraryDialog(this, graph.aiContextLibrary, graph.aiPersistenceExecutor,
@@ -233,7 +256,7 @@ class AiAssistantActivity : AppCompatActivity() {
     }
 
     private fun showSkills() {
-        if (!allowed()) return
+        if (!allowed() || workbench.localMode) return
         queue.reset(); workbench.stop(); skillSelectionDialog?.close()
         val contextRevision = workbench.contextState.revision
         skillSelectionDialog = AiSkillSelectionDialog(this, graph.aiSkills, graph.aiPersistenceExecutor,
@@ -264,6 +287,7 @@ class AiAssistantActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED)
         settingsObserver = graph.settings.addChangeListener { main.post { revoke() } }
         configurationObserver = graph.observeAiConfiguration { main.post { revoke() } }
+        localModelObserver = graph.localModels.observe { main.post { if (started) refresh() } }
         val token = ++revision
         graph.readAiConfiguration { result -> main.post {
             if (started && token == revision) { configurationReadFailed = result.isFailure; refresh() }
@@ -290,19 +314,21 @@ class AiAssistantActivity : AppCompatActivity() {
         val unlocked = unlocked()
         val permitted = allowed(unlocked)
         val localAllowed = permitted && config?.enabled == true
-        val ready = localAllowed && config?.networkAllowed == true && config.hasActiveKey()
+        val ready = localAllowed && if (workbench.localMode) workbench.canSubmitLocal
+            else config?.networkAllowed == true && config.hasActiveKey()
         val message = when {
             !unlocked -> R.string.ai_assistant_locked
             !permitted -> R.string.ai_assistant_restricted
             config == null && configurationReadFailed -> R.string.ai_assistant_configuration_failed
             config == null -> R.string.ai_assistant_configuration_loading
             !config.enabled -> R.string.ai_assistant_disabled
+            workbench.localMode -> if (ready) R.string.local_model_route_ready else R.string.local_model_route_setup
             !config.networkAllowed -> R.string.ai_assistant_chat_offline
             !config.hasActiveKey() -> R.string.ai_assistant_chat_setup_required
             else -> R.string.ai_assistant_ready
         }
         val showSettings = permitted && !ready && (config != null || configurationReadFailed)
-        panel.ready(getString(message), ready, graph.settings.aiThinkingVisible, showSettings)
+        panel.ready(getString(message), ready, graph.settings.aiThinkingVisible, showSettings, canChooseModel = localAllowed)
         panel.enableLocalTools(localAllowed)
         workbench.refreshModels()
     }
@@ -354,6 +380,7 @@ class AiAssistantActivity : AppCompatActivity() {
         revision++
         settingsObserver?.close(); settingsObserver = null
         configurationObserver?.close(); configurationObserver = null
+        localModelObserver?.close(); localModelObserver = null
         renameDialog?.dismiss()
         queue.reset()
         capabilityDialog?.dismiss()

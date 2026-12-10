@@ -1,0 +1,118 @@
+package dev.zeroinput.ime.localmodel
+
+import android.os.Bundle
+import android.os.Debug
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ai.api.AiAction
+import dev.zeroinput.ai.api.LocalTextRequest
+import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.model.RobertaMiniScorer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+
+/** Opt-in public fixtures supplied to the sandbox before the test. Weights never enter either APK. */
+@RunWith(AndroidJUnit4::class)
+class LocalModelCpuPlatformTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val fixtureRoot get() = instrumentation.targetContext.noBackupFilesDir.resolve("local-model-cpu-probe")
+
+    @Test fun expandedRuntimePreservesMiniNumerics() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val resources = graph.publicResources
+        val mini = resources.list().single { it.pack.id == "mini-int8" }
+        assumeTrue(mini.bundled || mini.downloaded)
+        resources.setEnabled(mini.pack.id, true)
+        try {
+            RobertaMiniScorer(resources).use { scorer ->
+                val scores = checkNotNull(scorer.score("我买了一件新".toCharArray(),
+                    arrayOf("衣服".toCharArray(), "依附".toCharArray())) { false })
+                assertArrayEquals(floatArrayOf(-2.2595852f, -14.597835f), scores, .025f)
+            }
+        } finally { resources.setEnabled(mini.pack.id, mini.enabled) }
+    }
+
+    @Test fun reviewedTextModelAnswersAndPolishesInTheAppProcess() {
+        val arguments = InstrumentationRegistry.getArguments()
+        assumeTrue(arguments.getString("localModelTextProbe") == "true")
+        val id = arguments.getString("localModelTextId") ?: "qwen3-0-6b"
+        val entry = LocalModelCatalog.entries.single { it.release.id == id }
+        val template = checkNotNull(entry.chat)
+        val model = entry.release.files.map { fixture(it.name, it.bytes, it.sha256) }.first()
+        val runtime = LlamaTextRuntime()
+        val question = LocalTextRequest(id, AiAction.ASK, "What is the capital of France?")
+        val answer = sample("local_question") { runtime.generate(model, template, question, LocalModelExecutor.Task(id)) }
+        assertTrue(answer?.contains("Paris", ignoreCase = true) == true)
+        val polish = LocalTextRequest(id, AiAction.POLISH, "Please polish: We will meet at 9 a.m. on Friday at Riverside Library.")
+        val revised = sample("local_polish") { runtime.generate(model, template, polish, LocalModelExecutor.Task(id)) }
+        assertNotNull(revised)
+        assertTrue(revised!!.contains("Friday") && revised.contains("Riverside Library") && '9' in revised)
+    }
+
+    @Test fun installedSenseVoiceTranscribesPublicMandarinWithPunctuation() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("localModelSpeechProbe") == "true")
+        val model = fixture("model.int8.onnx", 239_233_841L,
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
+        val tokens = fixture("tokens.txt", 315_894L, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
+        val wave = fixture("zh.wav", 178_988L, "b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373")
+        val samples = readPcm(wave)
+        val text = DictationCaptureResult.Audio(samples, samples.size).use { audio ->
+            sample("sensevoice_mandarin") {
+                SenseVoiceRuntime().transcribe(listOf(model, tokens), audio, LocalModelExecutor.Task("sensevoice-2024"))
+            }
+        }
+        assertEquals("开放时间早上9点至下午5点。", text)
+        assertTrue(samples.all { it == 0.toShort() })
+    }
+
+    private fun sample(name: String, run: () -> String?): String? {
+        val start = SystemClock.elapsedRealtime()
+        val result = run()
+        val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
+        instrumentation.sendStatus(0, Bundle().apply {
+            putLong("${name}_ms", SystemClock.elapsedRealtime() - start)
+            putInt("${name}_pss_kb", memory.totalPss)
+        })
+        return result
+    }
+
+    private fun fixture(name: String, bytes: Long, sha256: String): File = fixtureRoot.resolve(name).also { file ->
+        assertEquals(bytes, file.length())
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val length = input.read(buffer)
+                if (length < 0) break
+                digest.update(buffer, 0, length)
+            }
+        }
+        assertEquals(sha256, digest.digest().modelHex())
+    }
+
+    private fun readPcm(file: File): ShortArray {
+        val wave = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        require(wave.getShort(22).toInt() == 1 && wave.getInt(24) == DICTATION_SAMPLE_RATE && wave.getShort(34).toInt() == 16)
+        var offset = 12
+        while (offset + 8 <= wave.limit()) {
+            val size = wave.getInt(offset + 4)
+            require(size >= 0 && size <= wave.limit() - offset - 8)
+            if (wave.getInt(offset) == 0x61746164) {
+                wave.position(offset + 8)
+                return ShortArray(size / 2).also { wave.asShortBuffer().get(it) }
+            }
+            offset += 8 + size + size % 2
+        }
+        error("Missing public audio fixture data")
+    }
+}

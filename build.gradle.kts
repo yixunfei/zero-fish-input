@@ -48,7 +48,8 @@ fun networkViolation(path: String, text: String): String? {
     val provider = "app/src/main/kotlin/dev/zeroinput/ime/ai/OpenAiCompatibleProvider.kt"
     val dictionaries = "app/src/main/kotlin/dev/zeroinput/ime/dictionaries/DictionaryDownloadTransport.kt"
     val remote = "app/src/main/kotlin/dev/zeroinput/ime/ai/AiRemoteHttpsTransport.kt"
-    if (path in setOf(provider, dictionaries, remote)) {
+    val models = "app/src/main/kotlin/dev/zeroinput/ime/localmodel/LocalModelDownloadTransport.kt"
+    if (path in setOf(provider, dictionaries, remote, models)) {
         val forbidden = Regex("""WebView|android\.webkit|DownloadManager|\b(?:(?:Datagram|Multicast|Server)?Socket|(?:Socket|Datagram|Network)Channel|SSLContext|SSLSocketFactory|X509TrustManager|HostnameVerifier)\b""")
         val followups = Regex("""(?:followRedirects|followSslRedirects|retryOnConnectionFailure)\s*\(\s*([^)]*)\)""")
         val assignments = Regex("""instanceFollowRedirects\s*=\s*([^\s;]+)""")
@@ -58,7 +59,9 @@ fun networkViolation(path: String, text: String): String? {
             proxies.findAll(text).any { it.groupValues[1].trim().removePrefix("java.net.") != "Proxy.NO_PROXY" })
             return "Approved transports cannot add browsers, sockets, proxies, redirects or retries"
     }
-    if (network.containsMatchIn(text) && path != provider && path != dictionaries && path != remote) return "Runtime network transport is restricted to approved adapters"
+    if (path == models && Regex("""\b(?:Authorization|Proxy-Authorization|Authenticator|MultipartBody)\b""").containsMatchIn(text))
+        return "Public model downloads cannot carry credentials or request bodies"
+    if (network.containsMatchIn(text) && path !in setOf(provider, dictionaries, remote, models)) return "Runtime network transport is restricted to approved adapters"
     if (text.contains("android.permission.INTERNET") && path != "app/src/main/AndroidManifest.xml") {
         return "Only the approved app manifest may declare networking"
     }
@@ -77,10 +80,14 @@ fun transportConstraintViolation(path: String, text: String): String? {
     val provider = "app/src/main/kotlin/dev/zeroinput/ime/ai/OpenAiCompatibleProvider.kt"
     val remote = "app/src/main/kotlin/dev/zeroinput/ime/ai/AiRemoteHttpsTransport.kt"
     val dictionaries = "app/src/main/kotlin/dev/zeroinput/ime/dictionaries/DictionaryDownloadTransport.kt"
+    val models = "app/src/main/kotlin/dev/zeroinput/ime/localmodel/LocalModelDownloadTransport.kt"
     val required = when (path) {
         provider, remote -> listOf("followRedirects(false)", "followSslRedirects(false)", "retryOnConnectionFailure(false)",
             "Proxy.NO_PROXY", "connectTimeout(", "readTimeout(", "writeTimeout(", "callTimeout(", "compareAndSet(false, true)")
         dictionaries -> listOf("instanceFollowRedirects = false", "Proxy.NO_PROXY", "connectTimeout =", "readTimeout =", "redirect(uri, location)")
+        models -> listOf("followRedirects(false)", "followSslRedirects(false)", "retryOnConnectionFailure(false)",
+            "Proxy.NO_PROXY", "CookieJar.NO_COOKIES", "connectTimeout(", "readTimeout(", "writeTimeout(",
+            "callTimeout(", "target.isHttps", "target.port != 443", "Content-Range")
         else -> return null
     }
     return if (required.any { !text.contains(it) }) "Approved transport lost a required timeout or connection constraint" else null
@@ -543,7 +550,8 @@ tasks.register("testPrivacyBoundary") {
         }
         for (path in listOf(provider,
             "app/src/main/kotlin/dev/zeroinput/ime/dictionaries/DictionaryDownloadTransport.kt",
-            "app/src/main/kotlin/dev/zeroinput/ime/ai/AiRemoteHttpsTransport.kt")) {
+            "app/src/main/kotlin/dev/zeroinput/ime/ai/AiRemoteHttpsTransport.kt",
+            "app/src/main/kotlin/dev/zeroinput/ime/localmodel/LocalModelDownloadTransport.kt")) {
             for (bad in listOf("WebView", "DatagramSocket(value)", "http.instanceFollowRedirects = true",
                 ".followRedirects(true)", ".retryOnConnectionFailure(true)", ".proxy(value)")) {
                 check(networkViolation(path, bad) != null)

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_model_settings">Local models</string>
+    <string name="local_model_intro">Installed models work offline. Turn on the main AI switch before enabling local chat.</string>
+    <string name="local_model_enable_ai">Enable offline chat and polishing</string>
+    <string name="local_model_enable_dictation">Enable keyboard dictation</string>
+    <string name="local_model_dictation_notice">Hold the keyboard dictation key to speak. Release it to transcribe on this device. After granting microphone access, press and hold again.</string>
+    <string name="local_model_check">Check local models</string>
+    <string name="local_model_purpose_speech">Mandarin dictation</string>
+    <string name="local_model_purpose_text">Offline chat, polishing and rewriting</string>
+    <string name="local_model_installed">Installed</string>
+    <string name="local_model_source_pending">Verification pending</string>
+    <string name="local_model_update_available">Update available</string>
+    <string name="local_model_update">Update model</string>
+    <string name="local_model_update_named">Update %1$s</string>
+    <string name="local_model_available">Available to download</string>
+    <string name="local_model_download">Download model</string>
+    <string name="local_model_download_named">Download %1$s</string>
+    <string name="local_model_cancel_named">Cancel downloading %1$s</string>
+    <string name="local_model_remove_named">Delete %1$s</string>
+    <string name="local_model_download_question">Download %1$s?</string>
+    <string name="local_model_download_details">Download size %1$s bytes. Installed size %2$s bytes. License %3$s. Source %4$s, revision %5$s.</string>
+    <string name="local_model_accept_download">Accept terms and download</string>
+    <string name="local_model_download_progress">Downloading · %1$d%%</string>
+    <string name="local_model_download_cancelled">Download cancelled.</string>
+    <string name="local_model_download_failed">Download or verification failed. Please try again.</string>
+    <string name="local_model_no_space">Free up space to install this model.</string>
+    <string name="local_model_download_busy">Another model is downloading. Try again in a moment.</string>
+    <string name="local_model_details">%1$s · %2$s bytes · %3$s</string>
+    <string name="local_model_remove">Delete model</string>
+    <string name="local_model_remove_question">Delete the local files for %1$s?</string>
+    <string name="local_model_remove_failed">The model could not be deleted. Try again in a moment.</string>
+    <string name="local_model_route_ready">The on-device model is ready for offline chat.</string>
+    <string name="local_model_route_setup">Choose an installed local model.</string>
+    <string name="local_dictation_hold_again">Press and hold the dictation key to speak.</string>
+    <string name="local_dictation_permission_denied">Allow microphone access to use hold-to-dictate.</string>
+    <string name="local_dictation_no_speech">No clear speech was detected. Please try again.</string>
+    <string name="local_dictation_timed_out">The 30-second limit was reached. Release, then hold again to dictate.</string>
+    <string name="local_dictation_busy">A local model is busy. Try holding to dictate again in a moment.</string>
+    <string name="local_dictation_unavailable">Dictation could not finish. Please try again.</string>
+</resources>

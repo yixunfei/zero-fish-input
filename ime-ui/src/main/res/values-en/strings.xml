@@ -165,6 +165,17 @@
     <string name="ai_action_translate">Translate</string>
     <string name="ai_new_conversation">New chat</string>
     <string name="ai_switch_model">Choose model</string>
+    <string name="ai_local_mode">Use an on-device model</string>
+    <string name="ai_remote_mode">Use an online model</string>
+    <string name="ai_local_choose_model">Choose an on-device model</string>
+    <string name="ai_local_model_named">Offline · %1$s</string>
+    <string name="ai_local_manage_models">Manage local models</string>
+    <string name="dictation_short">Voice</string>
+    <string name="dictation_hold">Hold to dictate</string>
+    <string name="dictation_elapsed">%1$d s</string>
+    <string name="dictation_elapsed_description">Recording for %1$d seconds. Release to transcribe or slide away to cancel.</string>
+    <string name="dictation_processing_short">Wait</string>
+    <string name="dictation_processing">Transcribing on this device</string>
     <string name="ai_current_model">%1$s ▾</string>
     <string name="ai_switch_named_model">Current model %1$s; switch and start a new chat</string>
     <string name="ai_delete_conversation">Delete</string>

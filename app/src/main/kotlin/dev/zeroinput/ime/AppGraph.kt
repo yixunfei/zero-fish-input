@@ -133,11 +133,15 @@ class AppGraph(context: Context) : AutoCloseable {
     }
     val aiConfiguration = dev.zeroinput.userdata.AiConfigurationRepository(applicationContext)
     val aiConversations = dev.zeroinput.userdata.AiConversationRepository(applicationContext)
+    internal val localAiConversations = dev.zeroinput.userdata.AiConversationRepository.localModels(applicationContext)
+    private val localModelsDelegate = lazy { dev.zeroinput.ime.localmodel.LocalModels(applicationContext) }
+    internal val localModels by localModelsDelegate
     val aiContextLibrary = dev.zeroinput.userdata.AiContextLibraryRepository(applicationContext)
     val aiSkills = dev.zeroinput.userdata.AiSkillRepository(applicationContext)
     val aiConnections = dev.zeroinput.userdata.AiConnectionRepository(applicationContext)
     internal val aiConnectionGeneration = AiDataGeneration()
-    private val aiConfigurationStorage = dev.zeroinput.ime.ai.AiConfigurationStorage(aiConfiguration, aiConversations, aiContextLibrary, aiSkills, aiConnections)
+    private val aiConfigurationStorage = dev.zeroinput.ime.ai.AiConfigurationStorage(aiConfiguration, aiConversations,
+        aiContextLibrary, aiSkills, aiConnections, localAiConversations)
     private val aiConfigurationState = dev.zeroinput.ime.ai.AiConfigurationState()
     val aiCoordinator = AiCoordinator(OpenAiCompatibleProvider({ aiConfigurationSnapshot() ?: AiConfiguration() }, aiExecutor, aiCancellationExecutor,
         credentialReader = ::resolveAiCredentials))
@@ -298,6 +302,7 @@ class AppGraph(context: Context) : AutoCloseable {
 
     private fun revokeAiConfiguration(): Long {
         if (taskRuntimeDelegate.isInitialized()) aiTaskRuntime.revoke()
+        if (localModelsDelegate.isInitialized()) localModels.cancelActive()
         aiContentInbox.clear()
         pageReferences.invalidate()
         val token = aiConfigurationState.revoke()
@@ -535,6 +540,7 @@ class AppGraph(context: Context) : AutoCloseable {
         aiConfigurationListeners.clear()
         aiCoordinator.close()
         standaloneAiCoordinator.close()
+        if (localModelsDelegate.isInitialized()) localModels.close()
         deviceAgentCoordinator.close()
         deviceStage6Controller.close()
         deviceAgentBroker.close()

@@ -344,6 +344,9 @@ class MainActivity : AppCompatActivity() {
         }
         screen.onAiNetworkChanged = { updateAiConfig { copy(networkAllowed = it) } }
         screen.onAiThinkingVisibleChanged = { graph.settings.aiThinkingVisible = it; render() }
+        screen.onLocalModelSettingsRequested = {
+            startActivity(Intent(this, dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java))
+        }
         screen.onAiSettingsRequested = ::showAiSettings
         screen.onAiAssistantRequested = {
             startActivity(Intent(this, dev.zeroinput.ime.ai.AiAssistantActivity::class.java))

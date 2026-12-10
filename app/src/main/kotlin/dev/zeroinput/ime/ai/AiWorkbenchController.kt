@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ai
 
 import dev.zeroinput.ai.api.*
+import dev.zeroinput.ime.localmodel.LocalModels
 import dev.zeroinput.userdata.AiConfiguration
 import dev.zeroinput.userdata.AiConversationRepository
 import java.util.concurrent.Executor
@@ -26,6 +27,9 @@ internal class AiWorkbenchController(
     private val contextCurrent: () -> Boolean = { true },
     private val storageFailed: () -> Unit = {},
     private val turnSettled: (Boolean) -> Unit = {},
+    private val localModels: LocalModels? = null,
+    private val localConversations: AiConversationRepository? = null,
+    private val localEnabled: () -> Boolean = { false },
 ) {
     private val context = AiContextSelection()
     val contextState: AiContextState get() = context.state
@@ -37,13 +41,19 @@ internal class AiWorkbenchController(
     private var resultDataGeneration = -1L
     private var boundConfiguration = configuration()
     private var selectedModel: String? = null
+    private var selectedLocalModel: String? = null
+    var localMode: Boolean = false
+        private set
+    private val activeConversations get() = if (localMode) checkNotNull(localConversations) else conversations
+    val canSubmitLocal: Boolean get() = localMode && localEnabled() && configuration()?.enabled == true &&
+        selectedLocalModel?.let { localModels?.isInstalled(it) } == true
     private var outputNeedsReset = false
     private var reasoningMode = AiReasoningMode.DEFAULT
     private var compactionUndo: Pair<Long, AiContextState>? = null
     private var compactionUndoData = -1L
     private var pendingCompaction: Pair<Long, AiCompactionProposal>? = null
     private var compactionData = -1L
-    val canCompact: Boolean get() = runCatching { AiCompactionInput(context.state) }.isSuccess
+    val canCompact: Boolean get() = !localMode && runCatching { AiCompactionInput(context.state) }.isSuccess
     val canUndoCompaction: Boolean get() = compactionUndo?.first == context.state.revision && dataGeneration.isCurrent(compactionUndoData)
 
     fun setReasoningMode(value: AiReasoningMode) {
@@ -54,6 +64,7 @@ internal class AiWorkbenchController(
         compactionUndo = null
         stop()
         selectedModel = null
+        selectedLocalModel = null
         renderModels(emptyList(), null)
         selected = null
         context.reset()
@@ -99,9 +110,9 @@ internal class AiWorkbenchController(
 
     fun recentHistory(revision: Long) = changeContext { context.recent(revision) }
     fun clearContext(revision: Long) = changeContext { context.clear(revision) }
-    fun selectWorkspace(revision: Long, value: AiWorkspaceContext) = changeContext { context.workspace(revision, value) }
+    fun selectWorkspace(revision: Long, value: AiWorkspaceContext) = !localMode && changeContext { context.workspace(revision, value) }
     fun removeReference(revision: Long, index: Int) = changeContext { context.remove(revision, index) }
-    fun addReferences(revision: Long, references: List<AiReference>): Boolean = changeContext {
+    fun addReferences(revision: Long, references: List<AiReference>): Boolean = !localMode && changeContext {
         context.add(revision, references)
     }
 
@@ -118,7 +129,7 @@ internal class AiWorkbenchController(
         return true
     }
 
-    fun compactionInput(): AiCompactionInput? = runCatching { AiCompactionInput(context.state) }.getOrNull()
+    fun compactionInput(): AiCompactionInput? = if (localMode) null else runCatching { AiCompactionInput(context.state) }.getOrNull()
 
     fun applyCompaction(proposal: AiCompactionProposal): Boolean {
         reconcilePersistence()
@@ -182,13 +193,46 @@ internal class AiWorkbenchController(
 
     fun refreshModels() {
         reconcilePersistence()
+        if (localMode) {
+            val models = if (allowed() && localEnabled() && configuration()?.enabled == true)
+                localModels?.installedChatModels().orEmpty() else emptyList()
+            val current = models.firstOrNull { it.release.id == selectedLocalModel }
+            if (current == null && selectedLocalModel != null) {
+                selectedLocalModel = null
+                stop()
+            }
+            renderModels(models.map { it.name }, current?.name)
+            return
+        }
         val profile = configuration()?.activeProvider()?.takeIf { allowed() }
         renderModels(profile?.models.orEmpty(), selectedModel ?: profile?.selectedModel)
+    }
+
+    fun selectMode(local: Boolean): Boolean {
+        if (!allowed() || localMode == local) return false
+        if (local && (localModels == null || localConversations == null || !localEnabled() || configuration()?.enabled != true)) return false
+        newConversation()
+        localMode = local
+        selectedLocalModel = null
+        selectedModel = null
+        if (local) localModels?.refresh()
+        renderList(emptyList())
+        refreshModels()
+        return true
     }
 
     /** A quick choice is local to this workbench and starts with no prior model context. */
     fun selectModel(model: String): Boolean {
         reconcilePersistence()
+        if (localMode) {
+            if (!allowed() || !localEnabled() || configuration()?.enabled != true) return false
+            val choice = localModels?.installedChatModels()?.singleOrNull { it.name == model } ?: return false
+            if (selectedLocalModel == choice.release.id) return false
+            newConversation()
+            selectedLocalModel = choice.release.id
+            refreshModels()
+            return true
+        }
         val config = configuration() ?: return false
         val profile = config.activeProvider() ?: return false
         if (!allowed() || !config.enabled || !config.networkAllowed || model !in profile.models ||
@@ -212,7 +256,8 @@ internal class AiWorkbenchController(
             return
         }
         if (showLoading) renderHistoryStatus(true, true, false)
-        storage({ current -> conversations.listSummaries(current) }, {
+        val repository = activeConversations
+        storage({ current -> repository.listSummaries(current) }, {
             renderList(it)
             renderHistoryStatus(true, false, false)
         }, historyRead = true)
@@ -225,7 +270,8 @@ internal class AiWorkbenchController(
             return
         }
         newConversation()
-        storage({ current -> conversations.find(id, current) }, deliver = {
+        val repository = activeConversations
+        storage({ current -> repository.find(id, current) }, deliver = {
             selected = it
             // Opening a saved chat is an explicit choice to continue it. Include
             // only the bounded recent history; users can uncheck individual turns.
@@ -239,7 +285,8 @@ internal class AiWorkbenchController(
         reconcilePersistence()
         if (!allowed() || configuration()?.saveConversations != true) return
         stop()
-        storage({ current -> conversations.delete(id, current) }, deliver = {
+        val repository = activeConversations
+        storage({ current -> repository.delete(id, current) }, deliver = {
             if (selected?.id == id) {
                 selected = null
                 context.reset()
@@ -256,7 +303,8 @@ internal class AiWorkbenchController(
         reconcilePersistence()
         if (!allowed() || configuration()?.saveConversations != true) return
         stop()
-        storage({ current -> conversations.rename(id, title, current) }, { renamed ->
+        val repository = activeConversations
+        storage({ current -> repository.rename(id, title, current) }, { renamed ->
             if (renamed != null && selected?.id == id) {
                 selected = renamed
                 showConversation(renamed)
@@ -272,6 +320,10 @@ internal class AiWorkbenchController(
         val config = configuration()
         if (!allowed() || !contextCurrent()) {
             fail(AiProviderError.Policy("AI unavailable in this editor"))
+            return
+        }
+        if (localMode) {
+            submitLocal(action, input, attachments, config)
             return
         }
         if (config == null || !config.enabled || !config.networkAllowed) {
@@ -310,7 +362,7 @@ internal class AiWorkbenchController(
                         result = null
                         renderOutput(AiStreamEvent.Failed(AiProviderError.Response("AI response is invalid")))
                     } else {
-                        complete(request, previous, completed.text, token, data, config.saveConversations)
+                        complete(request.input, previous, completed.text, token, data, config.saveConversations)
                         renderOutput(completed)
                     }
                 }
@@ -333,6 +385,38 @@ internal class AiWorkbenchController(
         } catch (_: Exception) {
             fail()
         }
+    }
+
+    private fun submitLocal(action: AiAction, input: String, attachments: List<AiAttachment>, config: AiConfiguration?) {
+        val generator = localModels
+        val choice = selectedLocalModel
+        if (!canSubmitLocal || generator == null || choice == null || config == null || attachments.isNotEmpty()) {
+            fail(AiProviderError.Configuration("Local AI is unavailable"))
+            return
+        }
+        val request = try { LocalTextRequest(choice, action, input, context.history()) }
+        catch (_: IllegalArgumentException) { fail(); return }
+        val previous = selected
+        val token = generation.get()
+        val data = dataGeneration.current()
+        val sink = AiStreamDelivery(post) { event ->
+            if (generation.get() != token || !dataGeneration.isCurrent(data) || configuration() != config ||
+                !canSubmitLocal || !allowed() || !contextCurrent()) return@AiStreamDelivery
+            val completed = (event as? AiStreamEvent.Completed)?.let(AiThinkingText::completed)
+            if (completed != null) {
+                complete(input, previous, completed.text, token, data, config.saveConversations)
+                renderOutput(completed)
+            } else if (event is AiStreamEvent.Completed) {
+                fail(AiProviderError.Response("Local inference returned no answer"))
+            } else {
+                renderOutput(event)
+            }
+        }
+        delivery = sink
+        renderOutput(AiStreamEvent.Started)
+        try { handle = generator.generate(request, sink::offer) }
+        catch (error: AiProviderError) { fail(error) }
+        catch (_: Exception) { fail() }
     }
 
     /** The UI cannot supply arbitrary text or revive a result from an older editor. */
@@ -363,22 +447,23 @@ internal class AiWorkbenchController(
         return null
     }
 
-    private fun complete(request: AiRequest, previous: AiConversation?, text: String,
+    private fun complete(input: String, previous: AiConversation?, text: String,
         token: Long, data: Long, save: Boolean) {
         result = text
         resultDataGeneration = data
         // Append to the conversation before applying its retention limit. The request
         // contains only the user-selected subset of that conversation.
-        val history = (previous?.messages.orEmpty() + AiMessage(AiRole.USER, request.input) + AiMessage(AiRole.ASSISTANT, text))
+        val history = (previous?.messages.orEmpty() + AiMessage(AiRole.USER, input) + AiMessage(AiRole.ASSISTANT, text))
             .takeLast(AiLimits.MAX_HISTORY_MESSAGES)
         val conversation = if (previous == null) {
-            AiConversation(title = conversationTitle(request.input), messages = history)
+            AiConversation(title = conversationTitle(input), messages = history)
         } else previous.copy(messages = history, updatedAtEpochMillis = System.currentTimeMillis())
         selected = conversation
         context.append(history, (previous?.messages.orEmpty().size + 2 - history.size).coerceAtLeast(0))
         renderContext(context.state)
         showConversation(conversation)
-        if (save) storage({ current -> conversations.upsert(conversation, current) }, {
+        val repository = activeConversations
+        if (save) storage({ current -> repository.upsert(conversation, current) }, {
             refreshConversations()
             turnSettled(true)
         }, token, data, onFailure = { turnSettled(false) })

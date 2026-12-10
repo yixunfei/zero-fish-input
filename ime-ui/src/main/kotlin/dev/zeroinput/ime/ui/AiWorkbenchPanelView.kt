@@ -55,6 +55,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private var detailMode = DetailMode.RESULT
     private enum class DetailMode { RESULT, CONTEXT, CONVERSATIONS, PAGE }
     var onModelSelected: (String) -> Unit = {}
+    var onModelModeSelected: (Boolean) -> Unit = {}
+    var onLocalModelSettings: () -> Unit = {}
     var onEditingChanged: (Boolean) -> Unit = {}
     var onSettings: () -> Unit = {}
     var onOpenAssistant: () -> Unit = {}
@@ -95,7 +97,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private val model: MaterialButton = button(R.string.ai_switch_model) { modelMenu.show() }.apply {
         id = R.id.ai_model_button
     }
-    private val modelMenu: AiModelMenu = AiModelMenu(model, { onModelSelected(it); setEditing(true) }, { onSettings() })
+    private val modelMenu: AiModelMenu = AiModelMenu(model, { onModelSelected(it); setEditing(true) }, { onSettings() },
+        { onModelModeSelected(it); setEditing(true) }, { onLocalModelSettings() })
     private val newConversation = button(R.string.ai_new_conversation) {
         onNewConversation()
         setEditing(true)
@@ -510,6 +513,16 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun renderModels(models: List<String>, selected: String?) { modelMenu.render(models, selected) }
+
+    fun renderLocalModelMode(local: Boolean) {
+        modelMenu.renderMode(local)
+        val supported = dev.zeroinput.ai.api.LocalTextRequest.SUPPORTED_ACTIONS
+        actions.forEach { (value, button) -> button.isVisible = !local || value in supported }
+        if (local && action !in supported) {
+            action = AiAction.ASK
+            updateActionStyles()
+        }
+    }
 
     fun render(event: AiStreamEvent) {
         when (event) {
