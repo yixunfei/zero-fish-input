@@ -70,16 +70,21 @@ python -B -m unittest discover -s tools/local-models -p 'test_*.py'
 ```
 
 The public Qwen3-0.6B RoPE fixture provides the binary32 rotation coefficients
-at positions 0 through 255 for 128 dimensions and a frequency base of
-1,000,000. It fixes the per-pair scale to the binary32 word `3f4e4bac`. The
+for 256 or 512 positions, 128 dimensions and a frequency base of 1,000,000.
+It fixes the per-pair scale to the binary32 word `3f4e4bac`. The
 generator advances the angle in binary32, evaluates sine and cosine in
 decimal arithmetic, and rounds each coefficient to the nearest binary32 word
 with ties to even. Rows are position-major with cosine followed by sine for
-each pair. The 131,072 little-endian coefficient bytes have SHA-256
-`55bf6aa7bfd29a676e72e8d60746d70f0db130ca04840cf44d92bf8bd05b613f`.
+each pair. The two little-endian tables have the following SHA-256 digests.
 
-Run `python -B tools/local-models/rope_fixture.py <output.inc>` to emit the
-table for the offline native comparison. Validate the pinned model and the
+| Positions | Bytes | SHA-256 |
+| --- | ---: | --- |
+| 256 | 131,072 | `55bf6aa7bfd29a676e72e8d60746d70f0db130ca04840cf44d92bf8bd05b613f` |
+| 512 | 262,144 | `6a4d2a47618dd6589005686269a4f745082373bf60d12ede87a1da1b55f13024` |
+
+Run `python -B tools/local-models/rope_fixture.py <output.inc> --positions 512`
+to emit the extended table for the offline native comparison. The first 256
+rows have the original digest. Validate the pinned model and the
 rotation parameters before using the table. Compare the same public token
 prefixes on each backend and verify all probability intervals. An exact match
 at one rotation node is evidence for that node only.

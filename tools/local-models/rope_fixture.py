@@ -8,6 +8,7 @@ import struct
 
 
 POSITIONS = 256
+SUPPORTED_POSITIONS = (POSITIONS, 512)
 DIMENSIONS = 128
 THETA_SCALE_WORD = 0x3F4E4BAC
 PI = Decimal("3.1415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679")
@@ -52,9 +53,15 @@ def rotation_words(theta):
     return round_to_word(cos_sum), round_to_word(sin_sum)
 
 
-def iter_rows():
+def require_positions(positions):
+    if type(positions) is not int or positions not in SUPPORTED_POSITIONS:
+        raise ValueError("Unsupported fixture position count")
+
+
+def iter_rows(positions=POSITIONS):
+    require_positions(positions)
     scale = word_to_float(THETA_SCALE_WORD)
-    for position in range(POSITIONS):
+    for position in range(positions):
         with localcontext(Context(prec=104, rounding=ROUND_HALF_EVEN)):
             theta = float(position)
             row = []
@@ -65,12 +72,13 @@ def iter_rows():
         yield tuple(row)
 
 
-def write_include(destination):
+def write_include(destination, positions=POSITIONS):
+    require_positions(positions)
     digest = hashlib.sha256()
     with destination.open("w", encoding="ascii", newline="\n") as output:
         output.write("// Generated public fixture. Do not edit.\n")
-        output.write(f"static const uint32_t zi_fixture_rope[{POSITIONS}][{DIMENSIONS}] = {{\n")
-        for row in iter_rows():
+        output.write(f"static const uint32_t zi_fixture_rope[{positions}][{DIMENSIONS}] = {{\n")
+        for row in iter_rows(positions):
             digest.update(struct.pack(f"<{DIMENSIONS}I", *row))
             output.write("    {" + ", ".join(f"0x{word:08x}u" for word in row) + "},\n")
         output.write("};\n")
@@ -80,8 +88,9 @@ def write_include(destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--positions", type=int, choices=SUPPORTED_POSITIONS, default=POSITIONS)
     args = parser.parse_args()
-    print(write_include(args.destination))
+    print(write_include(args.destination, args.positions))
 
 
 if __name__ == "__main__":
