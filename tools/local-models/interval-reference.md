@@ -4,13 +4,25 @@ The host reference maps public fixture bytes. The shipping steganography
 workspace has no model-conditioned decoder. Profile review, carrier quality and
 cross-device interoperability are open gates.
 
-A receiver can reproduce the initial context from the frozen profile. The fixture
-uses a profile-owned token prefix. A language profile must instead fix how the
-prefix and any preserved spans are read from the carrier. This choice cannot
-depend on the sender's draft. Require byte-exact tokenization, regeneration and
-rendering of the full carrier. The reference uses manual profile selection. An
-8-bit marker is too short to authenticate profile selection, and adding a longer
-marker would require separate transport and naturalness evidence.
+The token fixture uses a profile-owned prefix. The visible-text fixture fixes
+a different rule. The first paragraph and its two LF characters are the exact
+public context, recovered from the carrier. The paragraph remains visible and
+unchanged. The receiver checks the independently tokenized opening is a prefix
+of the full token sequence. Both sequences must render to their original text.
+The complete visible carrier is bounded at 16,384 UTF-8 bytes and 8,192 UTF-16
+code units. The reference performs no normalization or separator repair.
+
+The visible fixture's envelope authenticator receives the exact UTF-8 opening
+including both LFs as associated data, in addition to the selected profile and
+salt. The sender authenticates the same bytes before generating a carrier. An
+edited opening can preserve valid numerical intervals when the predictor gives
+those openings identical rows. Authentication must still reject the edit. This
+fixture uses a public deterministic authenticator. The shipping envelope has a
+separate review and remains unchanged.
+
+The reference uses manual profile selection. An 8-bit marker is too short to
+authenticate profile selection, and adding a longer marker would require separate
+transport and naturalness evidence.
 
 Each prediction row has 2–256 distinct unsigned token IDs and positive integer
 weights summing to 65,536. The predictor sees only public prefix and emitted

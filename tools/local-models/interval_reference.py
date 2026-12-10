@@ -10,6 +10,9 @@ MAX_CHOICES = 256
 MAX_BYTES = 128
 MAX_TOKENS = 2048
 SALT_BYTES = 16
+PARAGRAPH_BREAK = '\n\n'
+MAX_CARRIER_UTF8 = 16_384
+MAX_CARRIER_UTF16 = 8_192
 
 
 def interval_key(argon_root, salt, profile):
@@ -121,3 +124,50 @@ def decode_carrier(tokens, profile, root_for_salt, predict, authenticate, prefix
     if verified is None:
         raise ValueError('Fixture authentication failed')
     return verified
+
+
+def visible_bytes(text):
+    if not isinstance(text, str) or not text or len(text) > MAX_CARRIER_UTF16 or '\x00' in text or '\r' in text:
+        raise ValueError('Invalid visible fixture text')
+    encoded = text.encode('utf-8', errors='strict')
+    if len(encoded) > MAX_CARRIER_UTF8 or len(text.encode('utf-16-le', errors='strict')) // 2 > MAX_CARRIER_UTF16:
+        raise ValueError('Visible fixture exceeds text budget')
+    return encoded
+
+
+def visible_inputs(carrier, tokenize, render):
+    visible_bytes(carrier)
+    opening, separator, continuation = carrier.partition(PARAGRAPH_BREAK)
+    if not separator or not opening.strip() or not continuation.strip():
+        raise ValueError('Visible fixture must have an opening paragraph and continuation')
+    context = opening + separator
+    prefix = tuple(tokenize(context))
+    tokens = tuple(tokenize(carrier))
+    if (not 1 <= len(prefix) <= MAX_TOKENS or not len(prefix) < len(tokens) <= len(prefix) + 3 * MAX_TOKENS
+            or tokens[:len(prefix)] != prefix or render(prefix) != context or render(tokens) != carrier):
+        raise ValueError('Noncanonical visible fixture tokenization')
+    return visible_bytes(context), prefix, tokens[len(prefix):]
+
+
+def encode_visible_carrier(opening, envelope, salt, profile, root_for_salt, predict, tokenize, render):
+    """Use a public opening paragraph and an envelope already authenticated with that opening."""
+    visible_bytes(opening)
+    if not opening.strip() or PARAGRAPH_BREAK in opening:
+        raise ValueError('Provide one public opening paragraph')
+    context = opening + PARAGRAPH_BREAK
+    opening_bytes = visible_bytes(context)
+    prefix = tuple(tokenize(context))
+    if not 1 <= len(prefix) <= MAX_TOKENS or render(prefix) != context:
+        raise ValueError('Noncanonical visible fixture tokenization')
+    continuation = encode_carrier(envelope, salt, profile, root_for_salt, predict, prefix)
+    carrier = render(prefix + continuation)
+    if visible_inputs(carrier, tokenize, render) != (opening_bytes, prefix, continuation):
+        raise ValueError('Noncanonical visible fixture tokenization')
+    return carrier
+
+
+def decode_visible_carrier(carrier, profile, root_for_salt, predict, authenticate, tokenize, render):
+    """Recover the public prompt from the carrier and pass its exact bytes to authentication."""
+    opening, prefix, continuation = visible_inputs(carrier, tokenize, render)
+    return decode_carrier(continuation, profile, root_for_salt, predict,
+                          lambda envelope, salt, selected: authenticate(envelope, salt, selected, opening), prefix)

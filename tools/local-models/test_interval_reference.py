@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import unittest
 
 import interval_reference as codec
@@ -77,6 +78,75 @@ class TestModelIntervals(unittest.TestCase):
         for fixture in (b'\x00', b'\x01', b'\x7f', b'\x80', b'\xfe', b'\xff'):
             coded = codec.encode_block(fixture, fixture_distribution)
             self.assertEqual(codec.decode_block(coded, len(fixture), fixture_distribution), (fixture, len(coded)))
+
+
+class TestVisibleCarrier(unittest.TestCase):
+    OPENING = '图书馆周五上午九点开放。'
+    PUBLIC_PAYLOAD = b'public visible fixture'
+    PROFILE = hashlib.sha256(b'ZeroInput public paragraph carrier fixture v1').digest()
+
+    @staticmethod
+    def tokenize(text):
+        return tuple(map(ord, text))
+
+    @staticmethod
+    def render(tokens):
+        return ''.join(map(chr, tokens))
+
+    @staticmethod
+    def predict(_):
+        # Deliberately independent of the opening so the test relies on authentication to bind it.
+        return [(101, 16384), (102, 16384), (103, 16384), (104, 16384)]
+
+    def tag(self, salt, profile, opening):
+        return hmac.digest(b'public visible envelope fixture', profile + salt + opening + self.PUBLIC_PAYLOAD, 'sha256')
+
+    def authenticate(self, envelope, salt, profile, opening):
+        if hmac.compare_digest(envelope, self.tag(salt, profile, opening)):
+            return self.PUBLIC_PAYLOAD
+
+    def encode(self, tokenize=None):
+        opening = (self.OPENING + '\n\n').encode('utf-8')
+        envelope = self.tag(BOOTSTRAP, self.PROFILE, opening)
+        return codec.encode_visible_carrier(self.OPENING, envelope, BOOTSTRAP, self.PROFILE, public_root,
+                                            self.predict, tokenize or self.tokenize, self.render)
+
+    def decode(self, carrier, authenticate=None, tokenize=None):
+        return codec.decode_visible_carrier(carrier, self.PROFILE, public_root, self.predict,
+                                            authenticate or self.authenticate, tokenize or self.tokenize, self.render)
+
+    def test_receiver_recovers_the_opening_from_only_the_visible_text(self):
+        carrier = self.encode()
+        self.assertTrue(carrier.startswith(self.OPENING + '\n\n'))
+        self.assertEqual(hashlib.sha256(carrier.encode('utf-8')).hexdigest(),
+                         '9c10905049fd95385844f704364754e1832b280b945891c4b691c1392831f1fe')
+        self.assertEqual(self.decode(carrier), self.PUBLIC_PAYLOAD)
+
+    def test_editing_the_visible_opening_fails_authentication(self):
+        carrier = self.encode().replace('周五', '周六', 1)
+        with self.assertRaisesRegex(ValueError, 'authentication failed'):
+            self.decode(carrier)
+
+    def test_missing_boundary_and_invalid_text_bounds_do_not_reach_authentication(self):
+        carrier = self.encode()
+        oversized_utf16 = '\U0001f600' * 3800 + 'a' * 650 + '\n\nx'
+        oversized_utf8 = '图' * 5500 + '\n\nx'
+        self.assertLess(len(oversized_utf16.encode('utf-8')), codec.MAX_CARRIER_UTF8)
+        self.assertLess(len(oversized_utf8.encode('utf-16-le')) // 2, codec.MAX_CARRIER_UTF16)
+        for edited in (carrier.replace('\n\n', '\n', 1), '\u0000' + carrier, oversized_utf16, oversized_utf8):
+            with self.subTest():
+                with self.assertRaises(ValueError):
+                    self.decode(edited, authenticate=lambda *_: self.fail('Unauthenticated input escaped'))
+
+    def test_encoding_rejects_retokenization_across_the_opening_boundary(self):
+        def merge(text):
+            if '\n\n' in text and not text.endswith('\n\n'):
+                opening, remainder = text.split('\n\n', 1)
+                return self.tokenize(opening + '\n') + (1_000_000,) + self.tokenize(remainder[1:])
+            return self.tokenize(text)
+
+        with self.assertRaisesRegex(ValueError, 'Noncanonical visible fixture tokenization'):
+            self.encode(tokenize=merge)
 
 
 if __name__ == '__main__':
