@@ -34,6 +34,16 @@ root and the public salt, with the complete 32-byte profile fingerprint in the
 expand information. The intended profile binds tokenizer and runtime digests,
 model shards, prompt template, probability processing and codec revision.
 
+The row fixture takes distinct candidate token IDs and relative logit bins in
+units of 1/16. The largest bin is zero. `model_interval_rows.py` maps bins
+from -260 through zero to `round_even(exp(bin / 16) * 2^24)` and uses the
+first entry for lower bins. The 261 little-endian unsigned 32-bit masses have
+SHA-256 `71fd95d26b142f0fbcf168355a3fa78faf9379c2b4b22882d13bd386dcef48f7`.
+Each candidate receives one unit, and the remaining units are allocated in
+proportion to the masses. Integer quotients set the initial shares. The
+largest remainders receive the leftover units, with ties resolved by ascending
+token ID. The resulting weight rows enter the existing interval codec.
+
 For each block of `n` bytes, regard its big-endian value `b` as a bin of size
 `2^(-8n)`. Start with the half-open interval `[0, 1)`. The encoder follows the
 token subinterval containing the midpoint `(b + 1/2) / 2^(8n)`. The decoder uses
