@@ -12,8 +12,8 @@ internal class LocalImeDictation(
     private val models: LocalModels,
     private val main: Handler,
     private val render: (State, Int) -> Unit,
+    private val openMicrophone: () -> DictationMicrophone? = { AndroidDictationMicrophone.open(context.applicationContext) },
 ) {
-    private val app = context.applicationContext
     private var nextToken = 0L
     private var current: Recording? = null
 
@@ -47,7 +47,9 @@ internal class LocalImeDictation(
     }
 
     private fun recognize(hold: DictationHold, task: LocalModelExecutor.Task, transcribing: () -> Unit): Outcome {
-        val capture = DictationCapture { AndroidDictationMicrophone.open(app) }.record(hold) { !task.cancelled }
+        if (task.cancelled) return Outcome.Failed(State.IDLE)
+        if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
+        val capture = DictationCapture(openMicrophone).record(hold) { !task.cancelled }
         return when (capture) {
             DictationCaptureResult.Cancelled -> Outcome.Failed(State.IDLE)
             DictationCaptureResult.NoSpeech -> Outcome.Failed(State.NO_SPEECH)
@@ -63,12 +65,16 @@ internal class LocalImeDictation(
 
     private fun runRecognition(audio: DictationCaptureResult.Audio, task: LocalModelExecutor.Task): Outcome = try {
         val lease = models.store.acquire(LocalModelCatalog.DICTATION_ID) { task.cancelled }
-        val text = lease?.use { SenseVoiceRuntime().transcribe(it.files, audio, task) }
-        when {
-            task.cancelled -> Outcome.Failed(State.IDLE)
-            text == null -> Outcome.Failed(State.UNAVAILABLE)
-            else -> Outcome.Transcript(text)
-        }
+        lease?.use {
+            when {
+                task.cancelled -> Outcome.Failed(State.IDLE)
+                !models.hasRuntimeMemory() -> Outcome.Failed(State.LOW_MEMORY)
+                else -> {
+                    val text = SenseVoiceRuntime().transcribe(it.files, audio, task)
+                    if (text == null) Outcome.Failed(State.UNAVAILABLE) else Outcome.Transcript(text)
+                }
+            }
+        } ?: Outcome.Failed(State.UNAVAILABLE)
     } catch (_: CancellationException) {
         Outcome.Failed(State.IDLE)
     } catch (_: Exception) {
@@ -106,5 +112,5 @@ internal class LocalImeDictation(
         class Failed(val state: State) : Outcome
     }
 
-    enum class State { IDLE, RECORDING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE }
+    enum class State { IDLE, RECORDING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE, LOW_MEMORY }
 }

@@ -28,6 +28,12 @@ require explicit opt-in. Local history uses a dedicated encrypted store, and
 changing routes clears the current draft and output. AI-data clearing cancels
 inference and clears both histories. Model files have their own removal action.
 
+Explicit text and dictation requests check Android memory pressure on the model
+worker. When Android reports low memory, the request stops before loading
+weights or starting the microphone. The worker checks again before invoking a
+native model. The app keeps the installed weights and lets the user retry
+explicitly.
+
 Dictation has an independent switch that starts off. The permission activity
 returns without starting a recording. The keyboard requires another press and
 holds mono 16 kHz PCM in memory for at most 30 seconds. A regular release permits

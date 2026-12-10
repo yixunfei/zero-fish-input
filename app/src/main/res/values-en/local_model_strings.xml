@@ -41,4 +41,5 @@
     <string name="local_dictation_timed_out">The 30-second limit was reached. Release, then hold again to dictate.</string>
     <string name="local_dictation_busy">A local model is busy. Try holding to dictate again in a moment.</string>
     <string name="local_dictation_unavailable">Dictation could not finish. Please try again.</string>
+    <string name="local_dictation_low_memory">There isn’t enough memory for dictation right now.</string>
 </resources>

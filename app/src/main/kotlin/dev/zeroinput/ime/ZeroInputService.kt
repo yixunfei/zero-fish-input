@@ -2164,6 +2164,7 @@ class ZeroInputService : InputMethodService() {
             LocalImeDictation.State.TOO_LONG -> showAiFeedback(R.string.local_dictation_timed_out)
             LocalImeDictation.State.BUSY -> showAiFeedback(R.string.local_dictation_busy)
             LocalImeDictation.State.UNAVAILABLE -> showAiFeedback(R.string.local_dictation_unavailable)
+            LocalImeDictation.State.LOW_MEMORY -> showAiFeedback(R.string.local_dictation_low_memory)
             else -> Unit
         }
     }

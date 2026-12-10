@@ -1,0 +1,135 @@
+package dev.zeroinput.ime.localmodel
+
+import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ai.api.AiAction
+import dev.zeroinput.ai.api.AiProviderError
+import dev.zeroinput.ai.api.AiStreamEvent
+import dev.zeroinput.ai.api.LocalTextRequest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(AndroidJUnit4::class)
+class LocalModelMemoryPlatformTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext
+    private val main = Handler(Looper.getMainLooper())
+    private val text = LocalModelCatalog.entries.single { it.release.id == "qwen3-0-6b" }
+    private val speech = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
+
+    @Test fun lowMemoryStopsHeavyWorkAndKeepsVerifiedModels() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("localModelLowMemoryProbe") == "true")
+        val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "model-pressure-").toFile()
+        val isolated = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir(): File = root
+        }
+        try {
+            val allowedChecks = AtomicInteger()
+            LocalModels(isolated, isLowMemory = { allowedChecks.getAndDecrement() <= 0 }).use { models ->
+                installFixtures(models)
+                awaitInstalled(models, text, speech)
+                verifyTextPressure(models, allowedChecks)
+            }
+            LocalModels(isolated, isLowMemory = { true }).use { models ->
+                awaitInstalled(models, speech)
+                verifyDictationRefusesToRecord(models)
+            }
+            val synthetic = AudibleFixture()
+            LocalModels(isolated, isLowMemory = { synthetic.ready.count == 0L }).use { models ->
+                awaitInstalled(models, speech)
+                verifyDictationDiscardsRecordedAudio(models, synthetic)
+            }
+        } finally { assertTrue(root.deleteRecursively()) }
+    }
+
+    private fun installFixtures(models: LocalModels) {
+        val fixtures = app.noBackupFilesDir.resolve("local-model-cpu-probe")
+        models.store.install(text.release, { fixtures.resolve(it.name).inputStream() },
+            { GgufMetadata.verify(it, "qwen3") }, { false }, {})
+        models.store.install(speech.release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
+    }
+
+    private fun awaitInstalled(models: LocalModels, vararg entries: LocalModelEntry) {
+        val ready = CountDownLatch(1)
+        models.observe { if (entries.all { models.isInstalled(it.release.id) }) ready.countDown() }.use {
+            models.refresh()
+            assertTrue(ready.await(15, TimeUnit.SECONDS))
+        }
+    }
+
+    private fun verifyTextPressure(models: LocalModels, allowedChecks: AtomicInteger) {
+        val request = LocalTextRequest(text.release.id, AiAction.ASK, "What is the capital of France?")
+        val events = ArrayBlockingQueue<AiStreamEvent>(1)
+        fun generate(): AiStreamEvent? {
+            val handle = models.generate(request) { events.offer(it) }
+            return try { events.poll(40, TimeUnit.SECONDS) } finally { handle.cancel() }
+        }
+        assertTrue((generate() as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)
+        allowedChecks.set(1)
+        assertTrue((generate() as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)
+        allowedChecks.set(Int.MAX_VALUE)
+        assertTrue((generate() as? AiStreamEvent.Completed)?.text?.contains("Paris", ignoreCase = true) == true)
+        assertEquals(text.release, models.store.installed(text.release.id))
+    }
+
+    private fun verifyDictationRefusesToRecord(models: LocalModels) {
+        val microphoneOpened = AtomicBoolean()
+        verifyDictationPressure(models, open = { microphoneOpened.set(true); null }) {}
+        assertFalse(microphoneOpened.get())
+    }
+
+    private fun verifyDictationDiscardsRecordedAudio(models: LocalModels, fixture: AudibleFixture) {
+        verifyDictationPressure(models, open = { fixture }) { dictation ->
+            assertTrue(fixture.ready.await(5, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync(dictation::release)
+        }
+        assertTrue(fixture.buffer?.all { it == 0.toShort() } == true)
+    }
+
+    private fun verifyDictationPressure(models: LocalModels, open: () -> DictationMicrophone?,
+        beforeResult: (LocalImeDictation) -> Unit) {
+        val states = ArrayBlockingQueue<LocalImeDictation.State>(1)
+        val inserted = AtomicBoolean()
+        val dictation = LocalImeDictation(app, models, main, { state, _ ->
+            if (state != LocalImeDictation.State.RECORDING && state != LocalImeDictation.State.TRANSCRIBING) states.offer(state)
+        }, openMicrophone = open)
+        try {
+            instrumentation.runOnMainSync { dictation.begin({ true }) { inserted.set(true); true } }
+            beforeResult(dictation)
+            assertEquals(LocalImeDictation.State.LOW_MEMORY, states.poll(15, TimeUnit.SECONDS))
+            assertFalse(inserted.get())
+            assertEquals(speech.release, models.store.installed(speech.release.id))
+        } finally { instrumentation.runOnMainSync(dictation::cancel) }
+    }
+
+    private class AudibleFixture : DictationMicrophone {
+        val ready = CountDownLatch(1)
+        var buffer: ShortArray? = null
+            private set
+
+        override fun start() = Unit
+
+        override fun read(samples: ShortArray, offset: Int, maximum: Int): Int {
+            buffer = samples
+            if (offset >= 2_560) { ready.countDown(); return 0 }
+            samples.fill(256, offset, offset + maximum)
+            return maximum
+        }
+
+        override fun close() = Unit
+    }
+}

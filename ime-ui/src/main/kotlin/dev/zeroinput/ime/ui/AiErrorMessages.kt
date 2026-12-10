@@ -6,6 +6,7 @@ import dev.zeroinput.ai.api.AiProviderError
 fun aiErrorMessage(error: AiProviderError): Int = when (error) {
     is AiProviderError.Policy -> R.string.ai_policy_unavailable
     is AiProviderError.Storage -> R.string.ai_storage_failed
+    is AiProviderError.LowMemory -> R.string.ai_local_low_memory
     is AiProviderError.Configuration -> R.string.ai_configuration_invalid
     is AiProviderError.Response -> when (error.reason) {
         dev.zeroinput.ai.api.AiResponseFailure.INVALID -> R.string.ai_response_invalid

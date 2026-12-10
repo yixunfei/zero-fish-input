@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import android.app.ActivityManager
 import android.content.Context
 import dev.zeroinput.ai.api.AiProviderError
 import dev.zeroinput.ai.api.AiRequestHandle
@@ -82,7 +83,10 @@ internal object LocalModelCatalog {
 }
 
 /** App-scoped owner for public model files and the single local inference worker. */
-internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable {
+internal class LocalModels(
+    context: Context,
+    private val isLowMemory: () -> Boolean = { systemLowMemory(context) },
+) : LocalTextGenerator, AutoCloseable {
     private val catalog = LocalModelCatalog.entries.associateBy { it.release.id }
     val store by lazy {
         LocalModelStore(File(context.noBackupFilesDir, "local-models"), catalog.values.flatMap { listOf(it.release) + it.previousReleases })
@@ -179,10 +183,12 @@ internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable
         return worker.submitText(request.modelId, 120_000) { task ->
             val event = try {
                 checkActive(task)
+                if (!hasRuntimeMemory()) throw AiProviderError.LowMemory()
                 val lease = store.acquire(request.modelId) { task.cancelled }
                     ?: throw AiProviderError.Configuration("Local AI model is unavailable")
                 lease.use {
                     checkActive(task)
+                    if (!hasRuntimeMemory()) throw AiProviderError.LowMemory()
                     val text = LlamaTextRuntime().generate(lease.files.first(), style, request, task)
                     checkActive(task)
                     if (text == null) AiStreamEvent.Failed(AiProviderError.Response("Local inference failed"))
@@ -203,6 +209,9 @@ internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable
 
     fun cancelActive() = worker.cancelActive()
 
+    // Called by explicit inference tasks on the worker, never by the keyboard event path.
+    fun hasRuntimeMemory(): Boolean = !isLowMemory()
+
     fun cancelChat() { catalog.values.filter { it.chat != null }.forEach { worker.cancel(it.release.id) } }
 
     override fun close() {
@@ -214,5 +223,14 @@ internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable
 
     private fun checkActive(task: LocalModelExecutor.Task) {
         if (task.cancelled) throw CancellationException()
+    }
+}
+
+private fun systemLowMemory(context: Context): Boolean {
+    val manager = context.getSystemService(ActivityManager::class.java) ?: return true
+    return try {
+        ActivityManager.MemoryInfo().also(manager::getMemoryInfo).lowMemory
+    } catch (_: RuntimeException) {
+        true
     }
 }

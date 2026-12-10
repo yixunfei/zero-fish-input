@@ -83,6 +83,7 @@ class AiLiveProviderTest {
         is AiProviderError.Configuration -> "configuration"
         is AiProviderError.Policy -> "policy"
         is AiProviderError.Storage -> "storage"
+        is AiProviderError.LowMemory -> "low memory"
     }
 
     private fun report(message: String) = InstrumentationRegistry.getInstrumentation().sendStatus(0,

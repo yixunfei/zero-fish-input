@@ -125,6 +125,7 @@ sealed class AiProviderError(message: String, cause: Throwable? = null) : Except
     class Response(message: String, val reason: AiResponseFailure = AiResponseFailure.INVALID) : AiProviderError(message)
     class Policy(message: String) : AiProviderError(message)
     class Storage : AiProviderError("AI conversation storage operation failed")
+    class LowMemory : AiProviderError("Device memory is low for local inference")
 }
 
 enum class AiNetworkFailure { CONNECTION, DNS, TLS, REDIRECT, TIMEOUT, AUTHENTICATION, MODEL_OR_ENDPOINT, RATE_LIMIT, SERVICE, REQUEST, CAPACITY }

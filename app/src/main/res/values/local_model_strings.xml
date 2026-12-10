@@ -41,4 +41,5 @@
     <string name="local_dictation_timed_out">已达到 30 秒。松开后可重新按住听写。</string>
     <string name="local_dictation_busy">本地模型正在使用，请稍后再按住听写。</string>
     <string name="local_dictation_unavailable">这次听写未能完成，请再试一次。</string>
+    <string name="local_dictation_low_memory">设备内存不足，暂时无法听写。</string>
 </resources>
