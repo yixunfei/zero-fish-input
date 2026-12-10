@@ -80,8 +80,12 @@ class LocalModelCpuPlatformTest {
         assertTrue(answer?.contains("北京") == true)
         val polish = LocalTextRequest(id, AiAction.POLISH, "我们定在星期五上午9点在河畔图书馆见面。")
         val revised = sample("local_polish_zh") { runtime.generate(model, template, polish, LocalModelExecutor.Task(id)) }.orEmpty()
-        assertTrue("河畔图书馆" in revised && "上午" in revised && ('9' in revised || '九' in revised) &&
-            listOf("周五", "星期五", "礼拜五").any(revised::contains))
+        val place = "河畔图书馆" in revised
+        val morning = listOf("上午", "早上", "早晨").any(revised::contains)
+        val hour = '9' in revised || '九' in revised
+        val weekday = listOf("周五", "星期五", "礼拜五").any(revised::contains)
+        assertTrue("Chinese polish retained place=$place, morning=$morning, hour=$hour, weekday=$weekday",
+            place && morning && hour && weekday)
     }
 
     @Test fun installedSenseVoiceTranscribesPublicMandarinWithPunctuation() {

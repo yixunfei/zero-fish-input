@@ -19,6 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ai.AiAssistantActivity
+import dev.zeroinput.ime.ai.AiAssistantLauncherActivity
 import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
@@ -39,35 +40,42 @@ class LocalModelUiPlatformTest {
     private val context get() = instrumentation.targetContext
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
 
-    @Test fun offlineAssistantOffersLocalModelWithNoRemoteSetup() = withPublicModel {
-        val assistant = instrumentActivity(AiAssistantActivity::class.java)
+    @Test fun offlineAssistantOffersLocalModelWithNoRemoteSetup() = withPublicModel { entry ->
+        val assistant = launchAssistant()
         try {
-            selectLocalModel()
-            val send = assistant.findViewById<View>(UiR.id.ai_assistant_send)
-            await(15_000) { send.isEnabled && assistant.hasWindowFocus() }
-            onMain {
-                assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText("What is the capital of France?")
-                assertTrue(send.isEnabled && send.performClick())
-            }
-            await(100_000) {
-                assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.contains("Paris", ignoreCase = true)
-            }
+            selectLocalModel(entry.name)
+            val answer = runAssistantPrompt(assistant, entry.name, "question", "What is the capital of France?")
+            assertTrue("The offline question must reach the reviewed model", answer.contains("Paris", ignoreCase = true))
+
+            click(UiR.string.ai_new_conversation)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_polish)
+            val polished = runAssistantPrompt(assistant, entry.name, "polish", "we meet friday at 9 a.m. at riverside library.")
+            val keptDay = Regex("\\b(?:Friday|Fri)\\b", RegexOption.IGNORE_CASE).containsMatchIn(polished)
+            val keptTime = Regex("\\b(?:(?:9|nine)(?::00)?\\s*a\\.?\\s*m\\b|09:00\\b|" +
+                "(?:9|nine)\\s+(?:o['’]clock\\s+)?in the morning\\b)", RegexOption.IGNORE_CASE).containsMatchIn(polished)
+            val keptPlace = polished.contains("Riverside Library", ignoreCase = true)
+            assertTrue("Polish facts: day=$keptDay, time=$keptTime, place=$keptPlace, empty=${polished.isBlank()}",
+                keptDay && keptTime && keptPlace)
             onMain { assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText("Public draft to clear") }
             clickView("selected on-device model") {
-                it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, "Qwen3-0.6B")
+                it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
             }
             click(UiR.string.ai_remote_mode)
-            await(15_000) { assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.isEmpty() }
+            await(15_000) {
+                assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.isEmpty() &&
+                    assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.isEmpty()
+            }
         } finally { onMain { assistant.finish() } }
     }
 
-    @Test fun stoppingAnActiveLocalAnswerAllowsAnImmediateFollowUp() = withPublicModel {
-        val model = checkNotNull(graph.localModels.store.acquire("qwen3-0-6b") { false }).use {
-            it.files.single()
+    @Test fun stoppingAnActiveLocalAnswerAllowsAnImmediateFollowUp() = withPublicModel { entry ->
+        val model = checkNotNull(graph.localModels.store.acquire(entry.release.id) { false }).use {
+            it.files.last()
         }
-        val assistant = instrumentActivity(AiAssistantActivity::class.java)
+        val assistant = launchAssistant()
         try {
-            selectLocalModel()
+            selectLocalModel(entry.name)
             val prompt = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
             val send = assistant.findViewById<View>(UiR.id.ai_assistant_send)
             val stop = assistant.findViewById<View>(UiR.id.ai_assistant_stop)
@@ -77,7 +85,7 @@ class LocalModelUiPlatformTest {
                 prompt.setText("Write a numbered list of 100 common animals, with one sentence about each.")
                 assertTrue(send.isEnabled && send.performClick())
             }
-            awaitMappedModel(model)
+            awaitMappedModel(model, timeoutMillis = 85_000)
             onMain {
                 assertTrue(stop.isEnabled && stop.performClick())
                 assertTrue(result.text.isEmpty() && !stop.isEnabled)
@@ -85,12 +93,12 @@ class LocalModelUiPlatformTest {
                 assertTrue(send.isEnabled && send.performClick())
                 assertTrue("The follow-up request must actually start", stop.isEnabled)
             }
-            await(25_000) { !stop.isEnabled }
+            await(RESPONSE_TIMEOUT_MILLIS) { !stop.isEnabled }
             onMain { assertTrue("The follow-up request must return the expected answer", result.text.contains("Paris", ignoreCase = true)) }
         } finally { onMain { assistant.finish() } }
     }
 
-    @Test fun offlineKeyboardInsertsOnlyAfterExplicitConfirmation() = withPublicModel {
+    @Test fun offlineKeyboardInsertsOnlyAfterExplicitConfirmation() = withPublicModel { entry ->
         val original = shell("settings get secure default_input_method").trim()
         val ime = "${context.packageName}/dev.zeroinput.ime.ZeroInputService"
         shell("ime enable $ime")
@@ -100,10 +108,10 @@ class LocalModelUiPlatformTest {
             await(15_000) { editor.hasWindowFocus() && editor.getSystemService(InputMethodManager::class.java).isActive(editor.editor) }
             clickView("open keyboard AI") { it.contentDescription == it.context.getString(UiR.string.ai_open) }
             await(15_000) { views().filterIsInstance<ZeroInputView>().singleOrNull()?.isAiEditing == true }
-            selectLocalModel()
+            selectLocalModel(entry.name)
             await(15_000) {
                 keyboard().isAiEditing && keyboard().findViewById<View>(UiR.id.ai_model_button).let {
-                    it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, "Qwen3-0.6B")
+                    it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
                 }
             }
             graph.engineExecutor.submit {}.get(15, TimeUnit.SECONDS)
@@ -114,7 +122,7 @@ class LocalModelUiPlatformTest {
                     it.isEnabled && it.text == it.context.getString(UiR.string.ai_submit)
                 }?.performClick() == true
             }
-            await(100_000) {
+            await(RESPONSE_TIMEOUT_MILLIS) {
                 val result = keyboard().findViewById<TextView>(UiR.id.ai_result_text)
                 result?.text?.contains("Paris", ignoreCase = true) == true
             }
@@ -128,14 +136,14 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    @Test fun settingsRemoveModelWhileAnExistingReaderKeepsItsLease() = withPublicModel {
-        val id = "qwen3-0-6b"
+    @Test fun settingsRemoveModelWhileAnExistingReaderKeepsItsLease() = withPublicModel { entry ->
+        val id = entry.release.id
         val lease = checkNotNull(graph.localModels.store.acquire(id) { false })
         val files = lease.files
         lease.use {
             ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
-                clickView("remove installed Qwen") {
-                    it.contentDescription == it.context.getString(R.string.local_model_remove_named, "Qwen3-0.6B")
+                clickView("remove installed model") {
+                    it.contentDescription == it.context.getString(R.string.local_model_remove_named, entry.name)
                 }
                 clickView("confirm model removal") {
                     it is TextView && it.contentDescription == null && it.text == it.context.getString(R.string.local_model_remove)
@@ -206,24 +214,32 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    private fun withPublicModel(work: () -> Unit) {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalModelUiProbe") == "true")
+    private fun withPublicModel(work: (LocalModelEntry) -> Unit) {
+        val arguments = InstrumentationRegistry.getArguments()
+        assumeTrue(arguments.getString("publicLocalModelUiProbe") == "true")
+        val modelId = arguments.getString("publicLocalModelUiId") ?: "qwen3-0-6b"
+        val entry = LocalModelCatalog.entries.single { it.release.id == modelId }
+        val architecture = when (checkNotNull(entry.chat)) {
+            LocalChatTemplate.QWEN3 -> "qwen3"
+            LocalChatTemplate.PHI_4_MINI -> "phi3"
+        }
         check("Active default network: none" in shell("dumpsys connectivity")) { "Test requires offline emulator" }
         val config = graph.aiConfiguration.read()
         check(!config.enabled && !config.saveConversations && !config.hasActiveKey()) { "Use a disposable installation" }
         val priorLocal = graph.settings.localAiEnabled
         val priorIncognito = graph.settings.incognitoMode
         val priorLearning = graph.settings.learningEnabled
-        val release = LocalModelCatalog.entries.single { it.release.id == "qwen3-0-6b" }.release
-        val model = context.noBackupFilesDir.resolve("local-model-cpu-probe/${release.files.single().name}")
+        val release = entry.release
+        val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
         check(graph.localModels.store.installed(release.id) == null)
         try {
-            graph.localModels.store.install(release, { model.inputStream() }, { GgufMetadata.verify(it, "qwen3") }, { false }, {})
+            graph.localModels.store.install(release, { fixtures.resolve(it.name).inputStream() },
+                { GgufMetadata.verify(it, architecture) }, { false }, {})
             graph.localModels.refresh()
             onMain { graph.settings.localAiEnabled = true; graph.settings.incognitoMode = false; graph.settings.learningEnabled = true }
             save(AiConfiguration(enabled = true))
             await(15_000) { graph.localModels.isInstalled(release.id) }
-            work()
+            work(entry)
         } finally {
             save(config)
             onMain {
@@ -236,11 +252,40 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    private fun selectLocalModel() {
+    private fun selectLocalModel(name: String) {
         click(UiR.string.ai_switch_model)
         click(UiR.string.ai_local_mode)
         click(UiR.string.ai_local_choose_model)
-        clickView("Qwen3-0.6B menu item") { it is TextView && it.text == "Qwen3-0.6B" }
+        clickView("reviewed model menu item") { it is TextView && it.text == name }
+    }
+
+    private fun launchAssistant(): AiAssistantActivity {
+        val monitor = instrumentation.addMonitor(AiAssistantActivity::class.java.name, null, false)
+        try {
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClass(context, AiAssistantLauncherActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launcher)
+            return checkNotNull(monitor.waitForActivityWithTimeout(15_000) as? AiAssistantActivity)
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    private fun runAssistantPrompt(assistant: AiAssistantActivity, model: String, operation: String, text: String): String {
+        val send = assistant.findViewById<View>(UiR.id.ai_assistant_send)
+        val stop = assistant.findViewById<View>(UiR.id.ai_assistant_stop)
+        await(15_000) { send.isEnabled && assistant.hasWindowFocus() }
+        val started = SystemClock.elapsedRealtime()
+        onMain {
+            assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText(text)
+            assertTrue(send.isEnabled && send.performClick())
+            assertTrue("The offline request must start", stop.isEnabled)
+        }
+        await(RESPONSE_TIMEOUT_MILLIS) { !stop.isEnabled }
+        instrumentation.sendStatus(0, Bundle().apply {
+            putString("ui_model", model)
+            putString("ui_operation", operation)
+            putLong("ui_response_ms", SystemClock.elapsedRealtime() - started)
+        })
+        return onMain { assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.toString() }
     }
 
     private fun save(config: AiConfiguration) {
@@ -291,4 +336,8 @@ class LocalModelUiPlatformTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
         instrumentation.uiAutomation.executeShellCommand(command),
     ).bufferedReader().use { it.readText() }
+
+    private companion object {
+        const val RESPONSE_TIMEOUT_MILLIS = 125_000L
+    }
 }

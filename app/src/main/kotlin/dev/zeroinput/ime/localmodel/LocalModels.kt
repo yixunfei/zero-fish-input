@@ -43,7 +43,7 @@ internal object LocalModelCatalog {
             "d7f544eead698dbd1f15126ef60b45a1e1933222"),
         LocalModelEntry("Phi-4-mini-instruct", LocalModelRelease(
             "phi-4-mini-instruct", LocalModelFormat.GGUF_Q4_K_M, 2_491_874_464,
-            digest("llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/phi4-mini-chat-v1/2048/1536/256/greedy"),
+            digest("llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/phi4-mini-chat-v2/2048/1536/256/greedy"),
             listOf(
                 LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00001-of-00002.gguf", 1_807_023_424,
                     "aed9360aa53314dfd2dddec5ac30f33a4a7ce8515585155c178f2812bb1850ee"),
@@ -78,7 +78,7 @@ internal object LocalModelCatalog {
         "yixunfei/zero-fish-input", "resources-local-gguf-20261210-v1", license, projectRelease = true,
     )
 
-    private const val QWEN_CHAT_CONTRACT = "llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/qwen3-chatml-v1/2048/1536/256/greedy"
+    private const val QWEN_CHAT_CONTRACT = "llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/qwen3-chatml-v2/2048/1536/256/greedy"
 }
 
 /** App-scoped owner for public model files and the single local inference worker. */

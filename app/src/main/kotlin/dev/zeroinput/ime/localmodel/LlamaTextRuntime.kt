@@ -65,11 +65,11 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
         LocalChatTemplate.PHI_4_MINI -> ""
     }
     val instruction = when (request.action) {
-        AiAction.POLISH, AiAction.REWRITE -> "Return only the revised text in the language of the draft."
-        else -> "Answer in the language of the question. Keep the answer concise."
+        AiAction.POLISH, AiAction.REWRITE -> request.editInstruction()
+        else -> "${request.action.promptInstruction}。Answer in the language of the question. Keep the answer concise."
     }
     part(start(AiRole.SYSTEM), true)
-    part("${request.action.promptInstruction}。$instruction", false)
+    part(instruction, false)
     request.history.forEach { message ->
         part(end + start(message.role), true)
         part(message.content, false)
@@ -79,3 +79,16 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
     part(end + start(AiRole.ASSISTANT) + continuation, true)
     return LocalPrompt(prompt.toTypedArray(), control.toBooleanArray())
 }
+
+private fun LocalTextRequest.editInstruction(): String {
+    // Keep the existing Chinese edit prompt for drafts containing common Han characters.
+    if (draft.any { it in '\u3400'..'\u4DBF' || it in '\u4E00'..'\u9FFF' }) {
+        return "${action.promptInstruction}。Return only the revised text in the language of the draft."
+    }
+    val edit = if (action == AiAction.POLISH) "Polish the grammar and wording of the draft."
+        else "Rewrite the draft for clarity and natural wording."
+    return "$edit $PRESERVE_DRAFT_FACTS"
+}
+
+private const val PRESERVE_DRAFT_FACTS = "Keep every stated fact, especially names, places, weekdays, dates, " +
+    "times, numbers and links. Do not add or omit details. Return only the edited text in the draft's language."
