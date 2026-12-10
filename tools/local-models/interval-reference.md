@@ -62,6 +62,18 @@ untrusted length only to bound recovery, then checks the full carrier and the
 envelope authenticator. The receiver does not need the envelope length from
 the sender.
 
+The eight-byte notice vectors need 25 encoded bytes including salt and length.
+The existing [single-stage AES envelope vector](../../security/src/test/resources/message/rustcrypto-v1.txt)
+is 162 bytes, including its own authenticated header, padded frame and tags.
+It exceeds the reference's 128-byte envelope limit. Carrying that envelope
+intact with the same outer salt and length would require 179 encoded bytes.
+The notice experiments did not test that size. Both short notices and both
+held-out, longer notices reached the model's natural ending before even the
+25-byte public frame completed. Two short notices completed when forced to
+continue, with unsupported factual claims in English and repeated commentary
+in Chinese. A release candidate needs evidence that it can preserve the source
+while transporting a full authenticated envelope.
+
 After the decoder recovers the envelope, it regenerates all three blocks and compares
 the exact carrier tokens. It returns only the complete value from the delegated
 authenticator. The fixture substitutes a fixed public root and a deterministic
