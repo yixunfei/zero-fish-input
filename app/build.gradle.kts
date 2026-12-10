@@ -7,6 +7,7 @@ plugins {
 }
 
 val includeTestUniversalApk = providers.gradleProperty("testUniversalApk").orNull == "true"
+val publicLocalTextBenchmark = providers.gradleProperty("publicLocalTextBenchmark").orNull == "true"
 val localCpuSourceRoot = rootProject.layout.buildDirectory.dir("local-model-sources").get().asFile
 val localCpuSourceTool = rootProject.file("tools/local-models/prepare-native.py")
 val localCpuSourceLock = rootProject.file("tools/local-models/native-sources.lock.json")
@@ -153,6 +154,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (publicLocalTextBenchmark) {
+                externalNativeBuild.cmake.arguments += "-DZI_PUBLIC_TEXT_BENCHMARK=ON"
+            }
         }
         release {
             isMinifyEnabled = true

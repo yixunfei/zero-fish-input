@@ -10,6 +10,11 @@
 #include <string>
 #include <vector>
 
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+#include <chrono>
+#include <optional>
+#endif
+
 namespace {
 
 constexpr int kInputTokens = 1536;
@@ -17,6 +22,35 @@ constexpr int kOutputTokens = 256;
 constexpr int kContextSize = 2048;
 constexpr int kBatchSize = 256;
 constexpr int kMaxTextBytes = 32768;
+
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+using ProbeClock = std::chrono::steady_clock;
+
+struct PublicTextTiming {
+    ProbeClock::time_point start;
+    ProbeClock::time_point loaded;
+    ProbeClock::time_point first;
+    ProbeClock::time_point last;
+    jlong tokens = 0;
+    bool completed = false;
+
+    void record_token() {
+        last = ProbeClock::now();
+        if (tokens++ == 0) first = last;
+    }
+
+    std::array<jlong, 4> values() const {
+        using std::chrono::duration_cast;
+        using std::chrono::nanoseconds;
+        return {duration_cast<nanoseconds>(loaded - start).count(),
+                duration_cast<nanoseconds>(first - start).count(),
+                duration_cast<nanoseconds>(last - first).count(), tokens};
+    }
+};
+
+// Opt-in instrumentation starts and reads this on the same thread as the public fixture.
+thread_local std::optional<PublicTextTiming> public_text_timing;
+#endif
 
 struct Task {
     std::atomic<bool> cancelled{false};
@@ -111,6 +145,9 @@ jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
         const int size = llama_token_to_piece(vocab, token, piece.data(), piece.size(), 0, false);
         if (size < 0 || output.value.size() + static_cast<size_t>(size) > kMaxTextBytes) { valid = false; break; }
         output.value.append(piece.data(), static_cast<size_t>(size));
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+        if (public_text_timing) public_text_timing->record_token();
+#endif
         if (index + 1 < kOutputTokens && llama_decode(context.get(), llama_batch_get_one(&token, 1)) != 0) {
             valid = false;
             break;
@@ -121,6 +158,9 @@ jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
     const jsize size = static_cast<jsize>(output.value.size());
     jbyteArray result = env->NewByteArray(size);
     if (result != nullptr) env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte *>(output.value.data()));
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+    if (public_text_timing) public_text_timing->completed = result != nullptr && !env->ExceptionCheck();
+#endif
     return result;
 }
 
@@ -146,6 +186,9 @@ Java_dev_zeroinput_ime_localmodel_LlamaTextRuntime_nativeLoad(JNIEnv *env, jobje
     auto *task = reinterpret_cast<Task *>(handle);
     if (task == nullptr || task->model || stopped(task)) return JNI_FALSE;
     try {
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+        if (public_text_timing) public_text_timing->start = ProbeClock::now();
+#endif
         static std::once_flag init;
         std::call_once(init, [] { llama_log_set(no_log, nullptr); llama_backend_init(); });
         std::string file;
@@ -156,11 +199,35 @@ Java_dev_zeroinput_ime_localmodel_LlamaTextRuntime_nativeLoad(JNIEnv *env, jobje
         params.progress_callback = [](float, void *data) { return !stopped(data); };
         params.progress_callback_user_data = task;
         task->model.reset(llama_model_load_from_file(file.c_str(), params));
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+        if (public_text_timing) public_text_timing->loaded = ProbeClock::now();
+#endif
         return task->model && !stopped(task) ? JNI_TRUE : JNI_FALSE;
     } catch (...) {
         return JNI_FALSE;
     }
 }
+
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_zeroinput_ime_localmodel_PublicLocalTextTiming_start(JNIEnv *, jobject) {
+    if (public_text_timing) return JNI_FALSE;
+    public_text_timing.emplace();
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_dev_zeroinput_ime_localmodel_PublicLocalTextTiming_finish(JNIEnv *env, jobject) {
+    if (!public_text_timing) return nullptr;
+    const auto timing = *public_text_timing;
+    public_text_timing.reset();
+    if (!timing.completed || timing.tokens == 0) return nullptr;
+    const auto values = timing.values();
+    auto result = env->NewLongArray(values.size());
+    if (result) env->SetLongArrayRegion(result, 0, values.size(), values.data());
+    return result;
+}
+#endif
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_dev_zeroinput_ime_localmodel_LlamaTextRuntime_nativeGenerate(JNIEnv *env, jobject, jlong handle,
