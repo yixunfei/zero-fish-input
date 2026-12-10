@@ -21,6 +21,9 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 internal fun awaitMappedModel(file: File, timeoutMillis: Long = 25_000) {
     // The version directory and filename identify the mapping across Android data path aliases.
@@ -145,15 +148,37 @@ class LocalModelCpuPlatformTest {
     }
 
     private fun sample(name: String, run: () -> String?): String? {
+        val baseline = processPssKiB()
+        val finished = CountDownLatch(1)
+        var peak = baseline
+        var samples = 0
+        val sampler = thread(name = "public-model-memory-probe", isDaemon = true) {
+            while (!finished.await(200, TimeUnit.MILLISECONDS)) {
+                peak = maxOf(peak, processPssKiB())
+                samples++
+            }
+        }
         val start = SystemClock.elapsedRealtime()
-        val result = run()
-        val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
+        val (result, elapsed) = try {
+            val result = run()
+            result to (SystemClock.elapsedRealtime() - start)
+        } finally {
+            finished.countDown()
+            sampler.join(2_000)
+            check(!sampler.isAlive) { "Public model memory probe did not stop" }
+        }
+        val after = processPssKiB()
         instrumentation.sendStatus(0, Bundle().apply {
-            putLong("${name}_ms", SystemClock.elapsedRealtime() - start)
-            putInt("${name}_pss_kb", memory.totalPss)
+            putLong("${name}_ms", elapsed)
+            putInt("${name}_pss_kb", after)
+            putInt("${name}_baseline_pss_kib", baseline)
+            putInt("${name}_peak_sampled_pss_kib", maxOf(peak, after))
+            putInt("${name}_inference_pss_samples", samples)
         })
         return result
     }
+
+    private fun processPssKiB(): Int = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
 
     private fun fixture(name: String, bytes: Long, sha256: String): File = fixtureRoot.resolve(name).also { file ->
         assertEquals(bytes, file.length())
