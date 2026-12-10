@@ -1,0 +1,51 @@
+# Model-conditioned carrier experiment
+
+The host reference maps public fixture bytes. The shipping steganography
+workspace has no model-conditioned decoder. Profile review, carrier quality and
+cross-device interoperability are open gates.
+
+A receiver can reproduce the initial context from the frozen profile. The fixture
+uses a profile-owned token prefix. A language profile must instead fix how the
+prefix and any preserved spans are read from the carrier. This choice cannot
+depend on the sender's draft. Require byte-exact tokenization, regeneration and
+rendering of the full carrier. The reference uses manual profile selection. An
+8-bit marker is too short to authenticate profile selection, and adding a longer
+marker would require separate transport and naturalness evidence.
+
+Each prediction row has 2–256 distinct unsigned token IDs and positive integer
+weights summing to 65,536. The predictor sees only public prefix and emitted
+tokens. Fixed point quantization and vocabulary selection for a real model still
+need to be frozen and compared on each ABI. The reference orders bootstrap rows by
+token ID. It orders payload rows by HMAC-SHA-256 output, with token ID as the tie
+breaker. HKDF-SHA-256 derives the interval order key from the Argon2id envelope
+root and the public salt, with the complete 32-byte profile fingerprint in the
+expand information. The intended profile binds tokenizer and runtime digests,
+model shards, prompt template, probability processing and codec revision.
+
+For each block of `n` bytes, regard its big-endian value `b` as a bin of size
+`2^(-8n)`. Start with the half-open interval `[0, 1)`. The encoder follows the
+token subinterval containing the midpoint `(b + 1/2) / 2^(8n)`. The decoder uses
+observed tokens to perform the same interval refinements. When the complete
+remaining interval lies within a single bin, that bin supplies the block bytes.
+Stop at the first such token. The bootstrap is exactly 16 random salt bytes.
+The fixture uses a fixed payload length. Variable length requires a bounded
+authenticated header with a separately reviewed framing rule.
+
+After the decoder recovers the envelope, it regenerates both blocks and compares
+the exact carrier tokens. It returns only the complete value from the delegated
+authenticator. The fixture substitutes a fixed public root and a deterministic
+authenticator, so it verifies the transport and failure boundary. The application
+must reuse the existing authenticated envelope for real messages. The interval
+ordering provides no additional encryption strength.
+
+Run the frozen vector and negative cases from the repository root.
+
+```powershell
+python -B -m unittest discover -s tools/local-models -p test_interval_reference.py
+```
+
+Before integration, compare per-step integer rows across ARM64 and x86_64, reject
+token sequences that fail byte-exact round trips, and evaluate at least 1,000
+independent covers and paired ordinary controls per enabled language. Measure
+preservation of facts, numbers, names, links and frozen spans. Keep the mode
+unavailable until the existing naturalness, security and real-device gates pass.
