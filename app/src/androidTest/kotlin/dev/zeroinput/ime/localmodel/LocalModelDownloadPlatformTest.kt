@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +36,30 @@ class LocalModelDownloadPlatformTest {
         val data = LocalModelDownloadTransport().open(source, file, transfer).use { it.readBytes() }
         assertTrue(data.size.toLong() == file.bytes)
         assertTrue(MessageDigest.getInstance("SHA-256").digest(data).modelHex() == file.sha256)
+    }
+
+    @Test fun offlineDownloadShowsNetworkFailureAndLeavesAConfirmedRetryAvailable() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicSpeechOfflineProbe") == "true")
+        val connectivity = ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("dumpsys connectivity"),
+        ).bufferedReader().use { it.readText() }
+        check("Active default network: none" in connectivity) { "Test requires an offline emulator" }
+        val speech = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
+        assertTrue(speech.openForDownloads)
+        check(models.store.installed(speech.release.id) == null) { "Use a clean emulator without this model" }
+        val networkFailure = context.getString(R.string.local_model_source_unavailable)
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            press { it.contentDescription == context.getString(R.string.local_model_download_named, speech.name) }
+            press { it.text == context.getString(R.string.local_model_accept_download) }
+            await(25_000) { onMain { views().filterIsInstance<TextView>().any { it.text == networkFailure } } }
+            assertFalse(models.isInstalled(speech.release.id))
+            assertTrue(models.store.installed(speech.release.id) == null)
+            press { it.contentDescription == context.getString(R.string.local_model_download_named, speech.name) }
+            await(10_000) { onMain { views().filterIsInstance<Button>().any {
+                it.isEnabled && it.text == context.getString(R.string.local_model_accept_download)
+            } } }
+            assertFalse(models.isInstalled(speech.release.id))
+        }
     }
 
     @Test fun confirmCancelAndInstallReviewedModelFromSettings() {

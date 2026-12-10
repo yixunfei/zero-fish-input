@@ -23,6 +23,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     private var download: LocalModelTransfer? = null
     private var downloadingId: String? = null
     private var downloadedBytes = 0L
+    private val downloadFeedback = mutableMapOf<String, Int>()
     private var revision = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,10 +102,14 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 }
                 text = getString(R.string.local_model_details, getString(purpose), format.format(release.downloadBytes), status)
             })
+            downloadFeedback[release.id]?.let { message ->
+                list.addView(TextView(this).apply { setText(message) })
+            }
             when {
                 downloadingId == release.id -> list.addView(Button(this).apply {
                     setText(R.string.cancel)
                     contentDescription = getString(R.string.local_model_cancel_named, entry.name)
+                    isEnabled = download?.isStopped() == false
                     setOnClickListener { download?.cancel(); isEnabled = false }
                 })
                 else -> {
@@ -168,17 +173,21 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 if (revision != token) return@runOnUiThread
                 download = null
                 downloadingId = null
-                render()
                 val message = when (status) {
-                    LocalModels.InstallResult.INSTALLED -> R.string.local_model_installed
+                    LocalModels.InstallResult.INSTALLED -> null
                     LocalModels.InstallResult.CANCELLED -> R.string.local_model_download_cancelled
                     LocalModels.InstallResult.NO_SPACE -> R.string.local_model_no_space
+                    LocalModels.InstallResult.TIMED_OUT -> R.string.local_model_download_timed_out
+                    LocalModels.InstallResult.SOURCE_UNAVAILABLE -> R.string.local_model_source_unavailable
+                    LocalModels.InstallResult.VERIFICATION_FAILED -> R.string.local_model_verification_failed
                     LocalModels.InstallResult.FAILED -> R.string.local_model_download_failed
                 }
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                if (message != null) downloadFeedback[entry.release.id] = message
+                render()
             }
         })
         if (download != null) {
+            downloadFeedback.remove(entry.release.id)
             downloadedBytes = 0
             downloadingId = entry.release.id
             render()

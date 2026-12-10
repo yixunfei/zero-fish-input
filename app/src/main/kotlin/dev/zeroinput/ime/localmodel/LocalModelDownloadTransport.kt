@@ -96,8 +96,8 @@ internal class LocalModelDownloadTransport {
                     response = requestRange(source, file, offset, until, transfer)
                     input = checkNotNull(response?.body).byteStream()
                 }
-                val size = checkNotNull(input).read(bytes, start, minOf(count.toLong(), until - offset).toInt())
-                if (size <= 0) throw IOException("Incomplete model range")
+                val size = sourceIo { checkNotNull(input).read(bytes, start, minOf(count.toLong(), until - offset).toInt()) }
+                if (size <= 0) throw ModelSourceUnavailable()
                 offset += size
                 return size
             }
@@ -105,7 +105,7 @@ internal class LocalModelDownloadTransport {
             private fun finishChunk() {
                 val stream = input ?: return
                 try {
-                    if (stream.read() != -1) throw IOException("Model source exceeded the requested range")
+                    if (sourceIo { stream.read() } != -1) throw UnverifiedModelResponse()
                 } finally { closeResponse() }
             }
 
@@ -129,7 +129,7 @@ internal class LocalModelDownloadTransport {
                 .header("Accept-Encoding", "identity").build()
             val call = client.newCall(request)
             transfer.connect(call)
-            val response = call.execute()
+            val response = sourceIo { call.execute() }
             if (response.code in REDIRECTS) {
                 response.use {
                     address = redirect(address, source, file, it.header("Location"), hop)
@@ -146,18 +146,22 @@ internal class LocalModelDownloadTransport {
                     (body.contentLength() < 0 || body.contentLength() == length) && (encoding == null || encoding == "identity")) return response
                 response.close()
                 transfer.disconnect()
-                throw IOException("Unexpected model download response")
+                if (!response.isSuccessful) throw ModelSourceUnavailable()
+                throw UnverifiedModelResponse()
             }
         }
-        throw IOException("Too many model download redirects")
+        throw UnverifiedModelResponse()
     }
 
     private fun redirect(current: HttpUrl, source: LocalModelSource, file: LocalModelFile,
         location: String?, hop: Int): HttpUrl {
-        val target = location?.let(current::resolve) ?: throw IOException("Missing model download location")
-        if (!source.allowsRedirect(current, target, file, hop)) throw IOException("Unreviewed model download location")
+        val target = location?.let(current::resolve) ?: throw UnverifiedModelResponse()
+        if (!source.allowsRedirect(current, target, file, hop)) throw UnverifiedModelResponse()
         return target
     }
+
+    private inline fun <T> sourceIo(block: () -> T): T = try { block() }
+    catch (_: IOException) { throw ModelSourceUnavailable() }
 
     private companion object {
         const val RANGE_BYTES = 8L * 1024 * 1024
@@ -165,24 +169,29 @@ internal class LocalModelDownloadTransport {
     }
 }
 
+internal class ModelSourceUnavailable : IOException("Model source is unavailable")
+internal class UnverifiedModelResponse : IOException("Model source response did not match the catalog")
+
 internal class LocalModelTransfer {
     private val cancelled = AtomicBoolean()
     private val active = AtomicReference<Call>()
     private val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(45)
 
-    fun isCancelled() = cancelled.get() || System.nanoTime() - deadline >= 0
+    fun hasTimedOut() = deadlineReached() && !cancelled.get()
 
-    fun checkActive() {
-        if (isCancelled() || Thread.currentThread().isInterrupted) throw CancellationException()
-    }
+    fun isStopped() = cancelled.get() || deadlineReached()
+
+    fun checkActive() { if (isStopped() || Thread.currentThread().isInterrupted) throw CancellationException() }
 
     fun connect(call: Call) {
         active.set(call)
-        if (isCancelled()) call.cancel()
+        if (isStopped()) call.cancel()
         checkActive()
     }
 
     fun disconnect() { active.set(null) }
 
     fun cancel() { if (cancelled.compareAndSet(false, true)) active.getAndSet(null)?.cancel() }
+
+    private fun deadlineReached() = System.nanoTime() - deadline >= 0
 }

@@ -149,22 +149,29 @@ internal class LocalModels(context: Context) : LocalTextGenerator, AutoCloseable
         progress: (Long) -> Unit): InstallResult = try {
         store.install(entry.release, open = { download.open(source, it, task) },
             validate = { files ->
-                when (entry.chat) {
-                    LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3")
-                    LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3")
-                    null -> Unit // The supported ONNX graph and token table are fixed by both file hashes.
+                try {
+                    when (entry.chat) {
+                        LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3")
+                        LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3")
+                        null -> Unit // The supported ONNX graph and token table are fixed by both file hashes.
+                    }
+                } catch (_: IllegalArgumentException) {
+                    throw DamagedLocalModel()
                 }
-            }, cancelled = task::isCancelled, progress = progress)
+            }, cancelled = task::isStopped, progress = progress)
         InstallResult.INSTALLED
-    } catch (_: CancellationException) {
-        InstallResult.CANCELLED
-    } catch (_: ModelSpaceUnavailable) {
-        InstallResult.NO_SPACE
-    } catch (_: Exception) {
-        if (task.isCancelled()) InstallResult.CANCELLED else InstallResult.FAILED
+    } catch (error: Exception) {
+        when {
+            task.hasTimedOut() -> InstallResult.TIMED_OUT
+            task.isStopped() || error is CancellationException -> InstallResult.CANCELLED
+            error is ModelSpaceUnavailable -> InstallResult.NO_SPACE
+            error is ModelSourceUnavailable -> InstallResult.SOURCE_UNAVAILABLE
+            error is UnverifiedModelResponse || error is DamagedLocalModel -> InstallResult.VERIFICATION_FAILED
+            else -> InstallResult.FAILED
+        }
     }
 
-    enum class InstallResult { INSTALLED, CANCELLED, NO_SPACE, FAILED }
+    enum class InstallResult { INSTALLED, CANCELLED, NO_SPACE, TIMED_OUT, SOURCE_UNAVAILABLE, VERIFICATION_FAILED, FAILED }
 
     override fun generate(request: LocalTextRequest, listener: (AiStreamEvent) -> Unit): AiRequestHandle {
         val entry = catalog[request.modelId]?.takeIf { isInstalled(request.modelId) }

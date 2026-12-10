@@ -23,7 +23,10 @@
     <string name="local_model_accept_download">Accept terms and download</string>
     <string name="local_model_download_progress">Downloading · %1$d%%</string>
     <string name="local_model_download_cancelled">Download cancelled.</string>
-    <string name="local_model_download_failed">Download or verification failed. Please try again.</string>
+    <string name="local_model_source_unavailable">Could not reach the model source. Check your connection and try again.</string>
+    <string name="local_model_verification_failed">The downloaded model could not be verified. Try again.</string>
+    <string name="local_model_download_timed_out">The download timed out. Try again.</string>
+    <string name="local_model_download_failed">The model could not be installed. Try again.</string>
     <string name="local_model_no_space">Free up space to install this model.</string>
     <string name="local_model_download_busy">Another model is downloading. Try again in a moment.</string>
     <string name="local_model_details">%1$s · %2$s bytes · %3$s</string>

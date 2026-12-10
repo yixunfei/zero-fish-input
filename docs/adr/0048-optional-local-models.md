@@ -67,6 +67,11 @@ version. Removing a model unpublishes it and postpones deletion for any native
 reader that still has a lease. Release availability is checked in ascending
 download order after real-device-runtime and model-management verification.
 
+Model settings show connection failures, deadline expiry, cancellation, low
+storage and verification failures on the affected model row. A retry asks for
+consent again. The status uses local resource strings, without source URLs from
+responses or network exception details.
+
 ## Model-conditioned carriers
 
 The public interval reference is retained under `tools/local-models/`. It is a

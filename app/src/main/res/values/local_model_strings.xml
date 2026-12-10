@@ -23,7 +23,10 @@
     <string name="local_model_accept_download">接受条款并下载</string>
     <string name="local_model_download_progress">下载中 · %1$d%%</string>
     <string name="local_model_download_cancelled">已取消下载。</string>
-    <string name="local_model_download_failed">下载或校验失败，请重试。</string>
+    <string name="local_model_source_unavailable">无法连接模型来源，请检查网络后重试。</string>
+    <string name="local_model_verification_failed">下载的模型未通过校验，请重试。</string>
+    <string name="local_model_download_timed_out">下载超时，请重试。</string>
+    <string name="local_model_download_failed">无法安装模型，请重试。</string>
     <string name="local_model_no_space">可用空间不足，无法安装这个模型。</string>
     <string name="local_model_download_busy">已有模型正在下载，请稍后再试。</string>
     <string name="local_model_details">%1$s · %2$s 字节 · %3$s</string>
