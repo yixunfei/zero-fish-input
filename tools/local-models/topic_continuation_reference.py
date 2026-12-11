@@ -90,6 +90,7 @@ PLAIN_PROSE_STYLE = PROCEDURAL_STYLE + (
 DURATION = rf'[{NUMERALS}半几]+(?:多|余)?(?:个?小时|分钟|秒钟?|刻钟|天|周|个月|年)'
 DURATION_PATTERN = re.compile(DURATION)
 INLINE_MARKUP = frozenset('*_`#')
+REPEATED_MARK = re.compile(r'([^\w\s])(?:\s*\1){7}')
 PLAIN_TOPIC_RULES_SHA256 = sha256(
     b'ZeroInput plain public continuation with exact sentence tail v1\0'
     + bytes.fromhex(PROCEDURAL_TOPIC_RULES_SHA256)
@@ -195,6 +196,12 @@ def plain_prose_violation(text):
     if (any(char in INLINE_MARKUP or '\ufe00' <= char <= '\ufe0f' or '\U000e0100' <= char <= '\U000e01ef'
             for char in text) or (text and text[0].isspace()) or '\n\n\n' in text):
         return 'plain-prose-format'
+    return None
+
+
+def repeated_punctuation_violation(text):
+    if any(unicodedata.category(match[1]).startswith('P') for match in REPEATED_MARK.finditer(text)):
+        return 'repeated-punctuation'
     return None
 
 

@@ -6,6 +6,7 @@ from interval_reference import TOTAL
 from topic_continuation_reference import condition_row
 from traditional_topic_reference import (TRADITIONAL_EDITOR_RULES_SHA256, TRADITIONAL_TOPIC_RULES_SHA256,
                                          TRADITIONAL_SOURCE_ACRONYM_RULES_SHA256, TRADITIONAL_SOURCE_RULES_SHA256,
+                                         TRADITIONAL_SOURCE_FORCED_RULES_SHA256, TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256,
                                          TraditionalProse, traditional_cue, traditional_editor_cue,
                                          traditional_source_cue,
                                          verified_character_table)
@@ -122,6 +123,30 @@ class TestTraditionalTopicReference(unittest.TestCase):
         conditioned = condition_row(prefix, opening, body, row, tokenize, render, guard=self.rules.violation)
         self.assertEqual(set(dict(conditioned)), {ord('場'), ord('參')})
         self.assertEqual(sum(weight for _, weight in conditioned), TOTAL)
+
+    def test_optional_punctuation_guard_filters_the_next_repeated_token(self):
+        def tokenize(raw):
+            return tuple(map(ord, raw.decode('utf-8')))
+
+        def render(tokens):
+            return ''.join(map(chr, tokens)).encode('utf-8')
+
+        opening = '## 公開原稿\n保留原文「' + '」' * 8 + '。'
+        front = (opening + '\n\n').encode('utf-8')
+        body = ('正文' + ' 」' * 7).encode('utf-8')
+        prefix = tokenize(front + body)
+        row = ('end=0', f'{ord("」")}=0', f'{ord("甲")}=-1', f'{ord("乙")}=-2')
+        original = self.rules.source_acronym_guard(opening)
+        guarded = self.rules.source_acronym_guard(opening, reject_repeated_punctuation=True)
+        self.assertIn(ord('」'), dict(condition_row(prefix, front, body, row, tokenize, render, guard=original)))
+        accepted = condition_row(prefix, front, body, row, tokenize, render, guard=guarded)
+        self.assertEqual(set(dict(accepted)), {ord('甲'), ord('乙')})
+        self.assertEqual(sum(weight for _, weight in accepted), TOTAL)
+        self.assertIsNone(condition_row(prefix, front, body, row[:2], tokenize, render, guard=guarded,
+                                        allow_forced=True))
+        self.assertEqual(TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256,
+                         '7251a20052e9ddc1670c35abcdb009cc37ab4cea520aa51889ab4a0c86d09a12')
+        self.assertNotEqual(TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256, TRADITIONAL_SOURCE_FORCED_RULES_SHA256)
 
     def test_a_changed_character_table_is_rejected_before_loading(self):
         with TemporaryDirectory() as directory:

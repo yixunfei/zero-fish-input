@@ -5,7 +5,7 @@ from interval_reference import TOTAL
 from topic_continuation_reference import (
     AUTHORED_TITLE_LIMIT, COMPANION_TOPICS, PAIRED_PART_BYTES, TOPICS, authored_carrier_openings, authored_cue,
     condition_row, continuation_violation, paired_openings, plain_prose_violation, procedural_violation, public_cue,
-    validate_authored_openings,
+    repeated_punctuation_violation, validate_authored_openings,
 )
 
 
@@ -166,6 +166,14 @@ class TestTopicContinuation(unittest.TestCase):
         for text in ('文字中的**强调**。', '段落\n\n\n继续。', ' 开头有空格。', '词\ufe0f。'):
             with self.subTest(text=text):
                 self.assertEqual(plain_prose_violation(text), 'plain-prose-format')
+
+    def test_repeated_punctuation_counts_spacing_and_rejects_an_internal_run(self):
+        seven = ' 」' * 7
+        self.assertIsNone(repeated_punctuation_violation('正文' + seven))
+        self.assertIsNone(repeated_punctuation_violation('「可以先核對……」\n\n他答道：「好。」'))
+        self.assertIsNone(repeated_punctuation_violation('８８８８８８８８' + '☆' * 8))
+        self.assertEqual(repeated_punctuation_violation('正文' + seven + '\u3000」仍有後文。'), 'repeated-punctuation')
+        self.assertEqual(repeated_punctuation_violation('。\n' * 8), 'repeated-punctuation')
 
 
 if __name__ == '__main__':

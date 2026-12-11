@@ -990,6 +990,21 @@ motivated a separate calibration profile with the seventh opening kept
 verbatim and a fixed byte partition of `(7, 26, 25, 26, 26, 26, 0, 26)`.
 That profile still carries 162 bytes and has its own fingerprint.
 
+A separate source-conditioned profile rejects eight adjacent copies of the
+same Unicode punctuation mark in generated prose, allowing for whitespace
+between copies. The filter runs on the full candidate continuation and leaves
+the visible source opening byte-exact. Each choice that survives still has to
+round-trip as the original token. A row with no surviving choices ends that
+section under the existing capacity rule. The captured 869-mark failure
+triggers the rule. No paragraph among the 72 generated sections of the
+three earlier carriers and their matched controls triggered it. In a replay
+of the captured Qwen3-1.7B prefix with the pinned native model, the first
+offending `」` followed 119 body tokens. The old row admitted that token.
+The filtered row dropped it and still admitted 24 canonical choices, the
+same number as the original row. All eight ordinary continuations from the
+same prompt passed the filter. This verifies one replayed choice. A full
+carrier and factual review for this profile are still pending.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan

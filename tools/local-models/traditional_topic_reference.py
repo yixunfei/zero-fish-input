@@ -4,7 +4,8 @@ from hashlib import sha256
 import re
 import unicodedata
 
-from topic_continuation_reference import AUTHORED_TOPIC_RULES_SHA256, NUMERALS, authored_title, plain_prose_violation
+from topic_continuation_reference import (AUTHORED_TOPIC_RULES_SHA256, NUMERALS, REPEATED_MARK, authored_title,
+                                          plain_prose_violation, repeated_punctuation_violation)
 
 
 CHARACTER_TABLE_HASHES = {
@@ -60,6 +61,11 @@ TRADITIONAL_SOURCE_FORCED_RULES_SHA256 = sha256(
     b'ZeroInput source acronyms with full-weight forced tokens v1\0'
     + bytes.fromhex(TRADITIONAL_SOURCE_ACRONYM_RULES_SHA256)
 ).hexdigest()
+TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256 = sha256(
+    b'ZeroInput source continuation without repeated punctuation v1\0'
+    + bytes.fromhex(TRADITIONAL_SOURCE_FORCED_RULES_SHA256)
+    + b'\0Unicode category P\0' + REPEATED_MARK.pattern.encode('ascii')
+).hexdigest()
 
 
 def traditional_cue(opening):
@@ -107,7 +113,7 @@ class TraditionalProse:
     def violation(self, text):
         return self._violation(text, ())
 
-    def source_acronym_guard(self, opening):
+    def source_acronym_guard(self, opening, *, reject_repeated_punctuation=False):
         """Accept exact acronyms from the visible opening, including a pending final prefix."""
         traditional_source_cue(opening)
         paragraph = opening.partition('\n')[2]
@@ -115,7 +121,10 @@ class TraditionalProse:
                              if SOURCE_ACRONYM.fullmatch(match[0]) and not _followed_by_mark(match))
 
         def guard(text):
-            return self._violation(text, acronyms)
+            violation = self._violation(text, acronyms)
+            if not violation and reject_repeated_punctuation:
+                return repeated_punctuation_violation(text)
+            return violation
 
         return guard
 
