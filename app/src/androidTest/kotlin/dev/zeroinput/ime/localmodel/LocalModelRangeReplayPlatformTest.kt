@@ -1,13 +1,17 @@
 package dev.zeroinput.ime.localmodel
 
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ai.api.AiAction
 import dev.zeroinput.ai.api.LocalTextRequest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -42,6 +46,84 @@ class LocalModelRangeReplayPlatformTest {
         for (entry in if (only == null) entries.take(index + 1) else listOf(entries[index])) {
             exerciseInstall(entry, exerciseInference)
         }
+    }
+
+    // Host-orchestrated by tools/local-models/check-android-interruption.py.
+    @Test fun pauseReplacementDuringAReviewedRangeReplay() {
+        val directory = interruptionDirectory()
+        Files.createDirectory(directory.toPath())
+        val entry = speechEntry()
+        val store = LocalModelStore(directory, listOf(entry.release))
+        val model = directory.resolve(entry.release.id)
+        try {
+            replay(store, entry, LocalModelTransfer()) {}
+            directory.resolve("previous-pointer").writeBytes(model.resolve("active").readBytes())
+            directory.resolve("previous-process").writeText(Process.myPid().toString())
+            replay(store, entry, LocalModelTransfer()) { transferred ->
+                if (transferred >= INTERRUPTION_BYTES) {
+                    instrumentation.sendStatus(0, Bundle().apply {
+                        putLong("public_replacement_bytes_before_process_stop", transferred)
+                    })
+                    SystemClock.sleep(45_000)
+                    error("Host must stop the app process while the replacement is staged")
+                }
+            }
+            error("Replacement did not reach the interruption checkpoint")
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun restartRecoversVerifiedSpeechAndCanRetryReplacement() {
+        val directory = interruptionDirectory()
+        val entry = speechEntry()
+        val release = entry.release
+        val model = directory.resolve(release.id)
+        try {
+            assertNotEquals(directory.resolve("previous-process").readText().toInt(), Process.myPid())
+            val previous = directory.resolve("previous-pointer").readBytes()
+            val staged = model.listFiles().orEmpty().single { it.name.startsWith("staging-") }
+            assertEquals(INTERRUPTION_BYTES, staged.resolve(release.files.first().name).length())
+
+            val store = LocalModelStore(directory, listOf(release))
+            assertEquals(release, store.installed(release.id))
+            assertFalse(staged.exists())
+            assertArrayEquals(previous, model.resolve("active").readBytes())
+            checkNotNull(store.acquire(release.id) { false }).use { old ->
+                assertRestoredSpeech(old.files)
+                replay(store, entry, LocalModelTransfer()) {}
+                checkNotNull(store.acquire(release.id) { false }).use { replacement ->
+                    assertNotEquals(old.files.first().parentFile, replacement.files.first().parentFile)
+                    assertTrue(old.files.all(File::isFile))
+                }
+            }
+            assertEquals(1, model.listFiles().orEmpty().count { it.name.startsWith("version-") })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun interruptionDirectory(): File {
+        val session = InstrumentationRegistry.getArguments().getString("publicModelInterruptionSession")
+        assumeTrue(session != null)
+        require(session != null && session.matches(Regex("[a-f0-9]{32}")))
+        return context.noBackupFilesDir.resolve("local-model-interruption-$session")
+    }
+
+    private fun speechEntry(): LocalModelEntry =
+        LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
+
+    private fun assertRestoredSpeech(files: List<File>) {
+        val wave = fixtureRoot.resolve("zh.wav")
+        assertEquals(178_988L, wave.length())
+        assertEquals("b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373",
+            java.security.MessageDigest.getInstance("SHA-256").digest(wave.readBytes()).modelHex())
+        val samples = readPublicLocalModelPcm(wave)
+        val text = DictationCaptureResult.Audio(samples, samples.size).use { audio ->
+            SenseVoiceRuntime().transcribe(files, audio, LocalModelExecutor.Task(LocalModelCatalog.DICTATION_ID))
+        }
+        assertEquals("开放时间早上9点至下午5点。", text)
+        assertTrue(samples.all { it == 0.toShort() })
     }
 
     private fun exerciseInstall(entry: LocalModelEntry, exerciseInference: Boolean) {
@@ -131,5 +213,9 @@ class LocalModelRangeReplayPlatformTest {
             task.cancel()
             if (!result.isDone) result.get(25, TimeUnit.SECONDS)
         }
+    }
+
+    private companion object {
+        const val INTERRUPTION_BYTES = 8L * 1024 * 1024
     }
 }

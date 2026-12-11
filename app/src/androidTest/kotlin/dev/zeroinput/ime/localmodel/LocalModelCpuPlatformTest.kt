@@ -112,7 +112,7 @@ class LocalModelCpuPlatformTest {
             "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
         val tokens = fixture("tokens.txt", 315_894L, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
         val wave = fixture("zh.wav", 178_988L, "b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373")
-        val samples = readPcm(wave)
+        val samples = readPublicLocalModelPcm(wave)
         val text = DictationCaptureResult.Audio(samples, samples.size).use { audio ->
             sample("sensevoice_mandarin") {
                 SenseVoiceRuntime().transcribe(listOf(model, tokens), audio, LocalModelExecutor.Task("sensevoice-2024"))
@@ -146,7 +146,7 @@ class LocalModelCpuPlatformTest {
 
     private fun capturePcm(wave: File): DictationCaptureResult {
         val hold = DictationHold { 0L }
-        val pcm = readPcm(wave)
+        val pcm = readPublicLocalModelPcm(wave)
         val source = object : DictationMicrophone {
             private var position = 0
             override fun start() = Unit
@@ -211,20 +211,20 @@ class LocalModelCpuPlatformTest {
         }
         assertEquals(sha256, digest.digest().modelHex())
     }
+}
 
-    private fun readPcm(file: File): ShortArray {
-        val wave = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
-        require(wave.getShort(22).toInt() == 1 && wave.getInt(24) == DICTATION_SAMPLE_RATE && wave.getShort(34).toInt() == 16)
-        var offset = 12
-        while (offset + 8 <= wave.limit()) {
-            val size = wave.getInt(offset + 4)
-            require(size >= 0 && size <= wave.limit() - offset - 8)
-            if (wave.getInt(offset) == 0x61746164) {
-                wave.position(offset + 8)
-                return ShortArray(size / 2).also { wave.asShortBuffer().get(it) }
-            }
-            offset += 8 + size + size % 2
+internal fun readPublicLocalModelPcm(file: File): ShortArray {
+    val wave = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    require(wave.getShort(22).toInt() == 1 && wave.getInt(24) == DICTATION_SAMPLE_RATE && wave.getShort(34).toInt() == 16)
+    var offset = 12
+    while (offset + 8 <= wave.limit()) {
+        val size = wave.getInt(offset + 4)
+        require(size >= 0 && size <= wave.limit() - offset - 8)
+        if (wave.getInt(offset) == 0x61746164) {
+            wave.position(offset + 8)
+            return ShortArray(size / 2).also { wave.asShortBuffer().get(it) }
         }
-        error("Missing public audio fixture data")
+        offset += 8 + size + size % 2
     }
+    error("Missing public audio fixture data")
 }
