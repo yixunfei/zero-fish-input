@@ -3,11 +3,17 @@ package dev.zeroinput.ime.localmodel
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Point
+import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.EditText
@@ -182,6 +188,7 @@ class LocalModelUiPlatformTest {
     }
 
     private fun verifyPermissionAndRecording(editor: InputFixtureActivity) {
+        val arguments = InstrumentationRegistry.getArguments()
         fun microphone() = views().firstOrNull { it.contentDescription == it.context.getString(UiR.string.dictation_hold) }
         fun requestPermission(attempt: Int) {
             await(15_000) { editor.hasWindowFocus() && microphone() != null }
@@ -190,7 +197,7 @@ class LocalModelUiPlatformTest {
             instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_prompt", attempt) })
         }
         requestPermission(1)
-        if (InstrumentationRegistry.getArguments().getString("publicLocalSpeechDenyFirst") == "true") {
+        if (arguments.getString("publicLocalSpeechDenyFirst") == "true") {
             await(30_000) {
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_DENIED &&
                     editor.hasWindowFocus() && microphone() != null
@@ -206,12 +213,58 @@ class LocalModelUiPlatformTest {
             assertTrue(editor.editor.text.isEmpty())
             val button = checkNotNull(microphone())
             val origin = IntArray(2).also(button::getLocationOnScreen)
-            "${origin[0] + button.width / 2},${origin[1] + button.height / 2}"
+            Point(origin[0] + button.width / 2, origin[1] + button.height / 2)
         }
-        if (InstrumentationRegistry.getArguments().getString("publicLocalSpeechInjection") == "true") {
-            instrumentation.sendStatus(0, Bundle().apply { putString("dictation_touch", position) })
-            await(60_000) { editor.editor.text.toString() == "开放时间早上9点至下午5点。" }
+        when {
+            arguments.getString("publicLocalSpeechInjection") == "true" -> {
+                instrumentation.sendStatus(0, Bundle().apply { putString("dictation_touch", "${position.x},${position.y}") })
+                await(60_000) { editor.editor.text.toString() == "开放时间早上9点至下午5点。" }
+            }
+            arguments.getString("publicLocalSilentMic") == "true" -> verifySilentRecorder(editor, position, ::microphone)
         }
+    }
+
+    private fun verifySilentRecorder(editor: InputFixtureActivity, position: Point, microphone: () -> View?) {
+        val audio = checkNotNull(context.getSystemService(AudioManager::class.java))
+        fun recording() = audio.activeRecordingConfigurations.any {
+            it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION
+        }
+        assertTrue("Granting microphone permission must leave the recorder idle", !recording())
+        for (finish in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+            val down = SystemClock.uptimeMillis()
+            tapEvent(position, down, MotionEvent.ACTION_DOWN)
+            var closedGesture = false
+            try {
+                await(7_000) { recording() }
+                onMain { assertTrue(editor.editor.text.isEmpty()) }
+                SystemClock.sleep(400)
+                if (finish == MotionEvent.ACTION_UP) {
+                    val noSpeech = editor.getString(R.string.local_dictation_no_speech)
+                    val feedback = instrumentation.uiAutomation.executeAndWaitForEvent({
+                        tapEvent(position, down, finish)
+                        closedGesture = true
+                    }, { event ->
+                        event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                            event.packageName == context.packageName && event.text.any { it.toString() == noSpeech }
+                    }, 7_000)
+                    feedback.recycle()
+                } else {
+                    tapEvent(position, down, finish)
+                    closedGesture = true
+                }
+            } finally {
+                if (!closedGesture) tapEvent(position, down, MotionEvent.ACTION_CANCEL)
+            }
+            await(7_000) { !recording() && microphone() != null }
+            onMain { assertTrue(editor.editor.text.isEmpty()) }
+        }
+    }
+
+    private fun tapEvent(position: Point, down: Long, action: Int) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, position.x.toFloat(), position.y.toFloat(), 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+        finally { event.recycle() }
     }
 
     private fun withPublicModel(work: (LocalModelEntry) -> Unit) {
