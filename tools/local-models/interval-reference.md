@@ -503,6 +503,41 @@ a payload and is therefore present in the grammar's output. This pilot fails
 the proposed observed 5% detection limit and falls short of the planned
 1,000 independent matched cases. All 66 reference tests passed.
 
+## Reviewed observation questions
+
+`QuestionParagraphModel` rewrites 360 reviewed observation leads in four
+families covering a window frame, reflection, glare and distant detail. The
+new questions name the same object and retain the exact required answer row.
+Only eligible observation leads can become questions. The profile limits
+them to two per section and ranks the visible question wording with the same
+model. A question selects the follow-up prompt and requires its linked answer
+before the section or paragraph can finish. The receiver reconstructs these
+visible marks and rejects edits. The profile binds the templates and the
+section limit.
+
+All 32 balanced trials across four authored exercise groups recovered the
+complete public frame, and all 128 authored openings stayed byte-exact.
+Carriers used 6,249 to 6,764 bytes. The reference suite includes the case
+where the arithmetic payload ends just after a question. The writer must
+still add the linked answer. Both the older scene profile and a comma in
+place of the required question mark reject the revised carrier.
+
+The real Qwen3-0.6B Android sender's four-question carrier used 6,967 bytes.
+Windows and the emulated ARM64 reference matched all 261 integer rows and
+authenticated all 162 ciphertext bytes. Both rejected the wrong mapping and
+envelope passphrases. All 68 tests passed, and six preceding reference
+outputs matched byte for byte.
+
+The revised profile reused the previous pilot's two ordinary controls and
+its frozen thresholds. The comma-and-period detector recorded zero hits on
+the revised carriers and sampled rewrites. Punctuation density and scene-word
+usage still flagged both carriers and both rewrites, with zero hits on the ordinary
+controls. An exploratory scan for any question mark also flagged both
+carriers and rewrites, with zero hits on the ordinary controls. The
+comparison isolates a remaining grammar pattern in two previously seen case
+groups. Independent holdout evaluation and human review of the new wording
+remain required.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

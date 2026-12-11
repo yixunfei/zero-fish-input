@@ -24,6 +24,7 @@ PARAGRAPH_UNITS = 145
 MIN_FINAL_PARAGRAPH_UNITS = 48
 STOP = '。'
 COMMA = '，'
+QUESTION = '？'
 PROMPTS = ('窗景观察短句：\n', '接续的窗景短句：\n')
 ANCHOR = '窗外可见一棵树'
 
@@ -41,8 +42,8 @@ class WindowGrammar:
             offset += 1
             words.append(data[offset:offset + 2 * width].decode('utf-16-be'))
             offset += 2 * width
-        self.sentences = tuple(words)
-        self.ids = {word: TOKEN_BASE + index for index, word in enumerate(words)}
+        self.sentences = self.reviewed_words(tuple(words))
+        self.ids = {word: TOKEN_BASE + index for index, word in enumerate(self.sentences)}
         self.endings = []
         self.edges = []
         for _ in range(states):
@@ -60,11 +61,17 @@ class WindowGrammar:
         if offset != len(data):
             raise ValueError('Unexpected window grammar remainder')
 
+    def reviewed_words(self, words):
+        return words
+
     def word(self, token):
         index = token - TOKEN_BASE
         if not 0 <= index < len(self.sentences):
             raise ValueError('Unknown public clause')
         return self.sentences[index]
+
+    def continuing_mark(self, token):
+        return COMMA
 
     def follow(self, tokens):
         state, width = 0, 0
@@ -77,7 +84,7 @@ class WindowGrammar:
             word = self.word(token)
             width += len(word)
             stop = self.endings[target] and (not self.endings[state] or width >= MIN_SENTENCE_UNITS)
-            visible.append(word + (STOP if stop else COMMA))
+            visible.append(word + (STOP if stop else self.continuing_mark(token)))
             width = 0 if stop else width + 1
             state = target
             used.add(token)
@@ -149,6 +156,8 @@ class VariedLongClauseWindowGrammar(LongClauseWindowGrammar):
 
 
 class WindowModel:
+    clause_breaks = re.compile('[。，]')
+
     def __init__(self, grammar, rank):
         self.grammar = grammar
         self.rank = rank
@@ -162,7 +171,7 @@ class WindowModel:
             return prefix
         if not body.endswith(STOP):
             raise ValueError('Unfinished public section')
-        parts = re.split('[。，]', body)
+        parts = self.clause_breaks.split(body)
         if parts[-1] or any(word not in self.grammar.ids for word in parts[:-1]):
             raise ValueError('Unreviewed public wording')
         return prefix + tuple(self.grammar.ids[word] for word in parts[:-1])
@@ -258,7 +267,7 @@ class FirstTokenRanker:
         return tokens[len(context)]
 
     def __call__(self, opening, visible, choices):
-        prompt = opening + PROMPTS[visible.endswith(COMMA)]
+        prompt = opening + PROMPTS[visible.endswith((COMMA, QUESTION))]
         context = self.tokenize(prompt)
         heads = tuple((identifier, self.head(prompt, context, clause)) for identifier, clause in choices)
         tokens = {head for _, head in heads}
@@ -285,7 +294,7 @@ def prepare_visible_rankings(carrier, grammar, ranker, *, distinct_sections=Fals
     by_prompt = {}
 
     def collect(opening, visible, choices):
-        prompt = opening + PROMPTS[visible.endswith(COMMA)]
+        prompt = opening + PROMPTS[visible.endswith((COMMA, QUESTION))]
         context = ranker.tokenize(prompt)
         by_prompt.setdefault(prompt, set()).update(ranker.head(prompt, context, word) for _, word in choices)
         return balanced_weights(opening, visible, choices)
