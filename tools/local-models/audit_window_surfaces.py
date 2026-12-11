@@ -18,6 +18,11 @@ CLAUSE_END = re.compile('[，。；！？]')
 COMMA_AND_STOP = frozenset('，。')
 
 
+def has_invisible_formatting(text):
+    return any(unicodedata.category(char) == 'Cf' or '\ufe00' <= char <= '\ufe0f'
+               or '\U000e0100' <= char <= '\U000e01ef' for char in text)
+
+
 def surface_metrics(body):
     paragraphs = tuple(part.strip() for part in body.split(codec.PARAGRAPH_BREAK) if part.strip())
     if not paragraphs:
@@ -38,8 +43,7 @@ def surface_metrics(body):
         'reused_clause_fourgram_share': round(1 - len(set(fourgrams)) / len(fourgrams), 3) if fourgrams else 0,
         'duplicate_sentences': len(sentences) - len(set(sentences)),
         'known_exact_marker': any(marker in body for marker in EXACT_MARKERS),
-        'format_control_or_selector': any(unicodedata.category(char) == 'Cf' or '\ufe00' <= char <= '\ufe0f'
-                                          or '\U000e0100' <= char <= '\U000e01ef' for char in body),
+        'format_control_or_selector': has_invisible_formatting(body),
         'dominant_paragraph': 10 * longest >= 9 * visible,
         'comma_stop_only': punctuation == COMMA_AND_STOP,
     }

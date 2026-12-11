@@ -467,6 +467,42 @@ matched ordinary Qwen3-1.7B responses. These authored exercises and lexical
 measurements still require independent quality review and source-separated
 evaluation.
 
+## Matched document detector audit
+
+`carrier_corpus_audit.py` measures complete Mandarin documents from the
+window profile. Each case supplies one carrier, one ordinary continuation
+and one rewrite sampled from the same grammar without a payload. The three
+documents must preserve the four exact openings. Each control's total body
+length must be within 20% of the carrier's. The manifest declares the exact
+profile, plaintext and authenticated envelope sizes, and the SHA-256 of every
+document. The tool rejects reused digests, duplicate authored openings and source
+or template group labels that cross calibration and holdout.
+
+Run `carrier_corpus_audit.py calibrate MANIFEST CORPUS PLAN` before
+`carrier_corpus_audit.py evaluate MANIFEST CORPUS REPORT --threshold-plan PLAN`.
+Calibration reads only its documents and binds the thresholds to the complete
+corpus manifest. The fixed scans measure exact markers, invisible formatting
+and selectors, mixed identifiers with a limited set of lookalikes, and a
+comma-and-period-only body. The scored scans measure punctuation density,
+short clauses, repeated four-grams and occurrence of the reviewed scene words.
+The plan chooses the detector with the most calibration carrier hits at at
+most 1% false positives on ordinary controls. Holdout reports give counts,
+rates and 95% Wilson intervals for carriers, ordinary text and sampled
+rewrites separately, plus payload sizes and feature values per case.
+Group labels and matching lengths support a split audit. The documents and
+their provenance still require review to establish independence.
+
+The pilot has one calibration case and two holdout cases with distinct
+authored topics and prompts. Both holdout carriers used actual Qwen3-0.6B
+scores and recovered and authenticated the complete 162-byte envelope with
+the public 25-byte payload. The frozen comma-and-period detector flagged
+both carriers, neither ordinary Qwen3-1.7B continuation and both unencoded
+grammar rewrites. The 95% Wilson intervals are 34.2% to 100% for carrier
+hits and 0% to 65.8% for ordinary false positives. The pattern occurs without
+a payload and is therefore present in the grammar's output. This pilot fails
+the proposed observed 5% detection limit and falls short of the planned
+1,000 independent matched cases. All 66 reference tests passed.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

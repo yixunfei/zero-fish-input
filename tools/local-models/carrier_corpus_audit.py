@@ -1,0 +1,218 @@
+"""Calibrate and test simple detectors on matched public Mandarin window documents."""
+
+import argparse
+from hashlib import sha256
+import json
+from math import sqrt
+from pathlib import Path
+import re
+import unicodedata
+
+import sectioned_reference as sections
+from audit_window_surfaces import CLAUSE_END, COMMA_AND_STOP, EXACT_MARKERS, has_invisible_formatting, surface_metrics
+from interval_reference import MAX_CARRIER_UTF8, PARAGRAPH_BREAK
+from scene_window_reference import TERM_PATTERN
+
+
+VERSION = 1
+MIN_PAIRS = 1_000
+ROLES = ('carrier', 'ordinary', 'rewrite')
+SPLITS = ('calibration', 'holdout')
+FIXED = ('exact_marker', 'invisible_character', 'confusable_identifier', 'comma_stop_only')
+SCORED = ('resource_clause_share', 'short_clause_share', 'punctuation_share', 'fourgram_reuse')
+IDENTIFIER = re.compile(r'[A-Za-z0-9\u0370-\u052f\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]+')
+HOMOGLYPHS = frozenset('ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοϲАВЕКМНОРСТУХаеорсухіј')
+IDENTIFIER_ASCII = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
+SHA256_HEX = re.compile('[0-9a-f]{64}')
+
+
+def document_parts(text):
+    blocks = text.split(sections.SECTION_BREAK)
+    if len(blocks) != len(sections.PART_BYTES):
+        raise ValueError('Expected one complete public document with four sections')
+    openings, bodies = [], []
+    for index, block in enumerate(blocks):
+        full = block if index == 0 else sections.HEADING + block
+        opening, separator, body = full.partition(PARAGRAPH_BREAK)
+        if not opening.startswith(sections.HEADING) or not separator or not body.strip():
+            raise ValueError('Expected an authored opening and complete body in each section')
+        openings.append(opening)
+        bodies.append(body)
+    return tuple(openings), tuple(bodies)
+
+
+def has_confusable_identifier(text):
+    for match in IDENTIFIER.finditer(text):
+        symbols = set(match[0])
+        if symbols & IDENTIFIER_ASCII and (symbols & HOMOGLYPHS
+                                           or any(0xff10 <= ord(char) <= 0xff5a for char in symbols)):
+            return True
+    return False
+
+
+def surface_scores(raw, bodies):
+    body = '\n\n'.join(bodies)
+    surface = surface_metrics(body)
+    punctuation = [char for char in body if unicodedata.category(char).startswith('P')]
+    clauses = [clause.strip() for clause in CLAUSE_END.split(body) if clause.strip()]
+    count = len(clauses)
+    if not count:
+        raise ValueError('Expected prose rather than punctuation alone')
+    return {
+        'exact_marker': int(any(marker in raw for marker in EXACT_MARKERS)),
+        'invisible_character': int(has_invisible_formatting(raw)),
+        'confusable_identifier': int(has_confusable_identifier(raw)),
+        'comma_stop_only': int(set(punctuation) == COMMA_AND_STOP),
+        'resource_clause_share': 10_000 * sum(bool(TERM_PATTERN.search(clause)) for clause in clauses) // count,
+        'short_clause_share': 10_000 * sum(len(clause) < 10 for clause in clauses) // count,
+        'punctuation_share': 10_000 * len(punctuation) // sum(not char.isspace() for char in body),
+        'fourgram_reuse': round(10_000 * surface['reused_clause_fourgram_share']),
+    }
+
+
+def read_surface(directory, specification):
+    name, digest = specification['name'], specification['sha256']
+    if not name.endswith('.txt') or '/' in name or '\\' in name or ':' in name or not SHA256_HEX.fullmatch(digest):
+        raise ValueError('Expected a plain text file name and SHA-256')
+    path = directory / name
+    if path.resolve().parent != directory.resolve() or not path.is_file():
+        raise ValueError('Surface file is outside the corpus directory')
+    with path.open('rb') as source:
+        data = source.read(MAX_CARRIER_UTF8 + 1)
+    if len(data) > MAX_CARRIER_UTF8 or sha256(data).hexdigest() != digest:
+        raise ValueError('Surface file exceeds the limit or does not match its digest')
+    return data.decode('utf-8')
+
+
+def corpus(manifest):
+    raw = manifest.read_bytes()
+    data = json.loads(raw)
+    if data['version'] != VERSION or data['language'] != 'zh' or not SHA256_HEX.fullmatch(data['profile']):
+        raise ValueError('Expected a versioned public Mandarin corpus with one exact profile')
+    identifiers, digests, groups = set(), set(), {}
+    for case in data['cases']:
+        split = case['split']
+        if split not in SPLITS or not case['id'] or case['id'] in identifiers:
+            raise ValueError('Expected a distinct case ID and known split')
+        identifiers.add(case['id'])
+        envelope_size, payload_size = case['envelope_bytes'], case['payload_bytes']
+        if type(envelope_size) is not int or type(payload_size) is not int or not 0 <= payload_size < envelope_size:
+            raise ValueError('Expected payload and authenticated envelope sizes')
+        for kind in ('source_group', 'template_group'):
+            group = case[kind]
+            if not group or groups.setdefault((kind, group), split) != split:
+                raise ValueError('Source and template groups may not cross splits')
+        for role in ROLES:
+            digest = case[role]['sha256']
+            if digest in digests:
+                raise ValueError('Surface is reused within the corpus')
+            digests.add(digest)
+    if {case['split'] for case in data['cases']} != set(SPLITS):
+        raise ValueError('Expected both calibration and holdout cases')
+    return data, sha256(raw).hexdigest()
+
+
+def measure(corpus_directory, cases):
+    measured, openings_used = [], set()
+    for case in cases:
+        surfaces = {role: read_surface(corpus_directory, case[role]) for role in ROLES}
+        blocks = {role: document_parts(text) for role, text in surfaces.items()}
+        openings, body = blocks['carrier']
+        if openings in openings_used:
+            raise ValueError('The authored document is reused within this split')
+        openings_used.add(openings)
+        body_length = sum(map(len, body))
+        for role in ('ordinary', 'rewrite'):
+            control_openings, control_body = blocks[role]
+            if control_openings != openings or not 4 * body_length <= 5 * sum(map(len, control_body)) <= 6 * body_length:
+                raise ValueError('Controls must preserve openings and match total body length within 20%')
+        measured.append({
+            'case': case['id'], 'payload_bytes': case['payload_bytes'], 'envelope_bytes': case['envelope_bytes'],
+            'surface_utf8_bytes': {role: len(text.encode('utf-8')) for role, text in surfaces.items()},
+            'body_codepoints': {role: sum(map(len, paragraphs)) for role, (_, paragraphs) in blocks.items()},
+            'scores': {role: surface_scores(surfaces[role], paragraphs) for role, (_, paragraphs) in blocks.items()},
+            'opening_sha256': sha256(sections.envelope_context(openings)).hexdigest(),
+        })
+    return measured
+
+
+def hits(data, role, feature, threshold):
+    return sum(row['scores'][role][feature] >= threshold for row in data)
+
+
+def plan(manifest, corpus_directory):
+    data, digest = corpus(manifest)
+    cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'])
+    threshold = dict.fromkeys(FIXED, 1)
+    for feature in SCORED:
+        ordinary = sorted((row['scores']['ordinary'][feature] for row in cases), reverse=True)
+        threshold[feature] = ordinary[len(ordinary) // 100] + 1
+    # Prefer the strongest measured signal at 1% empirical false positives.
+    eligible = [key for key, value in threshold.items() if 100 * hits(cases, 'ordinary', key, value) <= len(cases)]
+    selected = min(eligible, key=lambda key: (-hits(cases, 'carrier', key, threshold[key]),
+                                               hits(cases, 'ordinary', key, threshold[key]), key))
+    return {'version': VERSION, 'manifest_sha256': digest, 'profile': data['profile'], 'thresholds': threshold,
+            'selected_detector': selected, 'calibration_openings': sorted(row['opening_sha256'] for row in cases),
+            'calibration': rates(cases, threshold)}
+
+
+def proportion(count, total):
+    observed = count / total
+    z = 1.959963984540054
+    denominator = 1 + z**2 / total
+    center = observed + z**2 / (2 * total)
+    radius = z * sqrt((observed * (1 - observed) + z**2 / (4 * total)) / total)
+    return {'count': count, 'total': total, 'rate': observed,
+            'wilson_95': [max(0, (center - radius) / denominator), min(1, (center + radius) / denominator)]}
+
+
+def rates(cases, threshold):
+    return {feature: {role: proportion(hits(cases, role, feature, value), len(cases)) for role in ROLES}
+            for feature, value in threshold.items()}
+
+
+def evaluate(manifest, corpus_directory, calibrated):
+    data, digest = corpus(manifest)
+    selected = calibrated['selected_detector']
+    threshold = calibrated['thresholds']
+    if (calibrated['version'] != VERSION or calibrated['manifest_sha256'] != digest
+            or calibrated['profile'] != data['profile'] or set(threshold) != set(FIXED + SCORED)
+            or selected not in threshold or any(type(value) is not int for value in threshold.values())):
+        raise ValueError('Threshold plan does not identify this exact corpus')
+    held_cases = [case for case in data['cases'] if case['split'] == 'holdout']
+    cases = measure(corpus_directory, held_cases)
+    if set(calibrated['calibration_openings']).intersection(row['opening_sha256'] for row in cases):
+        raise ValueError('The authored document is reused across splits')
+    held_rates = rates(cases, threshold)
+    operating_point = held_rates[selected]
+    raw_plan = json.dumps(calibrated, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return {'profile': data['profile'], 'language': data['language'], 'manifest_sha256': digest,
+            'threshold_plan_sha256': sha256(raw_plan).hexdigest(),
+            'corpus_pairs': len(data['cases']), 'minimum_pairs': MIN_PAIRS,
+            'enough_pairs': len(data['cases']) >= MIN_PAIRS, 'holdout_pairs': len(cases),
+            'holdout_source_groups': len({case['source_group'] for case in held_cases}),
+            'holdout_template_groups': len({case['template_group'] for case in held_cases}),
+            'selected_detector': selected, 'thresholds': threshold, 'holdout_rates': held_rates,
+            'selected_operating_point_within_limits': (20 * operating_point['carrier']['count'] <= len(cases)
+                                                       and 100 * operating_point['ordinary']['count'] <= len(cases)),
+            'holdout': cases}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase', choices=('calibrate', 'evaluate'))
+    for name in ('manifest', 'corpus_directory', 'output'):
+        parser.add_argument(name, type=Path)
+    parser.add_argument('--threshold-plan', type=Path)
+    args = parser.parse_args()
+    if (args.phase == 'evaluate') != (args.threshold_plan is not None):
+        parser.error('Provide --threshold-plan only for evaluation')
+    if args.phase == 'calibrate':
+        result = plan(args.manifest, args.corpus_directory)
+    else:
+        result = evaluate(args.manifest, args.corpus_directory, json.loads(args.threshold_plan.read_bytes()))
+    args.output.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()
