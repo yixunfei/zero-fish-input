@@ -71,6 +71,14 @@ observed `release-assets.githubusercontent.com` object path for repository
 ID `1358954728`. Anonymous 64 KiB range requests matched all four local shards.
 [GGUF resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261210-v1)
 
+The pinned SenseVoice export passed a complete Windows source verification.
+All 29 model ranges reached the approved CDN through the Hugging Face origin
+and combined to the declared ONNX length and SHA-256. The token table matched
+its own length and SHA-256. This host evidence and direct Android source
+availability are recorded independently. The cellular emulator probe had a
+default route and still timed out before receiving bytes. The availability
+gate continues to require a verified device download.
+
 The catalog pins each file's original name, exact length and SHA-256. The store
 stages and verifies files under `noBackupFilesDir` before switching the active
 pointer. Cancellation or an invalid update preserves the last verified
