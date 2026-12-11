@@ -213,6 +213,36 @@ after splitting the original sentences into bullet lines. Each allows at
 most one whole byte, before any weight or fluency constraints. This rules out
 an order-only carrier for these notices at the authenticated envelope size.
 
+## Reviewed wording with immutable public paragraphs
+
+`wording_reference.py` keeps the same four exact headings and opening
+paragraphs. Each opening is followed by one whole line from a small, reviewed
+inventory for that section. The predictor receives the visible opening and
+weights the available lines. Its output must contain exactly those options.
+The receiver parses the headings, paragraphs and option indices directly from
+the carrier, then rebuilds the ordered opening context. An unknown line or an
+edited canonical tail fails before authentication. An edited opening changes
+the context passed to the authenticator.
+
+This comparison uses four groups of sixteen Mandarin transition sentences.
+The original library hours and tool-return instructions remained exact. The
+earlier free continuation containing conflicting hours and an unsupported
+registration claim failed the new grammar. The resulting four-section sample
+still uses repeated transitions and requires a separate naturalness review.
+An independent Windows receiver reproduced all four Android integer rows and
+recovered three selected public bytes from the visible carriers. The frozen
+rows, source paragraphs and surface digests are in
+`fixtures/mandarin-reviewed-wording.json`. This one-byte experiment measures
+transport capacity without fitting an authenticated envelope.
+
+The Cartesian product has 65,536 surfaces, an absolute ceiling of 16 bits
+before weighting. The fixed Qwen3-0.6B Android x86_64 rows encode 208 of the
+256 one-byte values. A comparison that mixes in `114/256` uniform weight
+reduces the widest leaf below `1/512` and recovers all 256 public one-byte
+values from those recorded rows. The ceiling remains 16 bits. A complete
+carrier needs 1,296 envelope bits, or 1,432 with the salt and length. The
+prototype checks the counting bound before asking the model to rank anything.
+
 Before integration, compare per-step integer rows across ARM64 and x86_64, reject
 token sequences that fail byte-exact round trips, and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
