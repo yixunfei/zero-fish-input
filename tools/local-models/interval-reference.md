@@ -1015,6 +1015,20 @@ same prompt passed the filter. Android x86_64 batched replay matched the
 Windows logit bins and both integer rows exactly at that position. A full
 carrier and factual review for this profile are still pending.
 
+The opening-only Qwen3-1.7B trial stopped naturally in the fifth section
+after 1,695.876 seconds. It withheld the complete carrier. Its partial body
+identified CLT as bamboo although the original described a CLT exterior wall
+system. The isolated receiver remained idle because it had no carrier.
+
+With the same source prompts and seed, the pinned two-shard Qwen3-4B produced
+309 and 268 visible characters in its ordinary continuations for the fifth
+and seventh sections. Qwen3-1.7B produced 638 and 660. Both models reached
+their own stopping token in both comparisons. The Qwen3-4B samples retained
+CLT, prefabrication, life-cycle assessment, and the planned two-hour fire
+test with both board specifications. They echoed part of the source, and the
+fifth section included a Simplified Chinese character. These ordinary
+samples establish neither carrying capacity nor naturalness.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
