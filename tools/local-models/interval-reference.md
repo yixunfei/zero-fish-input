@@ -1054,6 +1054,18 @@ run never needed the wider ranking and still produced no complete section.
 The earlier filtered-row failure remains open. Comparing the effect of
 widening requires replaying the same input under a fixed fingerprint.
 
+An independent Android x86_64 replay matched Windows on all 85 raw native
+rankings and all 85 integer rows from a two-sentence ordinary control of
+the published source.
+The Android input directory contained only the visible text and the fixed
+profile. The model admitted the first 16 of 84 observed body tokens under
+the carrier rules. At position 17 the tokenizer emitted bytes `e9 91`.
+The next token adds `84`, completing the Traditional Chinese character
+`鑄`, which passes the prose rules. Filtering each token as a complete
+UTF-8 string prevents this ordinary wording from following the model's
+canonical token path. A continuation that admits such byte groups needs
+to establish a legal complete character before consuming payload bits.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
