@@ -282,7 +282,8 @@ The scoped Mandarin carrier occupies 11,296 bytes and contains 417 reviewed
 clauses, all distinct. It preserves all four authored opening paragraphs.
 Android produced it with reviewed Qwen3-0.6B weights. A fresh Windows receiver
 with grouped requests matched all 417 rows and opened the public envelope in
-66.698 s. The continuation consists of declared fictional practice notes.
+66.698 s. A fresh Android receiver matched the same rows in 39.298 s.
+The continuation consists of declared fictional practice notes.
 It still requires independent evaluation of readability, factual consistency
 outside this narrow structure, and resistance to detection.
 
@@ -293,6 +294,15 @@ head count and quoted text, and after a changed tag or wrong public key.
 The test uses a declared fictional practice passage alongside the verbatim
 facts. The scope is this grammar and fixture, with naturalness and broader
 source compatibility still requiring independent evaluation.
+
+The scoped grammar also carried the production passphrase envelope with real
+model scores. Android generated the 11,680-byte carrier after the JVM fixture
+sealed the public message with Argon2id. The Windows receiver derived its own
+mapping key from the visible carrier and public fixture passphrase, matched
+all 427 integer rows, and recovered the same 162 ciphertext bytes. Both a
+wrong mapping passphrase and a wrong envelope passphrase were rejected.
+All 427 visible clauses were distinct and the four openings were exact. The
+receiver took 70.299 s, including both negative cases.
 
 ```powershell
 python -B tools/local-models/check_window_envelope.py <verse-envelope.exe> <public-carrier.txt>
