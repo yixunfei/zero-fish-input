@@ -1047,6 +1047,13 @@ trial logs the public prefix and candidate tokens whenever it searches the
 wider ranking. Factual fidelity and the capacity of a complete carrier still
 require separate evidence.
 
+With the wider-row fingerprint and the frozen synthetic 26-byte slice,
+Qwen3-4B reached its natural end after 237 observed rows in the same fifth
+section. Every preceding row admitted a token among the first 64, so this
+run never needed the wider ranking and still produced no complete section.
+The earlier filtered-row failure remains open. Comparing the effect of
+widening requires replaying the same input under a fixed fingerprint.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
