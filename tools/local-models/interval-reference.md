@@ -122,6 +122,15 @@ rotation parameters before using the table. Compare the same public token
 prefixes on each backend and verify all probability intervals. An exact match
 at one rotation node is evidence for that node only.
 
+Two longer public writing exercises used the 2,048-position table and tried
+to carry the complete 162-byte envelope. Both completed the outer salt and
+length before the model preferred to end. The English Windows run produced
+589 visible continuation tokens and determined 705 of the 1,296 envelope
+bits. The Chinese Android x86_64 run produced 431 tokens and determined
+603 bits. The model contexts held 938 and 740 tokens respectively at the
+end. Both encoders withheld a carrier. The result measures the capacity of
+one natural continuation for each exercise.
+
 In the first Windows and Android x86_64 replay, the table matched the layer
 zero query and key rotations. The next differing node was the attention dot
 product. Using the same scalar accumulation order then matched that node and
