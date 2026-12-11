@@ -11,6 +11,7 @@ HEADING = '## '
 SECTION_BREAK = '\n\n' + HEADING
 SENTENCE_ENDS = '.!?。！？'
 MAX_TAIL_TOKENS = 64
+MAX_SECTIONS = 8
 
 
 def checked_opening(opening):
@@ -22,13 +23,25 @@ def checked_opening(opening):
     return opening.encode('utf-8')
 
 
-def envelope_context(openings):
+def checked_parts(part_bytes):
+    if (not isinstance(part_bytes, tuple) or not 2 <= len(part_bytes) <= MAX_SECTIONS
+            or any(type(part) is not int or part < 1 for part in part_bytes)
+            or sum(part_bytes) != ENVELOPE_BYTES):
+        raise ValueError('Expected a bounded partition of the complete envelope')
+    return len(part_bytes)
+
+
+def envelope_context(openings, *, part_bytes=PART_BYTES):
     """Bind the exact opening bytes and their order inside the existing envelope."""
-    if len(openings) != len(PART_BYTES) or len(set(openings)) != len(openings):
-        raise ValueError('Expected four distinct public section openings')
+    count = checked_parts(part_bytes)
+    if len(openings) != count or len(set(openings)) != count:
+        raise ValueError('Expected distinct public openings for the selected section layout')
     codec.visible_bytes('\n\n'.join(openings))
     raw = tuple(checked_opening(opening) for opening in openings)
-    return b'ZeroInput public section openings v1\x00' + b''.join(len(item).to_bytes(4, 'big') + item for item in raw)
+    domain = b'ZeroInput public section openings v1\0'
+    if part_bytes != PART_BYTES:
+        domain = b'ZeroInput public section openings v2\0' + bytes((count, *part_bytes))
+    return domain + b''.join(len(item).to_bytes(4, 'big') + item for item in raw)
 
 
 def initial_tokens(opening, model):
@@ -77,15 +90,15 @@ def section_prediction(model, section_predictor, earlier):
     return model.predict if section_predictor is None else section_predictor(tuple(earlier))
 
 
-def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None):
-    envelope_context(openings)
+def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None, part_bytes=PART_BYTES):
+    envelope_context(openings, part_bytes=part_bytes)
     if len(envelope) != ENVELOPE_BYTES:
         raise ValueError('Invalid fixture envelope length')
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     sections = []
     earlier = []
     offset = 0
-    for index, (opening, length) in enumerate(zip(openings, PART_BYTES)):
+    for index, (opening, length) in enumerate(zip(openings, part_bytes)):
         prefix = initial_tokens(opening, model)
         predict = section_prediction(model, section_predictor, earlier)
         suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key, predict)
@@ -120,16 +133,18 @@ def visible_prediction(prefix, suffix, predict, replay):
     return from_visible_path
 
 
-def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None, section_predictor=None):
+def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None, section_predictor=None,
+           part_bytes=PART_BYTES):
     """A selected replay backend may supply rows for exactly the observed section prefixes."""
     if replay is not None and section_predictor is not None:
         raise ValueError('Choose a scoped predictor or a replay backend')
     codec.visible_bytes(carrier)
-    first, *rest = carrier.split(SECTION_BREAK, len(PART_BYTES))
-    if len(rest) != len(PART_BYTES) - 1:
+    count = checked_parts(part_bytes)
+    first, *rest = carrier.split(SECTION_BREAK, count)
+    if len(rest) != count - 1:
         raise ValueError('Unexpected visible section count')
     sections = tuple(parse_section(section, model) for section in (first, *(HEADING + item for item in rest)))
-    context = envelope_context(tuple(section[0] for section in sections))
+    context = envelope_context(tuple(section[0] for section in sections), part_bytes=part_bytes)
     earlier = []
     _, prefix, suffix = sections[0]
     first_predict = visible_prediction(prefix, suffix, section_prediction(model, section_predictor, earlier), replay)
@@ -140,7 +155,7 @@ def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None,
         raise ValueError('Envelope length differs from the selected section layout')
 
     parts = []
-    for index, ((_, prefix, suffix), length) in enumerate(zip(sections, PART_BYTES)):
+    for index, ((_, prefix, suffix), length) in enumerate(zip(sections, part_bytes)):
         start = salt_tokens + size_tokens if index == 0 else 0
         if index == 0:
             predict = first_predict

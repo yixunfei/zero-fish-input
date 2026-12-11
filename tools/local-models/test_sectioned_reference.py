@@ -31,8 +31,9 @@ class Model:
         return tuple((ord(token), codec.TOTAL // 4) for token in '.abc')
 
 
-def frame(openings, profile):
-    tag = hmac.digest(PUBLIC_KEY, profile + SALT + sections.envelope_context(openings) + PAYLOAD, 'sha256')
+def frame(openings, profile, *, part_bytes=sections.PART_BYTES):
+    context = sections.envelope_context(openings, part_bytes=part_bytes)
+    tag = hmac.digest(PUBLIC_KEY, profile + SALT + context + PAYLOAD, 'sha256')
     return PAYLOAD + tag
 
 
@@ -128,3 +129,20 @@ class SectionedReferenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'replay token budget'):
             sections.visible_prediction((101,), suffix, Model.predict,
                                         lambda *_: self.fail('An oversized section reached the backend'))
+
+    def test_eight_part_frame_preserves_original_openings_and_binds_the_partition(self):
+        openings = tuple(value for index, original in enumerate(OPENINGS)
+                         for value in (original, f'## Companion {index}\nAn independent public perspective.'))
+        sizes = (7, 23, 22, 22, 22, 22, 22, 22)
+        alternative = (8, 22, 22, 22, 22, 22, 22, 22)
+        carrier = sections.encode(openings, frame(openings, PROFILE, part_bytes=sizes), SALT, PROFILE,
+                                  public_root, Model(), part_bytes=sizes)
+        self.assertEqual(sections.decode(carrier, PROFILE, public_root, Model(), verify, part_bytes=sizes), PAYLOAD)
+        with self.assertRaises(ValueError):
+            sections.decode(carrier, PROFILE, public_root, Model(), verify, part_bytes=alternative)
+        with self.assertRaises(ValueError):
+            sections.decode(carrier.replace('Companion 2', 'Companion III'), PROFILE, public_root, Model(), verify,
+                            part_bytes=sizes)
+        for invalid in (sizes + (0,), (0, *sizes[1:]), (8, *sizes[1:])):
+            with self.assertRaisesRegex(ValueError, 'bounded partition'):
+                sections.decode(carrier, PROFILE, public_root, Model(), verify, part_bytes=invalid)

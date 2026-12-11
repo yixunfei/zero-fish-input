@@ -538,6 +538,48 @@ comparison isolates a remaining grammar pattern in two previously seen case
 groups. Independent holdout evaluation and human review of the new wording
 remain required.
 
+## Fact-isolated public topic continuation
+
+The earliest free continuation contradicted the preserved library schedule
+and added a registration exemption. This profile authenticates the exact
+authored opening paragraphs but sends the model only a fixed qualitative cue
+selected by each visible heading. The cue and the already generated body
+are the model context. The source paragraph, key and plaintext stay outside
+this context. The research policy filters explicit numeric characters,
+reviewed time and location patterns, registration exemptions, links,
+format controls and markup. Each surviving candidate must round-trip to the
+same visible token prefix before its relative score enters the integer row.
+This policy is lexical. Qualitative assertions still need human review.
+
+The four-topic profile reached the model's natural end in the first section
+after 207 native prediction rows and withheld the incomplete surface. A
+second profile adds one complementary visible heading and short public
+introduction to each of the four topics. Its eight envelope parts hold 7,
+23 and six runs of 22 bytes. The first topic also carries the 17-byte salt
+and length bootstrap. The eight-part envelope context binds the partition
+and all eight opening paragraphs. The receiver finds the original headings
+and their fixed companion openings in the carrier. No sender-side record is
+required. The earlier four-part profile retains its original byte format.
+
+The paired Android x86_64 sender finished all eight sections with the real
+Qwen3-0.6B weights and the application passphrase envelope. The 6,735-byte
+carrier retained all four original and four companion openings. The copy of
+the original schedule is exact and the prose omitted the earlier exemption
+from registration. Manual review found an unsupported suggestion that tools
+generally must be unused to be eligible for return. Sixteen
+ordinary completions under the same prompts were longer than the matching
+carrier section. Their length-matched excerpts showed similar median clause
+length and three punctuation types. Three of sixteen ordinary continuations
+matched the section length after the model was asked for a short response.
+These samples are from one public set of source exercises. Naturalness and
+factual consistency remain open.
+
+The independent Android x86_64 and Windows receivers matched the 901
+observed integer rows and authenticated the full envelope. Both rejected
+wrong mapping and envelope passphrases. The reference test suite passed
+73 tests, including the frozen four-part digest and rejection of a different
+eight-part partition or altered companion opening.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
