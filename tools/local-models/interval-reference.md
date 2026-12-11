@@ -1084,6 +1084,18 @@ from the same visible prefix. Both filters supplied 24 weighted choices at
 the character boundary. The native witness covers that character, while
 the synthetic tests cover the full envelope and canonical tail.
 
+The next offline Android x86_64 run sealed a public 162-byte passphrase
+envelope with the application credential code. It used the reviewed Qwen3-4B
+shards, the same eight frozen openings and the grouped-character profile.
+The sender tried the fifth section's 26-byte assignment first. A forced
+character continuation appeared within its first 64 visible rows. The
+section stopped at a filtered row after 93 visible rows, 144 native predictions
+including lookahead, and 172.760 seconds. The receipt does not identify the
+terminal rejected candidates. The sender completed no section and produced
+no carrier for the independent Windows receiver. The earlier wider-row run
+used a different profile and input slice, so the comparison cannot measure
+the effect of grouping on capacity.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
