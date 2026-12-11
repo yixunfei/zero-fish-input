@@ -73,8 +73,36 @@ continue, with unsupported factual claims in English and repeated commentary
 in Chinese. A release candidate needs evidence that it can preserve the source
 while transporting a full authenticated envelope.
 
-After the decoder recovers the envelope, it regenerates all three blocks and compares
-the exact carrier tokens. It returns only the complete value from the delegated
+## Independent public sections
+
+`sectioned_reference.py` uses four independently conditioned sections for a
+162-byte research envelope. Each starts with a visible Markdown heading and
+one exact opening paragraph. The blank line after the opening separates it
+from the model continuation. A blank line followed by the next heading begins
+the next section. Extra section headings in a continuation make the surface
+invalid. The receiver reconstructs the four openings and their order directly
+from the selected carrier.
+
+The first section contains the salt, the one-byte length and 36 envelope
+bytes. Each of the other three contains 42 envelope bytes. Each envelope part
+uses a distinct HMAC ordering domain. The model receives just the current
+section's visible context. After mapping that part, the encoder follows the
+highest integer weight to sentence punctuation or the model's end, with a
+64-token tail bound. Ties use ascending token ID. The receiver verifies the
+canonical output including this tail. An unfinished section aborts encoding of
+the whole carrier.
+
+The envelope context contains the domain and four length-prefixed UTF-8
+openings in carrier order. The receiver reassembles all envelope parts and
+verifies that context and the selected profile before returning the result.
+The visible headings carry no model identifier. The synthetic test freezes a
+full carrier digest and checks missing, duplicate, swapped and edited sections,
+along with authentication of the reassembled ciphertext.
+
+## Complete envelope and kernel checks
+
+The single-continuation decoder regenerates all three blocks and compares the
+exact carrier tokens. It returns only the complete value from the delegated
 authenticator. The fixture substitutes a fixed public root and a deterministic
 authenticator, so it verifies the transport and failure boundary. The application
 must reuse the existing authenticated envelope for real messages. The interval

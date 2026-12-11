@@ -1,0 +1,97 @@
+import hashlib
+import hmac
+import unittest
+
+import interval_reference as codec
+import sectioned_reference as sections
+from check_full_envelope import PUBLIC_KEY, SALT, public_root
+
+
+OPENINGS = (
+    '## Schedule\nThe library opens on Friday at 9 a.m.',
+    '## Capacity\nThe room holds 12 visitors.',
+    '## 入场\n东侧服务台提供登记。',
+    '## 场地\n活动使用二号活动室。',
+)
+PROFILE = hashlib.sha256(b'ZeroInput sectioned public reference unit test').digest()
+PAYLOAD = bytes(range(sections.ENVELOPE_BYTES - 32))
+
+
+class Model:
+    @staticmethod
+    def tokenize(surface):
+        return tuple(map(ord, surface))
+
+    @staticmethod
+    def render(tokens):
+        return ''.join(map(chr, tokens))
+
+    @staticmethod
+    def predict(_):
+        return tuple((ord(token), codec.TOTAL // 4) for token in '.abc')
+
+
+def frame(openings, profile):
+    tag = hmac.digest(PUBLIC_KEY, profile + SALT + sections.envelope_context(openings) + PAYLOAD, 'sha256')
+    return PAYLOAD + tag
+
+
+def verify(envelope, salt, profile, context):
+    content, tag = envelope[:-32], envelope[-32:]
+    if hmac.compare_digest(tag, hmac.digest(PUBLIC_KEY, profile + salt + context + content, 'sha256')):
+        return content
+
+
+class SectionedReferenceTest(unittest.TestCase):
+    def test_fresh_receiver_rebuilds_openings_and_authenticates_all_parts(self):
+        carrier = sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, Model())
+        self.assertEqual(hashlib.sha256(carrier.encode('utf-8')).hexdigest(),
+                         '654a2d24b6989f9080ba0562cdc065fa056e6ede298bb02a313006860f41305e')
+        self.assertEqual(sections.decode(carrier, PROFILE, public_root, Model(), verify), PAYLOAD)
+        for block, original in zip(carrier.split(sections.SECTION_BREAK), OPENINGS):
+            self.assertIn(original.removeprefix(sections.HEADING) + '\n\n', block)
+
+    def test_changed_opening_and_reencoded_alternate_profile_fail_authentication(self):
+        carrier = sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, Model())
+        altered = carrier.replace('12 visitors', '13 visitors', 1)
+        with self.assertRaisesRegex(ValueError, 'authentication failed'):
+            sections.decode(altered, PROFILE, public_root, Model(), verify)
+
+        alternate_profile = bytes(32)
+        reencoded = sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, alternate_profile, public_root, Model())
+        with self.assertRaisesRegex(ValueError, 'authentication failed'):
+            sections.decode(reencoded, alternate_profile, public_root, Model(), verify)
+
+    def test_missing_duplicate_reordered_and_noncanonical_sections_release_nothing(self):
+        carrier = sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, Model())
+        blocks = carrier.split(sections.SECTION_BREAK)
+        variants = (
+            sections.SECTION_BREAK.join(blocks[:-1]),
+            sections.SECTION_BREAK.join((*blocks, blocks[1])),
+            sections.SECTION_BREAK.join((blocks[0], blocks[2], blocks[1], blocks[3])),
+            carrier + '.',
+            carrier.replace('\n\n', '\r\n\r\n', 1),
+        )
+        for modified in variants:
+            with self.subTest(modified=modified[:50]), self.assertRaises(ValueError):
+                sections.decode(modified, PROFILE, public_root, Model(), verify)
+
+    def test_an_early_end_aborts_without_returning_the_previous_sections(self):
+        class EarlyEnd(Model):
+            def predict(self, prefix):
+                public = self.render(prefix)
+                if public.startswith(OPENINGS[1]) and len(public) > len(OPENINGS[1]) + 8:
+                    return None
+                return super().predict(prefix)
+
+        with self.assertRaisesRegex(codec.CarrierCapacityError, 'natural end'):
+            sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, EarlyEnd())
+
+    def test_bounds_and_exact_section_shape(self):
+        invalid = (OPENINGS[:-1], OPENINGS[:-1] * 2, OPENINGS[:3] + (OPENINGS[0],),
+                   OPENINGS[:3] + (OPENINGS[3] + '\nExtra line',))
+        for openings in invalid:
+            with self.subTest(openings=openings), self.assertRaises(ValueError):
+                sections.encode(openings, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, Model())
+        with self.assertRaisesRegex(ValueError, 'envelope length'):
+            sections.encode(OPENINGS, b'ABC', SALT, PROFILE, public_root, Model())

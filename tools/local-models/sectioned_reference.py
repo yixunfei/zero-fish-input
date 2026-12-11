@@ -1,0 +1,119 @@
+"""Host-only arithmetic transport across independently conditioned public sections."""
+
+import interval_reference as codec
+
+
+PART_BYTES = (36, 42, 42, 42)
+ENVELOPE_BYTES = sum(PART_BYTES)
+HEADING = '## '
+SECTION_BREAK = '\n\n' + HEADING
+SENTENCE_ENDS = '.!?。！？'
+MAX_TAIL_TOKENS = 64
+
+
+def checked_opening(opening):
+    codec.visible_bytes(opening)
+    heading, newline, paragraph = opening.partition('\n')
+    if (not heading.startswith(HEADING) or not heading[len(HEADING):].strip() or not newline
+            or not paragraph.strip() or '\n' in paragraph):
+        raise ValueError('Expected a heading and one opening paragraph per public section')
+    return opening.encode('utf-8')
+
+
+def envelope_context(openings):
+    """Bind the exact opening bytes and their order inside the existing envelope."""
+    if len(openings) != len(PART_BYTES) or len(set(openings)) != len(openings):
+        raise ValueError('Expected four distinct public section openings')
+    codec.visible_bytes('\n\n'.join(openings))
+    raw = tuple(checked_opening(opening) for opening in openings)
+    return b'ZeroInput public section openings v1\x00' + b''.join(len(item).to_bytes(4, 'big') + item for item in raw)
+
+
+def initial_tokens(opening, model):
+    initial = opening + codec.PARAGRAPH_BREAK
+    prefix = tuple(model.tokenize(initial))
+    if not 1 <= len(prefix) <= codec.MAX_TOKENS or model.render(prefix) != initial:
+        raise ValueError('Noncanonical section opening tokenization')
+    return prefix
+
+
+def finish_section(model, prefix, encoded):
+    continuation = encoded
+    for index in range(MAX_TAIL_TOKENS + 1):
+        if model.render(continuation).rstrip().endswith(tuple(SENTENCE_ENDS)):
+            return continuation
+        prediction = model.predict(prefix + continuation)
+        if prediction is None:
+            return continuation
+        if index == MAX_TAIL_TOKENS:
+            break
+        row = codec.choices(lambda _: prediction, (), None, 0, 0)
+        token, _ = max(row, key=lambda item: (item[1], -item[0]))
+        continuation += (token,)
+    raise codec.CarrierCapacityError('The section did not finish within the tail budget')
+
+
+def section_tokens(index, model, prefix, part, salt, key):
+    encoded = ()
+    if index == 0:
+        encoded = codec.encode_block(salt, model.predict, prefix)
+        encoded += codec.encode_block(bytes([ENVELOPE_BYTES]), model.predict, prefix + encoded, key, layer=1)
+    encoded += codec.encode_block(part, model.predict, prefix + encoded, key, layer=index + 2)
+    return finish_section(model, prefix, encoded)
+
+
+def parse_section(visible, model):
+    opening, separator, body = visible.partition(codec.PARAGRAPH_BREAK)
+    checked_opening(opening)
+    if not separator or not body.strip() or body.startswith(HEADING) or '\n' + HEADING in body:
+        raise ValueError('Ambiguous or missing visible section body')
+    _, prefix, suffix = codec.visible_inputs(visible, model.tokenize, model.render)
+    return opening, prefix, suffix
+
+
+def encode(openings, envelope, salt, profile, root_for_salt, model):
+    envelope_context(openings)
+    if len(envelope) != ENVELOPE_BYTES:
+        raise ValueError('Invalid fixture envelope length')
+    key = codec.interval_key(root_for_salt(salt), salt, profile)
+    sections = []
+    offset = 0
+    for index, (opening, length) in enumerate(zip(openings, PART_BYTES)):
+        prefix = initial_tokens(opening, model)
+        suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key)
+        visible = model.render(prefix + suffix)
+        if parse_section(visible, model) != (opening, prefix, suffix):
+            raise ValueError('Noncanonical visible section')
+        sections.append(visible)
+        offset += length
+    carrier = '\n\n'.join(sections)
+    codec.visible_bytes(carrier)
+    return carrier
+
+
+def decode(carrier, profile, root_for_salt, model, authenticate):
+    codec.visible_bytes(carrier)
+    first, *rest = carrier.split(SECTION_BREAK, len(PART_BYTES))
+    if len(rest) != len(PART_BYTES) - 1:
+        raise ValueError('Unexpected visible section count')
+    sections = tuple(parse_section(section, model) for section in (first, *(HEADING + item for item in rest)))
+    context = envelope_context(tuple(section[0] for section in sections))
+    _, prefix, suffix = sections[0]
+    salt, salt_tokens = codec.decode_block(suffix, codec.SALT_BYTES, model.predict, prefix)
+    key = codec.interval_key(root_for_salt(salt), salt, profile)
+    size, size_tokens = codec.decode_block(suffix[salt_tokens:], 1, model.predict, prefix + suffix[:salt_tokens], key, layer=1)
+    if size != bytes([ENVELOPE_BYTES]):
+        raise ValueError('Envelope length differs from the selected section layout')
+
+    parts = []
+    for index, ((_, prefix, suffix), length) in enumerate(zip(sections, PART_BYTES)):
+        start = salt_tokens + size_tokens if index == 0 else 0
+        part, _ = codec.decode_block(suffix[start:], length, model.predict, prefix + suffix[:start], key, layer=index + 2)
+        if suffix != section_tokens(index, model, prefix, part, salt, key):
+            raise ValueError('Noncanonical visible section')
+        parts.append(part)
+
+    verified = authenticate(b''.join(parts), salt, profile, context)
+    if verified is None:
+        raise ValueError('Fixture authentication failed')
+    return verified
