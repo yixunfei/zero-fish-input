@@ -115,6 +115,9 @@ class LongClauseWindowGrammar(WindowGrammar):
 
     def allowed(self, state, used, position, *, preserve_follow_up=False):
         options = self.available(state, used, preserve_follow_up=preserve_follow_up)
+        return self.prefer_long(options, position)
+
+    def prefer_long(self, options, position):
         longer = tuple(token for token in options if token in self.long_clauses)
         # A required follow-up often has a small reviewed row. Preserve it.
         if len(longer) >= OPTIONS:
@@ -130,9 +133,12 @@ class VariedLongClauseWindowGrammar(LongClauseWindowGrammar):
                           for word, token in self.ids.items()}
 
     def allowed(self, state, used, position, *, preserve_follow_up=False):
-        if not used or not self.endings[state]:
-            return super().allowed(state, used, position, preserve_follow_up=preserve_follow_up)
         options = self.available(state, used, preserve_follow_up=preserve_follow_up)
+        return self.prefer_varied(options, state, used, position)
+
+    def prefer_varied(self, options, state, used, position):
+        if not used or not self.endings[state]:
+            return self.prefer_long(options, position)
         observed = frozenset().union(*(self.fourgrams[token] for token in used))
         # Equal scores retain the frozen grammar order. The visible set affects
         # scores only, so sender and receiver can collect it independently.
@@ -177,7 +183,7 @@ class WindowModel:
             if not used.isdisjoint(previous):
                 raise ValueError('Public wording repeats an earlier section')
             used.update(previous)
-        allowed = self.grammar.allowed(state, used, len(body), preserve_follow_up=previous is not None)
+        allowed = self.candidates(state, used, visible, len(body), preserve_follow_up=previous is not None)
         if len(allowed) < 2:
             return None
         choices = tuple((token, self.grammar.word(token)) for token in allowed)
@@ -185,6 +191,9 @@ class WindowModel:
         if tuple(token for token, _ in row) != tuple(sorted(allowed)):
             raise ValueError('Ranker changed the reviewed clause inventory')
         return row
+
+    def candidates(self, state, used, visible, position, *, preserve_follow_up):
+        return self.grammar.allowed(state, used, position, preserve_follow_up=preserve_follow_up)
 
     def without_earlier_clauses(self, earlier):
         previous = frozenset(chain.from_iterable(earlier))
@@ -205,21 +214,26 @@ class ParagraphWindowModel(WindowModel):
     def render(self, tokens):
         opening, path = self.split(tokens)
         body = self.grammar.follow(path)[2]
-        sentences = body.split(STOP)
-        blocks = []
-        pending = ''
-        for sentence in sentences[:-1]:
-            pending += sentence + STOP
-            if len(pending) >= PARAGRAPH_UNITS:
-                blocks.append(pending)
-                pending = ''
-        pending += sentences[-1]
+        blocks, pending = visible_paragraphs(body)
         if pending:
             if blocks and len(pending) < MIN_FINAL_PARAGRAPH_UNITS:
                 blocks[-1] += pending
             else:
                 blocks.append(pending)
         return opening + codec.PARAGRAPH_BREAK.join(blocks)
+
+
+def visible_paragraphs(body):
+    """Return completed blocks and the remainder using only visible sentences."""
+    sentences = body.split(STOP)
+    blocks = []
+    pending = ''
+    for sentence in sentences[:-1]:
+        pending += sentence + STOP
+        if len(pending) >= PARAGRAPH_UNITS:
+            blocks.append(pending)
+            pending = ''
+    return blocks, pending + sentences[-1]
 
 
 def balanced_weights(_, __, choices):

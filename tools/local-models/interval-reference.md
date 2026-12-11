@@ -433,6 +433,40 @@ observation. A 12-section blind packet pairs each full carrier section with
 an ordinary Qwen3-1.7B control and a non-encoding grammar control. Independent
 ratings and source-separated examples remain open.
 
+## Location consistency within public paragraphs
+
+`SceneParagraphModel` adds a frozen lexicon for street, water and hill
+settings to the varied-clause research profile. Each matching term narrows
+the settings compatible with the visible paragraph. Shared scenery can
+leave several settings open. The sender restricts reviewed candidates to
+those compatible with the current paragraph. A candidate requiring a linked
+follow-up is eligible only if at least three unused compatible outcomes are
+available. The mask resets after a complete sentence at the existing
+145-unit paragraph threshold. The final short block keeps its own boundary.
+The receiver derives the current mask from the visible prefix, validates
+the exact paragraph breaks and rejects a conflicting location.
+
+Thirty-two balanced frames with different salts and four authored exercise
+groups recovered in full. All 128 authored openings stayed byte-exact. The
+complete carriers used 6,261 to 6,832 UTF-8 bytes. The frozen terms constrained
+460 paragraphs and left ten neutral. The real Qwen3-0.6B Android x86_64
+sample used 7,048 bytes. Windows and the emulated ARM64 receiver matched its
+265 integer rows and independently opened its 162 ciphertext bytes using the
+application passphrase envelope. Both refused invalid mapping and envelope
+credentials. All 62 reference tests passed and five preceding fixture outputs
+matched their recorded bytes.
+
+A separate terminology check on the real sample found terms associated with
+more than one setting in four of sixteen paragraphs, down from fifteen of
+fifteen in the preceding sample. The constrained terms found zero mixed
+paragraphs in the new carrier.
+The extra terms measure gaps in lexical coverage. They cannot decide whether
+two observations can plausibly occur in the same place. The frozen terms
+appeared in all 16 carrier paragraphs and only three of 28 paragraphs in the
+matched ordinary Qwen3-1.7B responses. These authored exercises and lexical
+measurements still require independent quality review and source-separated
+evaluation.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
