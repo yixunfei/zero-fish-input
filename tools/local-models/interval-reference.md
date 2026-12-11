@@ -113,7 +113,16 @@ section. The supplied row count must match exactly. Recovery and canonical
 regeneration both use the observed prefix path. A different prefix aborts
 the operation, including during tail regeneration. The complete envelope
 still passes through the existing authenticator. Reference tests exercise
-both the ordinary predictor and the explicit replay path.
+both the ordinary predictor and the explicit replay path. The replay checks
+the existing per-section token bound before asking the backend to compute rows.
+
+On the same Mandarin carrier, the Android single-token replay and the batch-32
+replays on Android and Windows produced matching CDF digests across all 939
+observed rows, including end decisions. All three authenticated the same
+162-byte ciphertext. Android took 282.413 s with single-token evaluation and
+235.969 s with batch-32. The Windows batch replay took 546.997 s, compared
+with 599.817 s for the earlier live Windows receiver. These results apply to
+the measured fixed-kernel x86_64 fixture.
 
 ## Complete envelope and kernel checks
 

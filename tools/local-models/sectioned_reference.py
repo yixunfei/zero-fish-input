@@ -96,6 +96,8 @@ def encode(openings, envelope, salt, profile, root_for_salt, model):
 def visible_prediction(prefix, suffix, predict, replay):
     if replay is None:
         return predict
+    if len(suffix) > codec.MAX_TOKENS:
+        raise ValueError('Section exceeds the replay token budget')
     tape = prefix + suffix
     count = len(suffix) + 1
     rows = tuple(islice(replay(prefix, suffix), count + 1))

@@ -122,3 +122,9 @@ class SectionedReferenceTest(unittest.TestCase):
         for prefix in ((), (102,), (101, 104), (101, 102, 103, 104)):
             with self.subTest(prefix=prefix), self.assertRaisesRegex(ValueError, 'outside the observed section'):
                 predict(prefix)
+
+    def test_oversized_section_is_rejected_before_replaying_rows(self):
+        suffix = (102,) * (codec.MAX_TOKENS + 1)
+        with self.assertRaisesRegex(ValueError, 'replay token budget'):
+            sections.visible_prediction((101,), suffix, Model.predict,
+                                        lambda *_: self.fail('An oversized section reached the backend'))
