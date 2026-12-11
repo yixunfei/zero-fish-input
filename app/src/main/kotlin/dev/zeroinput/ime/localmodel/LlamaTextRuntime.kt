@@ -86,7 +86,7 @@ private fun LocalTextRequest.editInstruction(): String {
         return "${action.promptInstruction}。Return only the revised text in the language of the draft."
     }
     val edit = if (action == AiAction.POLISH) "Polish the grammar and wording of the draft."
-        else "Rewrite the draft for clarity and natural wording."
+        else "Rewrite the draft in your own words as a clear, natural message. Combine fragments into complete sentences."
     return "$edit $PRESERVE_DRAFT_FACTS"
 }
 

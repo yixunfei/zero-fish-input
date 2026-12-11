@@ -104,7 +104,72 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
+    @Test fun offlineAssistantRewritesTheChineseDraftAndKeepsItsFacts() = withPublicModel { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_rewrite)
+            val draft = "周四14:20。河畔图书馆。带3支蓝笔，填报名表。"
+            val edited = runAssistantPrompt(assistant, entry.name, "rewrite_zh", draft)
+            assertTrue("Rewrite must return a changed draft", edited.isNotBlank() && edited.trim() != draft)
+            assertTrue("Rewrite must keep the weekday", Regex("星期四|周四|禮拜四|礼拜四").containsMatchIn(edited))
+            val time = Regex("14[:：]20|14[点點]20|下午[两兩二2][点點](?:二十|20)")
+            assertTrue("Rewrite must keep the time", time.containsMatchIn(edited))
+            assertTrue("Rewrite must keep the place", Regex("河畔[图圖][书書][馆館]").containsMatchIn(edited))
+            assertTrue("Rewrite must keep the number and color", Regex("[三3]\\s*[支枝]\\s*[蓝藍].{0,4}[笔筆]").containsMatchIn(edited))
+            assertTrue("Rewrite must keep the purpose", Regex("[报報]名表").containsMatchIn(edited))
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun offlineAssistantRewritesTheEnglishDraftAndKeepsItsFacts() = withPublicModel { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_rewrite)
+            val draft = "Tuesday. 2:20 p.m. at Maple Library. Bring three blue pens and the sign-up form."
+            val edited = runAssistantPrompt(assistant, entry.name, "rewrite_en", draft)
+            assertEnglishMeetingRewrite(draft, edited)
+        } finally { onMain { assistant.finish() } }
+    }
+
     @Test fun offlineKeyboardInsertsOnlyAfterExplicitConfirmation() = withPublicModel { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            val preview = runKeyboardPrompt(entry.name, "question", "What is the capital of France?")
+            assertTrue(preview.contains("Paris", ignoreCase = true))
+            insertKeyboardPreview(editor, preview)
+        }
+    }
+
+    @Test fun offlineKeyboardRewritesTheEnglishDraftBeforeExplicitInsertion() = withPublicModel { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_rewrite)
+            onMain {
+                val rewriteLabel = context.getString(UiR.string.ai_action_rewrite)
+                val rewrite = walk(keyboard()).filterIsInstance<TextView>().single { it.text == rewriteLabel }
+                assertTrue("The keyboard must select Rewrite", rewrite.isSelected)
+            }
+            val draft = "Maple Library, Tuesday, 2:20 p.m. Three blue pens to bring. Also bring the sign-up form."
+            val edited = runKeyboardPrompt(entry.name, "rewrite_en", draft)
+            assertEnglishMeetingRewrite(draft, edited)
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
+    private fun assertEnglishMeetingRewrite(draft: String, edited: String) {
+        assertTrue("Rewrite must return a changed draft", edited.isNotBlank() && edited.trim() != draft)
+        assertTrue("Rewrite must keep the weekday", Regex("\\b(?:Tuesday|Tue)\\b", RegexOption.IGNORE_CASE).containsMatchIn(edited))
+        val time = Regex("14:20|2:20\\s*(?:p\\.?m\\.?|in the afternoon)", RegexOption.IGNORE_CASE)
+        assertTrue("Rewrite must keep the time", time.containsMatchIn(edited))
+        assertTrue("Rewrite must keep the place", edited.contains("Maple Library", ignoreCase = true))
+        val quantity = Regex("\\b(?:three|3) blue pens\\b", RegexOption.IGNORE_CASE)
+        assertTrue("Rewrite must keep the number and color", quantity.containsMatchIn(edited))
+        val form = Regex("\\b(?:sign[- ]?up|registration) form\\b", RegexOption.IGNORE_CASE)
+        assertTrue("Rewrite must keep the form", form.containsMatchIn(edited))
+    }
+
+    private fun withOfflineKeyboard(entry: LocalModelEntry, work: (InputFixtureActivity) -> Unit) {
         val original = shell("settings get secure default_input_method").trim()
         val ime = "${context.packageName}/dev.zeroinput.ime.ZeroInputService"
         shell("ime enable $ime")
@@ -122,24 +187,45 @@ class LocalModelUiPlatformTest {
             }
             graph.engineExecutor.submit {}.get(15, TimeUnit.SECONDS)
             instrumentation.waitForIdleSync()
-            onMain { keyboard().onAiDraftChanged(KeyboardAction.LiteralText("What is the capital of France?")) }
-            await(15_000) {
-                walk(keyboard()).filterIsInstance<TextView>().firstOrNull {
-                    it.isEnabled && it.text == it.context.getString(UiR.string.ai_submit)
-                }?.performClick() == true
-            }
-            await(RESPONSE_TIMEOUT_MILLIS) {
-                val result = keyboard().findViewById<TextView>(UiR.id.ai_result_text)
-                result?.text?.contains("Paris", ignoreCase = true) == true
-            }
-            onMain { assertTrue(editor.editor.text.isEmpty()) }
-            await(15_000) { keyboard().findViewById<View>(UiR.id.ai_insert_result)?.isEnabled == true }
-            onMain { assertTrue(keyboard().findViewById<View>(UiR.id.ai_insert_result).performClick()) }
-            await(15_000) { editor.editor.text.contains("Paris", ignoreCase = true) }
+            work(editor)
         } finally {
             onMain { editor.finish() }
             if (original.matches(Regex("[A-Za-z0-9._]+/[A-Za-z0-9._]+"))) shell("ime set $original")
         }
+    }
+
+    private fun runKeyboardPrompt(model: String, operation: String, text: String): String {
+        onMain { keyboard().onAiDraftChanged(KeyboardAction.LiteralText(text)) }
+        fun submitButton() = walk(keyboard()).filterIsInstance<TextView>().single {
+            it.text == it.context.getString(UiR.string.ai_submit)
+        }
+        await(15_000) { submitButton().isEnabled }
+        val started = SystemClock.elapsedRealtime()
+        onMain {
+            val draft = keyboard().findViewById<TextView>(UiR.id.ai_draft_text)
+            assertTrue("The keyboard must display the submitted draft", draft.text.toString() == text)
+            val submit = submitButton()
+            assertTrue("The offline keyboard request must start", submit.performClick() && !submit.isEnabled)
+        }
+        await(RESPONSE_TIMEOUT_MILLIS) {
+            val view = keyboard()
+            view.findViewById<View>(UiR.id.ai_insert_result).isEnabled ||
+                (submitButton().isEnabled && view.findViewById<TextView>(UiR.id.ai_result_text).text.isNotBlank())
+        }
+        recordResponseTime(model, operation, started)
+        return onMain {
+            val view = keyboard()
+            assertTrue("The offline keyboard must return an insertable preview",
+                view.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+            view.findViewById<TextView>(UiR.id.ai_result_text).text.toString()
+        }
+    }
+
+    private fun insertKeyboardPreview(editor: InputFixtureActivity, preview: String) {
+        onMain { assertTrue("Preview must leave the source editor empty", editor.editor.text.isEmpty()) }
+        await(15_000) { keyboard().findViewById<View>(UiR.id.ai_insert_result)?.isEnabled == true }
+        onMain { assertTrue(keyboard().findViewById<View>(UiR.id.ai_insert_result).performClick()) }
+        await(15_000) { editor.editor.text.toString() == preview }
     }
 
     @Test fun settingsRemoveModelWhileAnExistingReaderKeepsItsLease() = withPublicModel { entry ->
@@ -333,12 +419,16 @@ class LocalModelUiPlatformTest {
             assertTrue("The offline request must start", stop.isEnabled)
         }
         await(RESPONSE_TIMEOUT_MILLIS) { !stop.isEnabled }
+        recordResponseTime(model, operation, started)
+        return onMain { assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.toString() }
+    }
+
+    private fun recordResponseTime(model: String, operation: String, started: Long) {
         instrumentation.sendStatus(0, Bundle().apply {
             putString("ui_model", model)
             putString("ui_operation", operation)
             putLong("ui_response_ms", SystemClock.elapsedRealtime() - started)
         })
-        return onMain { assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.toString() }
     }
 
     private fun save(config: AiConfiguration) {

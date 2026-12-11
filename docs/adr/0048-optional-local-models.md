@@ -28,6 +28,12 @@ require explicit opt-in. Local history uses a dedicated encrypted store, and
 changing routes clears the current draft and output. AI-data clearing cancels
 inference and clears both histories. Model files have their own removal action.
 
+The v3 Qwen and Phi chat contracts ask the model to rewrite non-Han drafts in
+its own words and turn fragments into complete sentences. The prior contract
+could return English notes verbatim. Both editing actions still direct the
+model to preserve stated facts. Model-conditioned carriers use a separate
+profile.
+
 Explicit text and dictation requests check Android memory pressure on the model
 worker. When Android reports low memory, the request stops before loading
 weights or starting the microphone. The worker checks again before invoking a
