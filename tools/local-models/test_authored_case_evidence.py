@@ -4,12 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from authored_case_evidence import ORDINARY_SEED, REPLAY_CHECKS, assemble
+from authored_case_evidence import EMPTY_ROW_SHA256, OPENING_ONLY_REPLAY_CHECK, ORDINARY_SEED, REPLAY_CHECKS, assemble
 from authored_source_corpus import candidates, locked_openings
-from carrier_corpus_audit import corpus
+from carrier_corpus_audit import AUTHORED_LAYOUT, corpus, document_parts, evaluate, plan
 
 
 PROFILE = 'a' * 64
+PARTITION = [7, 26, 25, 26, 26, 26, 0, 26]
 
 
 class AuthoredCaseEvidenceTest(unittest.TestCase):
@@ -180,6 +181,86 @@ class AuthoredCaseEvidenceTest(unittest.TestCase):
         self.assertFalse(result['complete_plan'])
         self.assertEqual(len(result['rejected']), 2)
         self.assertTrue(all('sole fixture input' in row['reason'] for row in result['rejected']))
+
+    def _verbatim_section_captures(self):
+        self._source_conditioned_receipts()
+        locked_plan = json.loads(self.plan.read_bytes()) | {'part_bytes': PARTITION, 'fact_challenge': 'source-conditioned'}
+        self.write(self.plan, locked_plan)
+        for folder in self.captures.iterdir():
+            carrier, rewrite = folder / 'topic-carrier.txt', folder / 'native-ordinary-rewrite.txt'
+            for path in (carrier, rewrite):
+                blocks = path.read_bytes().split(b'\n\n## ')
+                blocks[6] = blocks[6].partition(b'\n\n')[0]
+                path.write_bytes(b'\n\n## '.join(blocks))
+            for name in ('android-send.json', 'windows-receive.json'):
+                path = folder / name
+                receipt = json.loads(path.read_bytes())
+                receipt.update(carrier_bytes=carrier.stat().st_size, carrier_sha256=sha256(carrier.read_bytes()).hexdigest())
+                receipt['sections'][6].update(tokens=0, bytes=0, row_sha256=EMPTY_ROW_SHA256)
+                if name.endswith('receive.json'):
+                    receipt[OPENING_ONLY_REPLAY_CHECK] = True
+                self.write(path, receipt)
+            path = folder / 'windows-rewrite.json'
+            self.write(path, json.loads(path.read_bytes()) | {'bytes': rewrite.stat().st_size,
+                                                             'rewrite_sha256': sha256(rewrite.read_bytes()).hexdigest()})
+
+    def test_verbatim_section_stays_verbatim_in_all_scored_documents(self):
+        self._verbatim_section_captures()
+        result = self.assemble()
+        self.assertTrue(result['complete_plan'])
+        self.assertEqual(result['part_bytes'], PARTITION)
+        manifest = self.output / 'manifest.json'
+        recorded, _ = corpus(manifest)
+        self.assertEqual(recorded['part_bytes'], PARTITION)
+        # The legacy staging layout keeps each split in its own directory.
+        audit_dir = self.root / 'audit-input'
+        audit_dir.mkdir()
+        for case in recorded['cases']:
+            for role in ('carrier', 'ordinary', 'rewrite'):
+                filename = case[role]['name']
+                raw = (self.output / case['split'] / filename).read_bytes()
+                openings, bodies = document_parts(raw.decode('utf-8'), AUTHORED_LAYOUT, part_bytes=PARTITION)
+                self.assertEqual(bodies[6], '')
+                self.assertTrue(all(openings))
+                self.assertEqual(sum(bool(body) for body in bodies), 7)
+                (audit_dir / filename).write_bytes(raw)
+        report = evaluate(manifest, audit_dir, plan(manifest, audit_dir))
+        self.assertEqual(report['holdout_pairs'], 1)
+        self.assertFalse(report['enough_pairs'])
+
+    def test_verbatim_section_rejects_model_rows_or_missing_authentication_check(self):
+        self._verbatim_section_captures()
+        sender = self.captures / 'bridges/android-send.json'
+        receipt = json.loads(sender.read_bytes())
+        receipt['sections'][6]['row_sha256'] = 'f' * 64
+        self.write(sender, receipt)
+        receiver = self.captures / 'hiring/windows-receive.json'
+        receipt = json.loads(receiver.read_bytes())
+        receipt.pop(OPENING_ONLY_REPLAY_CHECK)
+        self.write(receiver, receipt)
+        result = self.assemble()
+        self.assertFalse(result['complete_plan'])
+        self.assertIn('visible continuation', result['rejected'][0]['reason'])
+        self.assertIn('Independent replay evidence', result['rejected'][1]['reason'])
+
+    def test_verbatim_section_rejects_a_generated_rewrite_body(self):
+        self._verbatim_section_captures()
+        path = self.captures / 'bridges/native-ordinary-rewrite.txt'
+        blocks = path.read_bytes().split(b'\n\n## ')
+        blocks[6] += '\n\n這是改寫後的內容。'.encode('utf-8')
+        path.write_bytes(b'\n\n## '.join(blocks))
+        result = self.assemble()
+        self.assertEqual(len(result['rejected']), 1)
+        self.assertIn('section partition', result['rejected'][0]['reason'])
+
+    def test_invalid_verbatim_partition_is_rejected_before_staging(self):
+        base = json.loads(self.plan.read_bytes())
+        for partition in (None, [*PARTITION[:-1], 25], [*PARTITION[:-2], False, 26], [0, *PARTITION[1:-1], 33]):
+            with self.subTest(partition=partition):
+                self.write(self.plan, base | {'part_bytes': partition})
+                with self.assertRaisesRegex(ValueError, 'partition'):
+                    self.assemble()
+                self.assertFalse(self.output.exists())
         self.assertFalse((self.output / 'manifest.json').exists())
 
 

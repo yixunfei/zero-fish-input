@@ -30,21 +30,35 @@ IDENTIFIER_ASCII = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 SHA256_HEX = re.compile('[0-9a-f]{64}')
 
 
-def document_parts(text, layout=WINDOW_LAYOUT):
+def audit_partition(layout, part_bytes=None):
+    if part_bytes is None:
+        return PARTITIONS[layout]
+    if layout != AUTHORED_LAYOUT or not isinstance(part_bytes, (list, tuple)):
+        raise ValueError('Only the authored layout accepts an explicit byte partition')
+    partition = tuple(part_bytes)
+    if sections.checked_parts(partition) != len(PAIRED_PART_BYTES):
+        raise ValueError('Expected the complete authored section count')
+    return partition
+
+
+def document_parts(text, layout=WINDOW_LAYOUT, *, part_bytes=None):
+    partition = audit_partition(layout, part_bytes)
     blocks = text.split(sections.SECTION_BREAK)
-    count = len(PARTITIONS[layout])
+    count = len(partition)
     if len(blocks) != count:
         raise ValueError(f'Expected one complete public document with {count} sections')
     openings, bodies = [], []
-    for index, block in enumerate(blocks):
+    for index, (block, length) in enumerate(zip(blocks, partition, strict=True)):
         full = block if index == 0 else sections.HEADING + block
         opening, separator, body = full.partition(PARAGRAPH_BREAK)
-        if not opening.startswith(sections.HEADING) or not separator or not body.strip():
-            raise ValueError('Expected an authored opening and complete body in each section')
+        if bool(length) != bool(separator and body.strip()) or (not length and separator):
+            raise ValueError('The visible body does not match the selected section partition')
+        if not opening.startswith(sections.HEADING):
+            raise ValueError('Expected an authored section heading')
         openings.append(opening)
         bodies.append(body)
     if layout == AUTHORED_LAYOUT:
-        validate_authored_openings(tuple(openings))
+        validate_authored_openings(tuple(openings), part_bytes=partition)
     return tuple(openings), tuple(bodies)
 
 
@@ -58,7 +72,7 @@ def has_confusable_identifier(text):
 
 
 def surface_scores(raw, bodies):
-    body = '\n\n'.join(bodies)
+    body = '\n\n'.join(paragraph for paragraph in bodies if paragraph)
     surface = surface_metrics(body)
     punctuation = [char for char in body if unicodedata.category(char).startswith('P')]
     clauses = [clause.strip() for clause in CLAUSE_END.split(body) if clause.strip()]
@@ -99,6 +113,9 @@ def corpus(manifest):
     layout = data.get('layout', WINDOW_LAYOUT)
     if not isinstance(layout, str) or layout not in PARTITIONS:
         raise ValueError('Unknown public document layout')
+    if 'part_bytes' in data and not isinstance(data['part_bytes'], list):
+        raise ValueError('Expected an array for the authored byte partition')
+    partition = audit_partition(layout, data.get('part_bytes'))
     identifiers, digests, groups = set(), set(), {}
     for case in data['cases']:
         split = case['split']
@@ -108,7 +125,7 @@ def corpus(manifest):
         envelope_size, payload_size = case['envelope_bytes'], case['payload_bytes']
         if type(envelope_size) is not int or type(payload_size) is not int or not 0 <= payload_size < envelope_size:
             raise ValueError('Expected payload and authenticated envelope sizes')
-        if layout == AUTHORED_LAYOUT and envelope_size != sum(PARTITIONS[layout]):
+        if layout == AUTHORED_LAYOUT and envelope_size != sum(partition):
             raise ValueError('The authored layout requires the complete authenticated envelope')
         for kind in ('source_group', 'template_group'):
             group = case[kind]
@@ -131,11 +148,12 @@ def source_digest(openings):
     return sha256(source).hexdigest()
 
 
-def measure(corpus_directory, cases, layout=WINDOW_LAYOUT):
+def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None):
+    partition = audit_partition(layout, part_bytes)
     measured, openings_used, sources_used = [], set(), set()
     for case in cases:
         surfaces = {role: read_surface(corpus_directory, case[role]) for role in ROLES}
-        blocks = {role: document_parts(text, layout) for role, text in surfaces.items()}
+        blocks = {role: document_parts(text, layout, part_bytes=part_bytes) for role, text in surfaces.items()}
         openings, body = blocks['carrier']
         if openings in openings_used:
             raise ValueError('The authored document is reused within this split')
@@ -150,7 +168,7 @@ def measure(corpus_directory, cases, layout=WINDOW_LAYOUT):
             'surface_utf8_bytes': {role: len(text.encode('utf-8')) for role, text in surfaces.items()},
             'body_codepoints': {role: sum(map(len, paragraphs)) for role, (_, paragraphs) in blocks.items()},
             'scores': {role: surface_scores(surfaces[role], paragraphs) for role, (_, paragraphs) in blocks.items()},
-            'opening_sha256': sha256(sections.envelope_context(openings, part_bytes=PARTITIONS[layout])).hexdigest(),
+            'opening_sha256': sha256(sections.envelope_context(openings, part_bytes=partition)).hexdigest(),
         }
         if layout == AUTHORED_LAYOUT:
             source = source_digest(openings)
@@ -169,7 +187,8 @@ def hits(data, role, feature, threshold):
 def plan(manifest, corpus_directory):
     data, digest = corpus(manifest)
     layout = data.get('layout', WINDOW_LAYOUT)
-    cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'], layout)
+    cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'], layout,
+                    part_bytes=data.get('part_bytes'))
     threshold = dict.fromkeys(FIXED, 1)
     for feature in SCORED:
         ordinary = sorted((row['scores']['ordinary'][feature] for row in cases), reverse=True)
@@ -220,7 +239,7 @@ def evaluate(manifest, corpus_directory, calibrated):
                 or len(set(source_digests)) != count):
             raise ValueError('Threshold plan is missing distinct calibration sources')
     held_cases = [case for case in data['cases'] if case['split'] == 'holdout']
-    cases = measure(corpus_directory, held_cases, layout)
+    cases = measure(corpus_directory, held_cases, layout, part_bytes=data.get('part_bytes'))
     if set(calibrated['calibration_openings']).intersection(row['opening_sha256'] for row in cases):
         raise ValueError('The authored document is reused across splits')
     if layout == AUTHORED_LAYOUT and set(source_digests).intersection(row['source_sha256'] for row in cases):

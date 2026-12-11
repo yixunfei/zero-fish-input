@@ -7,7 +7,7 @@ from pathlib import Path
 from audit_window_surfaces import SENTENCE_END
 from authored_source_corpus import (ID, INVENTORY_KIND, SECTION_COUNT, VERSION, bounded_file, canonical_json,
                                     locked_openings, normalized_key, read_json)
-from carrier_corpus_audit import AUTHORED_LAYOUT, SHA256_HEX, SPLITS, document_parts, read_surface
+from carrier_corpus_audit import AUTHORED_LAYOUT, SHA256_HEX, SPLITS, audit_partition, document_parts, read_surface
 from interval_reference import MAX_CARRIER_UTF8, PARAGRAPH_BREAK, visible_bytes
 from sectioned_reference import ENVELOPE_BYTES
 
@@ -22,6 +22,8 @@ COMMON_REPLAY_CHECKS = (
 REPLAY_CHECKS = COMMON_REPLAY_CHECKS + ('changed_fact_reached_authentication_with_original_ciphertext_and_failed',)
 DEFAULT_FACT_CHALLENGE = 'authenticated-context'
 SOURCE_CONDITIONED_FACT_CHALLENGE = 'source-conditioned'
+OPENING_ONLY_REPLAY_CHECK = 'changed_opening_only_reached_authentication_with_original_ciphertext_and_failed'
+EMPTY_ROW_SHA256 = sha256(b'[]').hexdigest()
 FACT_CHALLENGE_CHECKS = {
     DEFAULT_FACT_CHALLENGE: REPLAY_CHECKS,
     SOURCE_CONDITIONED_FACT_CHALLENGE: COMMON_REPLAY_CHECKS + (
@@ -38,11 +40,13 @@ def sentence_prefix(body, target):
 
 
 def matched_control(openings, targets, bodies):
-    selected = tuple(sentence_prefix(body, len(target)) for target, body in zip(targets, bodies, strict=True))
+    selected = tuple(sentence_prefix(body, len(target)) if target else ''
+                     for target, body in zip(targets, bodies, strict=True))
     control_length, carrier_length = sum(map(len, selected)), sum(map(len, targets))
     if not 4 * carrier_length <= 5 * control_length <= 6 * carrier_length:
         raise ValueError('Control body length differs from its carrier by more than 20 percent')
-    return visible_bytes('\n\n'.join(f'{opening}\n\n{body}' for opening, body in zip(openings, selected, strict=True)))
+    return visible_bytes(PARAGRAPH_BREAK.join(PARAGRAPH_BREAK.join((opening, body)) if body else opening
+                                              for opening, body in zip(openings, selected, strict=True)))
 
 
 def ordinary_bodies(folder, openings):
@@ -61,30 +65,35 @@ def ordinary_bodies(folder, openings):
     return bodies, digest
 
 
-def public_document(raw):
+def public_document(raw, *, part_bytes=None):
     text = raw.decode('utf-8')
     visible_bytes(text)
-    return document_parts(text, AUTHORED_LAYOUT)
+    return document_parts(text, AUTHORED_LAYOUT, part_bytes=part_bytes)
 
 
-def validate_sender(sender, profile, raw, bodies):
+def validate_sender(sender, profile, raw, bodies, *, part_bytes=None):
     if (sender['released'] is not True or sender['profile'] != profile or sender['envelope_bytes'] != ENVELOPE_BYTES
             or not SHA256_HEX.fullmatch(sender['envelope_sha256']) or sender['carrier_bytes'] != len(raw)
             or sender['carrier_sha256'] != sha256(raw).hexdigest()):
         raise ValueError('Sender evidence does not match the selected public carrier')
     if len(sender['sections']) != SECTION_COUNT:
         raise ValueError('Sender evidence must cover every section')
-    for index, (body, section) in enumerate(zip(bodies, sender['sections'], strict=True), 1):
-        if (section['section'] != index or section['bytes'] != len(body.encode('utf-8'))
-                or type(section['tokens']) is not int or section['tokens'] < 1
-                or not SHA256_HEX.fullmatch(section['row_sha256'])):
+    partition = audit_partition(AUTHORED_LAYOUT, part_bytes)
+    for index, (body, section, length) in enumerate(zip(bodies, sender['sections'], partition, strict=True), 1):
+        tokens, size, row_sha256 = section['tokens'], section['bytes'], section['row_sha256']
+        tokens_match = type(tokens) is int and (tokens > 0 if length else tokens == 0)
+        if (section['section'] != index or type(size) is not int or size != len(body.encode('utf-8'))
+                or bool(body) != bool(length) or not tokens_match or not SHA256_HEX.fullmatch(row_sha256)
+                or (not length and row_sha256 != EMPTY_ROW_SHA256)):
             raise ValueError('Sender section evidence does not match the visible continuation')
 
 
-def validate_receiver(sender, receiver, *, fact_challenge=DEFAULT_FACT_CHALLENGE):
+def validate_receiver(sender, receiver, *, fact_challenge=DEFAULT_FACT_CHALLENGE, part_bytes=None):
     checks = FACT_CHALLENGE_CHECKS.get(fact_challenge) if isinstance(fact_challenge, str) else None
     if checks is None:
         raise ValueError('Unknown protected fact challenge')
+    if 0 in audit_partition(AUTHORED_LAYOUT, part_bytes):
+        checks += (OPENING_ONLY_REPLAY_CHECK,)
     if (any(receiver.get(field) != sender[field] for field in REPLAY_FIELDS)
             or receiver.get('sender_openings_fixture_present') is not False
             or any(receiver.get(check) is not True for check in checks)):
@@ -94,7 +103,8 @@ def validate_receiver(sender, receiver, *, fact_challenge=DEFAULT_FACT_CHALLENGE
         raise ValueError('The source-conditioned receiver must record the carrier as its sole fixture input')
 
 
-def capture_case(inventory, sources, folder, selected, profile, *, fact_challenge=DEFAULT_FACT_CHALLENGE):
+def capture_case(inventory, sources, folder, selected, profile, *, fact_challenge=DEFAULT_FACT_CHALLENGE,
+                 part_bytes=None):
     name = selected['id']
     sender, sender_digest = read_json(folder / f"{selected['sender']}-send.json")
     if sender['released'] is False:
@@ -103,17 +113,17 @@ def capture_case(inventory, sources, folder, selected, profile, *, fact_challeng
     expected = locked_openings(inventory, sources, name, titles)
     frozen = bounded_file(folder / 'sender' / 'frozen-author-openings.txt', MAX_CARRIER_UTF8)
     raw = bounded_file(folder / 'topic-carrier.txt', MAX_CARRIER_UTF8)
-    openings, bodies = public_document(raw)
+    openings, bodies = public_document(raw, part_bytes=part_bytes)
     if (sha256(expected).hexdigest() != selected['openings_sha256'] or frozen != expected
             or openings != tuple(expected.decode('utf-8').rstrip('\n').split(PARAGRAPH_BREAK))):
         raise ValueError('The sender or carrier changed the locked public source bytes')
-    validate_sender(sender, profile, raw, bodies)
+    validate_sender(sender, profile, raw, bodies, part_bytes=part_bytes)
     receiver, receiver_digest = read_json(folder / f"{selected['receiver']}-receive.json")
-    validate_receiver(sender, receiver, fact_challenge=fact_challenge)
+    validate_receiver(sender, receiver, fact_challenge=fact_challenge, part_bytes=part_bytes)
     ordinary, ordinary_digest = ordinary_bodies(folder, openings)
     rewritten, rewrite_digest = read_json(folder / f"{selected['rewrite']}-rewrite.json")
     rewrite = bounded_file(folder / 'native-ordinary-rewrite.txt', MAX_CARRIER_UTF8)
-    rewrite_openings, rewrite_bodies = public_document(rewrite)
+    rewrite_openings, rewrite_bodies = public_document(rewrite, part_bytes=part_bytes)
     if (rewritten['profile'] != profile or rewritten['sections'] != SECTION_COUNT or rewritten['bytes'] != len(rewrite)
             or rewritten['rewrite_sha256'] != sha256(rewrite).hexdigest() or rewrite_openings != openings):
         raise ValueError('The rewrite differs from the declared profile or the locked opening')
@@ -136,6 +146,10 @@ def assemble(inventory, sources, captures, plan_path, destination):
     fact_challenge = plan.get('fact_challenge', DEFAULT_FACT_CHALLENGE)
     if not isinstance(fact_challenge, str) or fact_challenge not in FACT_CHALLENGE_CHECKS:
         raise ValueError('Unknown protected fact challenge in the case plan')
+    part_bytes = plan.get('part_bytes')
+    if 'part_bytes' in plan and not isinstance(part_bytes, list):
+        raise ValueError('Expected an array for the authored byte partition')
+    audit_partition(AUTHORED_LAYOUT, part_bytes)
     selected = plan['cases']
     by_id = {row['id']: row for row in data['records']}
     if (not selected or len({case['id'] for case in selected}) != len(selected)
@@ -150,7 +164,7 @@ def assemble(inventory, sources, captures, plan_path, destination):
         name = case['id']
         try:
             docs, evidence = capture_case(inventory, sources, captures / name, case, plan['profile'],
-                                          fact_challenge=fact_challenge)
+                                          fact_challenge=fact_challenge, part_bytes=part_bytes)
         except FileNotFoundError as error:
             pending.append({'id': name, 'missing': Path(error.filename).name})
         except (KeyError, TypeError, ValueError) as error:
@@ -162,14 +176,16 @@ def assemble(inventory, sources, captures, plan_path, destination):
               'pending': pending, 'rejected': rejected, 'complete_plan': not pending and not rejected}
     if 'fact_challenge' in plan:
         result['fact_challenge'] = fact_challenge
+    if part_bytes is not None:
+        result['part_bytes'] = part_bytes
     destination.mkdir(parents=True, exist_ok=False)
     if result['complete_plan']:
-        materialize(plan['profile'], complete, destination)
+        materialize(plan['profile'], complete, destination, part_bytes=part_bytes)
     (destination / 'cohort-status.json').write_bytes(canonical_json(result))
     return result
 
 
-def materialize(profile, completed, destination):
+def materialize(profile, completed, destination, *, part_bytes=None):
     cases = []
     for split in SPLITS:
         (destination / split).mkdir()
@@ -184,6 +200,8 @@ def materialize(profile, completed, destination):
             entry[role] = {'name': filename, 'sha256': sha256(data).hexdigest()}
         cases.append(entry)
     manifest = {'version': VERSION, 'profile': profile, 'layout': AUTHORED_LAYOUT, 'language': 'zh', 'cases': cases}
+    if part_bytes is not None:
+        manifest['part_bytes'] = part_bytes
     (destination / 'manifest.json').write_bytes(canonical_json(manifest))
 
 

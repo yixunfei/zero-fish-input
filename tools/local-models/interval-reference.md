@@ -881,6 +881,15 @@ their original case selection and yield only a status report. These checks
 use the reports produced by the actual model runs. Human naturalness review
 and the corpus size gate still apply to the resulting documents.
 
+An authored plan can declare its eight-entry `part_bytes` array. A zero-byte
+section must remain verbatim in the carrier and both controls. Its sender
+and receiver report zero generated tokens and the digest of an empty row
+list. The receiver also checks that changing a fact in a verbatim section
+reconstructs the original ciphertext and fails authentication. The staged
+manifest carries the same partition so both scoring splits use the seven
+active sections in the opening-only pilot. The complete envelope remains
+162 bytes.
+
 The three-work locked Traditional Chinese cohort advanced from one verified
 case and two pending cases to all three verified. For the new building
 research calibration, Android produced a 6,531-byte carrier with 931 matching
@@ -1002,7 +1011,8 @@ of the captured Qwen3-1.7B prefix with the pinned native model, the first
 offending `」` followed 119 body tokens. The old row admitted that token.
 The filtered row dropped it and still admitted 24 canonical choices, the
 same number as the original row. All eight ordinary continuations from the
-same prompt passed the filter. This verifies one replayed choice. A full
+same prompt passed the filter. Android x86_64 batched replay matched the
+Windows logit bins and both integer rows exactly at that position. A full
 carrier and factual review for this profile are still pending.
 
 An authored case plan can declare the protected fact challenge for its exact
