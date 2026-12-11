@@ -34,6 +34,13 @@ could return English notes verbatim. Both editing actions still direct the
 model to preserve stated facts. Model-conditioned carriers use a separate
 profile.
 
+The offline Android API 29 x86_64 checks exercised all four pinned text
+models in both the desktop assistant and the keyboard. The English note
+rewrites kept the weekday, time, place, pen count and color, and signup form.
+The keyboard left the source editor empty during preview and inserted the
+exact preview after confirmation. The two larger models loaded both verified
+GGUF shards for these checks.
+
 Explicit text and dictation requests check Android memory pressure on the model
 worker. When Android reports low memory, the request stops before loading
 weights or starting the microphone. The worker checks again before invoking a
