@@ -17,6 +17,8 @@ TOKEN_BASE = 0x110000
 OPTIONS = 16
 LONG_CLAUSE_OPTIONS = 128
 LONG_CLAUSE_UNITS = 10
+VARIED_CLAUSE_OPTIONS = 64
+VARIED_LONG_CLAUSE_OPTIONS = 48
 MIN_SENTENCE_UNITS = 16
 PARAGRAPH_UNITS = 145
 MIN_FINAL_PARAGRAPH_UNITS = 48
@@ -118,6 +120,26 @@ class LongClauseWindowGrammar(WindowGrammar):
         if len(longer) >= OPTIONS:
             options = longer
         return spread_choices(options, position, LONG_CLAUSE_OPTIONS)
+
+
+class VariedLongClauseWindowGrammar(LongClauseWindowGrammar):
+    """Rank reviewed choices against the clauses visible anywhere so far."""
+    def __init__(self):
+        super().__init__()
+        self.fourgrams = {token: frozenset(word[index:index + 4] for index in range(len(word) - 3))
+                          for word, token in self.ids.items()}
+
+    def allowed(self, state, used, position, *, preserve_follow_up=False):
+        if not used or not self.endings[state]:
+            return super().allowed(state, used, position, preserve_follow_up=preserve_follow_up)
+        options = self.available(state, used, preserve_follow_up=preserve_follow_up)
+        observed = frozenset().union(*(self.fourgrams[token] for token in used))
+        # Equal scores retain the frozen grammar order. The visible set affects
+        # scores only, so sender and receiver can collect it independently.
+        ranked = sorted(options, key=lambda token: len(self.fourgrams[token] & observed))
+        longer = tuple(token for token in ranked if token in self.long_clauses)
+        chosen = frozenset(ranked[:VARIED_CLAUSE_OPTIONS]).union(longer[:VARIED_LONG_CLAUSE_OPTIONS])
+        return tuple(token for token in options if token in chosen)
 
 
 class WindowModel:

@@ -6,7 +6,7 @@ from check_window_envelope import OPENINGS, PROFILE, fixture_model
 import sectioned_reference as sections
 from window_interval_reference import (
     COMMA, LONG_CLAUSE_OPTIONS, LONG_CLAUSE_UNITS, STOP, FirstTokenRanker, LongClauseWindowGrammar,
-    ParagraphWindowModel, balanced_weights, prepare_visible_rankings,
+    ParagraphWindowModel, VariedLongClauseWindowGrammar, balanced_weights, prepare_visible_rankings,
 )
 
 
@@ -172,6 +172,41 @@ class TestWindowInterval(unittest.TestCase):
         receiver = ParagraphWindowModel(LongClauseWindowGrammar(), balanced_weights)
         self.assertEqual(sections.decode(carrier, profile, public_root, receiver, authenticate,
                                          section_predictor=receiver.without_earlier_clauses), MESSAGE)
+
+    def test_varied_choices_use_earlier_visible_history_and_keep_required_follow_ups(self):
+        grammar = VariedLongClauseWindowGrammar()
+        history = tuple(grammar.ids.values())[::96]
+        used = frozenset(history)
+        repeated = frozenset().union(*(grammar.fourgrams[token] for token in used))
+
+        def choose(state, seen):
+            return grammar.allowed(state, seen, 0, preserve_follow_up=True)
+
+        def overlap(row):
+            return sum(len(grammar.fourgrams[token] & repeated) for token in row) / len(row)
+
+        varied = choose(0, used)
+        self.assertEqual(varied, choose(0, tuple(reversed(history))))
+        self.assertNotEqual(varied, choose(0, frozenset()))
+        self.assertTrue(used.isdisjoint(varied))
+        wider = LongClauseWindowGrammar()
+        choices = wider.allowed(0, used, 0, preserve_follow_up=True)
+        self.assertLess(overlap(varied), overlap(choices))
+        for state, ending in enumerate(grammar.endings):
+            if not ending:
+                self.assertEqual(choose(state, used), wider.allowed(state, used, 0, preserve_follow_up=True))
+
+    def test_varied_profile_recovers_the_complete_frame_from_visible_sections(self):
+        profile = signature(b'public varied clause fixture', SALT, PROFILE, b'')
+        payload = MESSAGE + signature(MESSAGE, SALT, profile, sections.envelope_context(OPENINGS))
+        sender = ParagraphWindowModel(VariedLongClauseWindowGrammar(), balanced_weights)
+        carrier = sections.encode(OPENINGS, payload, SALT, profile, public_root, sender,
+                                  section_predictor=sender.without_earlier_clauses)
+        receiver = ParagraphWindowModel(VariedLongClauseWindowGrammar(), balanced_weights)
+        self.assertEqual(sections.decode(carrier, profile, public_root, receiver, authenticate,
+                                         section_predictor=receiver.without_earlier_clauses), MESSAGE)
+        with self.assertRaises(ValueError):
+            sections.decode(carrier, profile, public_root, receiver, authenticate)
 
 
 if __name__ == '__main__':

@@ -397,6 +397,42 @@ An exploratory balanced-weight lookback filter reduced median four-gram
 reuse from 28.4% to 24.7% on eight full-size public frames. All eight opened.
 Its phrase diversity and performance with real model weights remain open.
 
+## Clause diversity across visible sections
+
+`VariedLongClauseWindowGrammar` collects the four-grams of all reviewed
+clauses visible so far, including completed sections. At a state that can
+end a sentence the candidate score counts distinct four-grams already seen.
+It keeps the 64 lowest-scoring clauses and includes up to 48 of the
+lowest-scoring clauses of at least ten code points. The frozen review order
+breaks ties. The profile binds these rules. At a state requiring a follow-up
+it uses the earlier eligibility rule, including its shorter phrases.
+Sender and receiver compute the same set from visible clauses.
+
+In the balanced-weight comparison, all eight complete public frames opened
+for each of six candidate policies. The selected rule reduced the median
+within-section share of repeated four-grams from 28.6% to 6.2% and the
+whole-document share from 51.5% to 17.5%. Median carrier size decreased from
+9,329 to 6,694 bytes. Selecting only by repetition yielded shorter clauses.
+Keeping the longer-clause inventory reduced within-section reuse to 22.4%
+at its best tested setting. These measurements come from one public source
+group and measure lexical diversity.
+
+With real Qwen3-0.6B scores and the application passphrase envelope, the
+Android x86_64 sender's carrier was 7,391 bytes, compared with 9,936 bytes
+for the preceding profile. All four authored openings stayed byte-exact.
+Windows and the emulated Android ARM64 probe matched all 267 integer rows
+and independently authenticated all 162 ciphertext bytes. Both receivers
+rejected wrong mapping and envelope passphrases. All 60 host reference tests
+passed.
+Within-section four-gram reuse fell from 30.8% to 6.4%, and whole-document
+reuse from 50.8% to 18.9%. The mean clause length across sections fell from
+9.69 to 7.44 code points when measured by the median of section means. Four
+ordinary outputs drawn from the same grammar had 7.3% median within-section
+reuse. The carrier still repeatedly switches among the same kinds of
+observation. A 12-section blind packet pairs each full carrier section with
+an ordinary Qwen3-1.7B control and a non-encoding grammar control. Independent
+ratings and source-separated examples remain open.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
