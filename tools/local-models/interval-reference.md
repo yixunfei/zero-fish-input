@@ -812,6 +812,45 @@ and overlapped the Android receiver, while the serial run followed. These
 are single-run reference measurements of encoding. All 97 reference tests
 passed.
 
+## Completed case evidence for authored cohorts
+
+`authored_case_evidence.py INVENTORY SOURCE_DIR CAPTURE_DIR PLAN OUTPUT`
+checks a version 1 plan tied to the exact source inventory digest and model
+profile. Each selected work names its sender, receiver, and rewrite capture
+platforms and the digest of its authored openings. The assessor recreates
+the openings from the locked source byte ranges. It checks the carrier and
+sender report, all section row digests against the independent receiver,
+the receiver's rejection checks, and the absence of the sender fixture at
+its receiver input path as reported by that run.
+
+Ordinary controls use the locked seed. The native rewrite uses the same
+profile. Both preserve every opening and use complete sentence prefixes
+matched to the carrier body lengths. The assessor reads the stored
+captures without rerunning inference. Every selected case is either ready,
+pending evidence, or rejected. A status report includes the verified input
+digests. A complete plan also stages the two splits in separate directories
+and writes a manifest for `carrier_corpus_audit.py`. Incomplete plans keep
+their original case selection and yield only a status report. These checks
+use the reports produced by the actual model runs. Human naturalness review
+and the corpus size gate still apply to the resulting documents.
+
+The three-work locked Traditional Chinese cohort advanced from one verified
+case and two pending cases to all three verified. For the new building
+research calibration, Android produced a 6,531-byte carrier with 931 matching
+integer rows. For the labor outlook holdout, two Windows workers produced a
+5,909-byte carrier with 908 matching rows on the independent Android receiver.
+Both recovered the complete 162-byte authenticated envelope and rejected a
+changed original date after reconstructing the same ciphertext. Both have
+ordinary controls and native rewrites matched by body length. The first
+carrier preserved its encoded line breaks through the strict sentence tail.
+
+Calibration read only the building research case. The two withheld cases
+came from the Examination Yuan and the National Development Council. The
+selected short-clause detector flagged both held-out carriers, both ordinary
+controls and one same-rule rewrite. This small study fails the proposed
+operating point. The three completed cases have an anonymous reading packet
+with the source openings intact. All 100 reference tests passed.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
