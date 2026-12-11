@@ -21,9 +21,12 @@ COMMON_REPLAY_CHECKS = (
 )
 REPLAY_CHECKS = COMMON_REPLAY_CHECKS + ('changed_fact_reached_authentication_with_original_ciphertext_and_failed',)
 DEFAULT_FACT_CHALLENGE = 'authenticated-context'
+SOURCE_CONDITIONED_FACT_CHALLENGE = 'source-conditioned'
 FACT_CHALLENGE_CHECKS = {
     DEFAULT_FACT_CHALLENGE: REPLAY_CHECKS,
-    'source-conditioned': COMMON_REPLAY_CHECKS + ('changed_fact_changed_model_input', 'changed_fact_rejected_without_plaintext'),
+    SOURCE_CONDITIONED_FACT_CHALLENGE: COMMON_REPLAY_CHECKS + (
+        'changed_fact_changed_model_input', 'changed_fact_rejected_without_plaintext',
+    ),
 }
 
 
@@ -86,6 +89,9 @@ def validate_receiver(sender, receiver, *, fact_challenge=DEFAULT_FACT_CHALLENGE
             or receiver.get('sender_openings_fixture_present') is not False
             or any(receiver.get(check) is not True for check in checks)):
         raise ValueError('Independent replay evidence does not verify the carrier and rejection cases')
+    if (fact_challenge == SOURCE_CONDITIONED_FACT_CHALLENGE
+            and receiver.get('receiver_fixture_inputs') != ['topic-carrier.txt']):
+        raise ValueError('The source-conditioned receiver must record the carrier as its sole fixture input')
 
 
 def capture_case(inventory, sources, folder, selected, profile, *, fact_challenge=DEFAULT_FACT_CHALLENGE):

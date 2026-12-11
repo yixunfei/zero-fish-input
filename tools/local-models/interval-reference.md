@@ -977,9 +977,10 @@ An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
 requires evidence that the opening edit changed the input to the model and
-returned no plaintext. Both plans require independent matching replay, absence
-of the sender's fixture, and rejection of the wrong passphrase, wrong profile
-and extra boundary whitespace.
+returned no plaintext. Its receiver receipt lists the carrier as the only
+fixture input alongside the selected model and passphrase. Both plans require
+independent matching replay, absence of the sender's fixture, and rejection
+of the wrong passphrase, wrong profile and extra boundary whitespace.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

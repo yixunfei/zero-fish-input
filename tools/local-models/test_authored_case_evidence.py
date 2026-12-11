@@ -123,7 +123,8 @@ class AuthoredCaseEvidenceTest(unittest.TestCase):
             path = self.captures / name / 'windows-receive.json'
             receiver = json.loads(path.read_bytes())
             receiver.update(changed_fact_reached_authentication_with_original_ciphertext_and_failed=False,
-                            changed_fact_changed_model_input=True, changed_fact_rejected_without_plaintext=True)
+                            changed_fact_changed_model_input=True, changed_fact_rejected_without_plaintext=True,
+                            receiver_fixture_inputs=['topic-carrier.txt'])
             self.write(path, receiver)
 
     def test_source_conditioned_case_plan_accepts_rejection_during_replay(self):
@@ -162,6 +163,24 @@ class AuthoredCaseEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown protected fact challenge'):
             self.assemble()
         self.assertFalse(self.output.exists())
+
+    def test_source_conditioned_receiver_must_record_only_the_carrier_fixture(self):
+        self._source_conditioned_receipts()
+        plan = json.loads(self.plan.read_bytes()) | {'fact_challenge': 'source-conditioned'}
+        self.write(self.plan, plan)
+        unexpected = {'bridges': None, 'hiring': ['topic-carrier.txt', 'source.txt']}
+        for name, inputs in unexpected.items():
+            path = self.captures / name / 'windows-receive.json'
+            receiver = json.loads(path.read_bytes())
+            receiver.pop('receiver_fixture_inputs')
+            if inputs is not None:
+                receiver['receiver_fixture_inputs'] = inputs
+            self.write(path, receiver)
+        result = self.assemble()
+        self.assertFalse(result['complete_plan'])
+        self.assertEqual(len(result['rejected']), 2)
+        self.assertTrue(all('sole fixture input' in row['reason'] for row in result['rejected']))
+        self.assertFalse((self.output / 'manifest.json').exists())
 
 
 if __name__ == '__main__':
