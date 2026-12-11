@@ -981,6 +981,15 @@ All 111 reference tests passed. The replay tests cover forced tokens inside
 a synthetic authenticated 162-byte frame and reject a changed forced token before
 authentication.
 
+With forced tokens enabled, the real Qwen3-1.7B run reached the last section
+of both workers. Section seven exhausted its 2,048-token context while
+carrying a 22-byte part. The incomplete continuation repeated the closing
+quotation mark 869 times in one run and described a two-hour fire-resistance
+target as two layers. The sender withheld the complete carrier. This result
+motivated a separate calibration profile with the seventh opening kept
+verbatim and a fixed byte partition of `(7, 26, 25, 26, 26, 26, 0, 26)`.
+That profile still carries 162 bytes and has its own fingerprint.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
