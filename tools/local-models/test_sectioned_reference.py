@@ -95,3 +95,30 @@ class SectionedReferenceTest(unittest.TestCase):
                 sections.encode(openings, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, Model())
         with self.assertRaisesRegex(ValueError, 'envelope length'):
             sections.encode(OPENINGS, b'ABC', SALT, PROFILE, public_root, Model())
+
+    def test_decoder_can_replay_the_observed_sections_without_live_prediction(self):
+        encoder = Model()
+        carrier = sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, encoder)
+
+        class ReplayOnly(Model):
+            def predict(self, prefix):
+                raise AssertionError('Unexpected non-replay prediction')
+
+        used = []
+
+        def replay(prefix, suffix):
+            used.append(encoder.render(prefix))
+            return (encoder.predict(prefix + suffix[:offset]) for offset in range(len(suffix) + 1))
+
+        self.assertEqual(sections.decode(carrier, PROFILE, public_root, ReplayOnly(), verify, replay=replay), PAYLOAD)
+        self.assertEqual(used, [opening + '\n\n' for opening in OPENINGS])
+        with self.assertRaisesRegex(ValueError, 'number of replayed'):
+            sections.decode(carrier, PROFILE, public_root, ReplayOnly(), verify, replay=lambda *_: ())
+
+    def test_replayed_rows_cannot_be_used_for_an_unobserved_prefix(self):
+        row = Model.predict(())
+        predict = sections.visible_prediction((101,), (102, 103), Model.predict, lambda *_: (row,) * 3)
+        self.assertEqual(predict((101, 102)), row)
+        for prefix in ((), (102,), (101, 104), (101, 102, 103, 104)):
+            with self.subTest(prefix=prefix), self.assertRaisesRegex(ValueError, 'outside the observed section'):
+                predict(prefix)

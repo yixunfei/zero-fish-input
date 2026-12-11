@@ -107,6 +107,14 @@ to encode and 600 seconds to decode. Manual review found that the continuation
 changed the two library session times even though the four original opening
 paragraphs remained exact. This sample failed the factual preservation gate.
 
+The sectioned decoder can receive rows from a selected replay backend. It
+requests one row per visible prefix, including the opening and the complete
+section. The supplied row count must match exactly. Recovery and canonical
+regeneration both use the observed prefix path. A different prefix aborts
+the operation, including during tail regeneration. The complete envelope
+still passes through the existing authenticator. Reference tests exercise
+both the ordinary predictor and the explicit replay path.
+
 ## Complete envelope and kernel checks
 
 The single-continuation decoder regenerates all three blocks and compares the
