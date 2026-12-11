@@ -99,6 +99,14 @@ The visible headings carry no model identifier. The synthetic test freezes a
 full carrier digest and checks missing, duplicate, swapped and edited sections,
 along with authentication of the reassembled ciphertext.
 
+The Mandarin public fixture generated a 6,037-byte carrier with the reviewed
+Qwen3-0.6B weights on Android x86_64. A fresh Windows process recovered all 162
+envelope bytes and authenticated the public message. The recovered ciphertext
+had the same SHA-256 as the sender's input. The reference run took 258 seconds
+to encode and 600 seconds to decode. Manual review found that the continuation
+changed the two library session times even though the four original opening
+paragraphs remained exact. This sample failed the factual preservation gate.
+
 ## Complete envelope and kernel checks
 
 The single-continuation decoder regenerates all three blocks and compares the
