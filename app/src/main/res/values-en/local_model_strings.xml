@@ -29,7 +29,8 @@
     <string name="local_model_catalog_storage">Download size %1$s bytes. Installed size %2$s bytes.</string>
     <string name="local_model_current_storage">Current installed version uses %1$s bytes.</string>
     <string name="local_model_upgrade_storage">Allow %1$s additional bytes for the update. The current version is kept until verification succeeds.</string>
-    <string name="local_model_catalog_source">License %1$s\nDownload source %2$s\nRevision %3$s</string>
+    <string name="local_model_catalog_source">License %1$s\nDownload source %2$s\nDownload revision %3$s</string>
+    <string name="local_model_catalog_upstream_weights">Upstream quantized weights %1$s\nUpstream revision %2$s</string>
     <string name="local_model_card">Model card %1$s</string>
     <string name="local_model_release_fingerprint">Install fingerprint\n%1$s</string>
     <string name="local_model_catalog_files">File order and checksums</string>

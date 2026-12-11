@@ -24,11 +24,21 @@ internal data class LocalModelEntry(
     val openForDownloads: Boolean,
     val parameterCount: Long,
     val modelCard: String,
+    val upstreamWeights: LocalModelWeightOrigin? = null,
     val previousReleases: List<LocalModelRelease> = emptyList(),
 ) {
     init {
+        require((source?.projectRelease == true) == (upstreamWeights != null))
         require(previousReleases.all { it.id == release.id && it.format == release.format &&
             it.inferenceContractSha256 == release.inferenceContractSha256 })
+    }
+}
+
+/** Identifies the upstream quantization used to make the project shards. */
+internal data class LocalModelWeightOrigin(val repository: String, val revision: String) {
+    init {
+        require(repository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")))
+        require(revision.matches(Regex("[a-f0-9]{40}")))
     }
 }
 
@@ -60,7 +70,8 @@ internal object LocalModelCatalog {
                     "1c4a039e28a78081450eda6974d3e9af827bab82f7b8b9be0cf1e5171747973c"),
             ),
         ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = false,
-            parameterCount = 3_800_000_000, modelCard = "https://huggingface.co/microsoft/Phi-4-mini-instruct"),
+            parameterCount = 3_800_000_000, modelCard = "https://huggingface.co/microsoft/Phi-4-mini-instruct",
+            upstreamWeights = LocalModelWeightOrigin("unsloth/Phi-4-mini-instruct-GGUF", "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80")),
         LocalModelEntry("Qwen3-4B", LocalModelRelease(
             "qwen3-4b", LocalModelFormat.GGUF_Q4_K_M, 2_497_280_448,
             digest(QWEN_CHAT_CONTRACT),
@@ -71,7 +82,8 @@ internal object LocalModelCatalog {
                     "897ed51c3fda8b719bd2601da7b76bdf28cf4cf883538e11539d8f5b65d0db91"),
             ),
         ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = false,
-            parameterCount = 4_000_000_000, modelCard = "https://huggingface.co/Qwen/Qwen3-4B"),
+            parameterCount = 4_000_000_000, modelCard = "https://huggingface.co/Qwen/Qwen3-4B",
+            upstreamWeights = LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b")),
     )
 
     private fun qwen(size: String, id: String, parameterCount: Long, bytes: Long, hash: String, revision: String): LocalModelEntry {

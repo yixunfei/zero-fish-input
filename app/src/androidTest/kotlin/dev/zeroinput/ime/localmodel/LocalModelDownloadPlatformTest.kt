@@ -114,6 +114,10 @@ class LocalModelDownloadPlatformTest {
         assertTrue(parameters.format(entry.parameterCount) in text)
         assertTrue(sizes.format(release.downloadBytes) in text && sizes.format(release.installedBytes) in text)
         assertTrue(source.repository in text && source.revision in text && source.license.displayName in text)
+        entry.upstreamWeights?.let { weights ->
+            assertTrue(message.context.getString(R.string.local_model_catalog_upstream_weights, weights.repository,
+                weights.revision) in text)
+        }
         assertTrue(entry.modelCard in text && release.fingerprint in text)
         assertTrue(text.contains(message.context.getString(if (entry.chat == null) R.string.local_model_format_onnx
             else R.string.local_model_format_gguf)))

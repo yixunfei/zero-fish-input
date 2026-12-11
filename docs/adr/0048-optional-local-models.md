@@ -78,6 +78,9 @@ Large weights were split with the pinned llama.cpp revision using
 `llama-gguf-split --split --split-max-size 1800M`. The largest resulting file
 is 1,807,023,424 bytes. Split sizes include the new metadata. The source
 license and attribution accompany the four assets and their SHA-256 manifest.
+The source file pages publish the matching input SHA-256 values.
+[Phi-4-mini Q4_K_M](https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/blob/78eb92a46fc37e6b524df991ed9aca9bc6aa7b80/Phi-4-mini-instruct-Q4_K_M.gguf) · [Qwen3-4B Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf)
+
 The adapter pins the release tag `resources-local-gguf-20261210-v1`. It accepts
 a direct HTTPS hop from that repository's `github.com` download entry to the
 observed `release-assets.githubusercontent.com` object path for repository
@@ -103,7 +106,9 @@ The model details dialog reads the compiled catalog offline, including for
 candidates that are still under review. It shows the model's role, published
 parameter scale, weight format, languages, download and installed file sizes,
 source revision, license, model card, release fingerprint and ordered file
-digests. The release fingerprint identifies the installed weights and the
+digests. For both split models it shows the upstream quantization repository
+and exact revision alongside the GitHub download tag. The confirmation uses
+the same text. The release fingerprint identifies the installed weights and the
 app's inference contract. The confirmation dialog shows the model's purpose
 and the additional space needed to stage an update alongside the active
 version.

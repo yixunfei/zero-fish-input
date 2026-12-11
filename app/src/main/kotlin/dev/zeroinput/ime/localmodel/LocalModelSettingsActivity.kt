@@ -155,7 +155,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             graph.localModels.installedRelease(release.id)?.takeIf { it.fingerprint != release.fingerprint }?.let {
                 appendLine(getString(R.string.local_model_current_storage, bytes.format(it.installedBytes)))
             }
-            entry.source?.let { appendLine(sourceDetails(release, it)) }
+            entry.source?.let { appendLine(sourceDetails(entry, it)) }
             appendLine(getString(R.string.local_model_card, entry.modelCard))
             appendLine(getString(R.string.local_model_release_fingerprint, release.fingerprint))
             appendLine()
@@ -184,7 +184,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             if (installed != null && installed.fingerprint != release.fingerprint) {
                 appendLine(getString(R.string.local_model_upgrade_storage, format.format(release.installedBytes)))
             }
-            append(sourceDetails(release, source))
+            append(sourceDetails(entry, source))
         }
         confirmation?.dismiss()
         confirmation = MaterialAlertDialogBuilder(this)
@@ -205,10 +205,15 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         R.string.local_model_catalog_storage, format.format(release.downloadBytes), format.format(release.installedBytes),
     )
 
-    private fun sourceDetails(release: LocalModelRelease, source: LocalModelSource) = getString(
-        R.string.local_model_catalog_source, source.license.displayName, "${source.url(release.files.first()).host}/${source.repository}",
-        source.revision,
-    )
+    private fun sourceDetails(entry: LocalModelEntry, source: LocalModelSource) = buildString {
+        val host = source.url(entry.release.files.first()).host
+        append(getString(R.string.local_model_catalog_source, source.license.displayName, "$host/${source.repository}",
+            source.revision))
+        entry.upstreamWeights?.let { weights ->
+            append('\n')
+            append(getString(R.string.local_model_catalog_upstream_weights, weights.repository, weights.revision))
+        }
+    }
 
     private fun startDownload(entry: LocalModelEntry) {
         val token = ++revision

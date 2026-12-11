@@ -29,4 +29,17 @@ class LocalModelSourceTest {
         assertEquals(listOf(239_549_735L, 396_705_472L, 1_107_409_472L, 2_491_874_464L, 2_497_280_448L),
             LocalModelCatalog.entries.map { it.release.downloadBytes })
     }
+
+    @Test fun splitWeightsRetainTheirUpstreamQuantizationAndProjectDownloadTag() {
+        val mirrored = LocalModelCatalog.entries.filter { it.upstreamWeights != null }
+        assertEquals(listOf(
+            LocalModelWeightOrigin("unsloth/Phi-4-mini-instruct-GGUF", "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80"),
+            LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b"),
+        ), mirrored.map { it.upstreamWeights })
+        for (entry in mirrored) {
+            val source = checkNotNull(entry.source)
+            assertEquals("yixunfei/zero-fish-input", source.repository)
+            assertEquals("resources-local-gguf-20261210-v1", source.revision)
+        }
+    }
 }
