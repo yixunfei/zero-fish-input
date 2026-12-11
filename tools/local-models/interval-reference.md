@@ -639,6 +639,39 @@ were 13.56 and 12.36 code points for carriers and the matched excerpts.
 The venue continuation still used an ill-fitting traffic-light example.
 Only one authored opening set was used in this pilot.
 
+## Public titles selected by the author
+
+The eight-part authored-title profile uses the exact visible title of each
+section as its public topic cue. It accepts distinct titles of up to 32
+characters. Titles use Han characters in Unicode blocks U+3400–U+4DBF and
+U+4E00–U+9FFF, with an optional single space or `、` between runs. The profile
+specifies the title syntax, cue, prose prompt and partition of the 162-byte
+envelope. The opening paragraph remains outside the model prompt. The
+existing envelope authentication binds the complete opening bytes and the
+section order. The receiver reconstructs the cues from the visible carrier
+using the selected profile and does not depend on the author's source file
+or a registry of previously used titles.
+
+A real Qwen3-0.6B Android sender produced a 5,671-byte carrier with eight
+new exhibition topics. The original paragraphs, including names, dates,
+quotations, amounts, identifiers and links, remained byte-exact. Sixteen
+ordinary continuations from the same prompts produced zero whole-section
+length matches and sixteen sentence-bounded matches within 20% in length.
+All matched excerpts and their carrier counterparts began with `在`. The
+carrier counterparts used `首先` in 14 of 16 observations, compared with
+6 of 16 ordinary excerpts. Two seeds share each of the eight carrier
+bodies. Manual reading found a passage that shifts from identifying
+narration to identifying listeners by clothing, and another that suggests
+increasing volume in dim light. The result does not establish naturalness
+or factual quality of the generated body.
+
+With the sender fixture absent at its input path, the independent Android
+x86_64 and Windows receivers matched all 897 sender rows and authenticated
+all 162 ciphertext bytes. Changing the authored date while keeping the title
+yielded the original ciphertext and failed envelope authentication on both.
+Both rejected the wrong profile, wrong passphrases and altered section
+whitespace. All 81 reference tests passed.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

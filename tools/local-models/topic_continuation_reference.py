@@ -6,7 +6,7 @@ import unicodedata
 
 import interval_reference as codec
 from model_interval_rows import probability_row
-from sectioned_reference import checked_opening
+from sectioned_reference import HEADING, SECTION_BREAK, checked_opening, envelope_context
 
 
 TOPICS = {
@@ -95,6 +95,18 @@ PLAIN_TOPIC_RULES_SHA256 = sha256(
     + bytes.fromhex(PROCEDURAL_TOPIC_RULES_SHA256)
     + '\0'.join((PLAIN_PROSE_STYLE, DURATION, ''.join(sorted(INLINE_MARKUP)))).encode('utf-8')
 ).hexdigest()
+AUTHORED_TOPIC_STYLE = PLAIN_PROSE_STYLE + (
+    '举例时只使用题目场景里常见的事物，不转换场所，也不借其他场景作类比。'
+)
+AUTHORED_TITLE_CUE = '公开主题为「{}」。说明在这一场景里可怎样观察、判断和处理。'
+AUTHORED_TITLE_LIMIT = 32
+HAN = r'[\u3400-\u4dbf\u4e00-\u9fff]'
+AUTHORED_TITLE_PATTERN = re.compile(rf'{HAN}+(?:[ 、]{HAN}+)*')
+AUTHORED_TOPIC_RULES_SHA256 = sha256(
+    b'ZeroInput authored public titles with exact sentence tail v1\0'
+    + bytes.fromhex(PLAIN_TOPIC_RULES_SHA256) + bytes((AUTHORED_TITLE_LIMIT, *PAIRED_PART_BYTES))
+    + '\0'.join((HEADING, AUTHORED_TITLE_PATTERN.pattern, AUTHORED_TOPIC_STYLE, AUTHORED_TITLE_CUE)).encode('utf-8')
+).hexdigest()
 
 
 def public_cue(opening, *, paired=False):
@@ -114,6 +126,37 @@ def paired_openings(openings):
         raise ValueError('Expected the four authored topics in profile order')
     return tuple(value for original, (companion, _) in zip(openings, COMPANION_TOPICS, strict=True)
                  for value in (original, companion))
+
+
+def authored_title(opening):
+    checked_opening(opening)
+    title = opening.partition('\n')[0][len(HEADING):]
+    if len(title) > AUTHORED_TITLE_LIMIT or not AUTHORED_TITLE_PATTERN.fullmatch(title):
+        raise ValueError('Invalid authored public section title')
+    return title
+
+
+def authored_cue(opening):
+    """Use the visible title verbatim. The opening paragraph stays outside inference."""
+    return AUTHORED_TITLE_CUE.format(authored_title(opening))
+
+
+def validate_authored_openings(openings):
+    envelope_context(openings, part_bytes=PAIRED_PART_BYTES)
+    if len({authored_title(opening) for opening in openings}) != len(openings):
+        raise ValueError('Expected distinct authored public section titles')
+
+
+def authored_carrier_openings(carrier):
+    """Validate the visible layout before passing any section to a replay backend."""
+    codec.visible_bytes(carrier)
+    first, *rest = carrier.split(SECTION_BREAK, len(PAIRED_PART_BYTES))
+    parts = tuple(block.partition(codec.PARAGRAPH_BREAK) for block in (first, *(HEADING + part for part in rest)))
+    if any(not separator or not body.strip() for _, separator, body in parts):
+        raise ValueError('Expected a visible continuation in every authored section')
+    openings = tuple(opening for opening, _, _ in parts)
+    validate_authored_openings(openings)
+    return openings
 
 
 def continuation_violation(text):

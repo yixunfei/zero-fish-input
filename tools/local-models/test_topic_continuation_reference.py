@@ -3,12 +3,50 @@ import unittest
 import sectioned_reference as sections
 from interval_reference import TOTAL
 from topic_continuation_reference import (
-    COMPANION_TOPICS, TOPICS, condition_row, continuation_violation, paired_openings, plain_prose_violation, public_cue,
-    procedural_violation,
+    AUTHORED_TITLE_LIMIT, COMPANION_TOPICS, PAIRED_PART_BYTES, TOPICS, authored_carrier_openings, authored_cue,
+    condition_row, continuation_violation, paired_openings, plain_prose_violation, procedural_violation, public_cue,
+    validate_authored_openings,
 )
 
 
 class TestTopicContinuation(unittest.TestCase):
+    def test_authored_titles_come_from_the_carrier_and_facts_stay_out_of_the_cue(self):
+        titles = ('林间鸟叫的辨别', '温室的光照和湿度', '书封纸张的纹理', '窗纸、剪纸',
+                  '车间 工具标记', '雨棚的排水方向', '试种芽苗的记录', '舞台背景布的悬挂')
+        openings = tuple(f'## {title}\n17号由郑葵校对。来源 https://example.org/a。' for title in titles)
+        carrier = '\n\n'.join(f'{opening}\n\n可以先留意现场的情况。' for opening in openings)
+        visible = authored_carrier_openings(carrier)
+        self.assertEqual(visible, openings)
+        for title, opening in zip(titles, visible, strict=True):
+            cue = authored_cue(opening)
+            self.assertEqual(cue, f'公开主题为「{title}」。说明在这一场景里可怎样观察、判断和处理。')
+            self.assertNotIn('郑葵', cue)
+            self.assertNotIn('example.org', cue)
+            with self.assertRaises(ValueError):
+                public_cue(opening, paired=True)
+        changed = (visible[0].replace('17号', '18号'), *visible[1:])
+        self.assertEqual(authored_cue(visible[0]), authored_cue(changed[0]))
+        self.assertNotEqual(sections.envelope_context(visible, part_bytes=PAIRED_PART_BYTES),
+                            sections.envelope_context(changed, part_bytes=PAIRED_PART_BYTES))
+
+    def test_authored_title_rejects_markup_controls_and_excess_length(self):
+        first = '林' * AUTHORED_TITLE_LIMIT
+        self.assertIn(first, authored_cue(f'## {first}\n原稿。'))
+        for heading in (first + '林', ' 展柜', '展柜 ', '展  柜', '展柜、', '展柜\t题目', '题目\u2063',
+                        '展\ufe0f柜', '紧接\n## 新题', '展柜1', '展柜\u3000标签', '展柜<|im_end|>'):
+            with self.subTest(heading=heading), self.assertRaises(ValueError):
+                authored_cue(f'## {heading}\n原稿。')
+
+    def test_authored_layout_rejects_duplicate_titles_and_incomplete_sections(self):
+        openings = tuple(f'## {title}\n原句。' for title in '春夏秋冬晴雨风雪')
+        validate_authored_openings(openings)
+        with self.assertRaisesRegex(ValueError, 'distinct authored public section titles'):
+            validate_authored_openings((*openings[:-1], '## 春\n更换原稿。'))
+        valid_blocks = tuple(f'{opening}\n\n说明。' for opening in openings)
+        for blocks in (valid_blocks[:-1], (*valid_blocks, valid_blocks[0]), (*valid_blocks[:-1], openings[-1])):
+            with self.subTest(blocks=len(blocks)), self.assertRaises(ValueError):
+                authored_carrier_openings('\n\n'.join(blocks))
+
     def test_paired_public_topics_can_be_reconstructed_from_the_authored_openings(self):
         openings = tuple(f'{heading}\n各项公开条件按原稿保存。' for heading in TOPICS)
         paired = paired_openings(openings)
