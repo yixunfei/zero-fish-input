@@ -1,11 +1,11 @@
 import unittest
 
 import sectioned_reference as sections
-from interval_reference import TOTAL
+from interval_reference import TOTAL, decode_block, encode_block
 from topic_continuation_reference import (
-    AUTHORED_TITLE_LIMIT, COMPANION_TOPICS, PAIRED_PART_BYTES, TOPICS, authored_carrier_openings, authored_cue,
-    condition_row, continuation_violation, paired_openings, plain_prose_violation, procedural_violation, public_cue,
-    repeated_punctuation_violation, validate_authored_openings,
+    AUTHORED_TITLE_LIMIT, COMPANION_TOPICS, PAIRED_PART_BYTES, PRIMARY_RAW_CHOICES, TOPICS, WIDER_RAW_CHOICES,
+    authored_carrier_openings, authored_cue, condition_row, condition_wider_row, continuation_violation, paired_openings,
+    plain_prose_violation, procedural_violation, public_cue, repeated_punctuation_violation, validate_authored_openings,
 )
 
 
@@ -112,6 +112,71 @@ class TestTopicContinuation(unittest.TestCase):
         self.assertEqual(sum(weight for _, weight in result), TOTAL)
         self.assertIsNone(condition_row(prefix, front, body, ('end=1',), tokenize, render))
         self.assertIsNone(condition_row(prefix, front, body, row, lambda _: (), render))
+
+    def test_wider_row_keeps_a_legal_primary_row_and_respects_the_end_token(self):
+        def tokenize(value):
+            return tuple(map(ord, value.decode('utf-8')))
+
+        def render(tokens):
+            return ''.join(map(chr, tokens)).encode('utf-8')
+
+        front = '## 展廳\n原稿。\n\n'.encode('utf-8')
+        body = '可以核對'.encode('utf-8')
+        prefix = tokenize(front + body)
+        tokens = [ord('場'), ord('館'), *range(0xe000, 0xe000 + WIDER_RAW_CHOICES - 3), ord('門')]
+        row = ('end=0', *(f'{token}={-rank}' for rank, token in enumerate(tokens)))
+        result = condition_wider_row(prefix, front, body, row, tokenize, render)
+        self.assertEqual(result, condition_row(prefix, front, body, row[:PRIMARY_RAW_CHOICES + 1], tokenize, render))
+        self.assertNotIn(ord('門'), dict(result))
+        single_primary = (row[0], f'{ord("場")}=0', f'{0xe400}=-1', *row[3:])
+        self.assertEqual(condition_wider_row(prefix, front, body, single_primary, tokenize, render), ((ord('場'), TOTAL),))
+        self.assertIsNone(condition_wider_row(prefix, front, body, ('end=1', *row[1:]), tokenize, render))
+
+    def test_wider_row_recovers_only_canonical_legal_choices_and_checks_its_bound(self):
+        def tokenize(value):
+            if value.endswith('甲'.encode('utf-8')):
+                return ()
+            return tuple(map(ord, value.decode('utf-8')))
+
+        def render(tokens):
+            return ''.join(map(chr, tokens)).encode('utf-8')
+
+        front = '## 展廳\n原稿。\n\n'.encode('utf-8')
+        body = '可以核對'.encode('utf-8')
+        prefix = tokenize(front + body)
+        tokens = list(range(0xe000, 0xe000 + WIDER_RAW_CHOICES))
+        tokens[PRIMARY_RAW_CHOICES:PRIMARY_RAW_CHOICES + 3] = list(map(ord, '3甲乙'))
+        tokens[-1] = ord('丙')
+        row = ('end=0', *(f'{token}={-rank}' for rank, token in enumerate(tokens)))
+        self.assertIsNone(condition_row(prefix, front, body, row[:PRIMARY_RAW_CHOICES + 1], tokenize, render,
+                                        allow_forced=True))
+        result = condition_wider_row(prefix, front, body, row, tokenize, render)
+        self.assertEqual(set(dict(result)), {ord('乙'), ord('丙')})
+        self.assertEqual(sum(weight for _, weight in result), TOTAL)
+        with self.assertRaisesRegex(ValueError, 'full wider native prediction row'):
+            condition_wider_row(prefix, front, body, row[:-1], tokenize, render)
+
+    def test_wider_public_row_supports_exact_interval_replay(self):
+        front = '## 展廳\n原稿。\n\n'.encode('utf-8')
+        tokens = list(range(0xe000, 0xe000 + WIDER_RAW_CHOICES - 4)) + list(map(ord, '甲乙丙丁'))
+        raw = ('end=0', *(f'{token}={-rank}' for rank, token in enumerate(tokens)))
+
+        def tokenize(value):
+            return tuple(map(ord, value.decode('utf-8')))
+
+        def render(tokens):
+            return ''.join(map(chr, tokens)).encode('utf-8')
+
+        def predict(prefix):
+            body = render(prefix)[len(front):]
+            return condition_wider_row(prefix, front, body, raw, tokenize, render)
+
+        original = tokenize(front)
+        payload = bytes(range(26))
+        suffix = encode_block(payload, predict, original)
+        received, used = decode_block(suffix, len(payload), predict, original)
+        self.assertEqual(received, payload)
+        self.assertEqual(used, len(suffix))
 
     def test_procedure_guard_rejects_stated_criteria_and_preserves_ways_to_find_them(self):
         unsupported = (

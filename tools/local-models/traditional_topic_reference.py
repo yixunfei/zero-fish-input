@@ -4,8 +4,9 @@ from hashlib import sha256
 import re
 import unicodedata
 
-from topic_continuation_reference import (AUTHORED_TOPIC_RULES_SHA256, NUMERALS, REPEATED_MARK, authored_title,
-                                          plain_prose_violation, repeated_punctuation_violation)
+from topic_continuation_reference import (AUTHORED_TOPIC_RULES_SHA256, NUMERALS, PRIMARY_RAW_CHOICES, REPEATED_MARK,
+                                          WIDER_RAW_CHOICES, authored_title, plain_prose_violation,
+                                          repeated_punctuation_violation)
 
 
 CHARACTER_TABLE_HASHES = {
@@ -65,6 +66,11 @@ TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256 = sha256(
     b'ZeroInput source continuation without repeated punctuation v1\0'
     + bytes.fromhex(TRADITIONAL_SOURCE_FORCED_RULES_SHA256)
     + b'\0Unicode category P\0' + REPEATED_MARK.pattern.encode('ascii')
+).hexdigest()
+TRADITIONAL_SOURCE_WIDER_ROW_RULES_SHA256 = sha256(
+    b'ZeroInput source continuation with a wider empty-row search v1\0'
+    + bytes.fromhex(TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256)
+    + PRIMARY_RAW_CHOICES.to_bytes(2, 'big') + WIDER_RAW_CHOICES.to_bytes(2, 'big')
 ).hexdigest()
 
 

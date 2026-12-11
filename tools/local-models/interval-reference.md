@@ -1036,6 +1036,17 @@ reached a prediction with no legal continuation after 135 rows and
 stop as a filtered row and did not retain the candidate tokens, so the
 specific rejection reason is unverified.
 
+The wider-row experiment has a separate source-conditioned fingerprint. It
+requests the model's first 256 ranked tokens and first applies the existing
+rules to the first 64. If those rules accept any token, the row is unchanged.
+When all 64 are rejected, the same rules inspect the wider ranking. The
+limit of 24 weighted choices and the natural end decision both remain part
+of the profile. The tests cover unchanged primary rows, forced tokens, row
+bounds, and exact interval recovery for a synthetic 26-byte slice. The host
+trial logs the public prefix and candidate tokens whenever it searches the
+wider ranking. Factual fidelity and the capacity of a complete carrier still
+require separate evidence.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan

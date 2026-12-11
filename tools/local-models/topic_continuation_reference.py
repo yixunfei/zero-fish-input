@@ -9,6 +9,10 @@ from model_interval_rows import probability_row
 from sectioned_reference import HEADING, SECTION_BREAK, checked_opening, checked_parts, envelope_context
 
 
+PRIMARY_RAW_CHOICES = 64
+WIDER_RAW_CHOICES = 256
+
+
 TOPICS = {
     '## 河畔图书馆活动时间': (
         '比较公开活动的可选时段。依次谈到出门和抵达的弹性、等待成本、临时变动的应对，'
@@ -235,3 +239,14 @@ def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, gu
         return None
     top = max(delta for _, delta in candidates)
     return probability_row((token, delta - top) for token, delta in candidates)
+
+
+def condition_wider_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation):
+    """Use the wider native ranking only after the primary ranking has no legal token."""
+    if len(raw_row) != WIDER_RAW_CHOICES + 1:
+        raise ValueError('Expected the full wider native prediction row')
+    primary = condition_row(prefix, opening_prefix, body, raw_row[:PRIMARY_RAW_CHOICES + 1], tokenize, render,
+                            guard=guard, allow_forced=True)
+    if primary is not None or raw_row[0] == 'end=1':
+        return primary
+    return condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, guard=guard, allow_forced=True)
