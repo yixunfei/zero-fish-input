@@ -973,6 +973,14 @@ All 111 reference tests passed. The replay tests cover forced tokens inside
 a synthetic authenticated 162-byte frame and reject a changed forced token before
 authentication.
 
+An authored case plan can declare the protected fact challenge for its exact
+profile. The default challenge requires a modified opening to reproduce the
+original ciphertext and fail authentication. A `source-conditioned` plan
+requires evidence that the opening edit changed the input to the model and
+returned no plaintext. Both plans require independent matching replay, absence
+of the sender's fixture, and rejection of the wrong passphrase, wrong profile
+and extra boundary whitespace.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

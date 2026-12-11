@@ -15,10 +15,16 @@ from sectioned_reference import ENVELOPE_BYTES
 PLATFORMS = ('android', 'windows')
 ORDINARY_SEED = 1301
 REPLAY_FIELDS = ('profile', 'carrier_sha256', 'carrier_bytes', 'envelope_bytes', 'envelope_sha256', 'sections')
-REPLAY_CHECKS = (
+COMMON_REPLAY_CHECKS = (
     'wrong_mapping_and_envelope_passphrases_rejected', 'wrong_profile_rejected',
-    'extra_boundary_whitespace_rejected_before_replay', 'changed_fact_reached_authentication_with_original_ciphertext_and_failed',
+    'extra_boundary_whitespace_rejected_before_replay',
 )
+REPLAY_CHECKS = COMMON_REPLAY_CHECKS + ('changed_fact_reached_authentication_with_original_ciphertext_and_failed',)
+DEFAULT_FACT_CHALLENGE = 'authenticated-context'
+FACT_CHALLENGE_CHECKS = {
+    DEFAULT_FACT_CHALLENGE: REPLAY_CHECKS,
+    'source-conditioned': COMMON_REPLAY_CHECKS + ('changed_fact_changed_model_input', 'changed_fact_rejected_without_plaintext'),
+}
 
 
 def sentence_prefix(body, target):
@@ -72,7 +78,17 @@ def validate_sender(sender, profile, raw, bodies):
             raise ValueError('Sender section evidence does not match the visible continuation')
 
 
-def capture_case(inventory, sources, folder, selected, profile):
+def validate_receiver(sender, receiver, *, fact_challenge=DEFAULT_FACT_CHALLENGE):
+    checks = FACT_CHALLENGE_CHECKS.get(fact_challenge) if isinstance(fact_challenge, str) else None
+    if checks is None:
+        raise ValueError('Unknown protected fact challenge')
+    if (any(receiver.get(field) != sender[field] for field in REPLAY_FIELDS)
+            or receiver.get('sender_openings_fixture_present') is not False
+            or any(receiver.get(check) is not True for check in checks)):
+        raise ValueError('Independent replay evidence does not verify the carrier and rejection cases')
+
+
+def capture_case(inventory, sources, folder, selected, profile, *, fact_challenge=DEFAULT_FACT_CHALLENGE):
     name = selected['id']
     sender, sender_digest = read_json(folder / f"{selected['sender']}-send.json")
     if sender['released'] is False:
@@ -87,10 +103,7 @@ def capture_case(inventory, sources, folder, selected, profile):
         raise ValueError('The sender or carrier changed the locked public source bytes')
     validate_sender(sender, profile, raw, bodies)
     receiver, receiver_digest = read_json(folder / f"{selected['receiver']}-receive.json")
-    if (any(receiver[field] != sender[field] for field in REPLAY_FIELDS)
-            or receiver['sender_openings_fixture_present'] is not False
-            or any(receiver[check] is not True for check in REPLAY_CHECKS)):
-        raise ValueError('Independent replay evidence does not verify the carrier and rejection cases')
+    validate_receiver(sender, receiver, fact_challenge=fact_challenge)
     ordinary, ordinary_digest = ordinary_bodies(folder, openings)
     rewritten, rewrite_digest = read_json(folder / f"{selected['rewrite']}-rewrite.json")
     rewrite = bounded_file(folder / 'native-ordinary-rewrite.txt', MAX_CARRIER_UTF8)
@@ -114,6 +127,9 @@ def assemble(inventory, sources, captures, plan_path, destination):
     if (data['version'] != VERSION or data['kind'] != INVENTORY_KIND or plan['version'] != VERSION
             or plan['inventory_sha256'] != inventory_digest or not SHA256_HEX.fullmatch(plan['profile'])):
         raise ValueError('Expected a plan for one exact public inventory and model profile')
+    fact_challenge = plan.get('fact_challenge', DEFAULT_FACT_CHALLENGE)
+    if not isinstance(fact_challenge, str) or fact_challenge not in FACT_CHALLENGE_CHECKS:
+        raise ValueError('Unknown protected fact challenge in the case plan')
     selected = plan['cases']
     by_id = {row['id']: row for row in data['records']}
     if (not selected or len({case['id'] for case in selected}) != len(selected)
@@ -127,7 +143,8 @@ def assemble(inventory, sources, captures, plan_path, destination):
     for case in selected:
         name = case['id']
         try:
-            docs, evidence = capture_case(inventory, sources, captures / name, case, plan['profile'])
+            docs, evidence = capture_case(inventory, sources, captures / name, case, plan['profile'],
+                                          fact_challenge=fact_challenge)
         except FileNotFoundError as error:
             pending.append({'id': name, 'missing': Path(error.filename).name})
         except (KeyError, TypeError, ValueError) as error:
@@ -137,6 +154,8 @@ def assemble(inventory, sources, captures, plan_path, destination):
     result = {'version': VERSION, 'profile': plan['profile'], 'inventory_sha256': inventory_digest, 'plan_sha256': plan_digest,
               'ready': [{'id': row['id'], **evidence} for row, _, evidence in complete],
               'pending': pending, 'rejected': rejected, 'complete_plan': not pending and not rejected}
+    if 'fact_challenge' in plan:
+        result['fact_challenge'] = fact_challenge
     destination.mkdir(parents=True, exist_ok=False)
     if result['complete_plan']:
         materialize(plan['profile'], complete, destination)

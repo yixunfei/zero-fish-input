@@ -118,6 +118,51 @@ class AuthoredCaseEvidenceTest(unittest.TestCase):
         self.assertIn('locked public source', result['rejected'][0]['reason'])
         self.assertIn('Independent replay evidence', result['rejected'][1]['reason'])
 
+    def _source_conditioned_receipts(self):
+        for name in ('bridges', 'hiring'):
+            path = self.captures / name / 'windows-receive.json'
+            receiver = json.loads(path.read_bytes())
+            receiver.update(changed_fact_reached_authentication_with_original_ciphertext_and_failed=False,
+                            changed_fact_changed_model_input=True, changed_fact_rejected_without_plaintext=True)
+            self.write(path, receiver)
+
+    def test_source_conditioned_case_plan_accepts_rejection_during_replay(self):
+        self._source_conditioned_receipts()
+        plan = json.loads(self.plan.read_bytes()) | {'fact_challenge': 'source-conditioned'}
+        self.write(self.plan, plan)
+        result = self.assemble()
+        self.assertTrue(result['complete_plan'])
+        self.assertEqual(result['fact_challenge'], 'source-conditioned')
+        self.assertTrue((self.output / 'manifest.json').is_file())
+
+    def test_original_case_plan_requires_rejection_at_authentication(self):
+        self._source_conditioned_receipts()
+        result = self.assemble()
+        self.assertFalse(result['complete_plan'])
+        self.assertEqual(len(result['rejected']), 2)
+        self.assertFalse((self.output / 'manifest.json').exists())
+
+    def test_source_conditioned_plan_requires_changed_model_input_and_no_plaintext(self):
+        self._source_conditioned_receipts()
+        plan = json.loads(self.plan.read_bytes()) | {'fact_challenge': 'source-conditioned'}
+        self.write(self.plan, plan)
+        for name, field in (('bridges', 'changed_fact_changed_model_input'),
+                            ('hiring', 'changed_fact_rejected_without_plaintext')):
+            path = self.captures / name / 'windows-receive.json'
+            receiver = json.loads(path.read_bytes())
+            self.write(path, receiver | {field: False})
+        result = self.assemble()
+        self.assertFalse(result['complete_plan'])
+        self.assertEqual(len(result['rejected']), 2)
+        self.assertFalse((self.output / 'manifest.json').exists())
+
+    def test_unknown_fact_challenge_fails_before_staging_a_cohort(self):
+        plan = json.loads(self.plan.read_bytes()) | {'fact_challenge': ['source-conditioned']}
+        self.write(self.plan, plan)
+        with self.assertRaisesRegex(ValueError, 'Unknown protected fact challenge'):
+            self.assemble()
+        self.assertFalse(self.output.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
