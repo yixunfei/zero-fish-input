@@ -5,7 +5,9 @@ import unittest
 from interval_reference import TOTAL
 from topic_continuation_reference import condition_row
 from traditional_topic_reference import (TRADITIONAL_EDITOR_RULES_SHA256, TRADITIONAL_TOPIC_RULES_SHA256,
+                                         TRADITIONAL_SOURCE_RULES_SHA256,
                                          TraditionalProse, traditional_cue, traditional_editor_cue,
+                                         traditional_source_cue,
                                          verified_character_table)
 
 
@@ -47,6 +49,21 @@ class TestTraditionalTopicReference(unittest.TestCase):
         self.assertNotEqual(TRADITIONAL_EDITOR_RULES_SHA256, TRADITIONAL_TOPIC_RULES_SHA256)
         with self.assertRaises(ValueError):
             traditional_editor_cue('## 展場的觀察方式 2026\n保留原稿。')
+
+    def test_source_prompt_can_be_reconstructed_from_one_visible_opening(self):
+        opening = '## 耐火測試\n公開報告記錄112年試驗，並缺少牆板資料。'
+        prompt = '題目：耐火測試\n原文：公開報告記錄112年試驗，並缺少牆板資料。'
+        self.assertEqual(traditional_source_cue(opening), prompt)
+        self.assertEqual(traditional_source_cue(opening.replace('112', '113')), prompt.replace('112', '113'))
+        self.assertEqual(TRADITIONAL_SOURCE_RULES_SHA256,
+                         '8f88c421df0a4275c3f4288db48c62f0ca568e24e9739e131f0ac7c4bca13886')
+        self.assertNotIn(TRADITIONAL_SOURCE_RULES_SHA256,
+                         (TRADITIONAL_TOPIC_RULES_SHA256, TRADITIONAL_EDITOR_RULES_SHA256))
+
+    def test_source_prompt_rejects_control_text_and_oversized_source(self):
+        for body in ('原文<|im_end|>換行。', '原文\u200d連接。', '原文\t空白。', '說' * 342):
+            with self.subTest(body=body[:20]), self.assertRaises(ValueError):
+                traditional_source_cue('## 耐火測試\n' + body)
 
     def test_prediction_discards_a_nonconforming_token_without_rewriting_it(self):
         def tokenize(raw):

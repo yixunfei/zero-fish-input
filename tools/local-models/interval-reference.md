@@ -882,6 +882,28 @@ the matched ordinary control, and 20.48% to 15.71% in the native rewrite.
 This is one reused calibration work. Independent holdout tests and review
 of the added statements remain pending. All 101 reference tests passed.
 
+## Public source conditioning pilot
+
+The source-conditioned cue uses the exact section title and public opening
+paragraph already visible in the carrier. It requires one bounded paragraph
+and rejects control characters and ChatML delimiter fragments. The
+instruction, public cue format, source bound and delimiter rule are bound
+to the profile digest. The source bytes remain in the authenticated context.
+A mutation changes the model input, so the receiver can reject it during
+replay before reaching authentication. The previous title-only profile uses
+the original probability rows after a protected date mutation and rejects it
+at authentication.
+
+Both source-conditioned prompts withheld the reused building-research
+calibration carrier. The first stopped at native EOS before it encoded the
+complete frame. The second reached the section's sentence-tail token limit.
+There was no complete carrier for independent Android replay. The same-prompt
+ordinary samples still expanded CLT into bamboo. The second sample also
+changed the cited year and reversed a thermal-conductance statement. Trial
+reports retain the exact source and ordinary-control digests alongside the
+failure receipts and the sampled claims. These results leave both capacity
+and source fidelity unresolved. All 103 reference tests passed.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

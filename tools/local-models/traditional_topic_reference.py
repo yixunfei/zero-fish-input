@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import re
+import unicodedata
 
 from topic_continuation_reference import AUTHORED_TOPIC_RULES_SHA256, NUMERALS, authored_title, plain_prose_violation
 
@@ -23,6 +24,15 @@ TRADITIONAL_EDITOR_STYLE = (
     '只寫正文，使用自然的繁體中文詞語和標點。'
     '以一般情境為例，保留不確定性。日期、數量、地點與規定以原資料為準。'
 )
+TRADITIONAL_SOURCE_STYLE = (
+    '你是繁體中文編輯。依題目與公開原文續寫一篇完整的說明文章，充分展開成幾個互有銜接的自然段。'
+    '先解釋原文的重點，再把原文提到的原因、意義或限制各自說清楚。'
+    '使用原文的專業術語，保留原文的確定程度。只寫正文，避免重述題目或逐字改寫原文。'
+    '不補充原文未提到的程序、結論或數值。'
+)
+TRADITIONAL_SOURCE_CUE = '題目：{}\n原文：{}'
+TRADITIONAL_SOURCE_LIMIT = 1024
+TRADITIONAL_SOURCE_MARKERS = ('<|', '|>')
 LATIN_LETTER = re.compile(r'[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\uff21-\uff3a\uff41-\uff5a]')
 ENUMERATED_LINE = re.compile(rf'(?m)^[ \t　]*[（(]?[{NUMERALS}兩]+[、.．）)]')
 TRADITIONAL_TOPIC_RULES_SHA256 = sha256(
@@ -34,6 +44,11 @@ TRADITIONAL_EDITOR_RULES_SHA256 = sha256(
     b'ZeroInput authored traditional title-only cue v1\0' + bytes.fromhex(TRADITIONAL_TOPIC_RULES_SHA256)
     + TRADITIONAL_EDITOR_STYLE.encode('utf-8')
 ).hexdigest()
+TRADITIONAL_SOURCE_RULES_SHA256 = sha256(
+    b'ZeroInput authored traditional exact public citation v1\0' + bytes.fromhex(TRADITIONAL_TOPIC_RULES_SHA256)
+    + TRADITIONAL_SOURCE_LIMIT.to_bytes(2, 'big')
+    + '\0'.join((TRADITIONAL_SOURCE_STYLE, TRADITIONAL_SOURCE_CUE, *TRADITIONAL_SOURCE_MARKERS)).encode('utf-8')
+).hexdigest()
 
 
 def traditional_cue(opening):
@@ -42,6 +57,16 @@ def traditional_cue(opening):
 
 def traditional_editor_cue(opening):
     return authored_title(opening)
+
+
+def traditional_source_cue(opening):
+    title = authored_title(opening)
+    paragraph = opening.partition('\n')[2]
+    if (len(paragraph.encode('utf-8')) > TRADITIONAL_SOURCE_LIMIT
+            or any(marker in paragraph for marker in TRADITIONAL_SOURCE_MARKERS)
+            or any(unicodedata.category(char).startswith('C') for char in paragraph)):
+        raise ValueError('Invalid public source paragraph for this profile')
+    return TRADITIONAL_SOURCE_CUE.format(title, paragraph)
 
 
 def verified_character_table(directory, name):
