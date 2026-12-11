@@ -337,6 +337,35 @@ only the public passphrase and envelope operations. This reproduction uses
 the frozen Qwen3-0.6B profile and one carrier, so physical Android ARM64
 interop and other supported device configurations remain to be checked.
 
+## Canonical paragraphs and a matched-excerpt pilot
+
+`ParagraphWindowModel` uses the same reviewed clause paths. It starts a new
+paragraph at a sentence boundary after at least 145 visible units, and folds
+a last block shorter than 48 units into the preceding paragraph. The receiver
+reconstructs the exact layout before decoding. Removing a canonical break
+fails the surface check. The public research profile binds both layout
+constants, and the plain layout remains available for its existing vectors.
+
+The distinct-clause passphrase fixture produced an 11,827-byte carrier with
+four unchanged openings. Windows and the emulated Android ARM64 reference
+both matched the 431 row digests from the Android x86_64 sender, authenticated
+the complete 162-byte ciphertext and rejected invalid passphrases. The
+longest body paragraph fell from 1,065 units in the prior carrier to 171 in
+the new one.
+
+`audit_window_surfaces.py` measures the original and paragraph layouts, four
+non-encoding samples drawn from the same model-weighted grammar, and ordinary
+Qwen responses using the same public openings. On eight comparable-length
+excerpts, a single paragraph held at least 90% of the text in eight dense
+excerpts, zero with the new layout and zero ordinary Qwen3-0.6B responses.
+The ordinary grammar samples showed the same effect before any payload was
+encoded. Median mean clause length was 7.58 code points in the carrier
+excerpts and 10.08 in the ordinary responses. None of the 24 ordinary
+generation attempts across the two models and the staged comparison matched
+whole-section length. The staged comparison also repeated sentences. These
+counts come from one group of public writing exercises, and independent
+reading and the full evaluation cohort remain open.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

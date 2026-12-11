@@ -4,7 +4,9 @@ import unittest
 from check_full_envelope import PUBLIC_KEY, SALT, public_root
 from check_window_envelope import OPENINGS, PROFILE, fixture_model
 import sectioned_reference as sections
-from window_interval_reference import COMMA, STOP, FirstTokenRanker, balanced_weights, prepare_visible_rankings
+from window_interval_reference import (
+    COMMA, STOP, FirstTokenRanker, ParagraphWindowModel, balanced_weights, prepare_visible_rankings,
+)
 
 
 MESSAGE = bytes(range(sections.ENVELOPE_BYTES - 32))
@@ -126,6 +128,28 @@ class TestWindowInterval(unittest.TestCase):
             path = prefix + body[:offset]
             self.assertEqual(model.predict(path), fresh.predict(path))
         self.assertEqual(calls_after_preparation, len(selected))
+
+    def test_paragraph_layout_preserves_paths_and_authenticates_exact_boundaries(self):
+        profile = signature(b'public paragraph layout', SALT, PROFILE, b'')
+        payload = MESSAGE + signature(MESSAGE, SALT, profile, sections.envelope_context(OPENINGS))
+        original_model = fixture_model()
+        paragraph_model = ParagraphWindowModel(original_model.grammar, balanced_weights)
+        original = sections.encode(OPENINGS, payload, SALT, profile, public_root, original_model)
+        formatted = sections.encode(OPENINGS, payload, SALT, profile, public_root, paragraph_model)
+        parts = formatted.split(sections.SECTION_BREAK)
+        self.assertEqual(len(parts), 4)
+        self.assertTrue(all(len(part.split('\n\n')) > 2 for part in parts))
+        for before, after in zip(original.split(sections.SECTION_BREAK), parts, strict=True):
+            opening, separator, body = after.partition('\n\n')
+            self.assertEqual(opening + separator + body.replace(STOP + '\n\n', STOP), before)
+        self.assertEqual(sections.decode(formatted, profile, public_root, paragraph_model, authenticate), MESSAGE)
+        opening, separator, body = parts[0].partition('\n\n')
+        edited = sections.SECTION_BREAK.join((opening + separator + body.replace(STOP + '\n\n', STOP, 1),
+                                            *parts[1:]))
+        with self.assertRaisesRegex(ValueError, 'Noncanonical visible'):
+            sections.decode(edited, profile, public_root, paragraph_model, authenticate)
+        with self.assertRaises(ValueError):
+            sections.decode(formatted, profile, public_root, original_model, authenticate)
 
 
 if __name__ == '__main__':

@@ -16,6 +16,8 @@ ASSET_SHA256 = '3a8b44dfe515c5d1498fa09cf9b07a0fdc41937598bc718feab9be1e6b01ca1d
 TOKEN_BASE = 0x110000
 OPTIONS = 16
 MIN_SENTENCE_UNITS = 16
+PARAGRAPH_UNITS = 145
+MIN_FINAL_PARAGRAPH_UNITS = 48
 STOP = '。'
 COMMA = '，'
 PROMPTS = ('窗景观察短句：\n', '接续的窗景短句：\n')
@@ -147,6 +149,33 @@ class WindowModel:
         return predict
 
 
+class ParagraphWindowModel(WindowModel):
+    """Use only existing sentence boundaries to break up a dense public section."""
+
+    def tokenize(self, text):
+        opening, separator, body = text.partition(codec.PARAGRAPH_BREAK)
+        return super().tokenize(opening + separator + body.replace(STOP + codec.PARAGRAPH_BREAK, STOP))
+
+    def render(self, tokens):
+        opening, path = self.split(tokens)
+        body = self.grammar.follow(path)[2]
+        sentences = body.split(STOP)
+        blocks = []
+        pending = ''
+        for sentence in sentences[:-1]:
+            pending += sentence + STOP
+            if len(pending) >= PARAGRAPH_UNITS:
+                blocks.append(pending)
+                pending = ''
+        pending += sentences[-1]
+        if pending:
+            if blocks and len(pending) < MIN_FINAL_PARAGRAPH_UNITS:
+                blocks[-1] += pending
+            else:
+                blocks.append(pending)
+        return opening + codec.PARAGRAPH_BREAK.join(blocks)
+
+
 def balanced_weights(_, __, choices):
     weight, extra = divmod(codec.TOTAL, len(choices))
     return tuple((token, weight + int(index < extra)) for index, (token, _) in enumerate(sorted(choices)))
@@ -191,7 +220,7 @@ class FirstTokenRanker:
         return bins
 
 
-def prepare_visible_rankings(carrier, grammar, ranker, *, distinct_sections=False):
+def prepare_visible_rankings(carrier, grammar, ranker, *, distinct_sections=False, model_type=WindowModel):
     """Collect real first-token scores from the observed public paths before decoding."""
     by_prompt = {}
 
@@ -201,7 +230,7 @@ def prepare_visible_rankings(carrier, grammar, ranker, *, distinct_sections=Fals
         by_prompt.setdefault(prompt, set()).update(ranker.head(prompt, context, word) for _, word in choices)
         return balanced_weights(opening, visible, choices)
 
-    scanner = WindowModel(grammar, collect)
+    scanner = model_type(grammar, collect)
     codec.visible_bytes(carrier)
     parts = carrier.split(sections.SECTION_BREAK, len(sections.PART_BYTES))
     if len(parts) != len(sections.PART_BYTES):
