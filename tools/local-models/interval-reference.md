@@ -469,21 +469,25 @@ evaluation.
 
 ## Matched document detector audit
 
-`carrier_corpus_audit.py` measures complete Mandarin documents from the
-window profile. Each case supplies one carrier, one ordinary continuation
-and one rewrite sampled from the same grammar without a payload. The three
-documents must preserve the four exact openings. Each control's total body
-length must be within 20% of the carrier's. The manifest declares the exact
-profile, plaintext and authenticated envelope sizes, and the SHA-256 of every
-document. The tool rejects reused digests, duplicate authored openings and source
-or template group labels that cross calibration and holdout.
+`carrier_corpus_audit.py` measures complete Mandarin documents. A version 1
+manifest uses `window-four` by default. Set `layout` to `authored-eight` for
+the authored-title format with a 162-byte authenticated envelope. Each case
+supplies a carrier, an ordinary continuation and a rewrite sampled from the
+same model rules without a payload. The three documents must preserve all
+exact openings for the selected layout. Each control's total body length
+must be within 20% of the carrier's. The manifest declares the exact profile,
+plaintext and authenticated envelope sizes, and the SHA-256 of every document.
+The tool rejects reused digests, duplicate authored openings and source or
+template group labels that cross calibration and holdout. For `authored-eight`,
+it also checks the title syntax and rejects reused sets of exact source
+paragraphs even when titles or section order change.
 
 Run `carrier_corpus_audit.py calibrate MANIFEST CORPUS PLAN` before
 `carrier_corpus_audit.py evaluate MANIFEST CORPUS REPORT --threshold-plan PLAN`.
-Calibration reads only its documents and binds the thresholds to the complete
-corpus manifest. The fixed scans measure exact markers, invisible formatting
-and selectors, mixed identifiers with a limited set of lookalikes, and a
-comma-and-period-only body. The scored scans measure punctuation density,
+Calibration reads only its documents and binds the thresholds to the layout
+and complete corpus manifest. The fixed scans measure exact markers,
+invisible formatting and selectors, mixed identifiers with a limited set of
+lookalikes, and a comma-and-period-only body. The scored scans measure punctuation density,
 short clauses, repeated four-grams and occurrence of the reviewed scene words.
 The plan chooses the detector with the most calibration carrier hits at at
 most 1% false positives on ordinary controls. Holdout reports give counts,
@@ -671,6 +675,24 @@ all 162 ciphertext bytes. Changing the authored date while keeping the title
 yielded the original ciphertext and failed envelope authentication on both.
 Both rejected the wrong profile, wrong passphrases and altered section
 whitespace. All 81 reference tests passed.
+
+The first full authored-layout audit calibrated on the exhibition case and
+held out a separate published green-building abstract. Qwen3-0.6B carried
+its eight original sentences in 6,073 bytes on Android x86_64. The independent
+Android receive run matched all 910 rows and authenticated the 162-byte
+envelope. Changing the year failed authentication with the original recovered
+ciphertext. Both control documents preserve the original sentences and use
+the nearest complete sentence prefix for each matched body length. The second
+control was sampled from the profile's native integer rows without payload.
+
+The selected short-clause detector hit the held-out carrier and both controls.
+The body lengths were 1,489, 1,427 and 1,430 code points for the carrier,
+ordinary continuation and rewrite. The measured operating point fails the
+proposed limits. One calibration case and one holdout case cannot estimate
+the required rates. The generated holdout body mixed traditional and simplified
+Chinese, used some English terms and introduced an enumerated list. All 85
+reference tests passed for the eight-section auditor, and the saved four-section
+plan reproduced its previous results with a layout field in the report.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

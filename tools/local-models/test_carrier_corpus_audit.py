@@ -4,13 +4,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from carrier_corpus_audit import evaluate, plan, proportion, surface_scores
+from carrier_corpus_audit import AUTHORED_LAYOUT, WINDOW_LAYOUT, evaluate, plan, proportion, surface_scores
 
 
 PROFILE = 'a' * 64
 CARRIER = '窗外有石桥，树枝轻轻摇动。'
 ORDINARY = '岸旁立着一排树；风从枝叶间穿过。'
 REWRITE = '风吹过石桥，河面上起了微波。'
+TITLES = tuple(f'古桥的{detail}' for detail in '风雨春秋晨光水影')
 
 
 class TestCarrierCorpusAudit(unittest.TestCase):
@@ -20,22 +21,26 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         self.root = Path(temporary.name)
         self.manifest = self.root / 'manifest.json'
 
-    def pair(self, split, source, theme, suffix, *, opening=None, ordinary=ORDINARY):
+    def pair(self, split, source, theme, suffix, *, opening=None, ordinary=ORDINARY, titles=None):
         case = {'split': split, 'id': split, 'source_group': source, 'template_group': theme,
                 'payload_bytes': 25, 'envelope_bytes': 162}
         payloads = {}
+        front = opening or source
+        headings = titles if titles is not None else tuple(f'练习{index}' for index in range(4))
         for role, text in (('carrier', CARRIER), ('ordinary', ordinary), ('rewrite', REWRITE)):
-            front = opening or source
-            doc = '\n\n'.join(f'## 练习{index}\n公开说明{front}。\n\n{text}{suffix}。' for index in range(4))
+            doc = '\n\n'.join(f'## {title}\n公开说明{front}{index}。\n\n{text}{suffix}。'
+                              for index, title in enumerate(headings, 1))
             name = f'{split}-{role}.txt'
             raw = doc.encode('utf-8')
             case[role] = {'name': name, 'sha256': sha256(raw).hexdigest()}
             payloads[name] = raw
         return case, payloads
 
-    def write_manifest(self, *cases):
-        self.manifest.write_text(json.dumps({'version': 1, 'profile': PROFILE, 'language': 'zh', 'cases': cases}),
-                                 encoding='utf-8')
+    def write_manifest(self, *cases, layout=None):
+        manifest = {'version': 1, 'profile': PROFILE, 'language': 'zh', 'cases': cases}
+        if layout is not None:
+            manifest['layout'] = layout
+        self.manifest.write_text(json.dumps(manifest), encoding='utf-8')
 
     def write_files(self, payloads):
         for name, raw in payloads.items():
@@ -48,8 +53,10 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         self.write_files(files)
         frozen = plan(self.manifest, self.root)
         self.assertEqual(frozen['selected_detector'], 'comma_stop_only')
+        self.assertEqual(frozen.pop('layout'), WINDOW_LAYOUT)
         self.write_files(held_files)
         report = evaluate(self.manifest, self.root, frozen)
+        self.assertEqual(report['layout'], WINDOW_LAYOUT)
         values = report['holdout_rates']['comma_stop_only']
         self.assertEqual([values[role]['count'] for role in ('carrier', 'ordinary', 'rewrite')], [1, 0, 1])
         self.assertFalse(report['enough_pairs'])
@@ -86,6 +93,66 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         self.write_files(held_files)
         with self.assertRaisesRegex(ValueError, 'match total body length'):
             evaluate(self.manifest, self.root, plan(self.manifest, self.root))
+
+    def test_authored_layout_freezes_sources_and_rejects_a_different_plan_layout(self):
+        calibration, files = self.pair('calibration', '甲', '草图', '日光清亮', titles=TITLES)
+        holdout, held_files = self.pair('holdout', '乙', '插图', '空气清新', titles=TITLES)
+        self.write_manifest(calibration, holdout, layout=AUTHORED_LAYOUT)
+        self.write_files(files)
+        frozen = plan(self.manifest, self.root)
+        self.assertEqual(frozen['layout'], AUTHORED_LAYOUT)
+        self.assertEqual(len(frozen['calibration_sources']), 1)
+        self.write_files(held_files)
+        report = evaluate(self.manifest, self.root, frozen)
+        self.assertEqual(report['layout'], AUTHORED_LAYOUT)
+        self.assertNotIn(report['holdout'][0]['source_sha256'], frozen['calibration_sources'])
+        self.assertFalse(report['enough_pairs'])
+        with self.assertRaisesRegex(ValueError, 'exact corpus'):
+            evaluate(self.manifest, self.root, frozen | {'layout': WINDOW_LAYOUT})
+        with self.assertRaisesRegex(ValueError, 'missing distinct calibration sources'):
+            evaluate(self.manifest, self.root, frozen | {'calibration_sources': []})
+
+    def test_authored_layout_rejects_a_mixed_control_and_an_edited_opening(self):
+        calibration, files = self.pair('calibration', '甲', '草图', '日光清亮', titles=TITLES)
+        holdout, _ = self.pair('holdout', '乙', '插图', '空气清新', titles=TITLES)
+        ordinary = calibration['ordinary']
+        original = files[ordinary['name']].decode('utf-8')
+        four_sections = '\n\n## '.join(original.split('\n\n## ', 4)[:4])
+        for altered, expected in ((four_sections, '8 sections'),
+                                  (original.replace('公开说明甲', '公开说明乙', 1), 'preserve openings'),
+                                  (original.replace(TITLES[1], TITLES[0], 1), 'distinct authored public section titles')):
+            with self.subTest(expected=expected):
+                raw = altered.encode('utf-8')
+                ordinary['sha256'] = sha256(raw).hexdigest()
+                self.write_files(files | {ordinary['name']: raw})
+                self.write_manifest(calibration, holdout, layout=AUTHORED_LAYOUT)
+                with self.assertRaisesRegex(ValueError, expected):
+                    plan(self.manifest, self.root)
+
+    def test_authored_layout_rejects_reused_source_even_after_retitling(self):
+        calibration, files = self.pair('calibration', '甲', '草图', '日光清亮', opening='同一份', titles=TITLES)
+        retitled = tuple(title.replace('古桥', '石桥') for title in TITLES)
+        holdout, held_files = self.pair('holdout', '乙', '插图', '空气清新', opening='同一份', titles=retitled)
+        for role in ('carrier', 'ordinary', 'rewrite'):
+            file = holdout[role]['name']
+            blocks = held_files[file].decode('utf-8').removeprefix('## ').split('\n\n## ')
+            held_files[file] = ('## ' + '\n\n## '.join(reversed(blocks))).encode('utf-8')
+            holdout[role]['sha256'] = sha256(held_files[file]).hexdigest()
+        self.write_manifest(calibration, holdout, layout=AUTHORED_LAYOUT)
+        self.write_files(files | held_files)
+        with self.assertRaisesRegex(ValueError, 'source paragraphs are reused across splits'):
+            evaluate(self.manifest, self.root, plan(self.manifest, self.root))
+
+    def test_authored_manifest_rejects_wrong_frame_size_and_unknown_layout(self):
+        calibration, _ = self.pair('calibration', '甲', '草图', '日光清亮', titles=TITLES)
+        holdout, _ = self.pair('holdout', '乙', '插图', '空气清新', titles=TITLES)
+        self.write_manifest(calibration, holdout, layout='eight')
+        with self.assertRaisesRegex(ValueError, 'Unknown public document layout'):
+            plan(self.manifest, self.root)
+        holdout['envelope_bytes'] -= 1
+        self.write_manifest(calibration, holdout, layout=AUTHORED_LAYOUT)
+        with self.assertRaisesRegex(ValueError, 'complete authenticated envelope'):
+            plan(self.manifest, self.root)
 
     def test_markers_invisible_selectors_and_mixed_identifier_are_measured_separately(self):
         for marker in ('\u2063\u2060\u2063', '\u2063\u2061\u2063', '[ZIS1', '[ZIM1', '[ZIM2'):

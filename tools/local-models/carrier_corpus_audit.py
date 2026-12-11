@@ -1,4 +1,4 @@
-"""Calibrate and test simple detectors on matched public Mandarin window documents."""
+"""Calibrate and test simple detectors on matched public Mandarin model carriers."""
 
 import argparse
 from hashlib import sha256
@@ -12,10 +12,14 @@ import sectioned_reference as sections
 from audit_window_surfaces import CLAUSE_END, COMMA_AND_STOP, EXACT_MARKERS, has_invisible_formatting, surface_metrics
 from interval_reference import MAX_CARRIER_UTF8, PARAGRAPH_BREAK
 from scene_window_reference import TERM_PATTERN
+from topic_continuation_reference import PAIRED_PART_BYTES, validate_authored_openings
 
 
 VERSION = 1
 MIN_PAIRS = 1_000
+WINDOW_LAYOUT = 'window-four'
+AUTHORED_LAYOUT = 'authored-eight'
+PARTITIONS = {WINDOW_LAYOUT: sections.PART_BYTES, AUTHORED_LAYOUT: PAIRED_PART_BYTES}
 ROLES = ('carrier', 'ordinary', 'rewrite')
 SPLITS = ('calibration', 'holdout')
 FIXED = ('exact_marker', 'invisible_character', 'confusable_identifier', 'comma_stop_only')
@@ -26,10 +30,11 @@ IDENTIFIER_ASCII = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 SHA256_HEX = re.compile('[0-9a-f]{64}')
 
 
-def document_parts(text):
+def document_parts(text, layout=WINDOW_LAYOUT):
     blocks = text.split(sections.SECTION_BREAK)
-    if len(blocks) != len(sections.PART_BYTES):
-        raise ValueError('Expected one complete public document with four sections')
+    count = len(PARTITIONS[layout])
+    if len(blocks) != count:
+        raise ValueError(f'Expected one complete public document with {count} sections')
     openings, bodies = [], []
     for index, block in enumerate(blocks):
         full = block if index == 0 else sections.HEADING + block
@@ -38,6 +43,8 @@ def document_parts(text):
             raise ValueError('Expected an authored opening and complete body in each section')
         openings.append(opening)
         bodies.append(body)
+    if layout == AUTHORED_LAYOUT:
+        validate_authored_openings(tuple(openings))
     return tuple(openings), tuple(bodies)
 
 
@@ -89,6 +96,9 @@ def corpus(manifest):
     data = json.loads(raw)
     if data['version'] != VERSION or data['language'] != 'zh' or not SHA256_HEX.fullmatch(data['profile']):
         raise ValueError('Expected a versioned public Mandarin corpus with one exact profile')
+    layout = data.get('layout', WINDOW_LAYOUT)
+    if not isinstance(layout, str) or layout not in PARTITIONS:
+        raise ValueError('Unknown public document layout')
     identifiers, digests, groups = set(), set(), {}
     for case in data['cases']:
         split = case['split']
@@ -98,6 +108,8 @@ def corpus(manifest):
         envelope_size, payload_size = case['envelope_bytes'], case['payload_bytes']
         if type(envelope_size) is not int or type(payload_size) is not int or not 0 <= payload_size < envelope_size:
             raise ValueError('Expected payload and authenticated envelope sizes')
+        if layout == AUTHORED_LAYOUT and envelope_size != sum(PARTITIONS[layout]):
+            raise ValueError('The authored layout requires the complete authenticated envelope')
         for kind in ('source_group', 'template_group'):
             group = case[kind]
             if not group or groups.setdefault((kind, group), split) != split:
@@ -112,11 +124,18 @@ def corpus(manifest):
     return data, sha256(raw).hexdigest()
 
 
-def measure(corpus_directory, cases):
-    measured, openings_used = [], set()
+def source_digest(openings):
+    """Identify the same set of source paragraphs after a title or order change."""
+    paragraphs = sorted(opening.partition('\n')[2] for opening in openings)
+    source = json.dumps(paragraphs, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return sha256(source).hexdigest()
+
+
+def measure(corpus_directory, cases, layout=WINDOW_LAYOUT):
+    measured, openings_used, sources_used = [], set(), set()
     for case in cases:
         surfaces = {role: read_surface(corpus_directory, case[role]) for role in ROLES}
-        blocks = {role: document_parts(text) for role, text in surfaces.items()}
+        blocks = {role: document_parts(text, layout) for role, text in surfaces.items()}
         openings, body = blocks['carrier']
         if openings in openings_used:
             raise ValueError('The authored document is reused within this split')
@@ -126,13 +145,20 @@ def measure(corpus_directory, cases):
             control_openings, control_body = blocks[role]
             if control_openings != openings or not 4 * body_length <= 5 * sum(map(len, control_body)) <= 6 * body_length:
                 raise ValueError('Controls must preserve openings and match total body length within 20%')
-        measured.append({
+        row = {
             'case': case['id'], 'payload_bytes': case['payload_bytes'], 'envelope_bytes': case['envelope_bytes'],
             'surface_utf8_bytes': {role: len(text.encode('utf-8')) for role, text in surfaces.items()},
             'body_codepoints': {role: sum(map(len, paragraphs)) for role, (_, paragraphs) in blocks.items()},
             'scores': {role: surface_scores(surfaces[role], paragraphs) for role, (_, paragraphs) in blocks.items()},
-            'opening_sha256': sha256(sections.envelope_context(openings)).hexdigest(),
-        })
+            'opening_sha256': sha256(sections.envelope_context(openings, part_bytes=PARTITIONS[layout])).hexdigest(),
+        }
+        if layout == AUTHORED_LAYOUT:
+            source = source_digest(openings)
+            if source in sources_used:
+                raise ValueError('The source paragraphs are reused within this split')
+            sources_used.add(source)
+            row['source_sha256'] = source
+        measured.append(row)
     return measured
 
 
@@ -142,7 +168,8 @@ def hits(data, role, feature, threshold):
 
 def plan(manifest, corpus_directory):
     data, digest = corpus(manifest)
-    cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'])
+    layout = data.get('layout', WINDOW_LAYOUT)
+    cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'], layout)
     threshold = dict.fromkeys(FIXED, 1)
     for feature in SCORED:
         ordinary = sorted((row['scores']['ordinary'][feature] for row in cases), reverse=True)
@@ -151,9 +178,13 @@ def plan(manifest, corpus_directory):
     eligible = [key for key, value in threshold.items() if 100 * hits(cases, 'ordinary', key, value) <= len(cases)]
     selected = min(eligible, key=lambda key: (-hits(cases, 'carrier', key, threshold[key]),
                                                hits(cases, 'ordinary', key, threshold[key]), key))
-    return {'version': VERSION, 'manifest_sha256': digest, 'profile': data['profile'], 'thresholds': threshold,
-            'selected_detector': selected, 'calibration_openings': sorted(row['opening_sha256'] for row in cases),
-            'calibration': rates(cases, threshold)}
+    result = {'version': VERSION, 'manifest_sha256': digest, 'profile': data['profile'], 'layout': layout,
+              'thresholds': threshold, 'selected_detector': selected,
+              'calibration_openings': sorted(row['opening_sha256'] for row in cases),
+              'calibration': rates(cases, threshold)}
+    if layout == AUTHORED_LAYOUT:
+        result['calibration_sources'] = sorted(row['source_sha256'] for row in cases)
+    return result
 
 
 def proportion(count, total):
@@ -173,20 +204,31 @@ def rates(cases, threshold):
 
 def evaluate(manifest, corpus_directory, calibrated):
     data, digest = corpus(manifest)
+    layout = data.get('layout', WINDOW_LAYOUT)
     selected = calibrated['selected_detector']
     threshold = calibrated['thresholds']
     if (calibrated['version'] != VERSION or calibrated['manifest_sha256'] != digest
-            or calibrated['profile'] != data['profile'] or set(threshold) != set(FIXED + SCORED)
+            or calibrated['profile'] != data['profile'] or calibrated.get('layout', WINDOW_LAYOUT) != layout
+            or set(threshold) != set(FIXED + SCORED)
             or selected not in threshold or any(type(value) is not int for value in threshold.values())):
         raise ValueError('Threshold plan does not identify this exact corpus')
+    source_digests = calibrated.get('calibration_sources', [])
+    if layout == AUTHORED_LAYOUT:
+        count = sum(case['split'] == 'calibration' for case in data['cases'])
+        if (not isinstance(source_digests, list) or len(source_digests) != count
+                or any(not isinstance(value, str) or not SHA256_HEX.fullmatch(value) for value in source_digests)
+                or len(set(source_digests)) != count):
+            raise ValueError('Threshold plan is missing distinct calibration sources')
     held_cases = [case for case in data['cases'] if case['split'] == 'holdout']
-    cases = measure(corpus_directory, held_cases)
+    cases = measure(corpus_directory, held_cases, layout)
     if set(calibrated['calibration_openings']).intersection(row['opening_sha256'] for row in cases):
         raise ValueError('The authored document is reused across splits')
+    if layout == AUTHORED_LAYOUT and set(source_digests).intersection(row['source_sha256'] for row in cases):
+        raise ValueError('The source paragraphs are reused across splits')
     held_rates = rates(cases, threshold)
     operating_point = held_rates[selected]
     raw_plan = json.dumps(calibrated, sort_keys=True, separators=(',', ':')).encode('utf-8')
-    return {'profile': data['profile'], 'language': data['language'], 'manifest_sha256': digest,
+    return {'profile': data['profile'], 'language': data['language'], 'layout': layout, 'manifest_sha256': digest,
             'threshold_plan_sha256': sha256(raw_plan).hexdigest(),
             'corpus_pairs': len(data['cases']), 'minimum_pairs': MIN_PAIRS,
             'enough_pairs': len(data['cases']) >= MIN_PAIRS, 'holdout_pairs': len(cases),
