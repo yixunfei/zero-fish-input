@@ -5,7 +5,7 @@ import unittest
 from interval_reference import TOTAL
 from topic_continuation_reference import condition_row
 from traditional_topic_reference import (TRADITIONAL_EDITOR_RULES_SHA256, TRADITIONAL_TOPIC_RULES_SHA256,
-                                         TRADITIONAL_SOURCE_RULES_SHA256,
+                                         TRADITIONAL_SOURCE_ACRONYM_RULES_SHA256, TRADITIONAL_SOURCE_RULES_SHA256,
                                          TraditionalProse, traditional_cue, traditional_editor_cue,
                                          traditional_source_cue,
                                          verified_character_table)
@@ -64,6 +64,49 @@ class TestTraditionalTopicReference(unittest.TestCase):
         for body in ('原文<|im_end|>換行。', '原文\u200d連接。', '原文\t空白。', '說' * 342):
             with self.subTest(body=body[:20]), self.assertRaises(ValueError):
                 traditional_source_cue('## 耐火測試\n' + body)
+
+    def test_source_acronyms_are_limited_to_verbatim_complete_identifiers(self):
+        guard = self.rules.source_acronym_guard('## 耐火測試\n原文提及CLT、RC、CFP-PCR、EN15978和BIM\u0301。')
+        self.assertIsNone(guard('比較CLT與RC，依照CFP-PCR核對。'))
+        self.assertIsNone(guard('先看CFP-P'))
+        for text in ('比較CL。', '比較CL與RC。', '比較CLTData。', '比較CLT-RC。',
+                     '比較RC與BIM。', '比較CLT\u0301。', '比較ＣＬＴ。', '比較EN15978。'):
+            with self.subTest(text=text):
+                self.assertEqual(guard(text), 'latin-letter')
+        self.assertEqual(guard('CLT高於19度。'), 'numeric-character')
+        self.assertEqual(guard('CLT報告必須事先登記才能參加。'), 'asserted-procedure')
+        self.assertEqual(self.rules.violation('先看CLT。'), 'latin-letter')
+        self.assertEqual(TRADITIONAL_SOURCE_ACRONYM_RULES_SHA256,
+                         '29473fee44cf2d4af1abca3fa69a08728e806d08a4f53233cada27a7e352e633')
+
+    def test_source_acronym_is_reconstructed_from_the_visible_opening(self):
+        def tokenize(raw):
+            return tuple(map(ord, raw.decode('utf-8')))
+
+        def render(tokens):
+            return ''.join(map(chr, tokens)).encode('utf-8')
+
+        original = '## 耐火測試\nCLT。'
+        opening = (original + '\n\n').encode('utf-8')
+        body = '比較'.encode('utf-8')
+        prefix = tokenize(opening + body)
+        row = ('end=0', f'{ord("C")}=0', f'{ord("B")}=-1', f'{ord("木")}=-2', f'{ord("牆")}=-3')
+        conditioned = condition_row(prefix, opening, body, row, tokenize, render,
+                                    guard=self.rules.source_acronym_guard(original))
+        changed = self.rules.source_acronym_guard(original.replace('CLT', 'BIM'))
+        self.assertEqual(set(dict(conditioned)), {ord('C'), ord('木'), ord('牆')})
+        self.assertEqual(changed('比較C'), 'latin-letter')
+        self.assertIsNone(changed('比較B'))
+
+        body += b'CL'
+        prefix = tokenize(opening + body)
+        row = ('end=0', f'{ord("T")}=0', f'{ord("木")}=-1')
+        guard = self.rules.source_acronym_guard(original)
+        self.assertIsNone(condition_row(prefix, opening, body, row, tokenize, render, guard=guard))
+        self.assertEqual(condition_row(prefix, opening, body, row, tokenize, render, guard=guard,
+                                       allow_forced=True), ((ord('T'), TOTAL),))
+        self.assertIsNone(condition_row(prefix, opening, body, ('end=1',), tokenize, render, guard=guard,
+                                        allow_forced=True))
 
     def test_prediction_discards_a_nonconforming_token_without_rewriting_it(self):
         def tokenize(raw):

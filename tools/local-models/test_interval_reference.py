@@ -107,6 +107,23 @@ class TestModelIntervals(unittest.TestCase):
             coded = codec.encode_block(fixture, fixture_distribution)
             self.assertEqual(codec.decode_block(coded, len(fixture), fixture_distribution), (fixture, len(coded)))
 
+    def test_forced_tokens_consume_a_visible_position_without_coding_bits(self):
+        def predict(prefix):
+            return ((100, codec.TOTAL),) if len(prefix) % 2 == 0 else fixture_distribution(prefix[1::2])
+
+        payload = b'\x00\xff'
+        coded = codec.encode_block(payload, predict)
+        expected = codec.encode_block(payload, fixture_distribution)
+        self.assertEqual(coded[::2], (100,) * len(expected))
+        self.assertEqual(coded[1::2], expected)
+        self.assertEqual(codec.decode_block(coded, len(payload), predict), (payload, len(coded)))
+        with self.assertRaisesRegex(ValueError, 'outside the frozen profile'):
+            codec.decode_block((101,) + coded[1:], len(payload), predict)
+
+    def test_forced_tokens_without_any_choices_cannot_complete_a_payload(self):
+        with self.assertRaisesRegex(codec.CarrierCapacityError, 'token budget'):
+            codec.encode_block(b'\xff', lambda _: ((100, codec.TOTAL),))
+
 
 class TestVisibleCarrier(unittest.TestCase):
     OPENING = '图书馆周五上午九点开放。'

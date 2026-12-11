@@ -190,7 +190,8 @@ def plain_prose_violation(text):
     return None
 
 
-def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation):
+def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation,
+                  allow_forced=False):
     """Filter native logits on the visible body and keep canonical token boundaries."""
     if not raw_row or raw_row[0] not in ('end=0', 'end=1'):
         raise ValueError('Expected a bounded native prediction row')
@@ -212,6 +213,9 @@ def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, gu
         candidates.append((token, delta))
         if len(candidates) == CANDIDATE_LIMIT:
             break
+    if len(candidates) == 1 and allow_forced:
+        # Completing a constrained token sequence consumes a visible position without narrowing the interval.
+        return ((candidates[0][0], codec.TOTAL),)
     if len(candidates) < 2:
         return None
     top = max(delta for _, delta in candidates)

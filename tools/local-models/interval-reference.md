@@ -24,14 +24,16 @@ The reference uses manual profile selection. An 8-bit marker is too short to
 authenticate profile selection, and adding a longer marker would require separate
 transport and naturalness evidence.
 
-Each prediction row has 2–256 distinct unsigned token IDs and positive integer
-weights summing to 65,536. The predictor sees only public prefix and emitted
-tokens. Fixed point quantization and vocabulary selection for a real model still
-need to be frozen and compared on each ABI. The reference orders bootstrap rows by
-token ID. It orders payload rows by HMAC-SHA-256 output, with token ID as the tie
-breaker. HKDF-SHA-256 derives the interval order key from the Argon2id envelope
-root and the public salt, with the complete 32-byte profile fingerprint in the
-expand information. The intended profile binds tokenizer and runtime digests,
+An ordinary prediction row has 2–256 distinct unsigned token IDs and positive
+integer weights summing to 65,536. A profile that enables forced tokens can
+emit one token with weight 65,536. The predictor sees only the public prefix
+and emitted tokens. Fixed point quantization and vocabulary selection for a
+real model still need to be frozen and compared on each ABI. The reference
+orders bootstrap rows by token ID. It orders payload rows by HMAC-SHA-256
+output, with token ID as the tie breaker. HKDF-SHA-256 derives the interval order
+key from the Argon2id envelope root and the public salt, with the complete
+32-byte profile fingerprint in the expand information. The intended profile
+binds tokenizer and runtime digests,
 model shards, prompt template, probability processing and codec revision.
 
 The row fixture takes distinct candidate token IDs and relative logit bins in
@@ -940,6 +942,36 @@ changed the cited year and reversed a thermal-conductance statement. Trial
 reports retain the exact source and ordinary-control digests alongside the
 failure receipts and the sampled claims. These results leave both capacity
 and source fidelity unresolved. All 103 reference tests passed.
+
+### Source acronyms
+
+The source prompt asked the model to reuse technical terms. The Traditional
+Chinese letter guard excluded acronyms, including `CLT` and `RC` from the
+protected opening. The new reference profile recognizes uppercase ASCII
+acronyms from that section's visible source paragraph. It accepts an exact
+acronym and permits a trailing prefix while the acronym is being generated.
+The next token must either extend that prefix or follow a complete acronym.
+The receiver rebuilds the same allowed terms from the carrier. The numeric,
+control-character and exact sentence-ending checks still apply.
+
+A separate profile also enables full-weight forced tokens. If a native row
+contains exactly one legal canonical token after filtering, that token
+advances the visible prefix and the row position. The arithmetic interval
+keeps the same bounds. A substituted token fails before authentication.
+The encoder and replay still enforce their token budgets and require a
+complete authenticated envelope.
+
+The reused calibration case used the same visible openings and source prompt
+with Qwen3-1.7B. Both the all-Latin rejection variant and the source-acronym
+variant without forced tokens stopped before producing a complete carrier.
+The captured native rows for two sections were both still active after `CL`.
+Each row had one canonical token that passed the guard, `T`.
+The eight unencoded Qwen3-1.7B controls included a continuation that described
+CLT as bamboo. Verbatim acronym handling establishes a lexical property.
+Factual and naturalness review of the generated prose remains required.
+All 111 reference tests passed. The replay tests cover forced tokens inside
+a synthetic authenticated 162-byte frame and reject a changed forced token before
+authentication.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

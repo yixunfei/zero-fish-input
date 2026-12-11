@@ -35,6 +35,8 @@ TRADITIONAL_SOURCE_LIMIT = 1024
 TRADITIONAL_SOURCE_MARKERS = ('<|', '|>')
 LATIN_LETTER = re.compile(r'[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\uff21-\uff3a\uff41-\uff5a]')
 ENUMERATED_LINE = re.compile(rf'(?m)^[ \t　]*[（(]?[{NUMERALS}兩]+[、.．）)]')
+ASCII_IDENTIFIER = re.compile(r'[A-Za-z][A-Za-z0-9_-]*')
+SOURCE_ACRONYM = re.compile(r'[A-Z]{2,12}(?:-[A-Z]{2,12})?')
 TRADITIONAL_TOPIC_RULES_SHA256 = sha256(
     b'ZeroInput authored traditional public prose v1\0' + bytes.fromhex(AUTHORED_TOPIC_RULES_SHA256)
     + '\0'.join((TRADITIONAL_TOPIC_STYLE, TRADITIONAL_TITLE_CUE, LATIN_LETTER.pattern, ENUMERATED_LINE.pattern,
@@ -48,6 +50,15 @@ TRADITIONAL_SOURCE_RULES_SHA256 = sha256(
     b'ZeroInput authored traditional exact public citation v1\0' + bytes.fromhex(TRADITIONAL_TOPIC_RULES_SHA256)
     + TRADITIONAL_SOURCE_LIMIT.to_bytes(2, 'big')
     + '\0'.join((TRADITIONAL_SOURCE_STYLE, TRADITIONAL_SOURCE_CUE, *TRADITIONAL_SOURCE_MARKERS)).encode('utf-8')
+).hexdigest()
+TRADITIONAL_SOURCE_ACRONYM_RULES_SHA256 = sha256(
+    b'ZeroInput public source acronyms with exact sentence ending v1\0'
+    + bytes.fromhex(TRADITIONAL_SOURCE_RULES_SHA256)
+    + '\0'.join((ASCII_IDENTIFIER.pattern, SOURCE_ACRONYM.pattern)).encode('ascii')
+).hexdigest()
+TRADITIONAL_SOURCE_FORCED_RULES_SHA256 = sha256(
+    b'ZeroInput source acronyms with full-weight forced tokens v1\0'
+    + bytes.fromhex(TRADITIONAL_SOURCE_ACRONYM_RULES_SHA256)
 ).hexdigest()
 
 
@@ -77,6 +88,10 @@ def verified_character_table(directory, name):
             (line.split('\t') for line in raw.decode('utf-8').splitlines())}
 
 
+def _followed_by_mark(match):
+    return match.end() < len(match.string) and unicodedata.category(match.string[match.end()]).startswith('M')
+
+
 class TraditionalProse:
     def __init__(self, simplified_to_traditional, traditional_to_simplified):
         traditional_forms = {target for targets in simplified_to_traditional.values() for target in targets}
@@ -90,10 +105,40 @@ class TraditionalProse:
                    verified_character_table(directory, 'TSCharacters.txt'))
 
     def violation(self, text):
+        return self._violation(text, ())
+
+    def source_acronym_guard(self, opening):
+        """Accept exact acronyms from the visible opening, including a pending final prefix."""
+        traditional_source_cue(opening)
+        paragraph = opening.partition('\n')[2]
+        acronyms = frozenset(match[0] for match in ASCII_IDENTIFIER.finditer(paragraph)
+                             if SOURCE_ACRONYM.fullmatch(match[0]) and not _followed_by_mark(match))
+
+        def guard(text):
+            return self._violation(text, acronyms)
+
+        return guard
+
+    def _violation(self, text, acronyms):
         if not self.simplified_only.isdisjoint(text):
             return 'simplified-only-character'
-        if LATIN_LETTER.search(text):
+        if LATIN_LETTER.search(text) and not self._uses_only_source_acronyms(text, acronyms):
             return 'latin-letter'
         if ENUMERATED_LINE.search(text):
             return 'enumerated-line'
         return plain_prose_violation(text.translate(self.for_lexical_checks))
+
+    @staticmethod
+    def _uses_only_source_acronyms(text, acronyms):
+        if not acronyms:
+            return False
+
+        def unreviewed(match):
+            word = match[0]
+            if _followed_by_mark(match):
+                return word
+            if word in acronyms or (match.end() == len(text) and any(term.startswith(word) for term in acronyms)):
+                return ''
+            return word
+
+        return LATIN_LETTER.search(ASCII_IDENTIFIER.sub(unreviewed, text)) is None

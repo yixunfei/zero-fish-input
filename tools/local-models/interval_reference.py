@@ -34,7 +34,7 @@ def choices(predict, prefix, key, layer, index):
     if predicted is None:
         raise CarrierCapacityError('The carrier reached its natural end before the frame was complete')
     row = sorted(predicted)
-    if not 2 <= len(row) <= MAX_CHOICES or sum(weight for _, weight in row) != TOTAL:
+    if not 1 <= len(row) <= MAX_CHOICES or sum(weight for _, weight in row) != TOTAL:
         raise ValueError('Invalid probability row')
     previous = -1
     for token, weight in row:

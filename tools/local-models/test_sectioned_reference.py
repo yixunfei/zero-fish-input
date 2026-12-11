@@ -118,6 +118,33 @@ class SectionedReferenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'number of replayed'):
             sections.decode(carrier, PROFILE, public_root, ReplayOnly(), verify, replay=lambda *_: ())
 
+    def test_replay_checks_forced_source_tokens_before_authentication(self):
+        openings = tuple(opening + ' CLT' for opening in OPENINGS)
+
+        class SourceTokens(Model):
+            def predict(self, prefix):
+                opening, _, body = self.render(prefix).partition('\n\n')
+                acronym = opening.rsplit(' ', 1)[1]
+                if len(body) < len(acronym):
+                    return ((ord(acronym[len(body)]), codec.TOTAL),)
+                return super().predict(prefix)
+
+        carrier = sections.encode(openings, frame(openings, PROFILE), SALT, PROFILE, public_root, SourceTokens(),
+                                  strict_tail=True)
+        self.assertEqual(carrier.count('\n\nCLT'), len(openings))
+        receiver = SourceTokens()
+
+        def replay(prefix, suffix):
+            return (receiver.predict(prefix + suffix[:offset]) for offset in range(len(suffix) + 1))
+
+        self.assertEqual(sections.decode(carrier, PROFILE, public_root, receiver, verify, replay=replay,
+                                         strict_tail=True), PAYLOAD)
+        changed = carrier.replace('\n\nCLT', '\n\nCLX', 1)
+        with self.assertRaisesRegex(ValueError, 'outside the frozen profile'):
+            sections.decode(changed, PROFILE, public_root, receiver,
+                            lambda *_: self.fail('A changed forced token reached authentication'), replay=replay,
+                            strict_tail=True)
+
     def test_replayed_rows_cannot_be_used_for_an_unobserved_prefix(self):
         row = Model.predict(())
         predict = sections.visible_prediction((101,), (102, 103), Model.predict, lambda *_: (row,) * 3)
