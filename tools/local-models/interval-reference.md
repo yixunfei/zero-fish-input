@@ -775,6 +775,43 @@ were 79.3%. The rewrite retained its last complete sentence in one section
 after the model stopped mid-sentence. Release evidence still requires the
 specified independent matched pairs and independent quality review.
 
+## Bounded parallel encoding for public reference runs
+
+`encode_independent` partitions the authenticated envelope with the serial
+section rules and derives the interval key before opening any model session.
+It accepts up to four isolated model contexts through a factory. Each context
+handles complete sections and closes when its work ends. The output joins
+only after every section completes, in the original visible order. A failed
+worker aborts the document. Each worker checks the stop flag before starting
+another section. Sections with a predictor derived from earlier bodies use
+the serial entry point.
+
+The benchmark freezes one public authenticated envelope and supplies the
+same input to both encoders. It compares exact carrier bytes and all integer
+prediction rows each encoder observed. A separate Android replay process
+then authenticates the carrier using only the visible text, matching profile
+and fixture password. These tools run outside the application model-session
+coordinator.
+
+On the two-vCPU Android x86_64 emulator, one serial run took 184.265 seconds
+and the two-worker run took 180.948 seconds. Both produced an identical
+5,656-byte carrier and all 951 observed rows matched. Serial encoding included
+the initial derivation of the public interval root. A separate derivation
+timing was 0.542 seconds. The observed aggregate PSS was 897,955 KiB with
+one process and 1,415,576 KiB with both workers. These are snapshots from
+one case, and serial encoding stays the emulator default. The separate
+Android replay authenticated all 162 ciphertext bytes, and changing the
+source date failed authentication after recovering the original ciphertext.
+
+On the Windows host, four isolated workers took 149.253 seconds and one
+serial model took 442.710 seconds for the frozen frame, a 2.97-fold measured
+speedup. The Windows runs matched each other on all 951 prediction rows,
+and the carrier and each section's row digest also matched Android. Both
+Windows runs used a pre-derived interval root. The parallel run went first
+and overlapped the Android receiver, while the serial run followed. These
+are single-run reference measurements of encoding. All 97 reference tests
+passed.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

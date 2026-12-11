@@ -1,5 +1,7 @@
+from contextlib import contextmanager
 import hashlib
 import hmac
+from threading import Barrier, Lock, get_ident
 import unittest
 
 import interval_reference as codec
@@ -171,3 +173,90 @@ class SectionedReferenceTest(unittest.TestCase):
         malformed = carrier.replace(sections.SECTION_BREAK, '\n\n' + sections.SECTION_BREAK, 1)
         with self.assertRaisesRegex(ValueError, 'exact visible sentence ending'):
             sections.decode(malformed, PROFILE, public_root, Model(), self.fail, strict_tail=True)
+
+    def test_isolated_workers_produce_the_same_eight_section_frame_in_source_order(self):
+        openings = tuple(value for index, original in enumerate(OPENINGS)
+                         for value in (original, f'## Reference {index}\nA public companion section.'))
+        sizes = (7, 23, 22, 22, 22, 22, 22, 22)
+        envelope = frame(openings, PROFILE, part_bytes=sizes)
+        expected = sections.encode(openings, envelope, SALT, PROFILE, public_root, Model(),
+                                   part_bytes=sizes, strict_tail=True)
+        running = Barrier(2, timeout=5)
+        lock = Lock()
+        threads = set()
+        closed = set()
+        derivations = []
+
+        class Worker(Model):
+            def __init__(self):
+                self.thread = get_ident()
+                self.first = True
+
+            def predict(self, prefix):
+                self.assert_owner()
+                if self.first:
+                    self.first = False
+                    running.wait()
+                return super().predict(prefix)
+
+            def assert_owner(self):
+                if self.thread != get_ident():
+                    raise AssertionError('The model escaped its reference worker')
+
+        @contextmanager
+        def factory():
+            model = Worker()
+            with lock:
+                threads.add(model.thread)
+            try:
+                yield model
+            finally:
+                model.assert_owner()
+                with lock:
+                    closed.add(model.thread)
+
+        def derive(salt):
+            derivations.append((get_ident(), salt))
+            return public_root(salt)
+
+        actual = sections.encode_independent(openings, envelope, SALT, PROFILE, derive, factory, workers=2,
+                                             part_bytes=sizes, strict_tail=True)
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(threads), 2)
+        self.assertEqual(closed, threads)
+        self.assertEqual(derivations, [(get_ident(), SALT)])
+        self.assertEqual(sections.decode(actual, PROFILE, public_root, Model(), verify,
+                                         part_bytes=sizes, strict_tail=True), PAYLOAD)
+
+    def test_worker_failure_releases_sessions_and_withholds_the_document(self):
+        active = Barrier(2, timeout=5)
+        lock = Lock()
+        closed = []
+
+        class EarlyEnd(Model):
+            def predict(self, prefix):
+                if self.render(prefix).startswith(OPENINGS[1]):
+                    return None
+                return super().predict(prefix)
+
+        @contextmanager
+        def factory():
+            try:
+                active.wait()
+                yield EarlyEnd()
+            finally:
+                with lock:
+                    closed.append(get_ident())
+
+        with self.assertRaisesRegex(codec.CarrierCapacityError, 'natural end'):
+            sections.encode_independent(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, factory,
+                                        workers=2, strict_tail=True)
+        self.assertEqual(len(set(closed)), 2)
+
+    def test_invalid_parallel_bounds_fail_before_model_acquisition(self):
+        envelope = frame(OPENINGS, PROFILE)
+        for workers in (0, sections.MAX_REFERENCE_WORKERS + 1, True):
+            with self.subTest(workers=workers), self.assertRaisesRegex(ValueError, 'bounded number'):
+                sections.encode_independent(OPENINGS, envelope, SALT, PROFILE, self.fail, self.fail, workers=workers)
+        with self.assertRaisesRegex(ValueError, 'envelope length'):
+            sections.encode_independent(OPENINGS, b'short', SALT, PROFILE, self.fail, self.fail, workers=2)

@@ -1,6 +1,8 @@
 """Host-only arithmetic transport across independently conditioned public sections."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import islice
+from threading import Event
 
 import interval_reference as codec
 
@@ -12,6 +14,7 @@ SECTION_BREAK = '\n\n' + HEADING
 SENTENCE_ENDS = '.!?。！？'
 MAX_TAIL_TOKENS = 64
 MAX_SECTIONS = 8
+MAX_REFERENCE_WORKERS = 4
 
 
 def checked_opening(opening):
@@ -102,29 +105,79 @@ def section_prediction(model, section_predictor, earlier):
     return model.predict if section_predictor is None else section_predictor(tuple(earlier))
 
 
-def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None, part_bytes=PART_BYTES,
-           strict_tail=False):
+def _encoding_jobs(openings, envelope, part_bytes):
     envelope_context(openings, part_bytes=part_bytes)
     if len(envelope) != ENVELOPE_BYTES:
         raise ValueError('Invalid fixture envelope length')
-    key = codec.interval_key(root_for_salt(salt), salt, profile)
-    sections = []
-    earlier = []
+    jobs = []
     offset = 0
-    for index, (opening, length) in enumerate(zip(openings, part_bytes)):
-        prefix = initial_tokens(opening, model)
-        predict = section_prediction(model, section_predictor, earlier)
-        suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key, predict,
-                                strict_tail=strict_tail)
-        visible = model.render(prefix + suffix)
-        if parse_section(visible, model, strict_tail=strict_tail) != (opening, prefix, suffix):
-            raise ValueError('Noncanonical visible section')
-        sections.append(visible)
-        earlier.append(suffix)
+    for index, (opening, length) in enumerate(zip(openings, part_bytes, strict=True)):
+        jobs.append((index, opening, envelope[offset:offset + length]))
         offset += length
+    return jobs
+
+
+def _encode_section(job, salt, key, model, *, section_predictor=None, earlier=(), strict_tail=False):
+    index, opening, part = job
+    prefix = initial_tokens(opening, model)
+    predict = section_prediction(model, section_predictor, earlier)
+    suffix = section_tokens(index, model, prefix, part, salt, key, predict, strict_tail=strict_tail)
+    visible = model.render(prefix + suffix)
+    if parse_section(visible, model, strict_tail=strict_tail) != (opening, prefix, suffix):
+        raise ValueError('Noncanonical visible section')
+    return visible, suffix
+
+
+def _join_sections(sections):
     carrier = '\n\n'.join(sections)
     codec.visible_bytes(carrier)
     return carrier
+
+
+def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None, part_bytes=PART_BYTES,
+           strict_tail=False):
+    jobs = _encoding_jobs(openings, envelope, part_bytes)
+    key = codec.interval_key(root_for_salt(salt), salt, profile)
+    sections = []
+    earlier = []
+    for job in jobs:
+        visible, suffix = _encode_section(job, salt, key, model, section_predictor=section_predictor, earlier=earlier,
+                                          strict_tail=strict_tail)
+        sections.append(visible)
+        earlier.append(suffix)
+    return _join_sections(sections)
+
+
+def encode_independent(openings, envelope, salt, profile, root_for_salt, model_factory, *, workers,
+                       part_bytes=PART_BYTES, strict_tail=False):
+    """Run independent public sections on isolated host reference sessions and join in authored order."""
+    if type(workers) is not int or not 1 <= workers <= MAX_REFERENCE_WORKERS:
+        raise ValueError('Expected a bounded number of host reference workers')
+    jobs = _encoding_jobs(openings, envelope, part_bytes)
+    key = codec.interval_key(root_for_salt(salt), salt, profile)
+    worker_count = min(workers, len(jobs))
+    stopped = Event()
+
+    def run(group):
+        completed = []
+        try:
+            with model_factory() as model:
+                for job in group:
+                    if stopped.is_set():
+                        break
+                    visible, _ = _encode_section(job, salt, key, model, strict_tail=strict_tail)
+                    completed.append((job[0], visible))
+        except Exception:
+            stopped.set()
+            raise
+        return completed
+
+    completed = []
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        tasks = [executor.submit(run, jobs[index::worker_count]) for index in range(worker_count)]
+        for task in as_completed(tasks):
+            completed.extend(task.result())
+    return _join_sections(visible for _, visible in sorted(completed))
 
 
 def visible_prediction(prefix, suffix, predict, replay):
