@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import android.icu.text.CompactDecimalFormat
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.ViewGroup
@@ -84,14 +85,13 @@ class LocalModelSettingsActivity : AppCompatActivity() {
 
     private fun render() {
         list.removeAllViews()
-        val format = NumberFormat.getIntegerInstance()
+        val format = bytesFormat()
         LocalModelCatalog.entries.forEach { entry ->
             val release = entry.release
             val installed = graph.localModels.installedRelease(release.id)
             val update = installed != null && installed.fingerprint != release.fingerprint && entry.openForDownloads
             list.addView(TextView(this).apply { text = entry.name; textSize = 19f })
             list.addView(TextView(this).apply {
-                val purpose = if (entry.chat == null) R.string.local_model_purpose_speech else R.string.local_model_purpose_text
                 val status = when {
                     downloadingId == release.id -> getString(R.string.local_model_download_progress,
                         (downloadedBytes * 100 / release.downloadBytes).coerceIn(0, 100).toInt())
@@ -100,7 +100,12 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                     entry.openForDownloads -> getString(R.string.local_model_available)
                     else -> getString(R.string.local_model_source_pending)
                 }
-                text = getString(R.string.local_model_details, getString(purpose), format.format(release.downloadBytes), status)
+                text = getString(R.string.local_model_details, purpose(entry), format.format(release.downloadBytes), status)
+            })
+            list.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+                setText(R.string.local_model_view_details)
+                contentDescription = getString(R.string.local_model_view_details_named, entry.name)
+                setOnClickListener { showDetails(entry) }
             })
             downloadFeedback[release.id]?.let { message ->
                 list.addView(TextView(this).apply { setText(message) })
@@ -132,19 +137,55 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         setOnClickListener { confirmDownload(entry) }
     })
 
+    private fun showDetails(entry: LocalModelEntry) {
+        val release = entry.release
+        val bytes = bytesFormat()
+        val parameters = CompactDecimalFormat.getInstance(resources.configuration.locales[0],
+            CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 2 }
+        val (format, languages) = when (release.format) {
+            LocalModelFormat.GGUF_Q4_K_M -> R.string.local_model_format_gguf to R.string.local_model_languages_text
+            LocalModelFormat.SENSE_VOICE_INT8 -> R.string.local_model_format_onnx to R.string.local_model_languages_speech
+        }
+        val message = buildString {
+            appendLine(getString(R.string.local_model_catalog_description, purpose(entry), parameters.format(entry.parameterCount),
+                getString(format), getString(languages)))
+            if (entry.chat != null) appendLine(getString(R.string.local_model_stego_unavailable))
+            appendLine()
+            appendLine(storageDetails(release, bytes))
+            graph.localModels.installedRelease(release.id)?.takeIf { it.fingerprint != release.fingerprint }?.let {
+                appendLine(getString(R.string.local_model_current_storage, bytes.format(it.installedBytes)))
+            }
+            entry.source?.let { appendLine(sourceDetails(release, it)) }
+            appendLine(getString(R.string.local_model_card, entry.modelCard))
+            appendLine(getString(R.string.local_model_release_fingerprint, release.fingerprint))
+            appendLine()
+            appendLine(getString(R.string.local_model_catalog_files))
+            append(release.files.mapIndexed { index, file ->
+                getString(R.string.local_model_catalog_file, index + 1, file.name, bytes.format(file.bytes), file.sha256)
+            }.joinToString("\n\n"))
+        }
+        confirmation?.dismiss()
+        confirmation = MaterialAlertDialogBuilder(this).setTitle(entry.name).setMessage(message)
+            .setPositiveButton(R.string.local_model_details_close, null).show()
+    }
+
     private fun confirmDownload(entry: LocalModelEntry) {
         val source = entry.source ?: return
-        val (name, file) = when (source.license) {
-            LocalModelLicense.FUN_ASR_1_1 -> "FunASR Model Open Source License 1.1" to "FunASR-Model-1.1.txt"
-            LocalModelLicense.APACHE_2 -> "Apache-2.0" to "Apache-2.0.txt"
-            LocalModelLicense.MIT -> "MIT" to "phi-4-mini-MIT.txt"
+        val terms = runCatching {
+            assets.open("licenses/LICENSES/${source.license.assetFile}").bufferedReader(Charsets.UTF_8).use { it.readText() }
         }
-        val terms = runCatching { assets.open("licenses/LICENSES/$file").bufferedReader(Charsets.UTF_8).use { it.readText() } }
             .getOrElse { Toast.makeText(this, R.string.local_model_download_failed, Toast.LENGTH_SHORT).show(); return }
-        val format = NumberFormat.getIntegerInstance()
+        val format = bytesFormat()
         val release = entry.release
-        val message = getString(R.string.local_model_download_details, format.format(release.downloadBytes),
-            format.format(release.installedBytes), name, source.repository, source.revision)
+        val installed = graph.localModels.installedRelease(release.id)
+        val message = buildString {
+            appendLine(purpose(entry))
+            appendLine(storageDetails(release, format))
+            if (installed != null && installed.fingerprint != release.fingerprint) {
+                appendLine(getString(R.string.local_model_upgrade_storage, format.format(release.installedBytes)))
+            }
+            append(sourceDetails(release, source))
+        }
         confirmation?.dismiss()
         confirmation = MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.local_model_download_question, entry.name))
@@ -153,6 +194,21 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             .setPositiveButton(R.string.local_model_accept_download) { _, _ -> if (observer != null) startDownload(entry) }
             .show().also { dialog -> dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true }
     }
+
+    private fun purpose(entry: LocalModelEntry) = getString(
+        if (entry.chat == null) R.string.local_model_purpose_speech else R.string.local_model_purpose_text,
+    )
+
+    private fun bytesFormat() = NumberFormat.getIntegerInstance(resources.configuration.locales[0])
+
+    private fun storageDetails(release: LocalModelRelease, format: NumberFormat) = getString(
+        R.string.local_model_catalog_storage, format.format(release.downloadBytes), format.format(release.installedBytes),
+    )
+
+    private fun sourceDetails(release: LocalModelRelease, source: LocalModelSource) = getString(
+        R.string.local_model_catalog_source, source.license.displayName, "${source.url(release.files.first()).host}/${source.repository}",
+        source.revision,
+    )
 
     private fun startDownload(entry: LocalModelEntry) {
         val token = ++revision

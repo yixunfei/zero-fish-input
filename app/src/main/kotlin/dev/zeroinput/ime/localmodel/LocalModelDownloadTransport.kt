@@ -15,7 +15,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-internal enum class LocalModelLicense { APACHE_2, FUN_ASR_1_1, MIT }
+internal enum class LocalModelLicense(val displayName: String, val assetFile: String) {
+    APACHE_2("Apache-2.0", "Apache-2.0.txt"),
+    FUN_ASR_1_1("FunASR Model Open Source License 1.1", "FunASR-Model-1.1.txt"),
+    MIT("MIT", "phi-4-mini-MIT.txt"),
+}
 
 internal data class LocalModelSource(
     val repository: String,

@@ -78,6 +78,15 @@ version. Removing a model unpublishes it and postpones deletion for any native
 reader that still has a lease. Release availability is checked in ascending
 download order after real-device-runtime and model-management verification.
 
+The model details dialog reads the compiled catalog offline, including for
+candidates that are still under review. It shows the model's role, published
+parameter scale, weight format, languages, download and installed file sizes,
+source revision, license, model card, release fingerprint and ordered file
+digests. The release fingerprint identifies the installed weights and the
+app's inference contract. The confirmation dialog shows the model's purpose
+and the additional space needed to stage an update alongside the active
+version.
+
 Model settings show connection failures, deadline expiry, cancellation, low
 storage and verification failures on the affected model row. A retry asks for
 consent again. The status uses local resource strings, without source URLs from

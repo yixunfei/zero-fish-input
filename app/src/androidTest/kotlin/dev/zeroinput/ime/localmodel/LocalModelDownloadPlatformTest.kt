@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import android.icu.text.CompactDecimalFormat
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.DataInputStream
 import java.security.MessageDigest
+import java.text.NumberFormat
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -62,6 +64,69 @@ class LocalModelDownloadPlatformTest {
             val sample = ByteArray(64 * 1024)
             DataInputStream(transport.open(source, file, LocalModelTransfer())).use { it.readFully(sample) }
             assertTrue(MessageDigest.getInstance("SHA-256").digest(sample).modelHex() == expected)
+        }
+    }
+
+    @Test fun offlineCatalogExposesPinnedDetailsInDownloadOrder() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalCatalogProbe") == "true")
+        val entries = LocalModelCatalog.entries
+        assertTrue(entries.map { it.release.downloadBytes } == listOf(
+            239_549_735L, 396_705_472L, 1_107_409_472L, 2_491_874_464L, 2_497_280_448L,
+        ))
+        val buttons = entries.map { context.getString(R.string.local_model_view_details_named, it.name) }
+        val acceptLabel = context.getString(R.string.local_model_accept_download)
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            await(10_000) { onMain {
+                views().filterIsInstance<Button>().map { it.contentDescription }.filter { it in buttons }.toList() == buttons
+            } }
+            for ((entry, button) in entries.zip(buttons)) {
+                press { it.contentDescription == button }
+                await(10_000) { onMain {
+                    val message = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
+                        ?: return@onMain false
+                    verifyCatalogMessage(entry, message)
+                    assertFalse(views().filterIsInstance<Button>().any { it.text == acceptLabel })
+                    true
+                } }
+                press { it.text == context.getString(R.string.local_model_details_close) }
+            }
+            val speech = entries.first()
+            press { it.contentDescription == context.getString(R.string.local_model_download_named, speech.name) }
+            await(10_000) { onMain {
+                val message = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
+                    ?: return@onMain false
+                message.text.contains(context.getString(R.string.local_model_purpose_speech)) &&
+                    message.text.contains(checkNotNull(speech.source).license.displayName) &&
+                    views().filterIsInstance<Button>().any { it.text == acceptLabel }
+            } }
+        }
+        assertTrue(entries.none { models.isInstalled(it.release.id) })
+    }
+
+    private fun verifyCatalogMessage(entry: LocalModelEntry, message: TextView) {
+        val release = entry.release
+        val source = checkNotNull(entry.source)
+        val locale = message.resources.configuration.locales[0]
+        val sizes = NumberFormat.getIntegerInstance(locale)
+        val parameters = CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT)
+            .apply { maximumFractionDigits = 2 }
+        val text = message.text.toString()
+        assertTrue(parameters.format(entry.parameterCount) in text)
+        assertTrue(sizes.format(release.downloadBytes) in text && sizes.format(release.installedBytes) in text)
+        assertTrue(source.repository in text && source.revision in text && source.license.displayName in text)
+        assertTrue(entry.modelCard in text && release.fingerprint in text)
+        assertTrue(text.contains(message.context.getString(if (entry.chat == null) R.string.local_model_format_onnx
+            else R.string.local_model_format_gguf)))
+        assertTrue(text.contains(message.context.getString(if (entry.chat == null) R.string.local_model_languages_speech
+            else R.string.local_model_languages_text)))
+        assertTrue((message.context.getString(R.string.local_model_stego_unavailable) in text) == (entry.chat != null))
+        var nextFile = 0
+        for (file in release.files) {
+            val name = text.indexOf(file.name, nextFile)
+            val hash = text.indexOf(file.sha256, maxOf(nextFile, name))
+            assertTrue(name >= nextFile && hash > name)
+            assertTrue(sizes.format(file.bytes) in text.substring(name, hash))
+            nextFile = hash + file.sha256.length
         }
     }
 

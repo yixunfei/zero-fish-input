@@ -19,7 +19,23 @@
     <string name="local_model_cancel_named">取消下载 %1$s</string>
     <string name="local_model_remove_named">删除 %1$s</string>
     <string name="local_model_download_question">下载 %1$s？</string>
-    <string name="local_model_download_details">下载 %1$s 字节，安装后占用 %2$s 字节。许可 %3$s。来源 %4$s，版本 %5$s。</string>
+    <string name="local_model_view_details">查看详情</string>
+    <string name="local_model_view_details_named">查看 %1$s 的详情</string>
+    <string name="local_model_details_close">关闭</string>
+    <string name="local_model_catalog_description">用途 %1$s\n参数约 %2$s\n权重格式 %3$s\n语言 %4$s</string>
+    <string name="local_model_format_gguf" translatable="false">GGUF Q4_K_M</string>
+    <string name="local_model_format_onnx" translatable="false">INT8 ONNX</string>
+    <string name="local_model_languages_speech">普通话、粤语、英语、日语、韩语</string>
+    <string name="local_model_languages_text">中文、英语（已测试）</string>
+    <string name="local_model_stego_unavailable">模型隐写暂未开放</string>
+    <string name="local_model_catalog_storage">下载 %1$s 字节，安装后占用 %2$s 字节。</string>
+    <string name="local_model_current_storage">当前已安装版本占用 %1$s 字节。</string>
+    <string name="local_model_upgrade_storage">更新时需额外预留 %1$s 字节，原版本会保留至验证通过。</string>
+    <string name="local_model_catalog_source">许可 %1$s\n下载来源 %2$s\n版本 %3$s</string>
+    <string name="local_model_card">模型说明 %1$s</string>
+    <string name="local_model_release_fingerprint">安装版本指纹\n%1$s</string>
+    <string name="local_model_catalog_files">文件顺序与校验</string>
+    <string name="local_model_catalog_file">%1$d. %2$s\n%3$s 字节\nSHA-256 %4$s</string>
     <string name="local_model_accept_download">接受条款并下载</string>
     <string name="local_model_download_progress">下载中 · %1$d%%</string>
     <string name="local_model_download_cancelled">已取消下载。</string>

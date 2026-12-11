@@ -16,9 +16,16 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicReference
 
-internal data class LocalModelEntry(val name: String, val release: LocalModelRelease, val chat: LocalChatTemplate?,
-    val source: LocalModelSource?, val openForDownloads: Boolean,
-    val previousReleases: List<LocalModelRelease> = emptyList()) {
+internal data class LocalModelEntry(
+    val name: String,
+    val release: LocalModelRelease,
+    val chat: LocalChatTemplate?,
+    val source: LocalModelSource?,
+    val openForDownloads: Boolean,
+    val parameterCount: Long,
+    val modelCard: String,
+    val previousReleases: List<LocalModelRelease> = emptyList(),
+) {
     init {
         require(previousReleases.all { it.id == release.id && it.format == release.format &&
             it.inferenceContractSha256 == release.inferenceContractSha256 })
@@ -37,10 +44,11 @@ internal object LocalModelCatalog {
                 LocalModelFile("tokens.txt", 315_894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
             ),
         ), null, LocalModelSource("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
-            "2365baeacb507f821a0c8120fcee3d484dba7a07", LocalModelLicense.FUN_ASR_1_1), openForDownloads = BuildConfig.DEBUG),
-        qwen("0.6B", "qwen3-0-6b", 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+            "2365baeacb507f821a0c8120fcee3d484dba7a07", LocalModelLicense.FUN_ASR_1_1), openForDownloads = BuildConfig.DEBUG,
+            parameterCount = 234_000_000, modelCard = "https://huggingface.co/FunAudioLLM/SenseVoiceSmall"),
+        qwen("0.6B", "qwen3-0-6b", 600_000_000, 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
             "50968a4468ef4233ed78cd7c3de230dd1d61a56b"),
-        qwen("1.7B", "qwen3-1-7b", 1_107_409_472, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+        qwen("1.7B", "qwen3-1-7b", 1_700_000_000, 1_107_409_472, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
             "d7f544eead698dbd1f15126ef60b45a1e1933222"),
         LocalModelEntry("Phi-4-mini-instruct", LocalModelRelease(
             "phi-4-mini-instruct", LocalModelFormat.GGUF_Q4_K_M, 2_491_874_464,
@@ -51,7 +59,8 @@ internal object LocalModelCatalog {
                 LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00002-of-00002.gguf", 684_851_040,
                     "1c4a039e28a78081450eda6974d3e9af827bab82f7b8b9be0cf1e5171747973c"),
             ),
-        ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = false),
+        ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = false,
+            parameterCount = 3_800_000_000, modelCard = "https://huggingface.co/microsoft/Phi-4-mini-instruct"),
         LocalModelEntry("Qwen3-4B", LocalModelRelease(
             "qwen3-4b", LocalModelFormat.GGUF_Q4_K_M, 2_497_280_448,
             digest(QWEN_CHAT_CONTRACT),
@@ -61,16 +70,17 @@ internal object LocalModelCatalog {
                 LocalModelFile("Qwen3-4B-Q4_K_M-00002-of-00002.gguf", 702_421_280,
                     "897ed51c3fda8b719bd2601da7b76bdf28cf4cf883538e11539d8f5b65d0db91"),
             ),
-        ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = false),
+        ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = false,
+            parameterCount = 4_000_000_000, modelCard = "https://huggingface.co/Qwen/Qwen3-4B"),
     )
 
-    private fun qwen(size: String, id: String, bytes: Long, hash: String, revision: String): LocalModelEntry {
+    private fun qwen(size: String, id: String, parameterCount: Long, bytes: Long, hash: String, revision: String): LocalModelEntry {
         val name = "Qwen3-$size"
         return LocalModelEntry(name, LocalModelRelease(id, LocalModelFormat.GGUF_Q4_K_M, bytes,
             digest(QWEN_CHAT_CONTRACT),
             listOf(LocalModelFile("$name-Q4_K_M.gguf", bytes, hash)),
         ), LocalChatTemplate.QWEN3, LocalModelSource("unsloth/$name-GGUF", revision, LocalModelLicense.APACHE_2),
-            openForDownloads = false)
+            openForDownloads = false, parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name")
     }
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()
