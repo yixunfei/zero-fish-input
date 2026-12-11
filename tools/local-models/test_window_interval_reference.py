@@ -5,7 +5,8 @@ from check_full_envelope import PUBLIC_KEY, SALT, public_root
 from check_window_envelope import OPENINGS, PROFILE, fixture_model
 import sectioned_reference as sections
 from window_interval_reference import (
-    COMMA, STOP, FirstTokenRanker, ParagraphWindowModel, balanced_weights, prepare_visible_rankings,
+    COMMA, LONG_CLAUSE_OPTIONS, LONG_CLAUSE_UNITS, STOP, FirstTokenRanker, LongClauseWindowGrammar,
+    ParagraphWindowModel, balanced_weights, prepare_visible_rankings,
 )
 
 
@@ -150,6 +151,27 @@ class TestWindowInterval(unittest.TestCase):
             sections.decode(edited, profile, public_root, paragraph_model, authenticate)
         with self.assertRaises(ValueError):
             sections.decode(formatted, profile, public_root, original_model, authenticate)
+
+    def test_wide_rows_prefer_longer_phrases_but_keep_required_follow_ups(self):
+        grammar = LongClauseWindowGrammar()
+        initial = grammar.allowed(0, set(), 0)
+        self.assertGreater(len(initial), 16)
+        self.assertLessEqual(len(initial), LONG_CLAUSE_OPTIONS)
+        self.assertTrue(all(len(grammar.word(token)) >= LONG_CLAUSE_UNITS for token in initial))
+        self.assertEqual(max(len(grammar.allowed(index, set(), 0)) for index, ending in enumerate(grammar.endings) if ending),
+                         LONG_CLAUSE_OPTIONS)
+        state = next(index for index, ending in enumerate(grammar.endings) if not ending and len(grammar.edges[index]) < 16)
+        self.assertEqual(grammar.allowed(state, set(), 0), tuple(grammar.edges[state]))
+
+    def test_longer_clause_profile_recovers_the_complete_frame(self):
+        profile = signature(b'public longer clause fixture', SALT, PROFILE, b'')
+        payload = MESSAGE + signature(MESSAGE, SALT, profile, sections.envelope_context(OPENINGS))
+        sender = ParagraphWindowModel(LongClauseWindowGrammar(), balanced_weights)
+        carrier = sections.encode(OPENINGS, payload, SALT, profile, public_root, sender,
+                                  section_predictor=sender.without_earlier_clauses)
+        receiver = ParagraphWindowModel(LongClauseWindowGrammar(), balanced_weights)
+        self.assertEqual(sections.decode(carrier, profile, public_root, receiver, authenticate,
+                                         section_predictor=receiver.without_earlier_clauses), MESSAGE)
 
 
 if __name__ == '__main__':

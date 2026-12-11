@@ -366,6 +366,37 @@ whole-section length. The staged comparison also repeated sentences. These
 counts come from one group of public writing exercises, and independent
 reading and the full evaluation cohort remain open.
 
+## Longer clauses with a wider reviewed candidate row
+
+The distinct public profile using `LongClauseWindowGrammar` considers up to
+128 reviewed alternatives. It prefers clauses of at least ten units when the
+current row has at least sixteen such clauses. The original eligibility checks
+continue to apply, including to short required follow-ups. Candidate selection
+and its limits are bound to the selected profile.
+
+The balanced-weight comparison tested the same eight full-size fixtures per
+policy. The original sixteen-choice policy produced a median 10,370 visible
+bytes. At 128 choices with the length preference, all eight opened and the
+median was 9,316 bytes. With real Qwen3-0.6B ranking and the production public
+passphrase envelope, the longer-clause carrier was 9,936 bytes and used 294
+distinct clauses. This compares with 11,827 bytes and 431 distinct clauses in
+the earlier paragraph-profile example. The Windows and emulated Android ARM64
+receivers matched all 294 Android x86_64 row digests and authenticated all 162
+ciphertext bytes. Both wrong passphrase paths failed.
+
+Eight ordinary Qwen3-1.7B controls in the same group of four fictional writing
+exercises matched the new sections within 20% in length. Three matched the
+previous profile's sections. The median of the section mean clause lengths
+was 9.69 code points for the new carrier and 9.66 for the ordinary controls.
+The median share of reused clause four-grams was 30.8% on the new carrier,
+8.8% in the ordinary controls and 33.4% in the non-encoding outputs of the
+same longer-clause grammar. The grammar therefore still has substantial
+phrase repetition. These comparisons use one source group.
+
+An exploratory balanced-weight lookback filter reduced median four-gram
+reuse from 28.4% to 24.7% on eight full-size public frames. All eight opened.
+Its phrase diversity and performance with real model weights remain open.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

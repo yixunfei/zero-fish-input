@@ -15,6 +15,8 @@ ASSET = Path(__file__).resolve().parents[1] / 'themed-verse/android-test-profile
 ASSET_SHA256 = '3a8b44dfe515c5d1498fa09cf9b07a0fdc41937598bc718feab9be1e6b01ca1d'
 TOKEN_BASE = 0x110000
 OPTIONS = 16
+LONG_CLAUSE_OPTIONS = 128
+LONG_CLAUSE_UNITS = 10
 MIN_SENTENCE_UNITS = 16
 PARAGRAPH_UNITS = 145
 MIN_FINAL_PARAGRAPH_UNITS = 48
@@ -79,21 +81,43 @@ class WindowGrammar:
             used.add(token)
         return state, used, ''.join(visible)
 
-    def allowed(self, state, used, position, *, preserve_follow_up=False):
+    def available(self, state, used, *, preserve_follow_up):
         row = self.edges[state]
         if preserve_follow_up:
             targets = {target for target in row.values() if self.endings[target]
                        or sum(token not in used for token in self.edges[target]) >= 3}
-            options = tuple(token for token, target in row.items() if token not in used and target in targets)
-        else:
-            options = tuple(token for token in row if token not in used)
-        if len(options) <= OPTIONS:
-            return options
-        # Keep candidates spread across the reviewed row, including longer phrases.
-        # Cycle the offset using only the number of visible, distinct clauses.
-        step = len(options) // OPTIONS
-        start = position % step
-        return tuple(options[start + index * len(options) // OPTIONS] for index in range(OPTIONS))
+            return tuple(token for token, target in row.items() if token not in used and target in targets)
+        return tuple(token for token in row if token not in used)
+
+    def allowed(self, state, used, position, *, preserve_follow_up=False):
+        options = self.available(state, used, preserve_follow_up=preserve_follow_up)
+        return spread_choices(options, position, OPTIONS)
+
+
+def spread_choices(options, position, limit):
+    if len(options) <= limit:
+        return options
+    # Keep candidates spread across the reviewed row. Cycle the offset using
+    # only the number of visible, distinct clauses.
+    step = len(options) // limit
+    start = position % step
+    return tuple(options[start + index * len(options) // limit] for index in range(limit))
+
+
+class LongClauseWindowGrammar(WindowGrammar):
+    """Prefer longer reviewed clauses in rows with enough distinct alternatives."""
+
+    def __init__(self):
+        super().__init__()
+        self.long_clauses = frozenset(token for clause, token in self.ids.items() if len(clause) >= LONG_CLAUSE_UNITS)
+
+    def allowed(self, state, used, position, *, preserve_follow_up=False):
+        options = self.available(state, used, preserve_follow_up=preserve_follow_up)
+        longer = tuple(token for token in options if token in self.long_clauses)
+        # A required follow-up often has a small reviewed row. Preserve it.
+        if len(longer) >= OPTIONS:
+            options = longer
+        return spread_choices(options, position, LONG_CLAUSE_OPTIONS)
 
 
 class WindowModel:

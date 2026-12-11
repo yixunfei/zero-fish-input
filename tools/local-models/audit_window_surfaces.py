@@ -9,7 +9,7 @@ import unicodedata
 
 import interval_reference as codec
 import sectioned_reference as sections
-from window_interval_reference import ParagraphWindowModel, WindowGrammar, WindowModel, balanced_weights
+from window_interval_reference import ParagraphWindowModel, WindowGrammar, balanced_weights
 
 
 EXACT_MARKERS = ('\u2063\u2060\u2063', '\u2063\u2061\u2063', '[ZIS1', '[ZIM1', '[ZIM2')
@@ -24,7 +24,9 @@ def surface_metrics(body):
         raise ValueError('Expected an ordinary or carrier continuation')
     punctuation = {char for char in body if unicodedata.category(char).startswith('P')}
     sentences = [sentence.strip() for sentence in SENTENCE_END.split(body) if sentence.strip()]
-    clause_lengths = [len(clause.strip()) for clause in CLAUSE_END.split(body) if clause.strip()]
+    clauses = [clause.strip() for clause in CLAUSE_END.split(body) if clause.strip()]
+    clause_lengths = list(map(len, clauses))
+    fourgrams = [clause[index:index + 4] for clause in clauses for index in range(len(clause) - 3)]
     longest = max(map(len, paragraphs))
     visible = sum(map(len, paragraphs))
     return {
@@ -33,6 +35,7 @@ def surface_metrics(body):
         'longest_paragraph': longest,
         'punctuation_types': len(punctuation),
         'mean_clause_codepoints': round(sum(clause_lengths) / len(clause_lengths), 3) if clause_lengths else 0,
+        'reused_clause_fourgram_share': round(1 - len(set(fourgrams)) / len(fourgrams), 3) if fourgrams else 0,
         'duplicate_sentences': len(sentences) - len(set(sentences)),
         'known_exact_marker': any(marker in body for marker in EXACT_MARKERS),
         'format_control_or_selector': any(unicodedata.category(char) == 'Cf' or '\ufe00' <= char <= '\ufe0f'
@@ -73,19 +76,24 @@ def excerpt(body, target_length):
     return body[:last] if 4 * target_length <= 5 * last <= 6 * target_length else None
 
 
-def matched_excerpt(original_body, opening, ordinary):
+def matched_excerpt(original_body, revised_body, opening, ordinary):
     source, separator, body = ordinary.partition(codec.PARAGRAPH_BREAK)
     if not separator or source != opening:
         raise ValueError('Ordinary control does not use the same authored opening')
-    measurements = {'ordinary': surface_metrics(body), 'whole_body_is_length_matched':
-                    4 * len(original_body) <= 5 * len(body) <= 6 * len(original_body)}
+    target_length = len(body)
+    measurements = {
+        'ordinary': surface_metrics(body),
+        'whole_body_is_length_matched': 4 * len(original_body) <= 5 * target_length <= 6 * len(original_body),
+        'whole_revised_body_is_length_matched': 4 * len(revised_body) <= 5 * target_length <= 6 * len(revised_body),
+    }
+    revised_prefix = excerpt(revised_body, target_length)
+    if revised_prefix is not None:
+        measurements['revised_excerpt'] = surface_metrics(revised_prefix)
     prefix = excerpt(original_body, len(body))
     if prefix is None:
         return measurements | {'status': 'no-comparable-excerpt'}
-    grammar = WindowGrammar()
-    dense = WindowModel(grammar, balanced_weights)
-    paragraph = ParagraphWindowModel(grammar, balanced_weights)
-    path = dense.tokenize(opening + separator + prefix)
+    paragraph = ParagraphWindowModel(WindowGrammar(), balanced_weights)
+    path = paragraph.tokenize(opening + separator + prefix)
     _, _, reformatted = paragraph.render(path).partition(codec.PARAGRAPH_BREAK)
     return measurements | {'status': 'matched-excerpt', 'dense_excerpt': surface_metrics(prefix),
                            'paragraph_excerpt': surface_metrics(reformatted)}
@@ -99,9 +107,11 @@ def audit(reference, revised, ordinary_dir, grammar_dir):
     ordinary = []
     for item in json.loads((ordinary_dir / 'manifest.json').read_text(encoding='utf-8')):
         index = item['section'] - 1
+        if not 0 <= index < len(old):
+            raise ValueError('Ordinary control section is out of range')
         opening, body = old[index]
         control = read_control(ordinary_dir, item['name'], item['sha256'])
-        ordinary.append({'name': item['name'], 'section': index + 1, **matched_excerpt(body, opening, control)})
+        ordinary.append({'name': item['name'], 'section': index + 1, **matched_excerpt(body, new[index][1], opening, control)})
     grammar = []
     for item in json.loads((grammar_dir / 'manifest.json').read_text(encoding='utf-8')):
         if item['status'] != 'complete':
@@ -119,6 +129,7 @@ def audit(reference, revised, ordinary_dir, grammar_dir):
         'paragraph_layout': [surface_metrics(body) for _, body in new],
         'ordinary_excerpt_pairs': ordinary,
         'whole_length_ordinary_matches': sum(item['whole_body_is_length_matched'] for item in ordinary),
+        'whole_length_revised_matches': sum(item['whole_revised_body_is_length_matched'] for item in ordinary),
         'same_grammar_controls': grammar,
     }
 
