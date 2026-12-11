@@ -36,3 +36,17 @@ class TestProbabilityRows(unittest.TestCase):
             with self.subTest(candidates=candidates[:3]):
                 with self.assertRaises(ValueError):
                     model_interval_rows.probability_row(candidates)
+
+    def test_reviewed_clauses_share_model_first_token_mass(self):
+        heads = ((11, 1), (9, 2), (3, 1))
+        bins = {1: -19, 2: -31}
+        row = model_interval_rows.first_token_weights(heads, bins)
+        self.assertEqual(row, ((3, 22050), (9, 21436), (11, 22050)))
+        self.assertEqual(row, model_interval_rows.first_token_weights(reversed(heads), {2: 7, 1: 19}))
+        self.assertEqual(sum(weight for _, weight in row), interval_reference.TOTAL)
+
+    def test_same_head_gives_uniform_weights_and_missing_scores_fail(self):
+        heads = ((9, 4), (3, 4))
+        self.assertEqual(model_interval_rows.first_token_weights(heads, {4: 0}), ((3, 32768), (9, 32768)))
+        with self.assertRaises(ValueError):
+            model_interval_rows.first_token_weights(heads, {})

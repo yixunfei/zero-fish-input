@@ -243,6 +243,61 @@ values from those recorded rows. The ceiling remains 16 bits. A complete
 carrier needs 1,296 envelope bits, or 1,432 with the salt and length. The
 prototype checks the counting bound before asking the model to rank anything.
 
+## Complete public frames in a reviewed observation grammar
+
+`window_interval_reference.py` adapts the pinned Debug observation grammar to
+the existing sectioned reference. Each selected symbol is a complete reviewed
+clause. The graph preserves required follow-ups, and an observed path cannot
+repeat a clause within its section. Up to sixteen unused alternatives are
+sampled evenly from the ordered graph row. The offset rotates using the
+number of visible clauses. Punctuation is reconstructed from the active
+grammar state, and a section may only finish at a full stop.
+
+`FirstTokenRanker` tokenizes each candidate after the exact visible public
+opening and one of two frozen grammar prompts. The prompt switches after a
+comma. A fixed public anchor converts selected 1/16-logit differences to a
+common origin, even when new tokens are requested together later. Clauses
+with the same first model token share its mass equally. The final integer
+row mixes equal parts of that model distribution and the uniform clause
+distribution, reserves one count for each entry, and distributes remaining
+counts by descending remainder and ascending clause ID. The sender and
+receiver use the existing sectioned HMAC interval ordering on these rows.
+The model adapter receives the visible opening and reviewed choices.
+
+The scoped profile also excludes the clauses in every earlier visible
+section. It avoids transitions into a required follow-up with fewer than
+three unused alternatives. The receiver builds the exclusion set in carrier
+order after validating each prior section's canonical path. The scoped
+profile has a distinct binding and cannot select a separate replay backend.
+
+For receive, `prepare_visible_rankings` can scan the observed grammar paths
+without running inference, then request each prompt's needed token scores in
+batches from the same fixed model. The prepared bins produce the same exact
+integer rows as live requests. On the 11,428-byte baseline Android carrier,
+the fresh Windows receiver authenticated the same 162-byte ciphertext with
+all 419 rows matching. Grouping the requests by prompt reduced observed
+Windows receive time from 459.366 s to 64.482 s on that carrier.
+
+The scoped Mandarin carrier occupies 11,296 bytes and contains 417 reviewed
+clauses, all distinct. It preserves all four authored opening paragraphs.
+Android produced it with reviewed Qwen3-0.6B weights. A fresh Windows receiver
+with grouped requests matched all 417 rows and opened the public envelope in
+66.698 s. The continuation consists of declared fictional practice notes.
+It still requires independent evaluation of readability, factual consistency
+outside this narrow structure, and resistance to detection.
+
+`check_window_envelope.py` uses balanced weights and the existing RustCrypto
+oracle to round trip the complete 162-byte envelope, 16-byte salt and length.
+It exercises authentication after changes to the preserved time, name, URL,
+head count and quoted text, and after a changed tag or wrong public key.
+The test uses a declared fictional practice passage alongside the verbatim
+facts. The scope is this grammar and fixture, with naturalness and broader
+source compatibility still requiring independent evaluation.
+
+```powershell
+python -B tools/local-models/check_window_envelope.py <verse-envelope.exe> <public-carrier.txt>
+```
+
 Before integration, compare per-step integer rows across ARM64 and x86_64, reject
 token sequences that fail byte-exact round trips, and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

@@ -1,0 +1,132 @@
+import hmac
+import unittest
+
+from check_full_envelope import PUBLIC_KEY, SALT, public_root
+from check_window_envelope import OPENINGS, PROFILE, fixture_model
+import sectioned_reference as sections
+from window_interval_reference import COMMA, STOP, FirstTokenRanker, balanced_weights, prepare_visible_rankings
+
+
+MESSAGE = bytes(range(sections.ENVELOPE_BYTES - 32))
+
+
+def signature(message, salt, profile, context):
+    return hmac.digest(PUBLIC_KEY, profile + salt + context + message, 'sha256')
+
+
+def authenticate(envelope, salt, profile, context):
+    message, tag = envelope[:-32], envelope[-32:]
+    if hmac.compare_digest(tag, signature(message, salt, profile, context)):
+        return message
+
+
+class TestWindowInterval(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        context = sections.envelope_context(OPENINGS)
+        payload = MESSAGE + signature(MESSAGE, SALT, PROFILE, context)
+        cls.carrier = sections.encode(OPENINGS, payload, SALT, PROFILE, public_root, fixture_model())
+
+    def test_fresh_receiver_recovers_complete_frame_and_facts(self):
+        model = fixture_model()
+        self.assertEqual(sections.decode(self.carrier, PROFILE, public_root, model, authenticate), MESSAGE)
+        parts = self.carrier.split(sections.SECTION_BREAK)
+        for index, part in enumerate(parts):
+            visible = part if index == 0 else sections.HEADING + part
+            opening, _, body = sections.parse_section(visible, model)
+            self.assertEqual(opening, OPENINGS[index])
+            self.assertEqual(len(body), len(set(body)))
+
+    def test_unreviewed_changed_or_unfinished_clauses_fail(self):
+        prefix, _, body = self.carrier.partition('\n\n')
+        for altered in ('归还不用登记' + STOP + body, body.rstrip(STOP) + COMMA):
+            with self.subTest(first=altered[:5]), self.assertRaises(ValueError):
+                sections.decode(prefix + '\n\n' + altered, PROFILE, public_root, fixture_model(), authenticate)
+
+    def test_repeated_clause_cannot_be_rendered(self):
+        model = fixture_model()
+        first = next(iter(model.grammar.edges[0]))
+        with self.assertRaisesRegex(ValueError, 'Repeated'):
+            model.render((first, first))
+
+    def test_cross_section_exclusion_uses_only_visible_earlier_clauses(self):
+        profile = signature(b'scoped fixture', SALT, PROFILE, b'')
+        context = sections.envelope_context(OPENINGS)
+        payload = MESSAGE + signature(MESSAGE, SALT, profile, context)
+        sender = fixture_model()
+        carrier = sections.encode(OPENINGS, payload, SALT, profile, public_root, sender,
+                                  section_predictor=sender.without_earlier_clauses)
+        receiver = fixture_model()
+        self.assertEqual(sections.decode(carrier, profile, public_root, receiver, authenticate,
+                                         section_predictor=receiver.without_earlier_clauses), MESSAGE)
+        observed = set()
+        for index, part in enumerate(carrier.split(sections.SECTION_BREAK)):
+            visible = part if index == 0 else sections.HEADING + part
+            _, _, body = sections.parse_section(visible, receiver)
+            self.assertTrue(observed.isdisjoint(body))
+            observed.update(body)
+
+        with self.assertRaisesRegex(ValueError, 'scoped predictor or a replay backend'):
+            sections.decode(carrier, profile, public_root, receiver, authenticate, replay=lambda *_: (),
+                            section_predictor=receiver.without_earlier_clauses)
+
+    def test_ranker_cannot_supply_tokens_outside_the_grammar_choice(self):
+        def invalid_rank(opening, visible, options):
+            _, first = balanced_weights(opening, visible, options)[0]
+            return (*balanced_weights(opening, visible, options)[1:], (0, first))
+
+        model = fixture_model(invalid_rank)
+        with self.assertRaisesRegex(ValueError, 'changed the reviewed'):
+            model.predict(sections.initial_tokens(OPENINGS[0], model))
+
+    def test_anchor_preserves_relative_weights_across_native_queries(self):
+        selected = []
+
+        def logits(context, heads):
+            selected.append(heads)
+            best = max(heads)
+            return {head: head - best for head in heads}
+
+        def ranker():
+            return FirstTokenRanker(lambda text: tuple(map(ord, text)),
+                                    lambda tokens: ''.join(map(chr, tokens)), logits)
+
+        choices = ((1, '屋檐抬起一角'), (2, '柳枝在风里摆动'), (3, '远处能看见桥'))
+        staged = ranker()
+        staged(OPENINGS[0], '', choices[:2])
+        after_cache = staged(OPENINGS[0], '', choices)
+        independent = ranker()(OPENINGS[0], '', choices)
+        self.assertEqual(independent, after_cache)
+        self.assertLess(len(selected[1]), len(selected[2]))
+
+    def test_missing_native_token_score_fails_closed(self):
+        rank = FirstTokenRanker(lambda text: tuple(map(ord, text)), lambda tokens: ''.join(map(chr, tokens)),
+                                lambda *_: {})
+        with self.assertRaisesRegex(ValueError, 'Unexpected model scores'):
+            rank(OPENINGS[0], '', ((1, '柳枝在风里摆动'), (2, '远处能看见桥')))
+
+    def test_prepared_paths_replay_same_rows_without_native_requeries(self):
+        def make_ranker(selected):
+            def logits(_, heads):
+                selected.append(heads)
+                return {head: (head % 99) - max(value % 99 for value in heads) for head in heads}
+
+            return FirstTokenRanker(lambda text: tuple(map(ord, text)),
+                                    lambda tokens: ''.join(map(chr, tokens)), logits)
+
+        selected = []
+        ranker = make_ranker(selected)
+        model = fixture_model(ranker)
+        prepare_visible_rankings(self.carrier, model.grammar, ranker)
+        calls_after_preparation = len(selected)
+        self.assertGreater(calls_after_preparation, 0)
+        _, prefix, body = sections.parse_section(self.carrier.split(sections.SECTION_BREAK)[0], model)
+        fresh = fixture_model(make_ranker([]))
+        for offset in range(len(body)):
+            path = prefix + body[:offset]
+            self.assertEqual(model.predict(path), fresh.predict(path))
+        self.assertEqual(calls_after_preparation, len(selected))
+
+
+if __name__ == '__main__':
+    unittest.main()

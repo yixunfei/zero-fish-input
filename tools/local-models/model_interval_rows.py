@@ -1,6 +1,8 @@
 """Integer row weights for the public model-conditioned carrier experiment."""
 
+from collections import Counter
 from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
+from fractions import Fraction
 from functools import cache
 from itertools import islice
 
@@ -42,3 +44,29 @@ def probability_row(candidates):
     extra = TOTAL - sum(weight for _, _, weight in allocations)
     allocations.sort(key=lambda row: (-row[0], row[1]))
     return tuple(sorted((token, weight + int(rank < extra)) for rank, (_, token, weight) in enumerate(allocations)))
+
+
+def first_token_weights(heads, bins):
+    """Split first-token probability among reviewed clauses and mix in half uniform mass."""
+    heads = tuple(heads)
+    counts = Counter(token for _, token in heads)
+    if (not 2 <= len(heads) <= MAX_CHOICES or len({choice for choice, _ in heads}) != len(heads)
+            or bins.keys() != counts.keys() or any(type(logit) is not int for logit in bins.values())
+            or any(type(value) is not int or not 0 <= value < 2**32 for pair in heads for value in pair)):
+        raise ValueError('Invalid reviewed choices or first-token weights')
+    if len(counts) == 1:
+        masses = {next(iter(counts)): TOTAL}
+    else:
+        peak = max(bins.values())
+        masses = dict(probability_row((token, logit - peak) for token, logit in bins.items()))
+
+    uniform = Fraction(1, len(heads))
+    allocations = []
+    for choice, token in heads:
+        conditional = Fraction(masses[token], TOTAL * counts[token])
+        whole, remainder = divmod((uniform + conditional) * (TOTAL - len(heads)) / 2, 1)
+        allocations.append((remainder, choice, whole + 1))
+    extra = TOTAL - sum(weight for _, _, weight in allocations)
+    allocations.sort(key=lambda entry: (-entry[0], entry[1]))
+    return tuple(sorted((choice, weight + int(rank < extra))
+                        for rank, (_, choice, weight) in enumerate(allocations)))

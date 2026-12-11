@@ -73,20 +73,27 @@ def parse_section(visible, model):
     return opening, prefix, suffix
 
 
-def encode(openings, envelope, salt, profile, root_for_salt, model):
+def section_prediction(model, section_predictor, earlier):
+    return model.predict if section_predictor is None else section_predictor(tuple(earlier))
+
+
+def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None):
     envelope_context(openings)
     if len(envelope) != ENVELOPE_BYTES:
         raise ValueError('Invalid fixture envelope length')
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     sections = []
+    earlier = []
     offset = 0
     for index, (opening, length) in enumerate(zip(openings, PART_BYTES)):
         prefix = initial_tokens(opening, model)
-        suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key, model.predict)
+        predict = section_prediction(model, section_predictor, earlier)
+        suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key, predict)
         visible = model.render(prefix + suffix)
         if parse_section(visible, model) != (opening, prefix, suffix):
             raise ValueError('Noncanonical visible section')
         sections.append(visible)
+        earlier.append(suffix)
         offset += length
     carrier = '\n\n'.join(sections)
     codec.visible_bytes(carrier)
@@ -113,16 +120,19 @@ def visible_prediction(prefix, suffix, predict, replay):
     return from_visible_path
 
 
-def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None):
+def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None, section_predictor=None):
     """A selected replay backend may supply rows for exactly the observed section prefixes."""
+    if replay is not None and section_predictor is not None:
+        raise ValueError('Choose a scoped predictor or a replay backend')
     codec.visible_bytes(carrier)
     first, *rest = carrier.split(SECTION_BREAK, len(PART_BYTES))
     if len(rest) != len(PART_BYTES) - 1:
         raise ValueError('Unexpected visible section count')
     sections = tuple(parse_section(section, model) for section in (first, *(HEADING + item for item in rest)))
     context = envelope_context(tuple(section[0] for section in sections))
+    earlier = []
     _, prefix, suffix = sections[0]
-    first_predict = visible_prediction(prefix, suffix, model.predict, replay)
+    first_predict = visible_prediction(prefix, suffix, section_prediction(model, section_predictor, earlier), replay)
     salt, salt_tokens = codec.decode_block(suffix, codec.SALT_BYTES, first_predict, prefix)
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     size, size_tokens = codec.decode_block(suffix[salt_tokens:], 1, first_predict, prefix + suffix[:salt_tokens], key, layer=1)
@@ -132,11 +142,16 @@ def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None)
     parts = []
     for index, ((_, prefix, suffix), length) in enumerate(zip(sections, PART_BYTES)):
         start = salt_tokens + size_tokens if index == 0 else 0
-        predict = first_predict if index == 0 else visible_prediction(prefix, suffix, model.predict, replay)
+        if index == 0:
+            predict = first_predict
+        else:
+            direct = section_prediction(model, section_predictor, earlier)
+            predict = visible_prediction(prefix, suffix, direct, replay)
         part, _ = codec.decode_block(suffix[start:], length, predict, prefix + suffix[:start], key, layer=index + 2)
         if suffix != section_tokens(index, model, prefix, part, salt, key, predict):
             raise ValueError('Noncanonical visible section')
         parts.append(part)
+        earlier.append(suffix)
 
     verified = authenticate(b''.join(parts), salt, profile, context)
     if verified is None:
