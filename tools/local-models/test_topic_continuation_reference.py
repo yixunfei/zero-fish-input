@@ -4,6 +4,7 @@ import sectioned_reference as sections
 from interval_reference import TOTAL
 from topic_continuation_reference import (
     COMPANION_TOPICS, TOPICS, condition_row, continuation_violation, paired_openings, public_cue,
+    procedural_violation,
 )
 
 
@@ -60,6 +61,51 @@ class TestTopicContinuation(unittest.TestCase):
         self.assertEqual(sum(weight for _, weight in result), TOTAL)
         self.assertIsNone(condition_row(prefix, front, body, ('end=1',), tokenize, render))
         self.assertIsNone(condition_row(prefix, front, body, row, lambda _: (), render))
+
+    def test_procedure_guard_rejects_stated_criteria_and_preserves_ways_to_find_them(self):
+        unsupported = (
+            '物品可以归还的条件包括：物品已整理妥当，未使用过。',
+            '活动的签到资格为持有邀请函。',
+            '借用条件如下，先提交证件。',
+            '材料分发一律凭登记表。',
+            '不允许自行领取材料。',
+            '交回凭证后才可补领材料。',
+            '必须先提交证明再入场。',
+            '证明身份后才能办理签到手续。',
+        )
+        accepted = (
+            '归还的实际要求可以查看场地公布的说明。',
+            '可以先核对哪些信息与签到有关。',
+            '借用工具时可以询问现场人员。',
+            '先查看余量，再比较如何分发。',
+            '领取安排发生变化时，可以向工作人员核对。',
+            '可以按可查的规定了解补领方式。',
+            '先了解入场路线，再决定是否需要调整。',
+            '比较签到方式时应先确认各自的适用情况。',
+        )
+        for text in unsupported:
+            with self.subTest(text=text):
+                self.assertIsNone(continuation_violation(text))
+                self.assertEqual(procedural_violation(text), 'asserted-procedure')
+        for text in accepted:
+            with self.subTest(text=text):
+                self.assertIsNone(procedural_violation(text))
+
+    def test_procedure_rule_applies_when_the_candidate_completes_a_claim(self):
+        def tokenize(value):
+            return tuple(map(ord, value.decode('utf-8')))
+
+        def render(tokens):
+            return ''.join(map(chr, tokens)).encode('utf-8')
+
+        front = '## 工具归还安排\n原稿保留。\n\n'.encode('utf-8')
+        body = '归还的条件包'.encode('utf-8')
+        prefix = tokenize(front + body)
+        row = ('end=0', f'{ord("括")}=0', f'{ord("在")}=-1', f'{ord("容")}=-2')
+        before = condition_row(prefix, front, body, row, tokenize, render)
+        after = condition_row(prefix, front, body, row, tokenize, render, guard=procedural_violation)
+        self.assertIn(ord('括'), dict(before))
+        self.assertNotIn(ord('括'), dict(after))
 
 
 if __name__ == '__main__':

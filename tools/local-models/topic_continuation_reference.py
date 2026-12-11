@@ -65,6 +65,24 @@ PAIRED_TOPIC_RULES_SHA256 = sha256(
     b'ZeroInput paired public topics v1\0' + bytes.fromhex(TOPIC_RULES_SHA256) + bytes(PAIRED_PART_BYTES)
     + '\0'.join(value for pair in COMPANION_TOPICS for value in pair).encode('utf-8')
 ).hexdigest()
+PROCEDURAL_STYLE = PROMPT_STYLE + (
+    '涉及资格、限制或必须达到的条件时，只讨论需要核对哪些信息，以及怎样找到可信的说明。'
+    '可以比较做法和观察结果。场所的实际要求以可查的原文为准。'
+)
+PROCEDURAL_ACTION = r'(?:归还|借用|换领|补领|领取|分发|入场|进场|签到|参与|参加)'
+BETWEEN_WORDS = r'[^。！？；，、：\n]'
+PROCEDURAL_CLAIMS = (
+    rf'{PROCEDURAL_ACTION}{BETWEEN_WORDS}{{0,6}}(?:资格|条件|要求|标准|门槛)(?:之一)?(?:包括|如下|为|是|有)',
+    rf'{PROCEDURAL_ACTION}{BETWEEN_WORDS}{{0,6}}(?:必须|务必|一律|仅限|只允许|禁止|不得)',
+    rf'(?:必须|务必|一律){BETWEEN_WORDS}{{0,8}}{PROCEDURAL_ACTION}',
+    rf'(?:不允许|不可以|禁止|拒绝|不得|仅限|只允许)(?:直接|自行)?{PROCEDURAL_ACTION}',
+    rf'(?:方可|方能|才能|才可)(?:予以|办理|完成)?{PROCEDURAL_ACTION}',
+)
+PROCEDURAL_PATTERNS = tuple(re.compile(rule) for rule in PROCEDURAL_CLAIMS)
+PROCEDURAL_TOPIC_RULES_SHA256 = sha256(
+    b'ZeroInput public procedure discussion v1\0' + bytes.fromhex(PAIRED_TOPIC_RULES_SHA256)
+    + '\0'.join((PROCEDURAL_STYLE, *PROCEDURAL_CLAIMS)).encode('utf-8')
+).hexdigest()
 
 
 def public_cue(opening, *, paired=False):
@@ -96,7 +114,16 @@ def continuation_violation(text):
     return None
 
 
-def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render):
+def procedural_violation(text):
+    violation = continuation_violation(text)
+    if violation:
+        return violation
+    if any(pattern.search(text) for pattern in PROCEDURAL_PATTERNS):
+        return 'asserted-procedure'
+    return None
+
+
+def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation):
     """Filter native logits on the visible body and keep canonical token boundaries."""
     if not raw_row or raw_row[0] not in ('end=0', 'end=1'):
         raise ValueError('Expected a bounded native prediction row')
@@ -113,7 +140,7 @@ def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render):
             codec.visible_bytes(text)
         except (UnicodeError, ValueError):
             continue
-        if continuation_violation(text) or tokenize(opening_prefix + body + suffix) != prefix + (token,):
+        if guard(text) or tokenize(opening_prefix + body + suffix) != prefix + (token,):
             continue
         candidates.append((token, delta))
         if len(candidates) == CANDIDATE_LIMIT:

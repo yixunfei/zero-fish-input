@@ -580,6 +580,32 @@ wrong mapping and envelope passphrases. The reference test suite passed
 73 tests, including the frozen four-part digest and rejection of a different
 eight-part partition or altered companion opening.
 
+## Procedural claims in public continuations
+
+The revised eight-part profile asks for ways to find the applicable rule and
+compare observed practices. It filters common forms that give definite
+eligibility, prerequisites or prohibitions for participation, entry, check-in,
+borrowing and return. This filter runs on each complete candidate prefix with
+the prior lexical rules. The prompt and patterns have a separate fingerprint.
+An exploratory check flagged the unsupported return rule in the previous
+carrier's eighth section and left its other seven sections unflagged.
+
+The real Android sender completed the full envelope in the revised profile.
+Its 6,246-byte carrier preserved the same eight openings and omitted the
+unsupported unused-item rule. Independent Android x86_64 and Windows
+receivers matched all 805 integer rows, authenticated the 162 ciphertext
+bytes and rejected both wrong-passphrase paths. All 75 reference tests
+passed. Manual reading found an unsourced suggestion
+to reserve about fifteen minutes, inline markup and excess blank lines.
+The authored challenge set contains ten unsupported statements and ten
+ordinary statements. The filter flagged five unsupported and two ordinary
+statements. A separate offline Qwen3-1.7B review flagged two unsupported
+statements and zero ordinary ones. The union flagged six unsupported and two
+ordinary statements. These are authored pilot labels and two fixed checks.
+The revised example also ended each original topic with two extra line breaks
+relative to its companion. Whole-carrier fact and readability checks remain
+open before production use.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
