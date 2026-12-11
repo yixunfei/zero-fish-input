@@ -55,24 +55,37 @@ def initial_tokens(opening, model):
     return prefix
 
 
+def visible_tail(model, continuation):
+    try:
+        return model.render(continuation)
+    except UnicodeDecodeError as failure:
+        if failure.reason != 'unexpected end of data' or failure.end != len(failure.object):
+            raise
+        return None
+
+
 def finish_section(model, prefix, encoded, predict, *, strict_tail=False):
     continuation = encoded
     for index in range(MAX_TAIL_TOKENS + 1):
-        text = model.render(continuation)
-        if (text if strict_tail else text.rstrip()).endswith(tuple(SENTENCE_ENDS)):
+        text = visible_tail(model, continuation)
+        if text is not None and (text if strict_tail else text.rstrip()).endswith(tuple(SENTENCE_ENDS)):
             return continuation
         prediction = predict(prefix + continuation)
         if prediction is None:
-            if strict_tail:
+            if strict_tail or text is None:
                 raise codec.CarrierCapacityError('The model ended before a complete visible sentence')
             return continuation
         if index == MAX_TAIL_TOKENS:
             break
         row = codec.choices(lambda _: prediction, (), None, 0, 0)
-        if strict_tail:
+        if text is None:
+            if len(row) != 1:
+                raise ValueError('A partial character requires one forced continuation token')
+            token = row[0][0]
+        elif strict_tail:
             ranked = sorted(row, key=lambda item: (-item[1], item[0]))
             token = next((candidate for candidate, _ in ranked
-                          if not model.render(continuation + (candidate,))[-1:].isspace()), None)
+                          if not (visible_tail(model, continuation + (candidate,)) or '')[-1:].isspace()), None)
             if token is None:
                 break
         else:

@@ -210,7 +210,7 @@ def repeated_punctuation_violation(text):
 
 
 def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation,
-                  allow_forced=False):
+                  allow_forced=False, split_character=None):
     """Filter native logits on the visible body and keep canonical token boundaries."""
     if not raw_row or raw_row[0] not in ('end=0', 'end=1'):
         raise ValueError('Expected a bounded native prediction row')
@@ -224,11 +224,16 @@ def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, gu
             continue
         try:
             text = (body + suffix).decode('utf-8', errors='strict')
-            codec.visible_bytes(text)
-        except (UnicodeError, ValueError):
-            continue
-        if guard(text) or tokenize(opening_prefix + body + suffix) != prefix + (token,):
-            continue
+        except UnicodeDecodeError as failure:
+            if split_character is None or not split_character(token, failure):
+                continue
+        else:
+            try:
+                codec.visible_bytes(text)
+            except ValueError:
+                continue
+            if guard(text) or tokenize(opening_prefix + body + suffix) != prefix + (token,):
+                continue
         candidates.append((token, delta))
         if len(candidates) == CANDIDATE_LIMIT:
             break
@@ -241,12 +246,14 @@ def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, gu
     return probability_row((token, delta - top) for token, delta in candidates)
 
 
-def condition_wider_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation):
+def condition_wider_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation,
+                        split_character=None):
     """Use the wider native ranking only after the primary ranking has no legal token."""
     if len(raw_row) != WIDER_RAW_CHOICES + 1:
         raise ValueError('Expected the full wider native prediction row')
     primary = condition_row(prefix, opening_prefix, body, raw_row[:PRIMARY_RAW_CHOICES + 1], tokenize, render,
-                            guard=guard, allow_forced=True)
+                            guard=guard, allow_forced=True, split_character=split_character)
     if primary is not None or raw_row[0] == 'end=1':
         return primary
-    return condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, guard=guard, allow_forced=True)
+    return condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, guard=guard, allow_forced=True,
+                         split_character=split_character)

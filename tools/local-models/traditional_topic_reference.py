@@ -7,6 +7,7 @@ import unicodedata
 from topic_continuation_reference import (AUTHORED_TOPIC_RULES_SHA256, NUMERALS, PRIMARY_RAW_CHOICES, REPEATED_MARK,
                                           WIDER_RAW_CHOICES, authored_title, plain_prose_violation,
                                           repeated_punctuation_violation)
+from utf8_group_reference import MAX_CHARACTER_TOKENS, MAX_SPLIT_STARTS_PER_ROW
 
 
 CHARACTER_TABLE_HASHES = {
@@ -71,6 +72,11 @@ TRADITIONAL_SOURCE_WIDER_ROW_RULES_SHA256 = sha256(
     b'ZeroInput source continuation with a wider empty-row search v1\0'
     + bytes.fromhex(TRADITIONAL_SOURCE_PUNCTUATION_RULES_SHA256)
     + PRIMARY_RAW_CHOICES.to_bytes(2, 'big') + WIDER_RAW_CHOICES.to_bytes(2, 'big')
+).hexdigest()
+TRADITIONAL_SOURCE_GROUPED_UTF8_RULES_SHA256 = sha256(
+    b'ZeroInput source continuation with deterministic UTF-8 groups v1\0'
+    + bytes.fromhex(TRADITIONAL_SOURCE_WIDER_ROW_RULES_SHA256)
+    + bytes((MAX_CHARACTER_TOKENS, MAX_SPLIT_STARTS_PER_ROW))
 ).hexdigest()
 
 

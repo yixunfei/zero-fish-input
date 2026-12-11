@@ -1066,6 +1066,24 @@ UTF-8 string prevents this ordinary wording from following the model's
 canonical token path. A continuation that admits such byte groups needs
 to establish a legal complete character before consuming payload bits.
 
+The grouped-character reference assigns a separate profile fingerprint.
+At a complete UTF-8 boundary, it considers at most two split starts per row.
+Each lookahead may complete only the pending character, using at most four
+tokens total. The complete text must satisfy the existing prose checks and
+round-trip to the same token path. After an admitted start, subsequent byte
+pieces use forced rows with full weight. The receiver reconstructs the
+completion from the visible token prefix and its own model rows. The tail
+finishes a pending group even when the payload was identified on its first
+token. Tests exercise four-byte characters, end-of-text and forbidden
+completions, and an independently authenticated synthetic 162-byte envelope.
+
+On the reviewed Qwen3-4B path, Windows ranked both pieces of `鑄` first at
+their respective positions. Offline Android x86_64 then admitted the first
+piece with weight 65,513 out of 65,536 and derived one forced continuation
+from the same visible prefix. Both filters supplied 24 weighted choices at
+the character boundary. The native witness covers that character, while
+the synthetic tests cover the full envelope and canonical tail.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
