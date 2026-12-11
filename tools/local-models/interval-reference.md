@@ -729,6 +729,52 @@ Both rejected the previous profile fingerprint and the wrong passphrases.
 Changing the year in the visible opening yielded the original ciphertext and
 failed authentication. All 90 reference tests passed.
 
+## Frozen source spans for authored-title evaluation
+
+`authored_source_corpus.py freeze SOURCE_INDEX POLICY INVENTORY` reads the
+prepared local public research corpus. A version 1 policy assigns publisher
+datasets and named template families to `calibration` or `holdout`, and lists
+the IDs of previously reviewed works. Publisher names and template families
+are checked after normalization. The inventory retains at most one work per
+credited author or work group and applies the existing P2 normalized text
+overlap checks to selected and previously reviewed excerpts.
+
+Each record identifies eight complete sentence spans by source byte offset
+and SHA-256, and retains the original attribution and license references.
+Selection uses source order and a fixed seed for work order. A single span
+must contain at least twelve Han characters and fit within one eighth of the
+protected byte budget. The inventory records candidate counts independently
+of the carrier and control counts in `carrier_corpus_audit.py`.
+
+`authored_source_corpus.py openings INVENTORY SOURCE_DIR WORK_ID TITLES OUTPUT`
+accepts a JSON array of eight authored titles and recreates the exact sender
+fixture. It checks the complete source digest, recomputes all eight spans and
+validates the visible titles. Sender fixtures retain the original excerpt
+bytes and use the shared eight-section input contract.
+
+The fixed local prepared index produced 32 calibration and 22 holdout
+candidates. Calibration uses the building research institute. Holdout uses
+the Examination Yuan and the National Development Council. The single local
+collection of historical fiction remains reserved for a future comparison
+with another publisher. The inventory and the first holdout fixture both
+reproduced byte-exactly through the two commands.
+
+The first selected holdout used the same Traditional Chinese profile on a new
+public-service research source. Qwen3-0.6B produced a 5,385-byte carrier.
+Independent Android x86_64 and Windows receivers matched all 865 integer
+rows and authenticated the 162-byte envelope. They rejected a changed source
+date after recovering the original ciphertext. Five generated sections repeat
+the topic cue. The 94 reference tests passed.
+
+The first pilot using that profile and a publisher-separated holdout used
+the earlier green-building example for calibration. The frozen comma-and-period
+detector flagged zero of the single held-out carrier, zero of its ordinary
+continuation and zero of its same-rule rewrite. Their body lengths were
+1,234, 1,204 and 1,183 code points. All three Wilson 95% interval upper bounds
+were 79.3%. The rewrite retained its last complete sentence in one section
+after the model stopped mid-sentence. Release evidence still requires the
+specified independent matched pairs and independent quality review.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
