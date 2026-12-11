@@ -775,6 +775,43 @@ were 79.3%. The rewrite retained its last complete sentence in one section
 after the model stopped mid-sentence. Release evidence still requires the
 specified independent matched pairs and independent quality review.
 
+### Dated public notice snapshots
+
+`authored_notice_sources.py MODA_CSV TAIPEI_JSON DESTINATION` prepares two
+licensed plaintext exports for the existing inventory. It decodes character
+references in the municipal feed, normalizes line endings and retains the
+source row, archive and prepared-text digests at their respective stages.
+It leaves contact fields outside the text and skips records with embedded
+contact details, conflicting stable identities or fewer than eight complete
+source spans. Platform records that simply announce a dataset listing are
+counted separately. [Open data platform notices](https://data.gov.tw/dataset/15947) ·
+[Taipei municipal press releases](https://data.gov.tw/dataset/128337) ·
+[Open government data license](https://data.gov.tw/license)
+
+The archived public snapshots supplied 71 platform notices and 23 municipal
+releases before corpus deduplication. The existing single-work-per-author
+rule retained one platform notice and 12 municipal releases. The expanded,
+source-separated inventory has 32 calibration and 32 holdout candidates
+after excluding the three newly reviewed works. The two inventories freeze
+separately. Repeating the original freeze and repeating the expanded freeze
+each yielded identical bytes for their respective inputs. These counts are
+source readiness counts. A case still needs an authenticated carrier and
+two matched controls to enter a detection report.
+
+The first municipal pilot used a previously unseen astronomy notice. A
+Windows sender generated 5,024 UTF-8 bytes. An Android receiver with no
+sender opening fixture matched all 901 integer rows and authenticated the
+162-byte test envelope. The receiver rejected a wrong password, the wrong
+profile, a protected date edit and extra boundary whitespace. The fixed
+source spans survived byte-for-byte. The added body misdescribed apparent
+stationary motion as dust and changing light on the surface of a planet.
+It also confused apparent prograde and retrograde motion with walking
+direction. These factual errors keep the sample out of release-quality
+evidence. Both matched controls completed, with 1,242 and 1,161 body code
+points against 1,225 in the carrier. The short-clause shares were 30.48% in
+the carrier, 29.26% in the ordinary control and 30.48% in the native rewrite.
+All 106 reference tests passed.
+
 ## Bounded parallel encoding for public reference runs
 
 `encode_independent` partitions the authenticated envelope with the serial
