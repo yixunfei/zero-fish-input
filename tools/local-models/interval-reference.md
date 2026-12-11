@@ -308,8 +308,37 @@ receiver took 70.299 s, including both negative cases.
 python -B tools/local-models/check_window_envelope.py <verse-envelope.exe> <public-carrier.txt>
 ```
 
-Before integration, compare per-step integer rows across ARM64 and x86_64, reject
-token sequences that fail byte-exact round trips, and evaluate at least 1,000
+## Android ARM64 reference arithmetic
+
+The first native ARM64 comparison used an NDK-built, statically linked
+`arm64-v8a` probe compiled for `armv8-a` and run through local CPU emulation.
+The Windows and ARM64 tokenizers agreed for the public prompt. The default
+ARM64 quantized kernel produced different bins for eleven of its twelve
+selected first tokens. A graph trace first diverged at layer zero's `Qcur-0`
+matrix multiply, after matching embeddings, normalization and scaling.
+
+`portable-quants.c` provides three test link wrappers. Compile it with the
+pinned llama.cpp `ggml/include`, `ggml/src` and `ggml/src/ggml-cpu` headers,
+using `-ffp-contract=off -fno-fast-math`. Link the ARM64 reference probe
+statically with `--wrap` for `ggml_vec_dot_q4_K_q8_K`,
+`ggml_vec_dot_q6_K_q8_K` and `quantize_row_q8_K`. The wrappers call the
+pinned generic routines for those operations. Use the existing fixed RoPE,
+float dot, exponential and gated activation calculations as on x86_64.
+This arrangement leaves the application inference build independent of the
+carrier reference arithmetic. The modified probe matched all 160 sampled
+Windows tensor digests and both sets of first-prompt logit bins.
+
+The corrected ARM64 probe independently opened the complete public
+passphrase carrier. All 427 integer row digests matched both the Android
+x86_64 sender and Windows receiver, and the 162 recovered ciphertext bytes
+had the same SHA-256. Invalid mapping and envelope passphrases were rejected.
+The NDK executable ran under CPU emulation. The production JVM performed
+only the public passphrase and envelope operations. This reproduction uses
+the frozen Qwen3-0.6B profile and one carrier, so physical Android ARM64
+interop and other supported device configurations remain to be checked.
+
+Before integration, reject token sequences that fail byte-exact round trips
+and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
 preservation of facts, numbers, names, links and frozen spans. Keep the mode
 unavailable until the existing naturalness, security and real-device gates pass.
