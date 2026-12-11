@@ -17,6 +17,12 @@ TRADITIONAL_TOPIC_STYLE = (
     '不要自行補定日期、數量、時長、地點、資格或規則。涉及具體值或要求時，以可查的原文為準。'
 )
 TRADITIONAL_TITLE_CUE = '公開主題是「{}」。說明此處值得觀察的現象，以及可怎樣理解。'
+TRADITIONAL_EDITOR_STYLE = (
+    '你是繁體中文編輯。依讀者給出的題目寫一篇可直接刊登的說明短文。'
+    '第一句交代具體內容，再從不同角度說明原因、影響和限制，每個角度都用一個完整的自然段。'
+    '只寫正文，使用自然的繁體中文詞語和標點。'
+    '以一般情境為例，保留不確定性。日期、數量、地點與規定以原資料為準。'
+)
 LATIN_LETTER = re.compile(r'[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\uff21-\uff3a\uff41-\uff5a]')
 ENUMERATED_LINE = re.compile(rf'(?m)^[ \t　]*[（(]?[{NUMERALS}兩]+[、.．）)]')
 TRADITIONAL_TOPIC_RULES_SHA256 = sha256(
@@ -24,10 +30,18 @@ TRADITIONAL_TOPIC_RULES_SHA256 = sha256(
     + '\0'.join((TRADITIONAL_TOPIC_STYLE, TRADITIONAL_TITLE_CUE, LATIN_LETTER.pattern, ENUMERATED_LINE.pattern,
                  *(value for entry in CHARACTER_TABLE_HASHES.items() for value in entry))).encode('utf-8')
 ).hexdigest()
+TRADITIONAL_EDITOR_RULES_SHA256 = sha256(
+    b'ZeroInput authored traditional title-only cue v1\0' + bytes.fromhex(TRADITIONAL_TOPIC_RULES_SHA256)
+    + TRADITIONAL_EDITOR_STYLE.encode('utf-8')
+).hexdigest()
 
 
 def traditional_cue(opening):
     return TRADITIONAL_TITLE_CUE.format(authored_title(opening))
+
+
+def traditional_editor_cue(opening):
+    return authored_title(opening)
 
 
 def verified_character_table(directory, name):

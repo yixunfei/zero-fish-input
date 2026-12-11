@@ -851,6 +851,37 @@ controls and one same-rule rewrite. This small study fails the proposed
 operating point. The three completed cases have an anonymous reading packet
 with the source openings intact. All 100 reference tests passed.
 
+## Title-only cue pilot
+
+The prior Traditional Chinese cue repeated two stock phrases at the start of
+many sections. The `traditional_editor_cue` variant sends only the visible
+title as the user message. Its system instruction asks for a short article
+with complete paragraphs. The instruction and title-only cue version are
+bound to a distinct rules digest. The protected source paragraph stays
+outside inference and remains part of the authenticated context. The pilot
+used the previously examined building-research calibration work and kept
+the character and lexical checks. A first prompt asking for one paragraph
+hit the native end of generation before filling the envelope and produced
+no carrier.
+
+The multi-paragraph prompt produced a 6,751-byte carrier through two Windows
+workers. The independent Android receiver matched all 959 integer rows and
+authenticated the 162-byte test envelope using the carrier, passphrase and
+matching profile. It rejected a wrong passphrase, the previous Traditional
+Chinese profile, an edited original date, and extra boundary whitespace.
+All eight protected openings matched the original bytes. The generated
+sentence characterizing a lab fire-resistance experiment as a periodic
+inspection during building use lacked support in the authored source.
+
+The old cue wording appeared within the first 40 code points of seven carrier
+sections, eight ordinary-control sections and four native rewrite sections.
+It appeared in zero sections of each title-only variant. Seven sections of
+each title-only variant started with the visible title verbatim. The short
+clause shares moved from 16.21% to 30.23% in the carrier, 15.94% to 23.59% in
+the matched ordinary control, and 20.48% to 15.71% in the native rewrite.
+This is one reused calibration work. Independent holdout tests and review
+of the added statements remain pending. All 101 reference tests passed.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

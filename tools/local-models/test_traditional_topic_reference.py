@@ -4,7 +4,9 @@ import unittest
 
 from interval_reference import TOTAL
 from topic_continuation_reference import condition_row
-from traditional_topic_reference import TraditionalProse, traditional_cue, verified_character_table
+from traditional_topic_reference import (TRADITIONAL_EDITOR_RULES_SHA256, TRADITIONAL_TOPIC_RULES_SHA256,
+                                         TraditionalProse, traditional_cue, traditional_editor_cue,
+                                         verified_character_table)
 
 
 class TestTraditionalTopicReference(unittest.TestCase):
@@ -34,6 +36,17 @@ class TestTraditionalTopicReference(unittest.TestCase):
         self.assertNotIn('二十', traditional_cue(opening))
         self.assertEqual(self.rules.violation('必須事先登記才能參加。'), 'asserted-procedure')
         self.assertEqual(self.rules.violation('先等十五分鐘。'), 'specific-duration')
+
+    def test_title_only_profile_uses_the_visible_title_and_a_distinct_fingerprint(self):
+        original = '## 展場的觀察方式\n保留原稿日期2026年。'
+        changed = '## 展場的觀察方式\n保留原稿日期2027年。'
+        self.assertEqual(traditional_editor_cue(original), '展場的觀察方式')
+        self.assertEqual(traditional_editor_cue(original), traditional_editor_cue(changed))
+        self.assertEqual(TRADITIONAL_EDITOR_RULES_SHA256,
+                         '60cc7c83276938911d1e9f2723ec7aaa0d7a95cfddf7ce70ebdf2ea71bddd41b')
+        self.assertNotEqual(TRADITIONAL_EDITOR_RULES_SHA256, TRADITIONAL_TOPIC_RULES_SHA256)
+        with self.assertRaises(ValueError):
+            traditional_editor_cue('## 展場的觀察方式 2026\n保留原稿。')
 
     def test_prediction_discards_a_nonconforming_token_without_rewriting_it(self):
         def tokenize(raw):
