@@ -1029,6 +1029,13 @@ test with both board specifications. They echoed part of the source, and the
 fifth section included a Simplified Chinese character. These ordinary
 samples establish neither carrying capacity nor naturalness.
 
+The Qwen3-4B capacity check kept the fifth source opening and used its
+26-byte assignment from the production passphrase envelope. The model
+reached a prediction with no legal continuation after 135 rows and
+582.170 seconds. It produced no completed section. The probe classified the
+stop as a filtered row and did not retain the candidate tokens, so the
+specific rejection reason is unverified.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
