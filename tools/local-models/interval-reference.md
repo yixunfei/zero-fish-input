@@ -574,9 +574,11 @@ matched the section length after the model was asked for a short response.
 These samples are from one public set of source exercises. Naturalness and
 factual consistency remain open.
 
-The independent Android x86_64 and Windows receivers matched the 901
-observed integer rows and authenticated the full envelope. Both rejected
-wrong mapping and envelope passphrases. The reference test suite passed
+The independent Android x86_64, Windows and emulated ARM64 receivers matched
+the 901 observed integer rows and authenticated the full envelope. All rejected
+wrong mapping and envelope passphrases. The ARM64 reference used the Android
+NDK batch probe with generic quantized kernels and took 1,397.230 seconds
+under CPU emulation. Handset timing remains open. The reference test suite passed
 73 tests, including the frozen four-part digest and rejection of a different
 eight-part partition or altered companion opening.
 
@@ -605,6 +607,37 @@ ordinary statements. These are authored pilot labels and two fixed checks.
 The revised example also ended each original topic with two extra line breaks
 relative to its companion. Whole-carrier fact and readability checks remain
 open before production use.
+
+## Exact sentence endings in public continuations
+
+The plain-prose profile adds a lexical check for written quantities with
+common duration units, inline Markdown markers, variation selectors, leading
+whitespace and runs of more than two line breaks. Its prompt asks for
+qualitative discussion and refers readers to the stated source for amounts.
+The profile uses a distinct fingerprint and keeps the paired layout.
+
+At the end of each encoded part, the strict profile preserves the tokens
+carrying the arithmetic frame. It follows the highest-weight candidate with
+a non-whitespace ending until the surface ends on sentence punctuation. It
+uses the existing 64-token tail bound and fails if the model stops before the
+ending. Final section parsing rejects trailing whitespace before replay or
+envelope authentication. Internal paragraph breaks stay part of the visible
+body. Earlier profiles retain their format and termination rule.
+
+The real Android sample used 6,748 bytes for the 162-byte authenticated
+envelope. All eight openings matched the earlier source. Its bodies ended
+exactly at sentence boundaries and omitted the previous specific time advice
+and inline markup. Android x86_64 and Windows independently matched all 918
+integer rows and authenticated the envelope. Both rejected altered separator
+whitespace before replay, as well as wrong mapping and envelope passphrases.
+The 78 reference tests passed. The selected tails used seven to twenty-four tokens. This
+sample's arithmetic portions did not end in line breaks. A synthetic vector
+tests retaining arithmetic line breaks and completing the visible sentence.
+Independent ordinary generation yielded three full length-matched sections
+and fourteen matching excerpts out of sixteen attempts. Median clause lengths
+were 13.56 and 12.36 code points for carriers and the matched excerpts.
+The venue continuation still used an ill-fitting traffic-light example.
+Only one authored opening set was used in this pilot.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

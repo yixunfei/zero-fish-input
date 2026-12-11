@@ -146,3 +146,28 @@ class SectionedReferenceTest(unittest.TestCase):
         for invalid in (sizes + (0,), (0, *sizes[1:]), (8, *sizes[1:])):
             with self.assertRaisesRegex(ValueError, 'bounded partition'):
                 sections.decode(carrier, PROFILE, public_root, Model(), verify, part_bytes=invalid)
+
+    def test_strict_tail_completes_visible_sentence_without_removing_payload_tokens(self):
+        model = Model()
+        prefix = sections.initial_tokens(OPENINGS[0], model)
+        carried = model.tokenize('正文。\n\n')
+
+        def predict(tokens):
+            if tokens[-1] == ord('续'):
+                return ((ord('。'), codec.TOTAL - 1), (ord('句'), 1))
+            return ((ord('\n'), codec.TOTAL - 3), (ord('续'), 2), (ord('句'), 1))
+
+        self.assertEqual(sections.finish_section(model, prefix, carried, predict), carried)
+        completed = sections.finish_section(model, prefix, carried, predict, strict_tail=True)
+        self.assertEqual(completed[:len(carried)], carried)
+        self.assertEqual(model.render(completed), '正文。\n\n续。')
+        with self.assertRaisesRegex(codec.CarrierCapacityError, 'ended before a complete visible sentence'):
+            sections.finish_section(model, prefix, carried, lambda _: None, strict_tail=True)
+
+    def test_strict_receiver_rejects_added_boundary_whitespace_before_authentication(self):
+        carrier = sections.encode(OPENINGS, frame(OPENINGS, PROFILE), SALT, PROFILE, public_root, Model(),
+                                  strict_tail=True)
+        self.assertEqual(sections.decode(carrier, PROFILE, public_root, Model(), verify, strict_tail=True), PAYLOAD)
+        malformed = carrier.replace(sections.SECTION_BREAK, '\n\n' + sections.SECTION_BREAK, 1)
+        with self.assertRaisesRegex(ValueError, 'exact visible sentence ending'):
+            sections.decode(malformed, PROFILE, public_root, Model(), self.fail, strict_tail=True)

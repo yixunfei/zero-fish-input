@@ -52,36 +52,48 @@ def initial_tokens(opening, model):
     return prefix
 
 
-def finish_section(model, prefix, encoded, predict):
+def finish_section(model, prefix, encoded, predict, *, strict_tail=False):
     continuation = encoded
     for index in range(MAX_TAIL_TOKENS + 1):
-        if model.render(continuation).rstrip().endswith(tuple(SENTENCE_ENDS)):
+        text = model.render(continuation)
+        if (text if strict_tail else text.rstrip()).endswith(tuple(SENTENCE_ENDS)):
             return continuation
         prediction = predict(prefix + continuation)
         if prediction is None:
+            if strict_tail:
+                raise codec.CarrierCapacityError('The model ended before a complete visible sentence')
             return continuation
         if index == MAX_TAIL_TOKENS:
             break
         row = codec.choices(lambda _: prediction, (), None, 0, 0)
-        token, _ = max(row, key=lambda item: (item[1], -item[0]))
+        if strict_tail:
+            ranked = sorted(row, key=lambda item: (-item[1], item[0]))
+            token = next((candidate for candidate, _ in ranked
+                          if not model.render(continuation + (candidate,))[-1:].isspace()), None)
+            if token is None:
+                break
+        else:
+            token, _ = max(row, key=lambda item: (item[1], -item[0]))
         continuation += (token,)
     raise codec.CarrierCapacityError('The section did not finish within the tail budget')
 
 
-def section_tokens(index, model, prefix, part, salt, key, predict):
+def section_tokens(index, model, prefix, part, salt, key, predict, *, strict_tail=False):
     encoded = ()
     if index == 0:
         encoded = codec.encode_block(salt, predict, prefix)
         encoded += codec.encode_block(bytes([ENVELOPE_BYTES]), predict, prefix + encoded, key, layer=1)
     encoded += codec.encode_block(part, predict, prefix + encoded, key, layer=index + 2)
-    return finish_section(model, prefix, encoded, predict)
+    return finish_section(model, prefix, encoded, predict, strict_tail=strict_tail)
 
 
-def parse_section(visible, model):
+def parse_section(visible, model, *, strict_tail=False):
     opening, separator, body = visible.partition(codec.PARAGRAPH_BREAK)
     checked_opening(opening)
     if not separator or not body.strip() or body.startswith(HEADING) or '\n' + HEADING in body:
         raise ValueError('Ambiguous or missing visible section body')
+    if strict_tail and not body.endswith(tuple(SENTENCE_ENDS)):
+        raise ValueError('Expected an exact visible sentence ending')
     _, prefix, suffix = codec.visible_inputs(visible, model.tokenize, model.render)
     return opening, prefix, suffix
 
@@ -90,7 +102,8 @@ def section_prediction(model, section_predictor, earlier):
     return model.predict if section_predictor is None else section_predictor(tuple(earlier))
 
 
-def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None, part_bytes=PART_BYTES):
+def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_predictor=None, part_bytes=PART_BYTES,
+           strict_tail=False):
     envelope_context(openings, part_bytes=part_bytes)
     if len(envelope) != ENVELOPE_BYTES:
         raise ValueError('Invalid fixture envelope length')
@@ -101,9 +114,10 @@ def encode(openings, envelope, salt, profile, root_for_salt, model, *, section_p
     for index, (opening, length) in enumerate(zip(openings, part_bytes)):
         prefix = initial_tokens(opening, model)
         predict = section_prediction(model, section_predictor, earlier)
-        suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key, predict)
+        suffix = section_tokens(index, model, prefix, envelope[offset:offset + length], salt, key, predict,
+                                strict_tail=strict_tail)
         visible = model.render(prefix + suffix)
-        if parse_section(visible, model) != (opening, prefix, suffix):
+        if parse_section(visible, model, strict_tail=strict_tail) != (opening, prefix, suffix):
             raise ValueError('Noncanonical visible section')
         sections.append(visible)
         earlier.append(suffix)
@@ -134,7 +148,7 @@ def visible_prediction(prefix, suffix, predict, replay):
 
 
 def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None, section_predictor=None,
-           part_bytes=PART_BYTES):
+           part_bytes=PART_BYTES, strict_tail=False):
     """A selected replay backend may supply rows for exactly the observed section prefixes."""
     if replay is not None and section_predictor is not None:
         raise ValueError('Choose a scoped predictor or a replay backend')
@@ -143,7 +157,8 @@ def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None,
     first, *rest = carrier.split(SECTION_BREAK, count)
     if len(rest) != count - 1:
         raise ValueError('Unexpected visible section count')
-    sections = tuple(parse_section(section, model) for section in (first, *(HEADING + item for item in rest)))
+    sections = tuple(parse_section(section, model, strict_tail=strict_tail)
+                     for section in (first, *(HEADING + item for item in rest)))
     context = envelope_context(tuple(section[0] for section in sections), part_bytes=part_bytes)
     earlier = []
     _, prefix, suffix = sections[0]
@@ -163,7 +178,7 @@ def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None,
             direct = section_prediction(model, section_predictor, earlier)
             predict = visible_prediction(prefix, suffix, direct, replay)
         part, _ = codec.decode_block(suffix[start:], length, predict, prefix + suffix[:start], key, layer=index + 2)
-        if suffix != section_tokens(index, model, prefix, part, salt, key, predict):
+        if suffix != section_tokens(index, model, prefix, part, salt, key, predict, strict_tail=strict_tail):
             raise ValueError('Noncanonical visible section')
         parts.append(part)
         earlier.append(suffix)

@@ -3,7 +3,7 @@ import unittest
 import sectioned_reference as sections
 from interval_reference import TOTAL
 from topic_continuation_reference import (
-    COMPANION_TOPICS, TOPICS, condition_row, continuation_violation, paired_openings, public_cue,
+    COMPANION_TOPICS, TOPICS, condition_row, continuation_violation, paired_openings, plain_prose_violation, public_cue,
     procedural_violation,
 )
 
@@ -106,6 +106,15 @@ class TestTopicContinuation(unittest.TestCase):
         after = condition_row(prefix, front, body, row, tokenize, render, guard=procedural_violation)
         self.assertIn(ord('括'), dict(before))
         self.assertNotIn(ord('括'), dict(after))
+
+    def test_plain_prose_allows_paragraphs_and_blocks_specific_durations_and_formatting(self):
+        self.assertIsNone(plain_prose_violation('先核对可查信息。\n\n可以适当留出等待余地。'))
+        for text in ('预留约十五分钟时间。', '过半个小时再看。', '将近两刻钟。', '等十几秒。'):
+            with self.subTest(text=text):
+                self.assertEqual(plain_prose_violation(text), 'specific-duration')
+        for text in ('文字中的**强调**。', '段落\n\n\n继续。', ' 开头有空格。', '词\ufe0f。'):
+            with self.subTest(text=text):
+                self.assertEqual(plain_prose_violation(text), 'plain-prose-format')
 
 
 if __name__ == '__main__':

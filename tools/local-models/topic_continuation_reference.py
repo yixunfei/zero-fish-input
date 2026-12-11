@@ -83,6 +83,18 @@ PROCEDURAL_TOPIC_RULES_SHA256 = sha256(
     b'ZeroInput public procedure discussion v1\0' + bytes.fromhex(PAIRED_TOPIC_RULES_SHA256)
     + '\0'.join((PROCEDURAL_STYLE, *PROCEDURAL_CLAIMS)).encode('utf-8')
 ).hexdigest()
+PLAIN_PROSE_STYLE = PROCEDURAL_STYLE + (
+    '使用连续的普通文字，不使用强调标记、编号或多余空行。'
+    '将具体时长留给已给出的事实和正式说明。可以讨论适当留出余地。'
+)
+DURATION = rf'[{NUMERALS}半几]+(?:多|余)?(?:个?小时|分钟|秒钟?|刻钟|天|周|个月|年)'
+DURATION_PATTERN = re.compile(DURATION)
+INLINE_MARKUP = frozenset('*_`#')
+PLAIN_TOPIC_RULES_SHA256 = sha256(
+    b'ZeroInput plain public continuation with exact sentence tail v1\0'
+    + bytes.fromhex(PROCEDURAL_TOPIC_RULES_SHA256)
+    + '\0'.join((PLAIN_PROSE_STYLE, DURATION, ''.join(sorted(INLINE_MARKUP)))).encode('utf-8')
+).hexdigest()
 
 
 def public_cue(opening, *, paired=False):
@@ -120,6 +132,18 @@ def procedural_violation(text):
         return violation
     if any(pattern.search(text) for pattern in PROCEDURAL_PATTERNS):
         return 'asserted-procedure'
+    return None
+
+
+def plain_prose_violation(text):
+    violation = procedural_violation(text)
+    if violation:
+        return violation
+    if DURATION_PATTERN.search(text):
+        return 'specific-duration'
+    if (any(char in INLINE_MARKUP or '\ufe00' <= char <= '\ufe0f' or '\U000e0100' <= char <= '\U000e01ef'
+            for char in text) or (text and text[0].isspace()) or '\n\n\n' in text):
+        return 'plain-prose-format'
     return None
 
 
