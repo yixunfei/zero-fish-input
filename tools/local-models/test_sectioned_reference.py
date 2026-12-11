@@ -176,6 +176,54 @@ class SectionedReferenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'bounded partition'):
                 sections.decode(carrier, PROFILE, public_root, Model(), verify, part_bytes=invalid)
 
+    def test_opening_only_section_preserves_source_and_authenticates_the_complete_envelope(self):
+        sizes = (36, 0, 63, 63)
+        excluded = OPENINGS[1]
+        envelope = frame(OPENINGS, PROFILE, part_bytes=sizes)
+
+        class ModelWithoutExcludedSection(Model):
+            def predict(self, prefix):
+                if self.render(prefix).startswith(excluded):
+                    raise AssertionError('The opening-only section reached model inference')
+                return super().predict(prefix)
+
+        @contextmanager
+        def factory():
+            yield ModelWithoutExcludedSection()
+
+        model = ModelWithoutExcludedSection()
+        carrier = sections.encode(OPENINGS, envelope, SALT, PROFILE, public_root, model,
+                                  part_bytes=sizes, strict_tail=True)
+        parallel = sections.encode_independent(OPENINGS, envelope, SALT, PROFILE, public_root, factory,
+                                               workers=4, part_bytes=sizes, strict_tail=True)
+        self.assertEqual(parallel, carrier)
+        self.assertEqual(sections.HEADING + carrier.split(sections.SECTION_BREAK)[1], excluded)
+        played = []
+
+        def replay(prefix, suffix):
+            played.append(model.render(prefix))
+            return (model.predict(prefix + suffix[:offset]) for offset in range(len(suffix) + 1))
+
+        self.assertEqual(sections.decode(carrier, PROFILE, public_root, model, verify, replay=replay,
+                                         part_bytes=sizes, strict_tail=True), PAYLOAD)
+        self.assertEqual(played, [opening + '\n\n' for opening in OPENINGS if opening != excluded])
+
+        def reject_modified_source(value, salt, profile, context):
+            self.assertEqual(value, envelope)
+            return verify(value, salt, profile, context)
+
+        changed = carrier.replace('12 visitors', '13 visitors', 1)
+        with self.assertRaisesRegex(ValueError, 'authentication failed'):
+            sections.decode(changed, PROFILE, public_root, model, reject_modified_source, part_bytes=sizes,
+                            strict_tail=True)
+        with self.assertRaisesRegex(ValueError, 'one opening paragraph'):
+            sections.decode(carrier.replace(excluded, excluded + '\n\nMore text.', 1), PROFILE, public_root, model,
+                            lambda *_: self.fail('An unexpected continuation reached authentication'),
+                            part_bytes=sizes, strict_tail=True)
+        for incompatible in ((36, 1, 62, 63), (0, 36, 63, 63)):
+            with self.assertRaises(ValueError):
+                sections.decode(carrier, PROFILE, public_root, model, verify, part_bytes=incompatible)
+
     def test_strict_tail_completes_visible_sentence_without_removing_payload_tokens(self):
         model = Model()
         prefix = sections.initial_tokens(OPENINGS[0], model)

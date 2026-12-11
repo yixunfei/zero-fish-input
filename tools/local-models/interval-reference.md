@@ -101,6 +101,14 @@ The visible headings carry no model identifier. The synthetic test freezes a
 full carrier digest and checks missing, duplicate, swapped and edited sections,
 along with authentication of the reassembled ciphertext.
 
+A fixed partition may assign zero bytes to a later section if its public
+paragraph should stand alone. That section has only its original heading and
+paragraph, with no generated body or model replay. Its exact bytes and its
+position still enter the authenticated envelope context. The first section
+must carry the salt and length, and the active parts still carry the full
+162-byte envelope. The receiver uses the selected profile's partition and
+rejects a generated body at a zero-byte position.
+
 The Mandarin public fixture generated a 6,037-byte carrier with the reviewed
 Qwen3-0.6B weights on Android x86_64. A fresh Windows process recovered all 162
 envelope bytes and authenticated the public message. The recovered ciphertext

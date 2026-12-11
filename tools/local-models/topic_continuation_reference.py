@@ -6,7 +6,7 @@ import unicodedata
 
 import interval_reference as codec
 from model_interval_rows import probability_row
-from sectioned_reference import HEADING, SECTION_BREAK, checked_opening, envelope_context
+from sectioned_reference import HEADING, SECTION_BREAK, checked_opening, checked_parts, envelope_context
 
 
 TOPICS = {
@@ -141,22 +141,30 @@ def authored_cue(opening):
     return AUTHORED_TITLE_CUE.format(authored_title(opening))
 
 
-def validate_authored_openings(openings):
-    envelope_context(openings, part_bytes=PAIRED_PART_BYTES)
+def validate_authored_openings(openings, *, part_bytes=PAIRED_PART_BYTES):
+    envelope_context(openings, part_bytes=part_bytes)
     if len({authored_title(opening) for opening in openings}) != len(openings):
         raise ValueError('Expected distinct authored public section titles')
 
 
-def authored_carrier_openings(carrier):
+def authored_carrier_openings(carrier, *, part_bytes=PAIRED_PART_BYTES):
     """Validate the visible layout before passing any section to a replay backend."""
     codec.visible_bytes(carrier)
-    first, *rest = carrier.split(SECTION_BREAK, len(PAIRED_PART_BYTES))
-    parts = tuple(block.partition(codec.PARAGRAPH_BREAK) for block in (first, *(HEADING + part for part in rest)))
-    if any(not separator or not body.strip() for _, separator, body in parts):
-        raise ValueError('Expected a visible continuation in every authored section')
-    openings = tuple(opening for opening, _, _ in parts)
-    validate_authored_openings(openings)
-    return openings
+    count = checked_parts(part_bytes)
+    first, *rest = carrier.split(SECTION_BREAK, count)
+    if len(rest) != count - 1:
+        raise ValueError('Unexpected authored section count')
+    openings = []
+    for block, length in zip((first, *(HEADING + part for part in rest)), part_bytes, strict=True):
+        if length == 0:
+            openings.append(block)
+            continue
+        opening, separator, body = block.partition(codec.PARAGRAPH_BREAK)
+        if not separator or not body.strip():
+            raise ValueError('Expected a visible continuation in every active authored section')
+        openings.append(opening)
+    validate_authored_openings(openings, part_bytes=part_bytes)
+    return tuple(openings)
 
 
 def continuation_violation(text):

@@ -28,7 +28,7 @@ def checked_opening(opening):
 
 def checked_parts(part_bytes):
     if (not isinstance(part_bytes, tuple) or not 2 <= len(part_bytes) <= MAX_SECTIONS
-            or any(type(part) is not int or part < 1 for part in part_bytes)
+            or any(type(part) is not int or part < 0 for part in part_bytes) or part_bytes[0] == 0
             or sum(part_bytes) != ENVELOPE_BYTES):
         raise ValueError('Expected a bounded partition of the complete envelope')
     return len(part_bytes)
@@ -90,7 +90,10 @@ def section_tokens(index, model, prefix, part, salt, key, predict, *, strict_tai
     return finish_section(model, prefix, encoded, predict, strict_tail=strict_tail)
 
 
-def parse_section(visible, model, *, strict_tail=False):
+def parse_section(visible, model, *, strict_tail=False, opening_only=False):
+    if opening_only:
+        checked_opening(visible)
+        return visible, (), ()
     opening, separator, body = visible.partition(codec.PARAGRAPH_BREAK)
     checked_opening(opening)
     if not separator or not body.strip() or body.startswith(HEADING) or '\n' + HEADING in body:
@@ -119,6 +122,8 @@ def _encoding_jobs(openings, envelope, part_bytes):
 
 def _encode_section(job, salt, key, model, *, section_predictor=None, earlier=(), strict_tail=False):
     index, opening, part = job
+    if not part:
+        return opening, ()
     prefix = initial_tokens(opening, model)
     predict = section_prediction(model, section_predictor, earlier)
     suffix = section_tokens(index, model, prefix, part, salt, key, predict, strict_tail=strict_tail)
@@ -154,6 +159,8 @@ def encode_independent(openings, envelope, salt, profile, root_for_salt, model_f
     if type(workers) is not int or not 1 <= workers <= MAX_REFERENCE_WORKERS:
         raise ValueError('Expected a bounded number of host reference workers')
     jobs = _encoding_jobs(openings, envelope, part_bytes)
+    visible_sections = [(index, opening) for index, opening, part in jobs if not part]
+    jobs = [job for job in jobs if job[2]]
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     worker_count = min(workers, len(jobs))
     stopped = Event()
@@ -172,12 +179,11 @@ def encode_independent(openings, envelope, salt, profile, root_for_salt, model_f
             raise
         return completed
 
-    completed = []
     with ThreadPoolExecutor(max_workers=worker_count) as executor:
         tasks = [executor.submit(run, jobs[index::worker_count]) for index in range(worker_count)]
         for task in as_completed(tasks):
-            completed.extend(task.result())
-    return _join_sections(visible for _, visible in sorted(completed))
+            visible_sections.extend(task.result())
+    return _join_sections(visible for _, visible in sorted(visible_sections))
 
 
 def visible_prediction(prefix, suffix, predict, replay):
@@ -210,8 +216,9 @@ def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None,
     first, *rest = carrier.split(SECTION_BREAK, count)
     if len(rest) != count - 1:
         raise ValueError('Unexpected visible section count')
-    sections = tuple(parse_section(section, model, strict_tail=strict_tail)
-                     for section in (first, *(HEADING + item for item in rest)))
+    visible_sections = (first, *(HEADING + item for item in rest))
+    sections = tuple(parse_section(section, model, strict_tail=strict_tail, opening_only=length == 0)
+                     for section, length in zip(visible_sections, part_bytes, strict=True))
     context = envelope_context(tuple(section[0] for section in sections), part_bytes=part_bytes)
     earlier = []
     _, prefix, suffix = sections[0]
@@ -224,6 +231,10 @@ def decode(carrier, profile, root_for_salt, model, authenticate, *, replay=None,
 
     parts = []
     for index, ((_, prefix, suffix), length) in enumerate(zip(sections, part_bytes)):
+        if length == 0:
+            parts.append(b'')
+            earlier.append(suffix)
+            continue
         start = salt_tokens + size_tokens if index == 0 else 0
         if index == 0:
             predict = first_predict

@@ -47,6 +47,19 @@ class TestTopicContinuation(unittest.TestCase):
             with self.subTest(blocks=len(blocks)), self.assertRaises(ValueError):
                 authored_carrier_openings('\n\n'.join(blocks))
 
+    def test_authored_preview_uses_the_selected_profile_to_find_verbatim_sections(self):
+        openings = tuple(f'## {title}\n原句。' for title in '春夏秋冬晴雨风雪')
+        parts = (7, 26, 25, 26, 26, 26, 0, 26)
+        blocks = tuple(f'{opening}\n\n说明。' if length else opening
+                       for opening, length in zip(openings, parts, strict=True))
+        carrier = '\n\n'.join(blocks)
+        self.assertEqual(authored_carrier_openings(carrier, part_bytes=parts), openings)
+        with self.assertRaises(ValueError):
+            authored_carrier_openings(carrier)
+        changed = carrier.replace(openings[6], openings[6] + '\n\n额外正文。')
+        with self.assertRaisesRegex(ValueError, 'one opening paragraph'):
+            authored_carrier_openings(changed, part_bytes=parts)
+
     def test_paired_public_topics_can_be_reconstructed_from_the_authored_openings(self):
         openings = tuple(f'{heading}\n各项公开条件按原稿保存。' for heading in TOPICS)
         paired = paired_openings(openings)
