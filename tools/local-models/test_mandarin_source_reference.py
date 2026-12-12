@@ -82,6 +82,37 @@ class TestMandarinSource(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review_surface(carrier.replace(term, '修改'), openings, parts=parts)
 
+    def test_sender_flags_new_premises_even_when_generation_and_opening_checks_pass(self):
+        openings = ('## 活动时间\n请分析一项时间固定的图书馆活动。',
+                    '## 展厅路线\n两个入口都能到达签到处。',
+                    '## 现场核对\n讨论核对路线时可以观察的线索。',
+                    '## 物品交接\n介绍归还物品时的一般检查。')
+        bodies = ('活动开始时间可能会提前。如果需求较大，可能需要延长活动时间。',
+                  '首先，签到人员的身份信息是极为关键的信息。系统需核对是否已正确录入。',
+                  '需要核实是否有相应的交通许可或证明文件，以及是否有交通补贴。',
+                  '如果归还人有相应的法律授权，那么这一情况可能更有利于归还。')
+        for opening, body in zip(openings, bodies, strict=True):
+            self.assertIsNone(source_guard(opening)(body))
+        carrier = '\n\n'.join(item for pair in zip(openings, bodies, strict=True) for item in pair)
+        self.assertEqual(review_surface(carrier, openings, parts=(40, 40, 41, 41)), (
+            (1, 'fixed-schedule-change'), (2, 'identity-or-record'), (3, 'permission-or-proof'),
+            (3, 'payment-or-benefit'), (4, 'permission-or-proof')))
+
+    def test_review_distinguishes_visitor_choices_and_keeps_evidence_local(self):
+        first = '## 行程选择\n活动时间已固定。交通补贴需核对身份。'
+        second = '## 身份与补贴\n请比较两种到达方式。'
+        openings = (first, second)
+        def review(body):
+            carrier = '\n\n'.join((first, '访客可以提前到达，调整行程。领取补贴前需核对身份。', second, body))
+            return review_surface(carrier, openings, parts=(81, 81))
+
+        self.assertEqual(review('可以先看现场指示牌，再调整到达时间。'), ())
+        self.assertEqual(review('先核对身份，再领取交通补贴。'),
+                         ((2, 'identity-or-record'), (2, 'payment-or-benefit')))
+        self.assertEqual(review('如果会议时间可以调整，可以考虑推迟会议时间。'), ())
+        self.assertEqual(review('未经授权不得直接进场。'),
+                         ((2, 'asserted-procedure'), (2, 'permission-or-proof')))
+
     def test_title_only_prompt_still_authenticates_the_protected_opening(self):
         class PublicRows(Model):
             def predict(self, prefix):

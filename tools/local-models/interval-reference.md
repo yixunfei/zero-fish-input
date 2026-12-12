@@ -1328,6 +1328,22 @@ from the public exercise. This sample fails quality review. It is excluded
 from the held-out corpus. The existing authored case collector remains
 limited to its original 162-byte envelope experiment.
 
+After encoding, `review_surface` now checks each continuation for new
+references to identity or record keeping, permissions or proof, payments
+or benefits, and proposed changes to fixed event times. The sender uses
+the original paragraph in the same section for these checks. A title or
+another section cannot establish support. Findings identify sections for
+review. They can include hypothetical statements. These checks leave the
+model prompt, candidate rows, profile fingerprint and decoding unchanged.
+
+Rechecking the 7,214-byte calibration carrier flagged sections 1, 5, 6
+and 8. The change from material allocation to material selection in
+section 3 went undetected. The 6,213-byte sample still drew no flags
+despite its change of topic. The added checks flagged none of 54 distinct
+no-payload control sections from previous experiments. These are reused
+public samples. They cannot establish a false-positive rate or replace
+independent evaluation of factual accuracy and relevance.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan

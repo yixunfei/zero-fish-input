@@ -75,6 +75,30 @@ def source_guard(opening):
     return guard
 
 
+# Sender review only. These signals do not filter token rows or change a frozen profile.
+_REVIEW_TERMS = (
+    ('identity-or-record', ('身份', '实名', '冒名', '录入', '建档', '个人信息', '个人资料')),
+    ('permission-or-proof', ('许可', '授权', '凭证', '证明文件', '证明材料', '批准书', '通行证', '法规')),
+    ('payment-or-benefit', ('付费', '付款', '支付', '补贴', '补助', '报销', '退款', '保证金')),
+)
+_FIXED_TIME = re.compile(r'(?:时间|时段|时长|日程|场次)(?:已经|已|是)?固定|固定的?(?:时间|时段|时长|日程|场次)')
+_SCHEDULE_CHANGE = re.compile(
+    r'(?:活动|会议|课程|演出|开放|营业|闭馆|开场|结束)(?:开始|结束|持续)?(?:时间|时段|时长)?'
+    r'(?:可能|可以|应当|应该|需要|适当|建议|会|要|可|需|应|更){0,4}(?:提前|推迟|延长|缩短|调整|变更|改期|灵活)'
+    r'|(?:提前|推迟|延长|缩短|调整|变更)(?:活动|会议|课程|演出|开放|营业|闭馆|开场|结束)(?:时间|时段|时长)'
+)
+
+
+def review_claims(opening, body):
+    """Flag possible new premises for human review, including conditional statements."""
+    paragraph = opening.partition('\n')[2]
+    for category, terms in _REVIEW_TERMS:
+        if any(term in body and term not in paragraph for term in terms):
+            yield category
+    if _FIXED_TIME.search(paragraph) and _SCHEDULE_CHANGE.search(body):
+        yield 'fixed-schedule-change'
+
+
 def review_surface(carrier, originals, *, parts=PAIRED_PART_BYTES):
     """Sender-side review of a finished public sample. Passing still requires an independent fact check."""
     openings = authored_carrier_openings(carrier, part_bytes=parts)
@@ -93,4 +117,5 @@ def review_surface(carrier, originals, *, parts=PAIRED_PART_BYTES):
         violation = source_guard(opening)(body)
         if violation:
             findings.append((number, violation))
+        findings.extend((number, reason) for reason in review_claims(opening, body))
     return tuple(findings)
