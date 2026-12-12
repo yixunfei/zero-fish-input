@@ -1138,6 +1138,71 @@ copies for quality review independently of detector selection. The partial
 continuation above is excluded from matched carrier counts because the
 encoder never finished.
 
+### Arithmetic blocks across visible sections
+
+`rolling_section_reference.py` defines a separate host-only public profile.
+Derive its fingerprint with `profile_for(base, parts)` before sealing. It
+binds the base model profile, ordered partition, 512-token section limit and
+64-token tail allowance. Authenticate the existing length-prefixed public
+openings and partition with this fingerprint. The original sectioned profile
+retains its exact format.
+
+The salt, length and all 162 envelope bytes use the existing arithmetic
+blocks and HMAC domains. A positive partition entry defines a logical block
+size and makes that opening available to the predictor. Zero keeps an
+opening verbatim. A visible section can end in the middle of any block,
+including the salt or length. The interval, token index and keyed order
+continue unchanged. Only the model prompt resets at the next active opening.
+
+When more arithmetic tokens are needed, the first complete sentence ending
+after the section's cumulative block target closes the section. A short
+section can leave later sections with more bytes to carry. Even if the
+target is unmet, the first sentence ending at or after 448 tokens closes
+the section. Earlier cuts before the target require both sentence
+punctuation and the model's explicit natural stop at that prefix. A filtered
+row, partial character at a stop, unfinished sentence at 512 tokens or
+exhaustion of all openings aborts the entire send. Once the final block is
+complete, the existing strict sentence tail finishes within both bounds.
+Only zero-byte openings can lack a continuation. An exact copy of
+the opening paragraph anywhere in its continuation fails this profile.
+
+The reader reconstructs the openings and observed token paths from the
+visible surface. It verifies each section cut against the model, re-encodes
+each logical block against the observed rows, regenerates the final tail
+and checks the entire carrier before invoking the envelope authenticator.
+There is no external section-length table, implicit retry or marker.
+The synthetic short-section vector crosses a boundary during the salt,
+another during the length and several during the payload. Its fifth section
+provides only 13 bytes of information. The complete vector's UTF-8 SHA-256 is
+`aa89a4aea2cd1f2229fa89ab85439d18d455d85fefe0c1a4c160bc53ada83d5c`.
+It exercises transport only. No quality or device gate is satisfied by that
+synthetic result.
+
+Two public Qwen3-0.6B runs used the application passphrase envelope with
+Windows inference for sending and a fresh offline Android x86_64 API 29
+model process for receiving. The host reference retained responsibility
+for interval arithmetic and the JVM credential calls. The only fixture
+supplied to the receiver was the carrier. Both runs authenticated the
+same 162 envelope bytes as their respective senders. The preliminary
+layout used three natural ends across 783 predictions but used up all
+data in four of eight sections. It left the last four without prose.
+
+The cumulative-target profile above
+(`693f879e3793537adee99fee397489c8c676958f61dea1620cb583d5d770bd93`)
+produced a 6,361-byte carrier with eight continuations of 95–242 code
+points and eight unchanged openings. The sender and reader each used
+814 original predictions. No early natural stop occurred on this second
+path. Wrong mapping and envelope passphrases, a different profile and
+trailing punctuation yielded no plaintext. Changing the library opening
+day from Friday to Saturday took another 130 predictions, recovered the
+original envelope and failed authentication with the modified context.
+
+The sample fails prose and fact review. The second section added an
+unsupported one-to-two-hour margin in mixed Chinese and English. The
+seventh described a signature procedure absent from the source. The
+lexical checks missed both. These experiments establish no handset
+result and do not qualify the profile for a release or a held-out cohort.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan

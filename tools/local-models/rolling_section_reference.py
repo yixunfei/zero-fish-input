@@ -1,0 +1,171 @@
+"""Host-only public fixtures with arithmetic blocks spanning visible sections."""
+
+from hashlib import sha256
+
+import interval_reference as codec
+import sectioned_reference as sections
+
+
+SECTION_LIMIT = 512
+SOFT_LIMIT = SECTION_LIMIT - sections.MAX_TAIL_TOKENS
+
+
+def profile_for(base, parts=sections.PART_BYTES):
+    count = sections.checked_parts(parts)
+    if len(base) != 32:
+        raise ValueError('Expected a frozen base predictor fingerprint')
+    return sha256(b'ZeroInput balanced public sections v1\0' + base + bytes((count, *parts))
+                  + SECTION_LIMIT.to_bytes(2, 'big') + bytes([sections.MAX_TAIL_TOKENS])).digest()
+
+
+class SectionPath:
+    """Consume one forward-only token stream. Model calls see just the current visible section."""
+
+    def __init__(self, openings, parts, model, observed=None):
+        self.model = model
+        self.openings = tuple(openings)
+        self.context = sections.envelope_context(self.openings, part_bytes=parts)
+        self.active = iter(index for index, length in enumerate(parts) if length)
+        self.observed = observed
+        self.output = list(self.openings)
+        self.start = 0
+        self.completed_block = -1
+        self._advance()
+
+    def _advance(self):
+        self.index = next(self.active, None)
+        if self.index is None:
+            raise codec.CarrierCapacityError('All public sections exhausted')
+        self.prefix = sections.initial_tokens(self.openings[self.index], self.model)
+
+    def _close(self, body):
+        if self.observed is not None and self.observed[self.index] != body:
+            raise ValueError('Noncanonical section boundary')
+        text = self.model.render(self.prefix + body)
+        opening = self.openings[self.index]
+        if sections.parse_section(text, self.model, strict_tail=True) != (opening, self.prefix, body):
+            raise ValueError('Noncanonical rolling section')
+        if opening.partition('\n')[2] in self.model.render(body):
+            raise codec.CarrierCapacityError('Continuation copied its complete source paragraph')
+        self.output[self.index] = text
+
+    def predict(self, tape):
+        body = tape[self.start:]
+        if self.observed is not None and body != self.observed[self.index][:len(body)]:
+            raise ValueError('Token path left the observed section')
+        current = self.prefix + body
+        # A short preceding section may leave us behind the nominal byte partition.
+        # Keep mapping until we catch up, see a real model end or reach the section limit.
+        if (self.index <= self.completed_block or len(body) >= SOFT_LIMIT) and self._sentence_end(body):
+            return self._next_row(body)
+        if len(body) >= SECTION_LIMIT:
+            raise codec.CarrierCapacityError('Section did not reach a sentence boundary')
+        row = self.model.predict(current)
+        if row is not None:
+            return row
+        if not self.model.natural_end(current) or not self._sentence_end(body):
+            raise codec.CarrierCapacityError('No complete natural section ending')
+        return self._next_row(body)
+
+    def _sentence_end(self, body):
+        tail = sections.visible_tail(self.model, body) if body else None
+        return bool(tail and tail.endswith(tuple(sections.SENTENCE_ENDS)))
+
+    def _next_row(self, body):
+        self._close(body)
+        self.start += len(body)
+        self._advance()
+        return self.model.predict(self.prefix)
+
+    def finish(self, tape):
+        body = tape[self.start:]
+        if self.observed is not None and body != self.observed[self.index][:len(body)]:
+            raise ValueError('Noncanonical final section')
+
+        def tail_row(prefix):
+            suffix = prefix[len(self.prefix):]
+            if len(suffix) >= SECTION_LIMIT:
+                raise codec.CarrierCapacityError('Section tail exceeds its token budget')
+            if self.observed is not None and suffix != self.observed[self.index][:len(suffix)]:
+                raise ValueError('Noncanonical sentence tail')
+            return self.model.predict(prefix)
+
+        complete = sections.finish_section(self.model, self.prefix, body, tail_row, strict_tail=True)
+        self._close(complete)
+        if next(self.active, None) is not None:
+            raise codec.CarrierCapacityError('Missing visible continuation at an active opening')
+        return sections._join_sections(self.output)
+
+
+def encode(openings, envelope, salt, base, root_for_salt, model, *, parts=sections.PART_BYTES):
+    if len(envelope) != sections.ENVELOPE_BYTES or len(salt) != codec.SALT_BYTES:
+        raise ValueError('Invalid rolling fixture frame')
+    path = SectionPath(openings, parts, model)
+    key = codec.interval_key(root_for_salt(salt), salt, profile_for(base, parts))
+    tape = codec.encode_block(salt, path.predict)
+    tape += codec.encode_block(bytes([len(envelope)]), path.predict, tape, key, layer=1)
+    offset = 0
+    for index, length in enumerate(parts):
+        if length:
+            tape += codec.encode_block(envelope[offset:offset + length], path.predict, tape, key, layer=index + 2)
+            path.completed_block = index
+            offset += length
+    return path.finish(tape)
+
+
+def _read_block(path, tokens, offset, length, key=None, layer=0):
+    rows = []
+    prefix = tokens[:offset]
+
+    def predict(tape):
+        row = path.predict(tape)
+        rows.append(row)
+        return row
+
+    value, count = codec.decode_block(tokens[offset:offset + codec.MAX_TOKENS], length, predict, prefix, key, layer)
+
+    def replay(tape):
+        index = len(tape) - offset
+        if not 0 <= index < count or tape != tokens[:len(tape)]:
+            raise ValueError('Noncanonical rolling token path')
+        return rows[index]
+
+    if codec.encode_block(value, replay, prefix, key, layer) != tokens[offset:offset + count]:
+        raise ValueError('Noncanonical rolling block')
+    return value, offset + count
+
+
+def decode(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES):
+    codec.visible_bytes(carrier)
+    count = sections.checked_parts(parts)
+    first, *rest = carrier.split(sections.SECTION_BREAK, count)
+    if len(rest) != count - 1:
+        raise ValueError('Unexpected number of rolling sections')
+    openings, observed = [], []
+    for text, length in zip((first, *(sections.HEADING + item for item in rest)), parts, strict=True):
+        opening, _, body = sections.parse_section(
+            text, model, opening_only=codec.PARAGRAPH_BREAK not in text, strict_tail=True)
+        if len(body) > SECTION_LIMIT or bool(length) != bool(body):
+            raise ValueError('Invalid rolling section length')
+        openings.append(opening)
+        observed.append(body)
+    path = SectionPath(openings, parts, model, observed)
+    tokens = tuple(token for body in observed for token in body)
+    profile = profile_for(base, parts)
+    salt, offset = _read_block(path, tokens, 0, codec.SALT_BYTES)
+    key = codec.interval_key(root_for_salt(salt), salt, profile)
+    size, offset = _read_block(path, tokens, offset, 1, key, 1)
+    if size != bytes([sections.ENVELOPE_BYTES]):
+        raise ValueError('Unexpected rolling envelope size')
+    blocks = []
+    for index, length in enumerate(parts):
+        if length:
+            block, offset = _read_block(path, tokens, offset, length, key, index + 2)
+            path.completed_block = index
+            blocks.append(block)
+    if path.finish(tokens[:offset]) != carrier:
+        raise ValueError('Noncanonical rolling carrier')
+    verified = authenticate(b''.join(blocks), salt, profile, path.context)
+    if verified is None:
+        raise ValueError('Fixture authentication failed')
+    return verified
