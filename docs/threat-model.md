@@ -60,6 +60,11 @@ The editor policy rejects credentials, unknown fields, incognito mode and an
 explicit editor opt-out from personalized learning. Email, URI and global learning
 preferences grant no editor read access and do not prevent explicit dictation.
 
+Before opening the microphone the worker verifies the weights and token table
+under one lease. It then requests a fresh editor and permission check on the
+IME thread. Failed verification, an overdue check or release during preparation
+prevents recording. The same lease stays pinned until transcription ends.
+
 The permitted data flow is single-channel 16 kHz PCM to the local recognizer.
 The recorder stops at release, interruption
 or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal

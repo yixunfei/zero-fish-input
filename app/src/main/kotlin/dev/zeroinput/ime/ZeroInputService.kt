@@ -2158,7 +2158,8 @@ class ZeroInputService : InputMethodService() {
 
     private fun renderDictation(state: LocalImeDictation.State, seconds: Int) {
         inputView?.renderDictationProgress(seconds.takeIf { state == LocalImeDictation.State.RECORDING },
-            transcribing = state == LocalImeDictation.State.TRANSCRIBING)
+            transcribing = state == LocalImeDictation.State.TRANSCRIBING,
+            preparing = state == LocalImeDictation.State.PREPARING)
         when (state) {
             LocalImeDictation.State.NO_SPEECH -> showAiFeedback(R.string.local_dictation_no_speech)
             LocalImeDictation.State.TOO_LONG -> showAiFeedback(R.string.local_dictation_timed_out)

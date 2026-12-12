@@ -6,9 +6,11 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** The gesture runs on the input owner thread. Only the worker gets audio samples. */
 internal class DictationHold(private val clock: () -> Long) {
-    private val deadline = clock() + MAX_RECORDING_MS
+    @Volatile private var deadline = clock() + MAX_RECORDING_MS
     private val end = AtomicReference<End>()
     private val changed = CountDownLatch(1)
+
+    fun recordingStarted(): Long = clock().also { deadline = it + MAX_RECORDING_MS }
 
     fun release() {
         if (end.compareAndSet(null, if (clock() < deadline) End.RELEASED else End.TIMED_OUT)) changed.countDown()
@@ -45,7 +47,7 @@ internal sealed interface DictationCaptureResult {
 
 /** Called on a dedicated worker. Only a normal release transfers ownership of the PCM buffer. */
 internal class DictationCapture(private val open: () -> DictationMicrophone?) {
-    fun record(hold: DictationHold, allowed: () -> Boolean): DictationCaptureResult {
+    fun record(hold: DictationHold, started: (Long) -> Unit = {}, allowed: () -> Boolean): DictationCaptureResult {
         if (!allowed()) return DictationCaptureResult.Cancelled
         if (hold.stopped() != null) return resultWithoutAudio(hold)
         val samples = ShortArray(DICTATION_SAMPLE_RATE * (MAX_RECORDING_MS / 1_000).toInt())
@@ -57,6 +59,7 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
                 if (!allowed()) return DictationCaptureResult.Cancelled
                 if (hold.stopped() != null) return resultWithoutAudio(hold)
                 source.start()
+                started(hold.recordingStarted())
                 while (size < samples.size && hold.stopped() == null && allowed()) {
                     val wanted = minOf(SAMPLES_PER_READ, samples.size - size)
                     val count = source.read(samples, size, wanted)

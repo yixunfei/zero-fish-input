@@ -12,6 +12,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
@@ -46,9 +47,42 @@ class LocalImeDictationPlatformTest {
                     assertTrue(ready.await(10, TimeUnit.SECONDS))
                 }
                 for (scenario in Scenario.entries) exercise(models, wave, scenario)
+                verifyPreparation(models, earlyRelease = true, invalidate = false)
+                verifyPreparation(models, earlyRelease = false, invalidate = true)
+                val table = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
+                RandomAccessFile(table, "rw").use {
+                    val first = it.readUnsignedByte()
+                    it.seek(0)
+                    it.write(first xor 1)
+                }
+                verifyPreparation(models, earlyRelease = false, invalidate = false)
+                assertTrue(models.store.status(id).failedCheck)
             }
         } finally {
             assertTrue(root.deleteRecursively())
+        }
+    }
+
+    private fun verifyPreparation(models: LocalModels, earlyRelease: Boolean, invalidate: Boolean) {
+        val idle = CountDownLatch(1)
+        val states = mutableListOf<LocalImeDictation.State>()
+        var opens = 0
+        var valid = true
+        val dictation = LocalImeDictation(app, models, main, { state, _ -> states.add(state) },
+            openMicrophone = { opens++; null })
+        models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+            try {
+                instrumentation.runOnMainSync {
+                    dictation.begin({ valid }) { error("Unexpected delivery") }
+                    valid = !invalidate
+                    if (earlyRelease) dictation.release()
+                }
+                assertTrue(idle.await(15, TimeUnit.SECONDS))
+                instrumentation.waitForIdleSync()
+                assertEquals(0, opens)
+                val final = if (earlyRelease || invalidate) LocalImeDictation.State.IDLE else LocalImeDictation.State.UNAVAILABLE
+                assertEquals(listOf(LocalImeDictation.State.PREPARING, final), states)
+            } finally { instrumentation.runOnMainSync(dictation::cancel) }
         }
     }
 
@@ -59,7 +93,9 @@ class LocalImeDictationPlatformTest {
         var transcribing = false
         var commits = 0
         var matched = false
+        val states = mutableListOf<LocalImeDictation.State>()
         val dictation = LocalImeDictation(app, models, main, { state, _ ->
+            states.add(state)
             if (state == LocalImeDictation.State.TRANSCRIBING) {
                 transcribing = true
                 if (scenario == Scenario.EDITOR_CHANGED) active = false
@@ -77,6 +113,7 @@ class LocalImeDictationPlatformTest {
                 assertTrue(microphone.consumed.await(10, TimeUnit.SECONDS))
                 assertNull(models.worker.submitText("qwen3-0-6b", 1_000) {})
                 instrumentation.waitForIdleSync()
+                assertEquals(listOf(LocalImeDictation.State.PREPARING, LocalImeDictation.State.RECORDING), states.take(2))
                 assertEquals(0, commits)
                 instrumentation.runOnMainSync {
                     if (scenario == Scenario.CANCELLED) dictation.cancel()

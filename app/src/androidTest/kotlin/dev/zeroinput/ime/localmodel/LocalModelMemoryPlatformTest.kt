@@ -105,7 +105,10 @@ class LocalModelMemoryPlatformTest {
         val states = ArrayBlockingQueue<LocalImeDictation.State>(1)
         val inserted = AtomicBoolean()
         val dictation = LocalImeDictation(app, models, main, { state, _ ->
-            if (state != LocalImeDictation.State.RECORDING && state != LocalImeDictation.State.TRANSCRIBING) states.offer(state)
+            when (state) {
+                LocalImeDictation.State.PREPARING, LocalImeDictation.State.RECORDING, LocalImeDictation.State.TRANSCRIBING -> Unit
+                else -> states.offer(state)
+            }
         }, openMicrophone = open)
         try {
             instrumentation.runOnMainSync { dictation.begin({ true }) { inserted.set(true); true } }

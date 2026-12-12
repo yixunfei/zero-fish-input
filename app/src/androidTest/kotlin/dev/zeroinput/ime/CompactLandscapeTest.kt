@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.settings.KeyboardThemeContext
@@ -14,10 +15,58 @@ import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class CompactLandscapeTest {
+    @Test fun dictationPreparationAndTimerKeepTheSameTouchTarget() = onMain {
+        val source = InstrumentationRegistry.getInstrumentation().targetContext
+        for ((width, height) in listOf(320 to 540, 540 to 320)) {
+            for (language in listOf(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
+                for (night in listOf(Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES)) {
+                    val config = Configuration(source.resources.configuration).apply {
+                        setLocale(language)
+                        uiMode = Configuration.UI_MODE_TYPE_NORMAL or night
+                        orientation = if (width > height) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                        screenWidthDp = width
+                        screenHeightDp = height
+                    }
+                    val context = KeyboardThemeContext.create(source.createConfigurationContext(config), KeyboardTheme.CLASSIC)
+                    val panel = ZeroInputView(context)
+                    try {
+                        panel.renderDictationAvailability(true)
+                        val key = descendants(panel).filterIsInstance<TextView>().single {
+                            it.contentDescription == context.getString(UiR.string.dictation_hold)
+                        }
+                        fun bounds(): Rect {
+                            panel.measure(View.MeasureSpec.makeMeasureSpec(dp(panel, width), View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(dp(panel, height), View.MeasureSpec.AT_MOST))
+                            panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
+                            assertEquals(View.VISIBLE, key.visibility)
+                            assertTrue(key.width >= dp(panel, 48) && key.height >= dp(panel, 48))
+                            assertTrue(key.paint.measureText(key.text.toString()) <= key.width - key.totalPaddingLeft - key.totalPaddingRight)
+                            return Rect(0, 0, key.width, key.height).also { panel.offsetDescendantRectToMyCoords(key, it) }
+                        }
+                        val expected = bounds()
+                        assertTrue(Rect(0, 0, panel.width, panel.height).contains(expected))
+                        panel.renderDictationProgress(null, preparing = true)
+                        assertEquals(context.getString(UiR.string.dictation_preparing), key.contentDescription)
+                        assertEquals(expected, bounds())
+                        panel.renderDictationProgress(29)
+                        assertEquals(context.getString(UiR.string.dictation_elapsed_description, 29), key.contentDescription)
+                        assertEquals(expected, bounds())
+                        panel.renderDictationProgress(null, transcribing = true)
+                        assertEquals(expected, bounds())
+                        panel.renderDictationProgress(null)
+                        assertEquals(context.getString(UiR.string.dictation_hold), key.contentDescription)
+                        assertEquals(expected, bounds())
+                    } finally { panel.release() }
+                }
+            }
+        }
+    }
+
     @Test fun narrowLandscapeSearchLeavesEditorSpaceAndEveryKeyInsideTheWindow() = onMain {
         for (width in listOf(540, 592, 800)) for (height in listOf(280, 320, 360)) {
             val source = InstrumentationRegistry.getInstrumentation().targetContext

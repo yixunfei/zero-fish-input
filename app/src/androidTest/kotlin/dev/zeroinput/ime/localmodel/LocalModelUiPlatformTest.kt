@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Point
@@ -14,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.EditText
@@ -340,6 +342,10 @@ class LocalModelUiPlatformTest {
             DeviceTouch.tapVisible { checkNotNull(microphone()) }
             await(15_000) { !editor.hasWindowFocus() }
             instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_prompt", attempt) })
+            if (arguments.getString("publicLocalSpeechApi29Dialog") == "true") {
+                val deny = attempt == 1 && arguments.getString("publicLocalSpeechDenyFirst") == "true"
+                chooseEmulatorPermission(deny)
+            }
         }
         requestPermission(1)
         if (arguments.getString("publicLocalSpeechDenyFirst") == "true") {
@@ -367,6 +373,30 @@ class LocalModelUiPlatformTest {
             }
             arguments.getString("publicLocalSilentMic") == "true" -> verifySilentRecorder(editor, position, ::microphone)
         }
+    }
+
+    private fun chooseEmulatorPermission(deny: Boolean) {
+        check(android.os.Build.VERSION.SDK_INT == 29 && android.os.Build.MODEL.contains("sdk", ignoreCase = true))
+        val automation = instrumentation.uiAutomation
+        val original = automation.serviceInfo
+        val updated = automation.serviceInfo
+        updated.flags = updated.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        automation.serviceInfo = updated
+        try {
+            val controller = "com.android.permissioncontroller"
+            val id = if (deny) "permission_deny_button" else "permission_allow_button"
+            val end = SystemClock.elapsedRealtime() + 10_000
+            while (SystemClock.elapsedRealtime() < end) {
+                val root = automation.rootInActiveWindow
+                if (root?.packageName == controller) {
+                    val button = root.findAccessibilityNodeInfosByViewId("$controller:id/$id").singleOrNull()
+                    if (button != null && button.isEnabled && button.isVisibleToUser && button.isClickable &&
+                        button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                }
+                SystemClock.sleep(100)
+            }
+            error("No matching API 29 microphone permission button")
+        } finally { automation.serviceInfo = original }
     }
 
     private fun verifySilentRecorder(editor: InputFixtureActivity, position: Point, microphone: () -> View?) {

@@ -4,7 +4,7 @@
     <string name="local_model_intro">Installed models work offline. Turn on the main AI switch before enabling local chat.</string>
     <string name="local_model_enable_ai">Enable offline chat and polishing</string>
     <string name="local_model_enable_dictation">Enable keyboard dictation</string>
-    <string name="local_model_dictation_notice">Hold the keyboard dictation key to speak. Release it to transcribe on this device. After granting microphone access, press and hold again.</string>
+    <string name="local_model_dictation_notice">Hold the dictation key and speak when the timer starts. Release to transcribe on this device. After granting microphone access, press and hold again.</string>
     <string name="local_model_check">Check local models</string>
     <string name="local_model_checking">Checking local models…</string>
     <string name="local_model_check_passed">All installed models passed verification.</string>
@@ -57,7 +57,7 @@
     <string name="local_model_remove_failed">The model could not be deleted. Try again in a moment.</string>
     <string name="local_model_route_ready">The on-device model is ready for offline chat.</string>
     <string name="local_model_route_setup">Choose an installed local model.</string>
-    <string name="local_dictation_hold_again">Press and hold the dictation key to speak.</string>
+    <string name="local_dictation_hold_again">Hold the dictation key again and speak when the timer starts.</string>
     <string name="local_dictation_permission_denied">Allow microphone access to use hold-to-dictate.</string>
     <string name="local_dictation_no_speech">No clear speech was detected. Please try again.</string>
     <string name="local_dictation_timed_out">The 30-second limit was reached. Release, then hold again to dictate.</string>

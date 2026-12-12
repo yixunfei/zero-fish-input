@@ -884,13 +884,15 @@ class ZeroInputView @JvmOverloads constructor(
         updateDictationButton()
     }
 
-    fun renderDictationProgress(seconds: Int?, transcribing: Boolean = false) {
+    fun renderDictationProgress(seconds: Int?, transcribing: Boolean = false, preparing: Boolean = false) {
         dictationButton.text = when {
+            preparing -> context.getString(R.string.dictation_preparing_short)
             seconds != null -> context.getString(R.string.dictation_elapsed, seconds)
             transcribing -> context.getString(R.string.dictation_processing_short)
             else -> context.getString(R.string.dictation_short)
         }
         dictationButton.contentDescription = when {
+            preparing -> context.getString(R.string.dictation_preparing)
             seconds != null -> context.getString(R.string.dictation_elapsed_description, seconds)
             transcribing -> context.getString(R.string.dictation_processing)
             else -> context.getString(R.string.dictation_hold)

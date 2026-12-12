@@ -48,8 +48,12 @@ native model. The app keeps the installed weights and lets the user retry
 explicitly.
 
 Dictation has an independent switch that starts off. The permission activity
-returns without starting a recording. The keyboard requires another press and
-holds mono 16 kHz PCM in memory for at most 30 seconds. A regular release permits
+returns without starting a recording. The keyboard requires another press.
+While the key shows preparation, the worker verifies the installed weights
+and token table and obtains a fresh session check from the IME thread.
+Releasing the key during preparation cancels the request. The timer starts
+when the recorder starts. The keyboard holds mono 16 kHz PCM in memory for
+at most 30 seconds. A regular release permits
 transcription. Cancellation, an ineligible editor, a lost binding or an expired
 hold discards the recording. Transcription rechecks the editor and interaction
 sequence before a single direct commit without learning. See the local

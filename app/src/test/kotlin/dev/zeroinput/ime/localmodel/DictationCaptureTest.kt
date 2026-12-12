@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DictationCaptureTest {
+    @Test fun `preparation time does not consume the recording allowance`() {
+        var now = 0L
+        val hold = DictationHold { now }
+        now = 2_000L
+        var started: Long? = null
+        val microphone = LabeledPcm(800) {
+            if (it == 2) now = 30_000L
+            if (it == 8) hold.release()
+        }
+        val result = DictationCapture { microphone }.record(hold, { started = it }) { true }
+        assertEquals(2_000L, started)
+        (result as DictationCaptureResult.Audio).close()
+        assertTrue(microphone.buffer.all { it == 0.toShort() })
+    }
+
     @Test fun `release before the worker starts and revoked consent open no microphone`() {
         val capture = DictationCapture { error("Microphone must remain closed") }
         val hold = DictationHold { 0 }

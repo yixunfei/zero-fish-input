@@ -186,6 +186,8 @@
     <string name="ai_local_manage_models">管理本地模型</string>
     <string name="dictation_short">听写</string>
     <string name="dictation_hold">按住听写</string>
+    <string name="dictation_preparing_short">准备</string>
+    <string name="dictation_preparing">正在准备听写，请继续按住，等计时开始后再说话。</string>
     <string name="dictation_elapsed">%1$d 秒</string>
     <string name="dictation_elapsed_description">正在录音，已录 %1$d 秒。松开开始转写，移开手指取消。</string>
     <string name="dictation_processing_short">转写</string>
