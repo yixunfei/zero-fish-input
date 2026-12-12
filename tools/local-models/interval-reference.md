@@ -1105,6 +1105,39 @@ with 30.313482 bits on this exact path. It changed 34 integer rows and used
 demonstrates that the character boundary blocked a real continuation. It
 does not establish that a sender can encode an arbitrary 26-byte payload.
 
+### Fixed public slice and verbatim source checks
+
+The grouped Windows run used section five of the same public source and
+the wider experiment's synthetic 26-byte slice, SHA-256
+`8bf35c620948898d4d74961de65785121cca58bdb69dab08fdbfd4389fb323d4`.
+The grouped profile was
+`01aa3a1bfd06d622a99470715dfce52a0170240fbc723f6e5a6ac7761f3094bd`.
+Qwen3-4B ended naturally on row 217 after 335 native predictions including
+lookahead. Replaying the stored rankings with the same tokenizer and
+mapping placed the target midpoint inside all 216 emitted intervals.
+Seven rows were forced, including three UTF-8 continuations. In 96 rows
+the most likely token had at least 99% of the mass. The final interval
+width corresponds to 113.625403 bits. Checking both interval endpoints
+identified only 13 whole prefix bytes of the required 26. The section
+failed. There was no complete carrier or independent recovery. This
+synthetic slice cannot reproduce the earlier randomized envelope.
+
+The optional `counts` Counter on the grouped predictor classifies inspected
+ranks once, even when a wider pass revisits the primary candidates.
+It counts forced character pieces separately and omits speculative rows.
+A natural stop contributes one end event without classifying any ranks.
+Guard labels outside the known vocabulary are counted under `guard`.
+
+The 302-character partial continuation copied all 70 original characters
+at its start. Neither ordinary control for sections five and seven copied
+its entire source paragraph. The authored corpus audit reports one-based
+section numbers for verbatim copies anywhere in the corresponding body.
+It reports document rates separately for carriers, ordinary controls and
+rewrites in both splits. Keep these cases in the denominators and flag
+copies for quality review independently of detector selection. The partial
+continuation above is excluded from matched carrier counts because the
+encoder never finished.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan

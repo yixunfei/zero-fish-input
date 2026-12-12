@@ -148,6 +148,21 @@ def source_digest(openings):
     return sha256(source).hexdigest()
 
 
+def echoed_sections(openings, bodies):
+    """Report one-based sections whose continuation contains its whole original paragraph verbatim."""
+    result = []
+    for index, (opening, body) in enumerate(zip(openings, bodies, strict=True), 1):
+        paragraph = opening.partition('\n')[2]
+        if paragraph and paragraph in body:
+            result.append(index)
+    return result
+
+
+def echo_rates(cases):
+    return {role: proportion(sum(bool(row['echoed_sections'][role]) for row in cases), len(cases))
+            for role in ROLES}
+
+
 def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None):
     partition = audit_partition(layout, part_bytes)
     measured, openings_used, sources_used = [], set(), set()
@@ -176,6 +191,7 @@ def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None):
                 raise ValueError('The source paragraphs are reused within this split')
             sources_used.add(source)
             row['source_sha256'] = source
+            row['echoed_sections'] = {role: echoed_sections(*blocks[role]) for role in ROLES}
         measured.append(row)
     return measured
 
@@ -203,6 +219,7 @@ def plan(manifest, corpus_directory):
               'calibration': rates(cases, threshold)}
     if layout == AUTHORED_LAYOUT:
         result['calibration_sources'] = sorted(row['source_sha256'] for row in cases)
+        result['calibration_echo_rates'] = echo_rates(cases)
     return result
 
 
@@ -247,7 +264,7 @@ def evaluate(manifest, corpus_directory, calibrated):
     held_rates = rates(cases, threshold)
     operating_point = held_rates[selected]
     raw_plan = json.dumps(calibrated, sort_keys=True, separators=(',', ':')).encode('utf-8')
-    return {'profile': data['profile'], 'language': data['language'], 'layout': layout, 'manifest_sha256': digest,
+    result = {'profile': data['profile'], 'language': data['language'], 'layout': layout, 'manifest_sha256': digest,
             'threshold_plan_sha256': sha256(raw_plan).hexdigest(),
             'corpus_pairs': len(data['cases']), 'minimum_pairs': MIN_PAIRS,
             'enough_pairs': len(data['cases']) >= MIN_PAIRS, 'holdout_pairs': len(cases),
@@ -257,6 +274,9 @@ def evaluate(manifest, corpus_directory, calibrated):
             'selected_operating_point_within_limits': (20 * operating_point['carrier']['count'] <= len(cases)
                                                        and 100 * operating_point['ordinary']['count'] <= len(cases)),
             'holdout': cases}
+    if layout == AUTHORED_LAYOUT:
+        result['holdout_echo_rates'] = echo_rates(cases)
+    return result
 
 
 def main():

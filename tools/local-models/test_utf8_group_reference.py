@@ -1,3 +1,4 @@
+from collections import Counter
 import unittest
 
 import interval_reference as codec
@@ -74,6 +75,38 @@ class TestUtf8Groups(unittest.TestCase):
         receiver = self.model.predictor(self.front)
         self.assertEqual(receiver.predict(self.prefix + (LEAD,)), ((END_OF_CHARACTER, codec.TOTAL),))
         self.assertEqual(self.model.render((LEAD, END_OF_CHARACTER)), '鑄')
+
+    def test_counts_ignore_lookahead_and_reconstruction_of_the_preceding_row(self):
+        model = self.model.predictor(self.front)
+        counts = Counter()
+        self.assertEqual(model.predict(self.prefix, counts=counts), model.predict(self.prefix))
+        self.assertEqual(counts, {'admitted-split': 1, 'admitted': 2, 'empty': 61})
+        for token, reason in ((LEAD, 'forced-piece'), (0xe7, 'invalid-piece')):
+            prefix = self.prefix + (token,)
+            self.assertEqual(model.predict(prefix, counts=counts), model.predict(prefix))
+            self.assertEqual(counts[reason], 1)
+        self.assertEqual(sum(counts.values()), 66)
+
+    def test_widened_rejection_counts_each_rank_once_and_excludes_guard_text(self):
+        raw = native_row(LEAD, 0xff, ord('a'), ord('1'), 0, TRAILING_TEXT)
+        ranked = lambda prefix: native_row(end=True) if prefix[-1] == LEAD else raw
+        guard = lambda text: continuation_violation(text) or text
+        model = self.model.predictor(self.front, ranked=ranked, guard=guard)
+        counts = Counter()
+        self.assertIsNone(model.predict(self.prefix, counts=counts))
+        self.assertEqual(counts, {'incomplete-utf8': 1, 'invalid-utf8': 2, 'guard': 1, 'numeric-character': 1,
+                                  'visibility': 1, 'empty': WIDER_RAW_CHOICES - 6})
+
+    def test_wider_forced_choice_and_natural_end_have_distinct_receipts(self):
+        raw = native_row(*range(400, 464), ord('.'))
+        model = self.model.predictor(self.front, ranked=lambda _: raw)
+        counts = Counter()
+        self.assertEqual(model.predict(self.prefix, counts=counts), ((ord('.'), codec.TOTAL),))
+        self.assertEqual(counts, {'admitted': 1, 'empty': WIDER_RAW_CHOICES - 1})
+        final = self.model.predictor(self.front, ranked=lambda _: native_row(end=True))
+        self.assertIsNone(final.predict(self.prefix, counts=counts))
+        self.assertEqual(counts['natural-end'], 1)
+        self.assertEqual(sum(counts.values()), WIDER_RAW_CHOICES + 1)
 
     def test_invalid_or_forbidden_completions_never_enter_the_root_row(self):
         for partial_row, guard in ((native_row(END_OF_CHARACTER, end=True), continuation_violation),

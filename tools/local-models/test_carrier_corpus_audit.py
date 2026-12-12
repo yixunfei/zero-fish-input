@@ -4,7 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from carrier_corpus_audit import AUTHORED_LAYOUT, WINDOW_LAYOUT, evaluate, plan, proportion, surface_scores
+from carrier_corpus_audit import (AUTHORED_LAYOUT, WINDOW_LAYOUT, echoed_sections, evaluate, plan, proportion,
+                                  surface_scores)
 
 
 PROFILE = 'a' * 64
@@ -93,6 +94,32 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         self.write_files(held_files)
         with self.assertRaisesRegex(ValueError, 'match total body length'):
             evaluate(self.manifest, self.root, plan(self.manifest, self.root))
+
+    def test_verbatim_echo_excludes_headings_partial_matches_and_opening_only_sections(self):
+        openings = ('## 標題\n本文原句。',) * 5
+        bodies = ('', '標題', '本文原句', '解說。本文原句。後文。', '本文原句。本文原句。')
+        self.assertEqual(echoed_sections(openings, bodies), [4, 5])
+        with self.assertRaises(ValueError):
+            echoed_sections(openings, bodies[:-1])
+
+    def test_echoed_cases_remain_in_the_cohort_and_controls_are_measured_separately(self):
+        calibration, files = self.pair('calibration', '甲', '草图', '公开说明甲1。', titles=TITLES)
+        holdout, held_files = self.pair('holdout', '乙', '插图', '空气清新', titles=TITLES)
+        name = holdout['carrier']['name']
+        start = '公开说明乙5。\n\n'
+        held_files[name] = held_files[name].replace((start + CARRIER).encode(),
+                                                    (start + '公开说明乙5。风吹过石桥。').encode())
+        holdout['carrier']['sha256'] = sha256(held_files[name]).hexdigest()
+        self.write_manifest(calibration, holdout, layout=AUTHORED_LAYOUT)
+        self.write_files(files)
+        frozen = plan(self.manifest, self.root)
+        self.assertEqual(frozen['calibration_echo_rates']['ordinary']['count'], 1)
+        self.write_files(held_files)
+        report = evaluate(self.manifest, self.root, frozen)
+        self.assertEqual(report['holdout_pairs'], 1)
+        self.assertEqual(report['holdout'][0]['echoed_sections'], {'carrier': [5], 'ordinary': [], 'rewrite': []})
+        self.assertEqual(report['holdout_echo_rates']['carrier'], proportion(1, 1))
+        self.assertEqual(report['holdout_echo_rates']['ordinary'], proportion(0, 1))
 
     def test_authored_layout_freezes_sources_and_rejects_a_different_plan_layout(self):
         calibration, files = self.pair('calibration', '甲', '草图', '日光清亮', titles=TITLES)

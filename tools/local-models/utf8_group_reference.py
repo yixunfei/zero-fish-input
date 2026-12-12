@@ -27,7 +27,8 @@ class CompleteCharacterRows:
         self.render = render
         self.guard = guard
 
-    def predict(self, prefix):
+    def predict(self, prefix, *, counts=None):
+        """Optionally add inspected rank outcomes to a Counter, excluding speculative lookahead."""
         raw = self.render(prefix)
         if not raw.startswith(self.opening_prefix):
             raise ValueError('Grouped prediction changed its visible opening')
@@ -37,11 +38,14 @@ class CompleteCharacterRows:
         except UnicodeDecodeError as failure:
             if not missing_bytes(failure):
                 raise ValueError('Invalid UTF-8 on the grouped token path') from failure
-            return self._forced_row(prefix)
-        row, _ = self._row_at_boundary(prefix, body)
+            row = self._forced_row(prefix)
+            if counts is not None:
+                counts['forced-piece' if row else 'invalid-piece'] += 1
+            return row
+        row, _ = self._row_at_boundary(prefix, body, counts)
         return row
 
-    def _row_at_boundary(self, prefix, body):
+    def _row_at_boundary(self, prefix, body, counts=None):
         attempted = {}
 
         def complete_split(token, failure):
@@ -50,7 +54,7 @@ class CompleteCharacterRows:
             return attempted.get(token) is not None
 
         row = condition_wider_row(prefix, self.opening_prefix, body, self.ranked(prefix), self.tokenize, self.render,
-                                  guard=self.guard, split_character=complete_split)
+                                  guard=self.guard, split_character=complete_split, counts=counts)
         return row, attempted
 
     def _complete(self, path, body, missing):

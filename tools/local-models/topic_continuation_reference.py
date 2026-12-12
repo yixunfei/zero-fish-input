@@ -1,5 +1,6 @@
 """Public model continuations conditioned on topic instead of protected facts."""
 
+from collections import Counter
 from hashlib import sha256
 import re
 import unicodedata
@@ -11,6 +12,11 @@ from sectioned_reference import HEADING, SECTION_BREAK, checked_opening, checked
 
 PRIMARY_RAW_CHOICES = 64
 WIDER_RAW_CHOICES = 256
+GUARD_REASONS = frozenset((
+    'numeric-character', 'specific-detail-or-markup', 'control-character', 'asserted-procedure',
+    'specific-duration', 'plain-prose-format', 'repeated-punctuation', 'simplified-only-character',
+    'latin-letter', 'enumerated-line',
+))
 
 
 TOPICS = {
@@ -209,31 +215,47 @@ def repeated_punctuation_violation(text):
     return None
 
 
+def _candidate_status(token, prefix, opening_prefix, body, tokenize, render, guard, split_character):
+    suffix = render((token,))
+    if not suffix:
+        return 'empty'
+    if len(body) + len(suffix) > CONTINUATION_LIMIT:
+        return 'byte-limit'
+    try:
+        text = (body + suffix).decode('utf-8', errors='strict')
+    except UnicodeDecodeError as failure:
+        if split_character is not None and split_character(token, failure):
+            return 'admitted-split'
+        return 'incomplete-utf8' if failure.reason == 'unexpected end of data' else 'invalid-utf8'
+    try:
+        codec.visible_bytes(text)
+    except ValueError:
+        return 'visibility'
+    violation = guard(text)
+    if violation:
+        return violation if violation in GUARD_REASONS else 'guard'
+    if tokenize(opening_prefix + body + suffix) != prefix + (token,):
+        return 'retokenization'
+    return 'admitted'
+
+
 def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation,
-                  allow_forced=False, split_character=None):
+                  allow_forced=False, split_character=None, counts=None):
     """Filter native logits on the visible body and keep canonical token boundaries."""
     if not raw_row or raw_row[0] not in ('end=0', 'end=1'):
         raise ValueError('Expected a bounded native prediction row')
     if raw_row[0] == 'end=1':
+        if counts is not None:
+            counts['natural-end'] += 1
         return None
     candidates = []
     for entry in raw_row[1:]:
         token, delta = map(int, entry.split('='))
-        suffix = render((token,))
-        if not suffix or len(body) + len(suffix) > CONTINUATION_LIMIT:
+        status = _candidate_status(token, prefix, opening_prefix, body, tokenize, render, guard, split_character)
+        if counts is not None:
+            counts[status] += 1
+        if status not in ('admitted', 'admitted-split'):
             continue
-        try:
-            text = (body + suffix).decode('utf-8', errors='strict')
-        except UnicodeDecodeError as failure:
-            if split_character is None or not split_character(token, failure):
-                continue
-        else:
-            try:
-                codec.visible_bytes(text)
-            except ValueError:
-                continue
-            if guard(text) or tokenize(opening_prefix + body + suffix) != prefix + (token,):
-                continue
         candidates.append((token, delta))
         if len(candidates) == CANDIDATE_LIMIT:
             break
@@ -247,13 +269,17 @@ def condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, gu
 
 
 def condition_wider_row(prefix, opening_prefix, body, raw_row, tokenize, render, *, guard=continuation_violation,
-                        split_character=None):
+                        split_character=None, counts=None):
     """Use the wider native ranking only after the primary ranking has no legal token."""
     if len(raw_row) != WIDER_RAW_CHOICES + 1:
         raise ValueError('Expected the full wider native prediction row')
+    # The wider pass rechecks the primary candidates. Count each inspected rank once.
+    primary_counts = Counter() if counts is not None else None
     primary = condition_row(prefix, opening_prefix, body, raw_row[:PRIMARY_RAW_CHOICES + 1], tokenize, render,
-                            guard=guard, allow_forced=True, split_character=split_character)
+                            guard=guard, allow_forced=True, split_character=split_character, counts=primary_counts)
     if primary is not None or raw_row[0] == 'end=1':
+        if counts is not None:
+            counts.update(primary_counts)
         return primary
     return condition_row(prefix, opening_prefix, body, raw_row, tokenize, render, guard=guard, allow_forced=True,
-                         split_character=split_character)
+                         split_character=split_character, counts=counts)
