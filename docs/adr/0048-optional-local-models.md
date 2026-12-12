@@ -129,9 +129,13 @@ downloaded and used SenseVoiceSmall in the app and confirmed basic offline
 chat with Qwen3-0.6B. The Debug catalog also allows Qwen3-1.7B,
 Phi-4-mini-instruct and Qwen3-4B. Each split model passed installation with
 both pinned shards, offline keyboard follow-ups, explicit insertion, Chinese
-editing, cancellation and leased deletion on API 29 x86_64. The emulator
-used verified files staged offline. Direct handset downloads of these three
-models remain to be tested. Release downloads stay closed.
+editing, cancellation and leased deletion on API 29 x86_64 with verified
+files staged offline. In separate API 29 x86_64 runs the settings screen
+downloaded both split models from the pinned project release. Each run
+cancelled a partial download, required a new confirmation, installed both
+shards, verified a fresh lease and removed the model. Direct handset
+downloads of the three larger models remain to be tested. Release downloads
+stay closed.
 
 The catalog pins each file's original name, exact length and SHA-256. The store
 stages and verifies files under `noBackupFilesDir` before switching the active
@@ -151,10 +155,13 @@ app's inference contract. The confirmation dialog shows the model's purpose
 and the additional space needed to stage an update alongside the active
 version.
 
-Model settings show connection failures, deadline expiry, cancellation, low
-storage and verification failures on the affected model row. A retry asks for
-consent again. The status uses local resource strings, without source URLs from
-responses or network exception details.
+Model settings show the initial connection, cumulative decimal MB and
+percentage across the download, the current file for multi-file models,
+and verification before publication. A request timeout or expiration of
+the 45-minute transfer deadline produces the timeout message. Connection
+failure, cancellation, low storage and failed verification have separate
+messages on the affected row. A retry asks for consent again. The status
+uses local resource strings, without response URLs or exception details.
 
 An explicit offline check verifies the length and SHA-256 of every installed
 file on the storage worker. Leaving settings cancels the scan. Ordinary

@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import org.junit.Assert.assertFalse
@@ -41,6 +42,17 @@ class LocalModelDownloadPlatformTest {
         assertTrue(MessageDigest.getInstance("SHA-256").digest(data).modelHex() == file.sha256)
     }
 
+    @Test fun reviewedSingleFileTextModelsHaveVerifiablePrefixesOverDeviceHttps() {
+        val id = InstrumentationRegistry.getArguments().getString("publicSingleTextProbe")
+        assumeTrue(id != null)
+        val hash = when (id) {
+            "qwen3-0-6b" -> "e7024e3925bc859009fa3ee6804c0c93704176f8953f913ee8ba81617be94a1f"
+            "qwen3-1-7b" -> "50d6d84cf6da3c5e1fd6de9912743d4858c9ed339d02f51c1ad2931094b076cf"
+            else -> error("Select a reviewed single-file text model")
+        }
+        verifyPrefixes(checkNotNull(id), listOf(hash), projectRelease = false)
+    }
+
     @Test fun reviewedProjectShardsHaveVerifiablePrefixesOverDeviceHttps() {
         val id = InstrumentationRegistry.getArguments().getString("publicProjectShardProbe")
         assumeTrue(id != null)
@@ -55,8 +67,13 @@ class LocalModelDownloadPlatformTest {
             )
             else -> error("Select a reviewed project release")
         }
+        verifyPrefixes(checkNotNull(id), hashes, projectRelease = true)
+    }
+
+    private fun verifyPrefixes(id: String, hashes: List<String>, projectRelease: Boolean) {
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
-        val source = checkNotNull(entry.source).also { check(it.projectRelease) }
+        val source = checkNotNull(entry.source)
+        check(entry.openForDownloads && entry.chat != null && source.projectRelease == projectRelease)
         val files = entry.release.files
         check(files.size == hashes.size)
         val transport = LocalModelDownloadTransport()
@@ -162,6 +179,26 @@ class LocalModelDownloadPlatformTest {
         }
     }
 
+    @Test fun progressUsesCumulativeBytesAcrossFilesAndDoesNotClaimEarlyInstallation() {
+        for (locale in listOf(java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.US)) {
+            val config = android.content.res.Configuration(context.resources.configuration).apply { setLocale(locale) }
+            val localized = context.createConfigurationContext(config)
+            fun label(release: LocalModelRelease, bytes: Long) = localized.downloadProgressLabel(release, bytes)
+            val single = LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }.release
+            val split = LocalModelCatalog.entries.single { it.release.id == "qwen3-4b" }.release
+            val chinese = locale.language == "zh"
+            assertTrue(label(single, 0) == localized.getString(R.string.local_model_connecting))
+            assertTrue(label(single, 2_300_000L) == (if (chinese) "下载中 · 0%\n2.3 / 1107.4 MB"
+                else "Downloading · 0%\n2.3 / 1107.4 MB"))
+            val boundary = split.files.first().bytes
+            assertTrue(label(split, boundary).startsWith(if (chinese) "文件 1/2" else "File 1/2"))
+            assertTrue(label(split, boundary + 1).startsWith(if (chinese) "文件 2/2" else "File 2/2"))
+            assertTrue(label(split, 2_200_000_000L).endsWith("88%\n2200.0 / 2497.3 MB"))
+            assertTrue("99%" in label(split, split.downloadBytes - 1))
+            assertTrue(label(split, split.downloadBytes) == localized.getString(R.string.local_model_verifying_download))
+        }
+    }
+
     @Test fun confirmCancelAndInstallReviewedModelFromSettings() {
         val id = InstrumentationRegistry.getArguments().getString("publicModelDownloadId")
         assumeTrue(id != null)
@@ -171,20 +208,32 @@ class LocalModelDownloadPlatformTest {
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
             val download = context.getString(R.string.local_model_download_named, entry.name)
             val cancel = context.getString(R.string.local_model_cancel_named, entry.name)
+            fun checkStillDownloading() {
+                if (onMain { views().any { it.isEnabled && it.contentDescription == download } } &&
+                    !models.isInstalled(entry.release.id)) {
+                    val timeout = context.getString(R.string.local_model_download_timed_out)
+                    check(!onMain { views().filterIsInstance<TextView>().any { it.text.toString() == timeout } }) {
+                        "Settings reported a download timeout"
+                    }
+                    error("The download stopped before installation")
+                }
+            }
             press { button -> button.contentDescription == download }
             assertFalse(models.isInstalled(entry.release.id))
             press { button -> button.text == context.getString(R.string.local_model_accept_download) }
-            val zero = context.getString(R.string.local_model_download_progress, 0)
-            val prefix = zero.substringBefore('0')
             await(120_000) {
-                onMain { views().filterIsInstance<TextView>().any { prefix in it.text && zero !in it.text } }
+                checkStillDownloading()
+                onMain { views().filterIsInstance<LinearProgressIndicator>().any { it.progress in 1..99 } }
             }
             press { button -> button.contentDescription == cancel }
             await(20_000) { onMain { views().filterIsInstance<Button>().any { it.isEnabled && it.contentDescription == download } } }
             assertFalse(models.isInstalled(entry.release.id))
             press { button -> button.contentDescription == download }
             press { button -> button.text == context.getString(R.string.local_model_accept_download) }
-            await(15 * 60_000L) { models.isInstalled(entry.release.id) }
+            await(46 * 60_000L) {
+                checkStillDownloading()
+                models.isInstalled(entry.release.id)
+            }
             models.store.acquire(entry.release.id) { false }.use { lease ->
                 assertTrue(lease?.files?.map { it.length() } == entry.release.files.map { it.bytes })
             }

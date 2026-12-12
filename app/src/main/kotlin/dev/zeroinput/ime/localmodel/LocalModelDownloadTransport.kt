@@ -9,6 +9,7 @@ import okhttp3.Request
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.Proxy
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
@@ -161,6 +162,10 @@ internal class LocalModelDownloadTransport(
     }
 
     private inline fun <T> sourceIo(block: () -> T): T = try { block() }
+    catch (_: InterruptedIOException) {
+        if (Thread.currentThread().isInterrupted) throw CancellationException()
+        throw ModelSourceTimeout()
+    }
     catch (_: IOException) { throw ModelSourceUnavailable() }
 
     private companion object {
@@ -195,6 +200,7 @@ private class PublicModelRequests {
 }
 
 internal class ModelSourceUnavailable : IOException("Model source is unavailable")
+internal class ModelSourceTimeout : IOException("Model source request timed out")
 internal class UnverifiedModelResponse : IOException("Model source response did not match the catalog")
 
 internal class LocalModelTransfer(private val nanoTime: () -> Long = System::nanoTime) {

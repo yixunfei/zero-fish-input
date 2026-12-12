@@ -220,6 +220,7 @@ internal class LocalModels(
         when {
             task.hasTimedOut() -> InstallResult.TIMED_OUT
             task.isStopped() || error is CancellationException -> InstallResult.CANCELLED
+            error is ModelSourceTimeout -> InstallResult.TIMED_OUT
             error is ModelSpaceUnavailable -> InstallResult.NO_SPACE
             error is ModelSourceUnavailable -> InstallResult.SOURCE_UNAVAILABLE
             error is UnverifiedModelResponse || error is DamagedLocalModel -> InstallResult.VERIFICATION_FAILED

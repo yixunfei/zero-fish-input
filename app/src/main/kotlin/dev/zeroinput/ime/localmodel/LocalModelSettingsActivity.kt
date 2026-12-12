@@ -142,7 +142,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             })
             list.addView(TextView(this).apply {
                 val status = when {
-                    downloadingId == release.id -> getString(R.string.local_model_download_progress, 0)
+                    downloadingId == release.id -> getString(R.string.local_model_connecting)
                     removingId == release.id -> getString(R.string.local_model_removing)
                     state == null -> getString(R.string.local_model_checking)
                     damaged -> getString(R.string.local_model_damaged)
@@ -164,7 +164,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 val bar = LinearProgressIndicator(this)
                 progressView = bar
                 list.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-                updateProgress(release.downloadBytes)
+                updateProgress(release)
             }
             val actions = ModelActions(this)
             actions.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
@@ -200,9 +200,9 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateProgress(total: Long) {
-        val percent = (downloadedBytes * 100 / total).coerceIn(0, 100).toInt()
-        progressLabel?.text = getString(R.string.local_model_download_progress, percent)
+    private fun updateProgress(release: LocalModelRelease) {
+        val percent = (downloadedBytes * 100 / release.downloadBytes).toInt()
+        progressLabel?.text = downloadProgressLabel(release, downloadedBytes)
         progressView?.progress = percent
     }
 
@@ -320,12 +320,12 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         var nextUpdate = 0L
         download = graph.localModels.install(entry.release.id, progress = { bytes ->
             val now = SystemClock.elapsedRealtime()
-            if (now >= nextUpdate) {
+            if (now >= nextUpdate || bytes == entry.release.downloadBytes) {
                 nextUpdate = now + 350
                 runOnUiThread {
                     if (revision == token) {
                         downloadedBytes = bytes
-                        updateProgress(entry.release.downloadBytes)
+                        updateProgress(entry.release)
                     }
                 }
             }
@@ -382,6 +382,23 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 }
             }.show()
     }
+}
+
+/** Bytes are cumulative across the ordered files. Only publication makes a model available. */
+internal fun android.content.Context.downloadProgressLabel(release: LocalModelRelease, received: Long): String {
+    val total = release.downloadBytes
+    require(received in 0..total)
+    if (received == 0L) return getString(R.string.local_model_connecting)
+    if (received == total) return getString(R.string.local_model_verifying_download)
+    val percent = (received * 100 / total).toInt()
+    val progress = getString(R.string.local_model_download_progress, percent, received / 1e6, total / 1e6)
+    if (release.files.size == 1) return progress
+    var end = 0L
+    val index = release.files.indexOfFirst {
+        end += it.bytes
+        received <= end
+    }
+    return getString(R.string.local_model_file_progress, index + 1, release.files.size, progress)
 }
 
 /** Keep every action reachable when repair and deletion are both available or labels grow. */

@@ -79,6 +79,26 @@ class LocalModelDownloadTransportTest {
         }
     }
 
+    @Test fun sourceTimeoutIsDistinctFromUnreachableAndNeverCarriesNetworkDetails() {
+        val connecting = LocalModelDownloadTransport { _, _, _, _ -> throw java.net.SocketTimeoutException("fixture") }
+        val reading = LocalModelDownloadTransport { _, _, _, _ ->
+            LocalModelRangeReply(206, 4, object : java.io.InputStream() {
+                override fun read(): Int = throw java.io.InterruptedIOException("fixture")
+            }, ranges = listOf("bytes 0-3/4"))
+        }
+        for (transport in listOf(connecting, reading)) {
+            val timeout = assertThrows(ModelSourceTimeout::class.java) {
+                transport.open(source, file, LocalModelTransfer()).use { it.read() }
+            }
+            assertEquals(null, timeout.cause)
+            assertTrue("fixture" !in timeout.message.orEmpty())
+        }
+        val offline = LocalModelDownloadTransport { _, _, _, _ -> throw java.net.UnknownHostException("fixture") }
+        assertThrows(ModelSourceUnavailable::class.java) {
+            offline.open(source, file, LocalModelTransfer()).use { it.read() }
+        }
+    }
+
     @Test fun anIndividualCallIsBoundedByTheRemainingTransferTime() {
         var now = 0L
         val transfer = LocalModelTransfer { now }
