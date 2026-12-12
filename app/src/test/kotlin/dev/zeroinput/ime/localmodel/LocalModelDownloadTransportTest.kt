@@ -28,6 +28,43 @@ class LocalModelDownloadTransportTest {
         assertEquals(listOf(first, "https://huggingface.co$cache"), addresses)
     }
 
+    @Test fun unexpectedRedirectsCannotTriggerAnotherRequest() {
+        val cache = "/api/resolve-cache/models/${source.repository}/${source.revision}/${file.name}"
+        val cdn = "https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture"
+        for (locations in listOf(
+            emptyList(), listOf(cache, cache), listOf(cache.replace(source.revision, "0".repeat(40))),
+            listOf(cache.replace(file.name, "model.int8.onnx")), listOf(cache.replace(source.repository, "other/model")),
+            listOf("http://huggingface.co$cache"), listOf("https://huggingface.co.example.org$cache"),
+            listOf(cdn.replace("https://", "https://name@")), listOf(cdn.replace(".co/", ".co:8443/")),
+            listOf(cdn.replace("xet-bridge-us", "other")), listOf("$cdn#fragment"),
+        )) {
+            var requests = 0
+            val transport = LocalModelDownloadTransport { _, _, _, _ ->
+                requests++
+                LocalModelRangeReply(307, 0, ByteArray(0).inputStream(), locations = locations)
+            }
+            assertThrows(UnverifiedModelResponse::class.java) {
+                transport.open(source, file, LocalModelTransfer()).use { it.read() }
+            }
+            assertEquals(1, requests)
+        }
+    }
+
+    @Test fun approvedCacheCanReachTheCdnButTheCdnCannotRedirectAgain() {
+        val cache = "https://huggingface.co/api/resolve-cache/models/${source.repository}/${source.revision}/${file.name}"
+        val cdn = "https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture?range=0-3"
+        val addresses = mutableListOf<String>()
+        val transport = LocalModelDownloadTransport { address, _, _, _ ->
+            addresses += address
+            val next = if (addresses.size == 1) cache else cdn
+            LocalModelRangeReply(302, 0, ByteArray(0).inputStream(), locations = listOf(next))
+        }
+        assertThrows(UnverifiedModelResponse::class.java) {
+            transport.open(source, file, LocalModelTransfer()).use { it.read() }
+        }
+        assertEquals(listOf(source.url(file).toString(), cache, cdn), addresses)
+    }
+
     @Test fun conflictingOrIncorrectRangeMetadataNeverExposesBytes() {
         for (response in listOf(
             reply(206, "bytes 0-3/5"),

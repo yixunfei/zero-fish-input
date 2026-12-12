@@ -25,10 +25,43 @@ class LocalModelSourceTest {
         assertFalse(source.allowsRedirect(resolve(cdn), resolve(cdn), file, 1))
     }
 
-    @Test fun catalogUsesActualAscendingDownloadTotals() {
-        assertEquals(listOf(239_549_735L, 396_705_472L, 1_107_409_472L, 2_491_874_464L, 2_497_280_448L),
-            LocalModelCatalog.entries.map { it.release.downloadBytes })
+    @Test fun catalogMatchesReviewedDownloadsAndInstalledProfilesInOrder() {
+        // Fingerprints independently computed over the physical files and the frozen inference
+        // contracts. They bind names, order, exact lengths and hashes, but not distribution terms.
+        val mirror = "https://github.com/yixunfei/zero-fish-input/releases/download/resources-local-gguf-20261210-v1/"
+        val reviewed = listOf(
+            Reviewed("sensevoice-small-2024", 239_549_735, LocalModelLicense.FUN_ASR_1_1,
+                "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +
+                    "resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/",
+                "071eb31a4ca917d565f68c8893ea9904f4d7da7a81b08fc61f40f492a2cfee55"),
+            Reviewed("qwen3-0-6b", 396_705_472, LocalModelLicense.APACHE_2,
+                "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/",
+                "2ac50aa718b5a3bf60f758a7e8c99c1a11352534d2f879c2dfaff7b5c3acbea1"),
+            Reviewed("qwen3-1-7b", 1_107_409_472, LocalModelLicense.APACHE_2,
+                "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/",
+                "bef84725d175086cfa300606caf67eef7c4d421558bf286ab4a5de0133de0e16"),
+            Reviewed("phi-4-mini-instruct", 2_491_874_464, LocalModelLicense.MIT, mirror,
+                "56f1499dcb63309d13b63e8ebaef90e5c8bf1f13e86a21bb2ee9777111ed493d"),
+            Reviewed("qwen3-4b", 2_497_280_448, LocalModelLicense.APACHE_2, mirror,
+                "dad977aad0ce9105f0e69264a9e23385558e12d891b9048f5a5561c62449ddba"),
+        )
+        val entries = LocalModelCatalog.entries
+        assertEquals(reviewed.map { it.id }, entries.map { it.release.id })
+        for ((expected, entry) in reviewed.zip(entries)) {
+            val source = checkNotNull(entry.source)
+            val release = entry.release
+            assertEquals(expected.license, source.license)
+            assertEquals(expected.bytes, release.downloadBytes)
+            assertEquals(expected.bytes, release.files.sumOf { it.bytes })
+            assertEquals(expected.fingerprint, release.fingerprint)
+            for (file in release.files) {
+                assertEquals(expected.directory + file.name, source.url(file).toString())
+            }
+        }
     }
+
+    private data class Reviewed(val id: String, val bytes: Long, val license: LocalModelLicense,
+        val directory: String, val fingerprint: String)
 
     @Test fun splitWeightsRetainTheirUpstreamQuantizationAndProjectDownloadTag() {
         val mirrored = LocalModelCatalog.entries.filter { it.upstreamWeights != null }
