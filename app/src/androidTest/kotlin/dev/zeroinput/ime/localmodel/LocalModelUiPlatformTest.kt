@@ -245,7 +245,63 @@ class LocalModelUiPlatformTest {
         assertTrue("Rewrite must keep the form", form.containsMatchIn(edited))
     }
 
-    private fun withOfflineKeyboard(entry: LocalModelEntry, work: (InputFixtureActivity) -> Unit) {
+    // Run prepare and verify on the same disposable offline emulator, rebooting between invocations.
+    @Test fun independentChoicesSurviveEmulatorReboot() {
+        val arguments = InstrumentationRegistry.getArguments()
+        val stage = arguments.getString("publicLocalModelReboot")
+        assumeTrue(stage == "prepare" || stage == "verify")
+        check(shell("getprop ro.kernel.qemu").trim() == "1" && "Active default network: none" in shell("dumpsys connectivity"))
+        val assistant = LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }
+        val keyboardEntry = LocalModelCatalog.entries.single { it.release.id == "qwen3-0-6b" }
+        val config = graph.aiConfiguration.read()
+        check(!config.saveConversations && !config.hasActiveKey())
+        val prepare = stage == "prepare"
+        if (prepare) {
+            check(!config.enabled && graph.settings.assistantModel.selection == null &&
+                graph.settings.keyboardModel.selection == null && !graph.settings.localAiEnabled)
+            for (entry in listOf(keyboardEntry, assistant)) {
+                check(graph.localModels.store.installed(entry.release.id) == null)
+                installPublicModel(entry)
+            }
+            graph.localModels.refresh()
+            onMain { graph.settings.localAiEnabled = true }
+            save(AiConfiguration(enabled = true))
+            await(15_000) { listOf(keyboardEntry, assistant).all { graph.localModels.isInstalled(it.release.id) } }
+        } else {
+            val previousBoot = checkNotNull(arguments.getString("previousBootCount")).toInt()
+            check(previousBoot >= 0 && shell("settings get global boot_count").trim().toInt() > previousBoot)
+            check(config.enabled && graph.settings.localAiEnabled)
+            assertTrue(graph.settings.assistantModel.selection == assistant.release.id)
+            assertTrue(graph.settings.keyboardModel.selection == keyboardEntry.release.id)
+        }
+        val activity = launchAssistant()
+        try {
+            if (prepare) selectLocalModel(assistant.name)
+            await(15_000) {
+                views().any { it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, assistant.name) } &&
+                    activity.findViewById<View>(UiR.id.ai_assistant_send).isEnabled
+            }
+            onMain {
+                val draft = activity.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+                assertTrue(draft.text.isEmpty())
+                if (prepare) draft.setText("Unsaved public assistant draft")
+            }
+            if (!prepare) assertTrue("巴黎" in runAssistantPrompt(activity, assistant.name, "reboot", "法国的首都是哪里？"))
+        } finally { onMain { activity.finish() } }
+        await(10_000) { activity.isDestroyed }
+        withOfflineKeyboard(keyboardEntry, choose = prepare) { editor ->
+            onMain {
+                assertTrue(keyboard().findViewById<TextView>(UiR.id.ai_draft_text).text.isEmpty())
+                if (prepare) keyboard().onAiDraftChanged(KeyboardAction.LiteralText("Unsaved public keyboard draft"))
+            }
+            if (!prepare) assertTrue("北京" in runKeyboardPrompt(keyboardEntry.name, "reboot", "中国的首都是哪里？"))
+            onMain { assertTrue(editor.editor.text.isEmpty()) }
+            assertTrue(graph.settings.assistantModel.selection == assistant.release.id)
+            assertTrue(graph.settings.keyboardModel.selection == keyboardEntry.release.id)
+        }
+    }
+
+    private fun withOfflineKeyboard(entry: LocalModelEntry, choose: Boolean = true, work: (InputFixtureActivity) -> Unit) {
         val original = shell("settings get secure default_input_method").trim()
         val ime = "${context.packageName}/dev.zeroinput.ime.ZeroInputService"
         shell("ime enable $ime")
@@ -255,7 +311,7 @@ class LocalModelUiPlatformTest {
             await(15_000) { editor.hasWindowFocus() && editor.getSystemService(InputMethodManager::class.java).isActive(editor.editor) }
             clickView("open keyboard AI") { it.contentDescription == it.context.getString(UiR.string.ai_open) }
             await(15_000) { views().filterIsInstance<ZeroInputView>().singleOrNull()?.isAiEditing == true }
-            selectLocalModel(entry.name)
+            if (choose) selectLocalModel(entry.name)
             await(15_000) {
                 keyboard().isAiEditing && keyboard().findViewById<View>(UiR.id.ai_model_button).let {
                     it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
@@ -633,15 +689,21 @@ class LocalModelUiPlatformTest {
         finally { event.recycle() }
     }
 
+    private fun installPublicModel(entry: LocalModelEntry) {
+        val architecture = when (checkNotNull(entry.chat)) {
+            LocalChatTemplate.QWEN3 -> "qwen3"
+            LocalChatTemplate.PHI_4_MINI -> "phi3"
+        }
+        val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
+        graph.localModels.store.install(entry.release, { fixtures.resolve(it.name).inputStream() },
+            { GgufMetadata.verify(it, architecture) }, { false }, {})
+    }
+
     private fun withPublicModel(work: (LocalModelEntry) -> Unit) {
         val arguments = InstrumentationRegistry.getArguments()
         assumeTrue(arguments.getString("publicLocalModelUiProbe") == "true")
         val modelId = arguments.getString("publicLocalModelUiId") ?: "qwen3-0-6b"
         val entry = LocalModelCatalog.entries.single { it.release.id == modelId }
-        val architecture = when (checkNotNull(entry.chat)) {
-            LocalChatTemplate.QWEN3 -> "qwen3"
-            LocalChatTemplate.PHI_4_MINI -> "phi3"
-        }
         check("Active default network: none" in shell("dumpsys connectivity")) { "Test requires offline emulator" }
         val config = graph.aiConfiguration.read()
         check(!config.enabled && !config.saveConversations && !config.hasActiveKey()) { "Use a disposable installation" }
@@ -651,11 +713,9 @@ class LocalModelUiPlatformTest {
         val priorIncognito = graph.settings.incognitoMode
         val priorLearning = graph.settings.learningEnabled
         val release = entry.release
-        val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
         check(graph.localModels.store.installed(release.id) == null)
         try {
-            graph.localModels.store.install(release, { fixtures.resolve(it.name).inputStream() },
-                { GgufMetadata.verify(it, architecture) }, { false }, {})
+            installPublicModel(entry)
             graph.localModels.refresh()
             onMain {
                 graph.settings.clearLocalModelChoices()
