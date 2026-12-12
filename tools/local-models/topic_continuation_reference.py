@@ -19,34 +19,6 @@ GUARD_REASONS = frozenset((
 ))
 
 
-TOPICS = {
-    '## 河畔图书馆活动时间': (
-        '比较公开活动的可选时段。依次谈到出门和抵达的弹性、等待成本、临时变动的应对，'
-        '以及按个人需要选择时段的方法。讨论一般原则。'),
-    '## 工作室物料分发': (
-        '比较公平分配工作室物料的方法。谈均分与按需求分配各有什么得失，'
-        '如何利用可共用和会用完的不同物料，以及实际分配之前怎样确认需求。'),
-    '## 展厅签到路线': (
-        '比较参观场所的步行路线。谈路线指示、通行方便程度和对场地的熟悉程度，'
-        '也谈如何根据现场能看到的信息判断路程和改选路线。'),
-    '## 工具归还安排': (
-        '比较集中归还和随用随还的工具管理方式。谈工具交接、核对状态、'
-        '物品不齐时的处理，以及使用区和归还处之间的协调。'),
-}
-COMPANION_TOPICS = (
-    ('## 等待与行程变动\n这一节补充讨论等待和调整行程的一般做法。',
-     '就参加公共活动写一段完整的讨论。谈出发前怎样预留调整余地，'
-     '到场后怎样判断继续等待是否合适，以及事后怎样改进下一次的安排。'),
-    ('## 共用物料的周转\n这一节补充讨论短缺和借用的一般处理方法。',
-     '写一段关于手工工作室的物料周转说明。谈如何识别常用与偶尔使用的工具，'
-     '物料不够时如何保留替代方案，以及如何观察新的分配方法是否有效。'),
-    ('## 路线的现场核对\n这一节补充讨论核对路线时可以观察的线索。',
-     '写一段关于在陌生的展示场所寻找路线的说明。谈先确定方向再看标识的好处，'
-     '如何辨认走错的迹象，以及怎样把现场观察与已经知道的路线结合起来。'),
-    ('## 归还时的状态核对\n这一节补充讨论物品交接的一般检查。',
-     '写一段关于共用物品如何保持可用状态的说明。谈归还时怎样分辨物品是否完整，'
-     '怎样确认交接，以及怎样避免影响后来的使用者。'),
-)
 PAIRED_PART_BYTES = (7, 23, 22, 22, 22, 22, 22, 22)
 PROMPT_STYLE = (
     '写一篇连贯的中文说明文，围绕指定主题深入讨论一般做法。分多个自然段，每段从不同角度展开。'
@@ -66,15 +38,11 @@ SPECIFIC = (
     r'(?i:https?://|www\.)',
 )
 SPECIFIC_PATTERNS = tuple(re.compile(value) for value in SPECIFIC)
-TOPIC_RULES_SHA256 = sha256(
-    b'ZeroInput fact-isolated public topics v1\0'
-    + CANDIDATE_LIMIT.to_bytes(2, 'big') + CONTINUATION_LIMIT.to_bytes(2, 'big')
-    + '\0'.join((PROMPT_STYLE, *SPECIFIC, *(value for pair in TOPICS.items() for value in pair))).encode('utf-8')
-).hexdigest()
-PAIRED_TOPIC_RULES_SHA256 = sha256(
-    b'ZeroInput paired public topics v1\0' + bytes.fromhex(TOPIC_RULES_SHA256) + bytes(PAIRED_PART_BYTES)
-    + '\0'.join(value for pair in COMPANION_TOPICS for value in pair).encode('utf-8')
-).hexdigest()
+# Only the legacy fixed-topic experiments require the calibration paragraphs.
+# The digests bind the original profile chain without loading that text at the receiver.
+# test_topic_continuation_reference recomputes both from the fixtures and current rules.
+TOPIC_RULES_SHA256 = '7d579556cc35ff269ba729e51ce95ecea80d2247a0e1019434efd2e95db27973'
+PAIRED_TOPIC_RULES_SHA256 = '18c25efb906a076a9b5ad7cf0dcad735ebd8d2bb71f0a03dcc03439d3b81823f'
 PROCEDURAL_STYLE = PROMPT_STYLE + (
     '涉及资格、限制或必须达到的条件时，只讨论需要核对哪些信息，以及怎样找到可信的说明。'
     '可以比较做法和观察结果。场所的实际要求以可查的原文为准。'
@@ -121,6 +89,8 @@ AUTHORED_TOPIC_RULES_SHA256 = sha256(
 
 
 def public_cue(opening, *, paired=False):
+    from fixed_topic_fixtures import COMPANION_TOPICS, TOPICS
+
     checked_opening(opening)
     title = opening.partition('\n')[0]
     if title in TOPICS:
@@ -133,6 +103,8 @@ def public_cue(opening, *, paired=False):
 
 
 def paired_openings(openings):
+    from fixed_topic_fixtures import COMPANION_TOPICS, TOPICS
+
     if tuple(opening.partition('\n')[0] for opening in openings) != tuple(TOPICS):
         raise ValueError('Expected the four authored topics in profile order')
     return tuple(value for original, (companion, _) in zip(openings, COMPANION_TOPICS, strict=True)

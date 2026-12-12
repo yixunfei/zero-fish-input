@@ -1,15 +1,55 @@
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 import sectioned_reference as sections
+from fixed_topic_fixtures import COMPANION_TOPICS, TOPICS, profile_hashes
 from interval_reference import TOTAL, decode_block, encode_block
 from topic_continuation_reference import (
-    AUTHORED_TITLE_LIMIT, COMPANION_TOPICS, PAIRED_PART_BYTES, PRIMARY_RAW_CHOICES, TOPICS, WIDER_RAW_CHOICES,
-    authored_carrier_openings, authored_cue, condition_row, condition_wider_row, continuation_violation, paired_openings,
+    AUTHORED_TITLE_LIMIT, CANDIDATE_LIMIT, CONTINUATION_LIMIT, PAIRED_PART_BYTES, PAIRED_TOPIC_RULES_SHA256,
+    PRIMARY_RAW_CHOICES, PROMPT_STYLE, SPECIFIC, TOPIC_RULES_SHA256, WIDER_RAW_CHOICES, authored_carrier_openings,
+    authored_cue, condition_row, condition_wider_row, continuation_violation, paired_openings,
     plain_prose_violation, procedural_violation, public_cue, repeated_punctuation_violation, validate_authored_openings,
 )
 
 
 class TestTopicContinuation(unittest.TestCase):
+    def test_frozen_ancestry_matches_the_fixed_topic_rules(self):
+        hashes = profile_hashes(CANDIDATE_LIMIT, CONTINUATION_LIMIT, PROMPT_STYLE, SPECIFIC, PAIRED_PART_BYTES)
+        self.assertEqual(hashes, (TOPIC_RULES_SHA256, PAIRED_TOPIC_RULES_SHA256))
+
+    def test_mandarin_receiver_loads_without_calibration_text(self):
+        # This test process already imported the calibration fixtures.
+        # Run the actual reader imports in isolation with only a visible surface on stdin.
+        modules = ('interval_reference', 'sectioned_reference', 'model_interval_rows', 'rolling_section_reference',
+                   'topic_continuation_reference', 'mandarin_source_reference')
+        openings = paired_openings(tuple(f'{title}\n仅使用这里的内容。' for title in TOPICS))
+        surface = '\n\n'.join(opening + '\n\n可以先查看周围的情况。' for opening in openings)
+        with TemporaryDirectory() as directory:
+            for module in modules:
+                data = Path(__file__).with_name(module + '.py').read_bytes()
+                for opening in openings:
+                    self.assertNotIn(opening.split('\n')[1].encode(), data)
+                    self.assertNotIn(opening.split('\n')[0].encode(), data)
+                (Path(directory) / (module + '.py')).write_bytes(data)
+            check = """
+import sys
+sys.path.insert(0, '.')
+import mandarin_source_reference as source
+import rolling_section_reference as rolling
+openings = source.authored_carrier_openings(sys.stdin.buffer.read().decode('utf-8'))
+for opening in openings:
+    source.source_cue(opening)
+    source.source_guard(opening)
+base = source.predictor_fingerprint(bytes.fromhex('8fd655b82d968992a5e69b769c90e651c069b9a011a39b43ed01566fbd5ce57c'))
+print(rolling.sized_profile_for(base, source.PAIRED_PART_BYTES).hex())
+"""
+            result = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', check], cwd=directory,
+                                    input=surface.encode(), stdout=subprocess.PIPE, check=True, timeout=15)
+        self.assertEqual(result.stdout.strip(), b'd8f9def33838cfcc21ac143e8b577da245f9d96ce2ad6614547fdde384f78a7e')
+
     def test_authored_titles_come_from_the_carrier_and_facts_stay_out_of_the_cue(self):
         titles = ('林间鸟叫的辨别', '温室的光照和湿度', '书封纸张的纹理', '窗纸、剪纸',
                   '车间 工具标记', '雨棚的排水方向', '试种芽苗的记录', '舞台背景布的悬挂')

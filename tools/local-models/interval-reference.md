@@ -1314,14 +1314,36 @@ A separate Qwen3-0.6B calibration used the Mandarin title experiment with
 profile `d8f9def33838cfcc21ac143e8b577da245f9d96ce2ad6614547fdde384f78a7e`.
 The 92-byte public message used 226 envelope bytes with nominal parts
 15, 31 and six parts of 30. Windows produced a 7,214-byte carrier.
-The reader received only that carrier file and used fresh offline Android
-x86_64 inference with the same public model and profile. Host Python ran
-the transport and the JVM supplied the credential operations. The reader
-had no sender openings or expected message. The recovered message digest
-and envelope digest matched. Each side used 976 predictions. The reader
+The initial reader received that carrier file and used fresh offline
+Android x86_64 inference with the same public model and profile. Host
+Python ran the transport and the JVM supplied the credential operations.
+The shared topic module included four matching companion paragraphs from
+the earlier fixed-topic experiment. This run alone cannot establish that
+those paragraphs were unavailable to the reader. The message and envelope
+digests matched. Each side used 976 predictions. The reader
 rejected wrong mapping and envelope passwords, a wrong profile, appended
 punctuation and a Friday-to-Saturday edit. The edit reached authentication
 with the original ciphertext after 164 additional predictions.
+
+The earlier prompts and companion paragraphs now live in
+`fixed_topic_fixtures.py`. Only the fixed-topic helpers load that module.
+The authored reader uses the two frozen ancestor digests. Regression
+tests reconstruct them from the earlier prompts and rules, then check
+that the Mandarin profile can be derived without those fixtures.
+
+An isolated rerun used the same 7,214-byte carrier (SHA-256
+`cbc7acc8e6108e330f32f1262e0e6002730111cca8628005ca72c33f9110ae91`).
+The only fixture file in the reader directory was the carrier. Neither the
+eight opening paragraphs nor the expected message appeared in the reader
+code. Three fresh offline Android x86_64 prediction processes ran in order.
+A wrong passphrase failed the canonical block check after 59 predictions.
+A one-bit change to the predictor fingerprint yielded an unsupported
+frame size after 57 predictions. Neither attempt invoked envelope opening
+or had access to a previous successful prediction cache. The matching
+profile authenticated the 226-byte envelope after 976 predictions. The
+92-byte result matched the separate public message digest. The JVM and
+interval code still ran on the host. This does not establish recovery on
+a standalone ARM64 device.
 
 The prose introduced identity checks and transportation permits absent
 from the public exercise. This sample fails quality review. It is excluded
