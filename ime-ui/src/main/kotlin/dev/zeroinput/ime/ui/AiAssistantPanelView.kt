@@ -246,8 +246,9 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
             AiStreamEvent.Started -> {
                 streaming = true
                 answer.clear(); thoughts.clear(); result.text = ""; thinking.text = ""
-                status.setText(R.string.ai_assistant_working)
+                status.setText(if (localMode) R.string.ai_local_preparing else R.string.ai_assistant_working)
             }
+            AiStreamEvent.LocalGenerating -> status.setText(R.string.ai_generating)
             is AiStreamEvent.Delta -> {
                 answer.append(event.text.take((AiLimits.MAX_OUTPUT_CHARS - answer.length).coerceAtLeast(0)))
                 thoughts.append(event.thinking.take((AiLimits.MAX_OUTPUT_CHARS - thoughts.length).coerceAtLeast(0)))

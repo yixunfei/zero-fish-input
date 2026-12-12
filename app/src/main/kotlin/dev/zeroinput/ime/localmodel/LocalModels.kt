@@ -242,7 +242,9 @@ internal class LocalModels(
                     checkActive(task)
                     if (!hasRuntimeMemory()) throw AiProviderError.LowMemory()
                     val text = worker.watchTextMemory(task, isLowMemory).use {
-                        LlamaTextRuntime().generate(lease.files.first(), style, request, task)
+                        LlamaTextRuntime().generate(lease.files.first(), style, request, task) {
+                            listener(AiStreamEvent.LocalGenerating)
+                        }
                     }
                     checkActive(task)
                     if (text == null) AiStreamEvent.Failed(AiProviderError.Response("Local inference failed"))
@@ -257,10 +259,11 @@ internal class LocalModels(
             } catch (_: LinkageError) {
                 AiStreamEvent.Failed(AiProviderError.Configuration("Local AI runtime is unavailable"))
             }
-            listener(when {
-                task.stoppedForMemory -> AiStreamEvent.Failed(AiProviderError.LowMemory())
-                task.cancelled -> AiStreamEvent.Cancelled
-                else -> event
+            listener(when (task.stopReason) {
+                LocalModelExecutor.Task.Stop.LOW_MEMORY -> AiStreamEvent.Failed(AiProviderError.LowMemory())
+                LocalModelExecutor.Task.Stop.TIMEOUT -> AiStreamEvent.Failed(AiProviderError.LocalTimeout())
+                LocalModelExecutor.Task.Stop.CANCELLED -> AiStreamEvent.Cancelled
+                null -> event
             })
         } ?: throw AiProviderError.Policy("Another local model task is running")
     }

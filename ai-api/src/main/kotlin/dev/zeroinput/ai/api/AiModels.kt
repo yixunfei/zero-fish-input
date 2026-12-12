@@ -100,6 +100,8 @@ class AiAttachment(val mimeType: String, val bytes: ByteArray, val displayName: 
 
 sealed interface AiStreamEvent {
     data object Started : AiStreamEvent
+    /** The local reader has loaded its weights and can now process the prompt. */
+    data object LocalGenerating : AiStreamEvent
     data class Delta(val text: String, val thinking: String = "") : AiStreamEvent
     /** Completed output keeps reasoning separate from the insertable answer. */
     data class Completed(val text: String, val thinking: String = "") : AiStreamEvent
@@ -126,6 +128,7 @@ sealed class AiProviderError(message: String, cause: Throwable? = null) : Except
     class Policy(message: String) : AiProviderError(message)
     class Storage : AiProviderError("AI conversation storage operation failed")
     class LowMemory : AiProviderError("Device memory is low for local inference")
+    class LocalTimeout : AiProviderError("Local inference timed out")
 }
 
 enum class AiNetworkFailure { CONNECTION, DNS, TLS, REDIRECT, TIMEOUT, AUTHENTICATION, MODEL_OR_ENDPOINT, RATE_LIMIT, SERVICE, REQUEST, CAPACITY }

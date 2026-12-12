@@ -52,7 +52,7 @@ internal class LocalModelExecutor : AutoCloseable {
         val task = Task(modelId, text)
         if (current == null) active = task else waiting = task
         val deadline = try {
-            deadlines.schedule({ task.cancel() }, timeoutMillis, TimeUnit.MILLISECONDS)
+            deadlines.schedule({ task.expire() }, timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (_: RejectedExecutionException) {
             release(task)
             return null
@@ -107,22 +107,19 @@ internal class LocalModelExecutor : AutoCloseable {
         private val monitor = Any()
         private var onCancel: (() -> Unit)? = null
 
-        @Volatile
-        var cancelled = false
-            private set
+        enum class Stop { CANCELLED, LOW_MEMORY, TIMEOUT }
 
         @Volatile
-        var stoppedForMemory = false
+        var stopReason: Stop? = null
             private set
+        val cancelled: Boolean get() = stopReason != null
 
         fun checkMemory(lowMemory: () -> Boolean) {
             val reader = synchronized(monitor) { if (text) onCancel else null } ?: return
             if (!lowMemory()) return
             synchronized(monitor) {
                 // The model may have finished or the user may have stopped it during the query.
-                if (onCancel !== reader || cancelled) return
-                stoppedForMemory = true
-                cancel()
+                if (onCancel === reader) stop(Stop.LOW_MEMORY)
             }
         }
 
@@ -132,10 +129,14 @@ internal class LocalModelExecutor : AutoCloseable {
             AutoCloseable { synchronized(monitor) { if (onCancel === signal) onCancel = null } }
         }
 
-        override fun cancel() {
+        override fun cancel() = stop(Stop.CANCELLED)
+
+        fun expire() = stop(Stop.TIMEOUT)
+
+        private fun stop(reason: Stop) {
             synchronized(monitor) {
                 if (cancelled) return
-                cancelled = true
+                stopReason = reason
                 val signal = onCancel
                 onCancel = null
                 signal?.invoke()

@@ -15,7 +15,8 @@ internal class AiModelMenu(
     private var selected: String? = null
     private var revision = 0L
     private var popup: PopupMenu? = null
-    private var local = false
+    var local = false
+        private set
 
     fun renderMode(value: Boolean) {
         if (value == local) return

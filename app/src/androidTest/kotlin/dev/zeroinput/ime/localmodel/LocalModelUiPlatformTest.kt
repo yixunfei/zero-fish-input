@@ -93,8 +93,10 @@ class LocalModelUiPlatformTest {
             onMain {
                 prompt.setText("Write a numbered list of 100 common animals, with one sentence about each.")
                 assertTrue(send.isEnabled && send.performClick())
+                assertTrue(showsStatus(UiR.string.ai_local_preparing))
             }
             awaitMappedModel(model, timeoutMillis = 85_000)
+            await(30_000) { showsStatus(UiR.string.ai_generating) }
             onMain {
                 assertTrue(stop.isEnabled && stop.performClick())
                 assertTrue(result.text.isEmpty() && !stop.isEnabled)
@@ -206,6 +208,46 @@ class LocalModelUiPlatformTest {
                 assertTrue(panel.findViewById<TextView>(UiR.id.ai_result_text).text.isEmpty())
                 assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.isEmpty())
                 assertTrue(editor.editor.text.toString() == "AB")
+            }
+        }
+    }
+
+    private fun showsStatus(label: Int) = views().filterIsInstance<TextView>().any { it.text.toString() == it.context.getString(label) }
+
+    @Test fun queuedLocalTimeoutKeepsTheKeyboardDraftForExplicitRetry() = withPublicModel { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            val panel = onMain { keyboard() }
+            val draft = "法国的首都是哪里？"
+            val submit = onMain {
+                panel.onAiDraftChanged(KeyboardAction.LiteralText(draft))
+                walk(panel).filterIsInstance<TextView>().single { it.text == context.getString(UiR.string.ai_submit) }
+            }
+            await(15_000) { submit.isEnabled }
+            // Hold a cancelled reader's cleanup across the real production deadline without opening a second reader.
+            val cleanup = CountDownLatch(1)
+            val previous = checkNotNull(graph.localModels.worker.submitText(entry.release.id, 120_000) {
+                cleanup.await(150, TimeUnit.SECONDS)
+            })
+            try {
+                previous.cancel()
+                onMain { assertTrue(submit.performClick() && !submit.isEnabled) }
+                await(5_000) { showsStatus(UiR.string.ai_local_preparing) }
+                assertTrue(!cleanup.await(122, TimeUnit.SECONDS))
+            } finally { cleanup.countDown() }
+            await(10_000) { submit.isEnabled }
+            onMain {
+                assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
+                val result = panel.findViewById<TextView>(UiR.id.ai_result_text)
+                assertTrue("The timeout should be visible", result.isShown)
+                assertTrue("The keyboard should report timeout", result.text.toString() == result.context.getString(UiR.string.ai_local_timeout))
+                assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.toString() == draft)
+                assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+                assertTrue(submit.performClick() && !submit.isEnabled)
+            }
+            await(RESPONSE_TIMEOUT_MILLIS) { panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled }
+            onMain {
+                assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
+                assertTrue("巴黎" in panel.findViewById<TextView>(UiR.id.ai_result_text).text)
             }
         }
     }

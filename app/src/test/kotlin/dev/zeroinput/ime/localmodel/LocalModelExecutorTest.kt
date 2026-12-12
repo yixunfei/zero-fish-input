@@ -10,6 +10,27 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class LocalModelExecutorTest {
+    @Test fun deadlineSignalsTheReaderOnceAndWinsOverLatePressureAndCancellation() {
+        val signal = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        var calls = 0
+        var reason: LocalModelExecutor.Task.Stop? = null
+        LocalModelExecutor().use { executor ->
+            assertNotNull(executor.submitText("model", 50) { task ->
+                task.registerCancellation { calls++; signal.countDown() }.use {
+                    signal.await(2, TimeUnit.SECONDS)
+                    task.cancel()
+                    task.checkMemory { error("Expired reader") }
+                    reason = task.stopReason
+                    finished.countDown()
+                }
+            })
+            assertTrue(finished.await(3, TimeUnit.SECONDS))
+            assertEquals(1, calls)
+            assertEquals(LocalModelExecutor.Task.Stop.TIMEOUT, reason)
+        }
+    }
+
     @Test fun pressureStopsOnlyAnActiveTextReaderAndNeverReportsAUserStopAsPressure() {
         val task = LocalModelExecutor.Task("model", text = true)
         task.checkMemory { error("No reader yet") }
@@ -22,14 +43,16 @@ class LocalModelExecutorTest {
             task.cancel()
         }
         assertTrue(task.cancelled)
-        assertTrue(task.stoppedForMemory)
+        task.expire()
+        assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, task.stopReason)
         assertEquals(1, signals)
 
         val stopped = LocalModelExecutor.Task("model", text = true)
         stopped.registerCancellation { signals++ }.use {
             stopped.checkMemory { stopped.cancel(); true }
         }
-        assertFalse(stopped.stoppedForMemory)
+        stopped.expire()
+        assertEquals(LocalModelExecutor.Task.Stop.CANCELLED, stopped.stopReason)
         assertEquals(2, signals)
     }
 
@@ -53,7 +76,7 @@ class LocalModelExecutorTest {
                 resume.countDown()
                 checker.get(2, TimeUnit.SECONDS)
                 assertFalse(task.cancelled)
-                assertFalse(task.stoppedForMemory)
+                assertNull(task.stopReason)
             }
         } finally {
             resume.countDown()

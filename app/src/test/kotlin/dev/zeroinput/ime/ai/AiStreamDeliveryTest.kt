@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiStreamDeliveryTest {
+    @Test fun localProgressIsNonterminalAndCannotReplaceATimeoutOrSurviveClosure() {
+        val tasks = mutableListOf<() -> Unit>()
+        val events = mutableListOf<AiStreamEvent>()
+        val delivery = AiStreamDelivery({ tasks.add(it); true }, events::add)
+        delivery.offer(AiStreamEvent.LocalGenerating)
+        tasks.removeAt(0)()
+        assertEquals(listOf(AiStreamEvent.LocalGenerating), events)
+        val timeout = AiStreamEvent.Failed(dev.zeroinput.ai.api.AiProviderError.LocalTimeout())
+        delivery.offer(timeout)
+        delivery.offer(AiStreamEvent.LocalGenerating)
+        tasks.removeAt(0)()
+        assertEquals(listOf(AiStreamEvent.LocalGenerating, timeout), events)
+        events.clear()
+        val stale = AiStreamDelivery({ tasks.add(it); true }, events::add)
+        stale.offer(AiStreamEvent.LocalGenerating)
+        stale.offer(timeout)
+        stale.close()
+        tasks.single()()
+        assertTrue(events.isEmpty())
+    }
+
     @Test fun tokenBurstPostsOneCallbackAndDuplicateCompletionIsDiscarded() {
         val tasks = mutableListOf<() -> Unit>()
         val events = mutableListOf<AiStreamEvent>()

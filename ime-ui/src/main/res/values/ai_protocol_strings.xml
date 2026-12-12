@@ -4,4 +4,6 @@
     <string name="ai_output_limit">输出达到 token 上限，未获得完整回答。请检查模型的推理及输出预算。</string>
     <string name="ai_output_empty">服务没有返回可用文字，请检查模型及输出设置。</string>
     <string name="ai_local_low_memory">设备内存不足，暂时无法运行本地模型。</string>
+    <string name="ai_local_preparing">正在准备本地模型…</string>
+    <string name="ai_local_timeout">本地模型响应超时。请缩短输入或换用较小的模型后重试。</string>
 </resources>

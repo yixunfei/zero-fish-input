@@ -75,7 +75,7 @@ class LocalModelMemoryPlatformTest {
         val request = LocalTextRequest(text.release.id, AiAction.ASK, "What is the capital of France?")
         val events = ArrayBlockingQueue<AiStreamEvent>(1)
         fun generate(input: LocalTextRequest = request): AiStreamEvent? {
-            val handle = models.generate(input) { events.offer(it) }
+            val handle = models.generate(input) { if (it != AiStreamEvent.LocalGenerating) events.offer(it) }
             return try { events.poll(40, TimeUnit.SECONDS) } finally { handle.cancel() }
         }
         assertTrue((generate() as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)

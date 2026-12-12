@@ -67,6 +67,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private var action = AiAction.ASK
     private var languageIndex = 0
     private var streaming = false
+    private var preparingLocal = false
     private var completedResult = false
     private var hasDisplayedResult = false
     private var transcriptExpanded = false
@@ -528,6 +529,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         when (event) {
             AiStreamEvent.Started -> {
                 streaming = true
+                preparingLocal = modelMenu.local
                 completedResult = false
                 hasDisplayedResult = false
                 showingSections = false
@@ -540,8 +542,12 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 submit.isEnabled = false
                 cancel.isEnabled = true
                 cancel.visibility = VISIBLE
-                inputStatus.setText(R.string.ai_generating)
+                renderInputStatus()
                 insert.isEnabled = false
+            }
+            AiStreamEvent.LocalGenerating -> {
+                preparingLocal = false
+                renderInputStatus()
             }
             is AiStreamEvent.Delta -> {
                 if (event.text.isNotEmpty()) result.append(event.text)
@@ -607,7 +613,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     private fun renderInputStatus() {
         if (renaming) inputStatus.setText(R.string.ai_conversation_rename)
-        else if (streaming) inputStatus.setText(R.string.ai_generating)
+        else if (streaming) inputStatus.setText(if (preparingLocal) R.string.ai_local_preparing else R.string.ai_generating)
         else if (deviceAgentMode) inputStatus.setText(R.string.ai_device_agent_running)
         else inputStatus.text = context.getString(if (editing) R.string.ai_draft_mode else R.string.ai_result_mode,
             context.getString(if (inputLanguage == InputLanguage.CHINESE) R.string.ai_input_chinese else R.string.ai_input_english))

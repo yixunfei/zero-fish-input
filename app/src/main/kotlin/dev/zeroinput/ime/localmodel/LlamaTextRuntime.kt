@@ -11,7 +11,7 @@ internal enum class LocalChatTemplate { QWEN3, PHI_4_MINI }
 /** Worker-only JNI. Cancellation signals an atomic flag and never closes a running native model. */
 internal class LlamaTextRuntime {
     fun generate(model: File, template: LocalChatTemplate, request: LocalTextRequest,
-        task: LocalModelExecutor.Task): String? {
+        task: LocalModelExecutor.Task, onLoaded: () -> Unit = {}): String? {
         if (task.cancelled) return null
         System.loadLibrary("zeroinput_local_inference")
         val handle = nativeCreate()
@@ -19,6 +19,8 @@ internal class LlamaTextRuntime {
         try {
             task.registerCancellation { nativeCancel(handle) }.use {
                 if (task.cancelled || !nativeLoad(handle, model.absolutePath.toByteArray(Charsets.UTF_8))) return null
+                if (task.cancelled) return null
+                onLoaded()
                 val prompt = template.prompt(request)
                 try {
                     val answer = nativeGenerate(handle, prompt.parts, prompt.controls) ?: return null

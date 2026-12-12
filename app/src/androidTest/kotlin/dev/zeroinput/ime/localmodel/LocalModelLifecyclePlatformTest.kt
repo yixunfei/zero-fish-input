@@ -81,7 +81,7 @@ class LocalModelLifecyclePlatformTest {
         val cancelled = mutableListOf<AiStreamEvent>()
         if (previous != null) {
             val handle = models.generate(LocalTextRequest(previous, AiAction.ASK, "Describe the history of Paris.")) {
-                cancelled.add(it)
+                if (it != AiStreamEvent.LocalGenerating) cancelled.add(it)
             }
             awaitMappedModel(installed.getValue(previous))
             handle.cancel()
@@ -95,7 +95,8 @@ class LocalModelLifecyclePlatformTest {
             assertTrue(idle.await(125, TimeUnit.SECONDS))
         }
         if (previous != null) assertTrue(cancelled.single() === AiStreamEvent.Cancelled)
-        val answer = answers.single() as? AiStreamEvent.Completed
+        assertTrue(answers.size == 2 && answers.first() === AiStreamEvent.LocalGenerating)
+        val answer = answers.last() as? AiStreamEvent.Completed
         assertTrue(answer?.text?.contains("Paris", ignoreCase = true) == true)
     }
 

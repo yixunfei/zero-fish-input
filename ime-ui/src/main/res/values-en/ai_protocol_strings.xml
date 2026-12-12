@@ -4,4 +4,6 @@
     <string name="ai_output_limit">The output token limit was reached without a complete answer. Check the model reasoning and output budget.</string>
     <string name="ai_output_empty">The service returned no usable text. Check the model and output settings.</string>
     <string name="ai_local_low_memory">There isn’t enough memory to run the local model right now.</string>
+    <string name="ai_local_preparing">Preparing local model…</string>
+    <string name="ai_local_timeout">The local model timed out. Try a shorter prompt or a smaller model.</string>
 </resources>

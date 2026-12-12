@@ -28,6 +28,14 @@ require explicit opt-in. Local history uses a dedicated encrypted store, and
 changing routes clears the current draft and output. AI-data clearing cancels
 inference and clears both histories. Model files have their own removal action.
 
+The two panels show preparation while waiting for the worker, verifying
+files and loading weights. Only a successful native load signals generation.
+Both stages use one 120-second budget starting at submission. The first
+stop reason wins. Deadline expiry and memory pressure have separate messages
+after cleanup. Manual cancellation invalidates pending progress and results.
+The keyboard keeps the current draft available for an explicit retry while
+its original editor session remains valid.
+
 The assistant and keyboard remember the last local selection independently
 across process restarts. A missing ID on the local route requires the user to
 select an installed model. An explicit return to the network route clears that

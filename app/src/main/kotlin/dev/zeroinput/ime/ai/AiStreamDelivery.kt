@@ -14,6 +14,7 @@ internal class AiStreamDelivery(
     private var receivedText = 0
     private var receivedThinking = 0
     private var terminal: AiStreamEvent? = null
+    private var localGenerating = false
     private var posted = false
     private var ended = false
     private var closed = false
@@ -23,6 +24,7 @@ internal class AiStreamDelivery(
             if (closed || ended) return
             when (event) {
                 AiStreamEvent.Started -> return
+                AiStreamEvent.LocalGenerating -> localGenerating = true
                 is AiStreamEvent.Delta -> {
                     if (event.text.length > AiLimits.MAX_OUTPUT_CHARS - receivedText ||
                         event.thinking.length > AiLimits.MAX_OUTPUT_CHARS - receivedThinking) {
@@ -50,6 +52,8 @@ internal class AiStreamDelivery(
             posted = false
             if (closed) return
             buildList {
+                if (localGenerating && terminal == null) add(AiStreamEvent.LocalGenerating)
+                localGenerating = false
                 if (delta.isNotEmpty() || thinking.isNotEmpty()) add(AiStreamEvent.Delta(delta.toString(), thinking.toString()))
                 terminal?.let(::add)
             }.also { delta.setLength(0); thinking.setLength(0); terminal = null }
