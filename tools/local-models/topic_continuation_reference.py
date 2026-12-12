@@ -15,7 +15,7 @@ WIDER_RAW_CHOICES = 256
 GUARD_REASONS = frozenset((
     'numeric-character', 'specific-detail-or-markup', 'control-character', 'asserted-procedure',
     'specific-duration', 'plain-prose-format', 'repeated-punctuation', 'simplified-only-character',
-    'latin-letter', 'enumerated-line',
+    'latin-letter', 'enumerated-line', 'non-mandarin-prose', 'specific-measure', 'unmentioned-procedure',
 ))
 
 

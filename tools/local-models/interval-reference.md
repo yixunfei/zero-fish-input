@@ -1203,6 +1203,43 @@ seventh described a signature procedure absent from the source. The
 lexical checks missed both. These experiments establish no handset
 result and do not qualify the profile for a release or a held-out cohort.
 
+### Mandarin title experiment
+
+`mandarin_source_reference.py` uses the title as the only variable prompt
+input from each public opening. The entire opening stays visible and
+authenticated. The paragraph is limited to 1,024 UTF-8 bytes and excludes
+control characters and role delimiters. A section-specific filter rejects
+selected procedure terms absent from that paragraph, numeric patterns and
+characters outside a narrow Chinese prose alphabet. The sender checks
+the finished surface against every original opening. Call
+`predictor_fingerprint` with the plain topic profile before applying
+`rolling_section_reference.profile_for`. Keep forced rows enabled.
+
+Three public Qwen3-0.6B trials used different profiles and envelopes.
+Putting the source paragraph in the prompt produced a 6,200-byte
+authenticated carrier, but changed a limit of twelve people into a range
+and confused sheets of paper with tables. A shorter title-only prompt
+exhausted all eight sections after 637 predictions without a carrier.
+The longer title-only prompt above flagged both earlier lexical failures
+and three sections of the full-paragraph sample when its filter was
+applied retrospectively.
+
+The longer prompt produced a 6,213-byte carrier with eight unchanged
+openings and continuations of 107–213 code points. The profile was
+`ffe5312947783346b12110b7379db159832a4626f4d4264fcaf40056e87dc171`.
+Windows and offline Android x86_64 inference each used 784 predictions
+for this carrier. The host reader authenticated the same 162 bytes and
+rejected the wrong mapping, wrong profile, wrong envelope password and
+extra punctuation. Changing Friday to Saturday required 121 additional
+predictions and failed authentication with the original ciphertext.
+
+The carrier passed the lexical
+checks but repeated words and shifted an indoor route discussion to city
+traffic. One of two ordinary no-payload controls failed the alphabet
+check solely because it used a slash between two pronouns. These checks
+can miss substantive errors and reject ordinary prose. The fixtures are
+calibration examples and do not qualify for a held-out quality evaluation.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
