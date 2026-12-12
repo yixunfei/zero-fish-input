@@ -1375,6 +1375,61 @@ fixture input alongside the selected model and passphrase. Both plans require
 independent matching replay, absence of the sender's fixture, and rejection
 of the wrong passphrase, wrong profile and extra boundary whitespace.
 
+### Paired Mandarin questions
+
+`paired_question_reference.py` tests whether a visible question can keep
+a follow-up discussion on topic. The eight authored openings are four
+ordered pairs. In each pair, the main cue uses the main title and the
+final sentence of the main opening paragraph. Its follow-up uses the
+same title and question, plus its own title and final sentence. Each
+paragraph must pass the existing Mandarin byte, control character and
+role delimiter checks. Its complete text must split into nonempty sentences
+ending in `。`, `！` or `？`. A final sentence can itself contain facts.
+The instructions apply only to public fixtures.
+
+The receiver recovers all eight openings from the visible surface before
+constructing the same cues. It takes no external list of questions.
+Generated prose from a preceding section never enters the follow-up cue.
+Version 2 of the paired experiment rejects any candidate completing an
+exact copy of its own opening paragraph anywhere in a continuation. Apply
+`paired_question_reference.source_guard` in `condition_row` on both sides
+with forced rows allowed. The existing Mandarin checks still apply.
+Retain the final whole-section copy check even when conditioning rows.
+The authenticated context covers all opening bytes, including
+facts outside the cue. The synthetic tests separately change a name,
+location, time, weekday, quantity and URL without changing any prompt.
+Each edit must fail authentication.
+
+The Qwen3-0.6B experiment starts from the plain continuation fingerprint
+`8fd655b82d968992a5e69b769c90e651c069b9a011a39b43ed01566fbd5ce57c`.
+Apply `predictor_fingerprint` from this module, then `sized_profile_for`
+with `PAIRED_PART_BYTES`. The resulting profile is
+`0b7f7640df09a2778069d4a03e3e037f9bfa2fd014dbb4ae1ed4ec87679dafd5`.
+The earlier title-only profile stays distinct.
+
+The first public Qwen3-0.6B trial used the same prompts and only the
+original Mandarin row guard. After 1,186 predictions the last section
+copied its opening paragraph. The final check rejected the entire
+sample. There was no carrier to replay. Ordinary generation with one
+fixed seed per opening also produced unsupported claims, including a
+mandatory system audit for returned tools. The route question sometimes
+became a question about choosing visitors. Word overlap alone cannot
+establish that a continuation preserves the intent of the source.
+
+Version 2 produced one 7,583-byte public carrier. No candidate triggered
+the extra copy filter in this run. The independent reader reconstructed
+the same 226-byte envelope and authenticated the 92-byte fixture using
+1,104 offline API 29 x86_64 predictions, host interval arithmetic and a
+JVM credential oracle. Wrong passphrase, the earlier title-only profile
+and a change of weekday outside the question returned no plaintext.
+
+The eight openings matched exactly. The generated library commentary
+still turned two fixed sessions into three and invented an incomplete
+waiting time. A follow-up again discussed selecting visitors. This fails
+factual review. The 7,170-byte length-matched ordinary control uses the
+same eight prompts. This is one calibration pair, insufficient for a
+naturalness estimate or for authorizing any product mode.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
