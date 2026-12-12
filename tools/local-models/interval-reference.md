@@ -907,6 +907,40 @@ controls and one same-rule rewrite. This small study fails the proposed
 operating point. The three completed cases have an anonymous reading packet
 with the source openings intact. All 100 reference tests passed.
 
+### Blinded reading of the matched documents
+
+Run `python tools/local-models/carrier_reading.py prepare COHORT PACKET`
+once per reader. The cohort directory needs the manifest, calibration
+and holdout folders and the locked `threshold-plan.json`. The tool checks
+calibration against that plan before reading the holdout. It reuses the
+corpus checks for source separation, identical openings, control lengths
+and exact document hashes. Use a new output directory for each packet.
+
+Only `PACKET/reading/` is intended for the reader. It contains anonymous
+UTF-8 texts, Chinese instructions and a tab-separated score sheet.
+Keep `private.json`, the source cohort and any assessment results separate.
+Each opaque document label comes from a fresh packet nonce and the
+document digest. This conceals assigned roles from filenames and order.
+It cannot prevent guesses based on writing style or prior exposure.
+
+Put each reader's returned `ratings.tsv` back into the corresponding
+reading folder. Run
+`python tools/local-models/carrier_reading.py assess COHORT PACKET [PACKET ...]`
+to write a JSON report to standard output. Include every issued packet,
+including those with no ratings. The assessor rejects missing rows,
+duplicate packets or labels, mismatched documents and invalid responses.
+Three dashes in separate fields mark an unread document. A complete
+response has two scores from 1 to 5 and either an explicit no-issue
+response or section-specific findings.
+
+Naturalness and relevance are summarized by the median across readers
+for each document, then the median across complete matched triples in
+each split. Unresolved facts, intent changes and other flags stay visible
+even for incomplete triples. No ratings yield null scores and flag counts.
+The tool cannot verify reader independence, determine whether an issue
+is resolved or establish release eligibility. Count rejected encoding
+attempts separately when reporting practical usability.
+
 ## Title-only cue pilot
 
 The prior Traditional Chinese cue repeated two stock phrases at the start of

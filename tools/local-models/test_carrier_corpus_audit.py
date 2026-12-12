@@ -22,7 +22,8 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         self.root = Path(temporary.name)
         self.manifest = self.root / 'manifest.json'
 
-    def pair(self, split, source, theme, suffix, *, opening=None, ordinary=ORDINARY, titles=None):
+    @staticmethod
+    def pair(split, source, theme, suffix, *, opening=None, ordinary=ORDINARY, titles=None):
         case = {'split': split, 'id': split, 'source_group': source, 'template_group': theme,
                 'payload_bytes': 25, 'envelope_bytes': 162}
         payloads = {}
