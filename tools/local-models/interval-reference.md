@@ -1430,6 +1430,14 @@ factual review. The 7,170-byte length-matched ordinary control uses the
 same eight prompts. This is one calibration pair, insufficient for a
 naturalness estimate or for authorizing any product mode.
 
+The sender now flags new count and unit combinations in fixed schedules
+and durations missing the upper bound of a range. Compare the literal
+quantity and unit with the same opening paragraph only. Alternate
+spellings may require review. Applied to the unchanged carrier, the
+checks flagged sections 1 and 2. They added no findings to the matched
+control or the earlier 7,214-byte carrier. The checks have no effect on
+the frozen profile. They cannot establish who is choosing a route.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

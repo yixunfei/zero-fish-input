@@ -82,6 +82,13 @@ _REVIEW_TERMS = (
     ('payment-or-benefit', ('付费', '付款', '支付', '补贴', '补助', '报销', '退款', '保证金')),
 )
 _FIXED_TIME = re.compile(r'(?:时间|时段|时长|日程|场次)(?:已经|已|是)?固定|固定的?(?:时间|时段|时长|日程|场次)')
+_COUNT_CHARS = rf'{NUMERALS}兩\d'
+_SCHEDULE_COUNT = re.compile(
+    rf'(?<![第{_COUNT_CHARS}])([{_COUNT_CHARS}]+)[个個]?(?:不同的?)?(时间段|时段|场次|场(?=活动|会议|演出|课程))'
+)
+_INCOMPLETE_DURATION = re.compile(
+    rf'[{_COUNT_CHARS}]\s*(?:至|到|—)\s*(?:[分秒刻][钟鐘]|[个個]?小[时時])'
+)
 _SCHEDULE_CHANGE = re.compile(
     r'(?:活动|会议|课程|演出|开放|营业|闭馆|开场|结束)(?:开始|结束|持续)?(?:时间|时段|时长)?'
     r'(?:可能|可以|应当|应该|需要|适当|建议|会|要|可|需|应|更){0,4}(?:提前|推迟|延长|缩短|调整|变更|改期|灵活)'
@@ -95,8 +102,13 @@ def review_claims(opening, body):
     for category, terms in _REVIEW_TERMS:
         if any(term in body and term not in paragraph for term in terms):
             yield category
-    if _FIXED_TIME.search(paragraph) and _SCHEDULE_CHANGE.search(body):
-        yield 'fixed-schedule-change'
+    if _FIXED_TIME.search(paragraph):
+        if _SCHEDULE_CHANGE.search(body):
+            yield 'fixed-schedule-change'
+        if set(_SCHEDULE_COUNT.findall(body)) - set(_SCHEDULE_COUNT.findall(paragraph)):
+            yield 'new-schedule-count'
+    if _INCOMPLETE_DURATION.search(body):
+        yield 'incomplete-duration'
 
 
 def review_surface(carrier, originals, *, parts=PAIRED_PART_BYTES):

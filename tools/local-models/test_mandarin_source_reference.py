@@ -3,8 +3,8 @@ import unittest
 
 import rolling_section_reference as rolling
 from interval_reference import TOTAL
-from mandarin_source_reference import (MAX_SOURCE_BYTES, RULES_SHA256, predictor_fingerprint, review_surface,
-                                       source_cue, source_guard)
+from mandarin_source_reference import (MAX_SOURCE_BYTES, RULES_SHA256, predictor_fingerprint, review_claims,
+                                       review_surface, source_cue, source_guard)
 from test_sectioned_reference import Model, PAYLOAD, PROFILE, SALT, frame, public_root, verify
 from topic_continuation_reference import condition_row, plain_prose_violation
 
@@ -97,6 +97,26 @@ class TestMandarinSource(unittest.TestCase):
         self.assertEqual(review_surface(carrier, openings, parts=(40, 40, 41, 41)), (
             (1, 'fixed-schedule-change'), (2, 'identity-or-record'), (3, 'permission-or-proof'),
             (3, 'payment-or-benefit'), (4, 'permission-or-proof')))
+
+    def test_review_checks_slot_counts_and_incomplete_ranges_missed_by_generation(self):
+        openings = ('## 三个时段\n活动时间固定。两场活动内容相同。',
+                    '## 等候安排\n请讨论等待和调整行程的一般做法。')
+        bodies = ('游客可以在三个不同时间段参与活动。', '通常会设定一个等待时间，约五至分钟。')
+        for opening, body in zip(openings, bodies, strict=True):
+            self.assertIsNone(source_guard(opening)(body))
+        carrier = '\n\n'.join((openings[0], bodies[0], openings[1], bodies[1]))
+        self.assertEqual(review_surface(carrier, openings, parts=(81, 81)),
+                         ((1, 'new-schedule-count'), (2, 'incomplete-duration')))
+
+    def test_schedule_review_uses_whole_quantities_in_the_same_paragraph(self):
+        opening = '## 活动安排\n场次固定。十二个时段可选。'
+        for body in ('有二个时段。', '可在三个不同的时间段参加。', '增加3场活动。'):
+            self.assertEqual(tuple(review_claims(opening, body)), ('new-schedule-count',))
+        for body in ('十二个不同的时段。', '第一场活动结束了。', '换一个场地。', '等五至十分钟。', '等半个小时。'):
+            self.assertEqual(tuple(review_claims(opening, body)), ())
+        self.assertEqual(tuple(review_claims('## 时间固定\n讨论备选方案。', '假设有三个时段。')), ())
+        for body in ('等待十到小时。', '等 5 — 分钟。'):
+            self.assertEqual(tuple(review_claims(opening, body)), ('incomplete-duration',))
 
     def test_review_distinguishes_visitor_choices_and_keeps_evidence_local(self):
         first = '## 行程选择\n活动时间已固定。交通补贴需核对身份。'
