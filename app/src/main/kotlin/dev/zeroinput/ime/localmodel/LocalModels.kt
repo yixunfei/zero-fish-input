@@ -70,7 +70,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00002-of-00002.gguf", 684_851_040,
                     "1c4a039e28a78081450eda6974d3e9af827bab82f7b8b9be0cf1e5171747973c"),
             ),
-        ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = false,
+        ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = BuildConfig.DEBUG,
             parameterCount = 3_800_000_000, modelCard = "https://huggingface.co/microsoft/Phi-4-mini-instruct",
             upstreamWeights = LocalModelWeightOrigin("unsloth/Phi-4-mini-instruct-GGUF", "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80")),
         LocalModelEntry("Qwen3-4B", LocalModelRelease(

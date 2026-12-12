@@ -112,9 +112,11 @@ its own length and SHA-256. This host evidence and direct Android source
 availability are recorded independently. The cellular emulator probe had a
 default route and still timed out before receiving bytes. An ARM64 tester subsequently
 downloaded and used SenseVoiceSmall in the app and confirmed basic offline
-chat with Qwen3-0.6B. The Debug catalog now allows Qwen3-1.7B for the next
-device download check. Both split models stay pending and Release downloads
-stay closed.
+chat with Qwen3-0.6B. The Debug catalog also allows Qwen3-1.7B and
+Phi-4-mini-instruct. The latter passed installation with both pinned shards,
+offline keyboard follow-ups, explicit insertion, Chinese editing, cancellation
+and leased deletion on API 29 x86_64. Direct handset downloads of both models
+remain to be tested. Qwen3-4B and Release downloads stay closed.
 
 The catalog pins each file's original name, exact length and SHA-256. The store
 stages and verifies files under `noBackupFilesDir` before switching the active
