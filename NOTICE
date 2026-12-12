@@ -17,6 +17,13 @@ and KissFFT, Copyright (c) 2003-2010 Mark Borgerding, under BSD-3-Clause.
 See LICENSES/llama.cpp-MIT.txt, LICENSES/Apache-2.0.txt and
 LICENSES/kissfft-BSD-3-Clause.txt.
 
+Optional model data is downloaded separately. SenseVoiceSmall by FunAudioLLM
+uses the FunASR Model Open Source License 1.1, Copyright (C) [2023-2028]
+[Alibaba Group]. Qwen3-0.6B and Qwen3-1.7B, Copyright 2024 Alibaba Cloud,
+and Qwen3-4B-GGUF, Copyright 2025 Alibaba Cloud, use Apache License 2.0.
+Phi-4-mini-instruct, Copyright (c) Microsoft Corporation, uses MIT.
+See THIRD_PARTY.md for model conversions, sources and license files.
+
 Host-only Android unit tests use Robolectric 4.16.1 under MIT,
 Copyright (c) 2010 Xtreme Labs, Pivotal Labs and Google Inc.
 See LICENSES/robolectric-MIT.txt. Robolectric is not shipped in the application.

@@ -228,6 +228,25 @@ TSV is build-verified and compressed in the APK. The decomposition source is
 archived, so coverage is limited to its recorded character forms and the
 reading intersection.
 
+## Optional local models
+
+The APK contains the CPU runtimes and catalog. Users choose each model
+download separately. The model details screen lists exact filenames,
+sizes and SHA-256 digests. The following revisions identify the source
+weights for those downloads.
+
+| Model | Source and conversion | License |
+| --- | --- | --- |
+| [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) | FunAudioLLM model, [sherpa-onnx 2024-07-17 INT8 export and tokens](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07) | [FunASR Model Open Source License 1.1](LICENSES/FunASR-Model-1.1.txt) |
+| [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) | [Unsloth Q4_K_M](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/tree/50968a4468ef4233ed78cd7c3de230dd1d61a56b) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) | [Unsloth Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/tree/d7f544eead698dbd1f15126ef60b45a1e1933222) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| [Phi-4-mini-instruct](https://huggingface.co/microsoft/Phi-4-mini-instruct) | [Unsloth Q4_K_M](https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/tree/78eb92a46fc37e6b524df991ed9aca9bc6aa7b80) | [MIT](LICENSES/phi-4-mini-MIT.txt) |
+| [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B) | [Qwen team Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF/tree/bc640142c66e1fdd12af0bd68f40445458f3869b) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+
+ZeroInput split Phi-4-mini-instruct and Qwen3-4B into two GGUF files each
+without requantizing the tensors. The [model resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261210-v1)
+includes the ordered shards, licenses, upstream notices and checksums.
+
 ## Resource delivery variants
 
 LTS and handwriting data are bundled only in full APKs and optionally downloaded
