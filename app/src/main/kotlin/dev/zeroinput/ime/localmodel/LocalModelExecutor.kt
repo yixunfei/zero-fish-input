@@ -25,6 +25,18 @@ internal class LocalModelExecutor : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "zeroinput-local-model") }
     private val deadlines = ScheduledThreadPoolExecutor(1) { Thread(it, "zeroinput-local-model-deadline") }
         .apply { removeOnCancelPolicy = true }
+    // A slow Android memory query must never delay a deadline or hold the task lock.
+    private val memoryChecks = ScheduledThreadPoolExecutor(1) { Thread(it, "zeroinput-local-model-memory") }.apply {
+        removeOnCancelPolicy = true
+        setKeepAliveTime(15, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+    }
+
+    fun watchTextMemory(task: Task, lowMemory: () -> Boolean): AutoCloseable {
+        require(task.text)
+        val check = memoryChecks.scheduleWithFixedDelay({ task.checkMemory(lowMemory) }, 1, 1, TimeUnit.SECONDS)
+        return AutoCloseable { check.cancel(false) }
+    }
 
     fun submit(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? =
         reserve(modelId, timeoutMillis, text = false, work = work)
@@ -86,6 +98,7 @@ internal class LocalModelExecutor : AutoCloseable {
         synchronized(monitor) { closed = true }
         cancelActive()
         usageListeners.clear()
+        memoryChecks.shutdownNow()
         deadlines.shutdownNow()
         worker.shutdownNow()
     }
@@ -97,6 +110,21 @@ internal class LocalModelExecutor : AutoCloseable {
         @Volatile
         var cancelled = false
             private set
+
+        @Volatile
+        var stoppedForMemory = false
+            private set
+
+        fun checkMemory(lowMemory: () -> Boolean) {
+            val reader = synchronized(monitor) { if (text) onCancel else null } ?: return
+            if (!lowMemory()) return
+            synchronized(monitor) {
+                // The model may have finished or the user may have stopped it during the query.
+                if (onCancel !== reader || cancelled) return
+                stoppedForMemory = true
+                cancel()
+            }
+        }
 
         fun registerCancellation(signal: () -> Unit): AutoCloseable = synchronized(monitor) {
             check(onCancel == null)

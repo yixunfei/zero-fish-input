@@ -74,13 +74,18 @@ class LocalModelMemoryPlatformTest {
     private fun verifyTextPressure(models: LocalModels, allowedChecks: AtomicInteger) {
         val request = LocalTextRequest(text.release.id, AiAction.ASK, "What is the capital of France?")
         val events = ArrayBlockingQueue<AiStreamEvent>(1)
-        fun generate(): AiStreamEvent? {
-            val handle = models.generate(request) { events.offer(it) }
+        fun generate(input: LocalTextRequest = request): AiStreamEvent? {
+            val handle = models.generate(input) { events.offer(it) }
             return try { events.poll(40, TimeUnit.SECONDS) } finally { handle.cancel() }
         }
         assertTrue((generate() as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)
         allowedChecks.set(1)
         assertTrue((generate() as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)
+        // Pass both preflight checks. Only the live native reader can trigger the third check.
+        allowedChecks.set(2)
+        val longRequest = LocalTextRequest(text.release.id, AiAction.ASK, "List the integers from 1 to 200 in order.")
+        assertTrue((generate(longRequest) as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)
+        assertEquals(-1, allowedChecks.get())
         allowedChecks.set(Int.MAX_VALUE)
         assertTrue((generate() as? AiStreamEvent.Completed)?.text?.contains("Paris", ignoreCase = true) == true)
         assertEquals(text.release, models.store.installed(text.release.id))

@@ -10,6 +10,56 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class LocalModelExecutorTest {
+    @Test fun pressureStopsOnlyAnActiveTextReaderAndNeverReportsAUserStopAsPressure() {
+        val task = LocalModelExecutor.Task("model", text = true)
+        task.checkMemory { error("No reader yet") }
+        var signals = 0
+        task.registerCancellation { signals++ }.use {
+            task.checkMemory { false }
+            assertFalse(task.cancelled)
+            task.checkMemory { true }
+            task.checkMemory { error("Already stopped") }
+            task.cancel()
+        }
+        assertTrue(task.cancelled)
+        assertTrue(task.stoppedForMemory)
+        assertEquals(1, signals)
+
+        val stopped = LocalModelExecutor.Task("model", text = true)
+        stopped.registerCancellation { signals++ }.use {
+            stopped.checkMemory { stopped.cancel(); true }
+        }
+        assertFalse(stopped.stoppedForMemory)
+        assertEquals(2, signals)
+    }
+
+    @Test fun latePressureCannotCancelAReplacementOrBlockNativeRelease() {
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val task = LocalModelExecutor.Task("model", text = true)
+        val first = task.registerCancellation { error("Closed reader") }
+        val checker = java.util.concurrent.FutureTask<Unit> {
+            task.checkMemory {
+                entered.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+                true
+            }
+        }
+        Thread(checker).start()
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            first.close()
+            task.registerCancellation { error("Replacement reader") }.use {
+                resume.countDown()
+                checker.get(2, TimeUnit.SECONDS)
+                assertFalse(task.cancelled)
+                assertFalse(task.stoppedForMemory)
+            }
+        } finally {
+            resume.countDown()
+        }
+    }
+
     @Test fun usageStaysVisibleDuringCancellationUntilTheWorkerReleasesItsReader() {
         val started = CountDownLatch(1)
         val finish = CountDownLatch(1)

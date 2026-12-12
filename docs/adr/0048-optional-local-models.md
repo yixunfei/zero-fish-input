@@ -54,8 +54,14 @@ GGUF shards for these checks.
 Explicit text and dictation requests check Android memory pressure on the model
 worker. When Android reports low memory, the request stops before loading
 weights or starting the microphone. The worker checks again before invoking a
-native model. The app keeps the installed weights and lets the user retry
-explicitly.
+native model. While a text reader is loading or generating, a separate
+worker checks Android's low-memory flag at one-second intervals. The query
+runs outside the cancellation lock. A positive result can stop only the
+reader registered when the check began. Closing the reader or stopping it
+manually invalidates the pending check. The model worker releases the
+native reader and lease before reporting low memory without partial output.
+The app keeps the installed weights and lets the user retry explicitly.
+This is best effort. Android can still reclaim the process between checks.
 
 Dictation has an independent switch that starts off. The permission activity
 returns without starting a recording. The keyboard requires a fresh long
