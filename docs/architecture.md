@@ -1102,6 +1102,12 @@ the CPU runtime on a worker. The keyboard recorder produces one bounded PCM
 buffer for its SenseVoice frontend and recognizer. IME rendering and editor
 binding checks stay on the main thread.
 
+The assistant and keyboard each have a local model preference in the display
+settings store. Writing a choice leaves the active editor session intact.
+On entry, the workbench resolves that choice against the installed catalog and
+current permissions. An unavailable local choice leaves local submission
+disabled until a verified model is available.
+
 The model settings screen uses an independent network adapter and a serial
 storage worker. The weight manifest fixes exact bytes, per-file hashes and the
 inference contract. Downloads stage under `noBackupFilesDir`; activation is an

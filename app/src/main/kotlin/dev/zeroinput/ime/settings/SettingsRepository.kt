@@ -56,6 +56,15 @@ class SettingsRepository(context: Context) {
         get() = preferences.getBoolean("ai.pageReferences", false)
         set(value) = edit("ai.pageReferences", value)
 
+    // Display preferences never trigger the global settings observer that tears down IME sessions.
+    internal val keyboardModel = LocalModelPreference(aiDisplayPreferences, "local.keyboard")
+    internal val assistantModel = LocalModelPreference(aiDisplayPreferences, "local.assistant")
+
+    internal fun clearLocalModelChoices() {
+        keyboardModel.selection = null
+        assistantModel.selection = null
+    }
+
     var localAiEnabled: Boolean
         get() = preferences.getBoolean("ai.localModels", false)
         set(value) = edit("ai.localModels", value)

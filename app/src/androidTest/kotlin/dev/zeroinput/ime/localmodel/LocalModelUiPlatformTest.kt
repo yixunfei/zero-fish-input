@@ -137,6 +137,79 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
+    @Test fun assistantReopensOnTheChosenModelWithNoDraftAndNoKeyboardSelection() = withPublicModel { entry ->
+        val first = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            await(10_000) { graph.settings.assistantModel.selection == entry.release.id }
+            onMain {
+                assertTrue(graph.settings.keyboardModel.selection == null)
+                first.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText("Unsaved public draft")
+            }
+        } finally { onMain { first.finish() } }
+        await(10_000) { first.isDestroyed }
+        val second = launchAssistant()
+        try {
+            await(10_000) {
+                views().any { it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name) } &&
+                    second.findViewById<View>(UiR.id.ai_assistant_send).isEnabled
+            }
+            onMain { assertTrue(second.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.isEmpty()) }
+            val answer = runAssistantPrompt(second, entry.name, "calculation", "一盒有6支笔，3盒一共有几支？")
+            assertTrue("Expected the product in the answer", "18" in answer || "十八" in answer)
+        } finally { onMain { second.finish() } }
+    }
+
+    @Test fun keyboardReopensOnModelAndContinuesWithoutReturningToHost() = withPublicModel { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            val panel = onMain {
+                assertTrue(graph.settings.assistantModel.selection == null)
+                keyboard().onAiDraftChanged(KeyboardAction.LiteralText("Public draft"))
+                keyboard().also { it.returnToKeyboard() }
+            }
+            clickView("reopen keyboard AI") { it.contentDescription == it.context.getString(UiR.string.ai_open) }
+            await(15_000) {
+                panel.isAiEditing && panel.findViewById<View>(UiR.id.ai_model_button).let {
+                    it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
+                }
+            }
+            val questions = listOf("中国的首都是哪里？", "法国的首都是哪里？", "中国的首都是哪里？")
+            for ((index, question) in questions.withIndex()) {
+                val answer = runKeyboardPrompt(entry.name, "follow_up_$index", question)
+                assertTrue("Expected a matching capital", (if (index == 1) "巴黎" else "北京") in answer)
+                onMain {
+                    assertTrue(editor.editor.text.isEmpty() && panel === keyboard() && panel.isAiOpen)
+                    if (index != questions.lastIndex) {
+                        assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick())
+                        repeat(question.length) { panel.onAiDraftChanged(KeyboardAction.Backspace) }
+                    }
+                }
+            }
+            // A change to the editor must revoke the preview without dismissing the local workspace.
+            onMain {
+                val service = keyboardService(panel)
+                val subtype = checkNotNull(editor.getSystemService(InputMethodManager::class.java).currentInputMethodSubtype)
+                service.onCreateInputMethodInterface().changeInputMethodSubtype(subtype)
+                assertTrue("A repeated subtype must retain the preview", panel.isAiOpen &&
+                    panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+                // Mutate the existing Editable to avoid setText restarting the entire input binding.
+                editor.editor.text.append("AB")
+                editor.editor.setSelection(1)
+                editor.getSystemService(InputMethodManager::class.java).updateSelection(editor.editor, 1, 1, -1, -1)
+            }
+            await(10_000) {
+                assertTrue("A cursor move closed the panel", panel.isAiOpen)
+                !panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled
+            }
+            onMain {
+                assertTrue("The empty workspace must accept a new draft", panel.isAiEditing)
+                assertTrue(panel.findViewById<TextView>(UiR.id.ai_result_text).text.isEmpty())
+                assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.isEmpty())
+                assertTrue(editor.editor.text.toString() == "AB")
+            }
+        }
+    }
+
     @Test fun offlineKeyboardInsertsOnlyAfterExplicitConfirmation() = withPublicModel { entry ->
         withOfflineKeyboard(entry) { editor ->
             val preview = runKeyboardPrompt(entry.name, "question", "What is the capital of France?")
@@ -202,18 +275,20 @@ class LocalModelUiPlatformTest {
         fun submitButton() = walk(keyboard()).filterIsInstance<TextView>().single {
             it.text == it.context.getString(UiR.string.ai_submit)
         }
-        await(15_000) { submitButton().isEnabled }
+        val panel = onMain { keyboard() }
+        val submit = onMain { submitButton() }
+        await(15_000) { submit.isEnabled }
         val started = SystemClock.elapsedRealtime()
         onMain {
             val draft = keyboard().findViewById<TextView>(UiR.id.ai_draft_text)
             assertTrue("The keyboard must display the submitted draft", draft.text.toString() == text)
-            val submit = submitButton()
             assertTrue("The offline keyboard request must start", submit.performClick() && !submit.isEnabled)
         }
         await(RESPONSE_TIMEOUT_MILLIS) {
             val view = keyboard()
+            check(view === panel && view.isAiOpen) { "The local keyboard panel closed during generation" }
             view.findViewById<View>(UiR.id.ai_insert_result).isEnabled ||
-                (submitButton().isEnabled && view.findViewById<TextView>(UiR.id.ai_result_text).text.isNotBlank())
+                (submit.isEnabled && view.findViewById<TextView>(UiR.id.ai_result_text).text.isNotBlank())
         }
         recordResponseTime(model, operation, started)
         return onMain {
@@ -293,6 +368,10 @@ class LocalModelUiPlatformTest {
         val id = entry.release.id
         val lease = checkNotNull(graph.localModels.store.acquire(id) { false })
         val files = lease.files
+        onMain {
+            graph.settings.keyboardModel.selection = id
+            graph.settings.assistantModel.selection = id
+        }
         lease.use {
             ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
                 clickView("remove installed model") {
@@ -301,7 +380,10 @@ class LocalModelUiPlatformTest {
                 clickView("confirm model removal") {
                     it is TextView && it.contentDescription == null && it.text == it.context.getString(R.string.local_model_remove)
                 }
-                await(15_000) { !graph.localModels.isInstalled(id) }
+                await(15_000) {
+                    !graph.localModels.isInstalled(id) && graph.settings.keyboardModel.selection == "" &&
+                        graph.settings.assistantModel.selection == ""
+                }
                 assertTrue(files.all { it.isFile })
                 assertTrue(graph.localModels.store.acquire(id) { false } == null)
             }
@@ -563,6 +645,8 @@ class LocalModelUiPlatformTest {
         check("Active default network: none" in shell("dumpsys connectivity")) { "Test requires offline emulator" }
         val config = graph.aiConfiguration.read()
         check(!config.enabled && !config.saveConversations && !config.hasActiveKey()) { "Use a disposable installation" }
+        val priorKeyboard = graph.settings.keyboardModel.selection
+        val priorAssistant = graph.settings.assistantModel.selection
         val priorLocal = graph.settings.localAiEnabled
         val priorIncognito = graph.settings.incognitoMode
         val priorLearning = graph.settings.learningEnabled
@@ -573,13 +657,20 @@ class LocalModelUiPlatformTest {
             graph.localModels.store.install(release, { fixtures.resolve(it.name).inputStream() },
                 { GgufMetadata.verify(it, architecture) }, { false }, {})
             graph.localModels.refresh()
-            onMain { graph.settings.localAiEnabled = true; graph.settings.incognitoMode = false; graph.settings.learningEnabled = true }
+            onMain {
+                graph.settings.clearLocalModelChoices()
+                graph.settings.localAiEnabled = true
+                graph.settings.incognitoMode = false
+                graph.settings.learningEnabled = true
+            }
             save(AiConfiguration(enabled = true))
             await(15_000) { graph.localModels.isInstalled(release.id) }
             work(entry)
         } finally {
             save(config)
             onMain {
+                graph.settings.keyboardModel.selection = priorKeyboard
+                graph.settings.assistantModel.selection = priorAssistant
                 graph.settings.localAiEnabled = priorLocal
                 graph.settings.incognitoMode = priorIncognito
                 graph.settings.learningEnabled = priorLearning
@@ -639,6 +730,14 @@ class LocalModelUiPlatformTest {
     private fun <T : android.app.Activity> instrumentActivity(type: Class<T>, ordinaryEditor: Boolean = false): T =
         checkNotNull(type.cast(instrumentation.startActivitySync(Intent(context, type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("ordinary_fixture", ordinaryEditor))))
+
+    private fun keyboardService(panel: ZeroInputView): dev.zeroinput.ime.ZeroInputService {
+        var owner = panel.context
+        while (owner is android.content.ContextWrapper && owner !is dev.zeroinput.ime.ZeroInputService) {
+            owner = owner.baseContext
+        }
+        return owner as dev.zeroinput.ime.ZeroInputService
+    }
 
     private fun keyboard() = views().filterIsInstance<ZeroInputView>().single()
 

@@ -64,4 +64,5 @@
     <string name="local_dictation_busy">A local model is busy. Try holding to dictate again in a moment.</string>
     <string name="local_dictation_unavailable">Dictation could not finish. Please try again.</string>
     <string name="local_dictation_low_memory">There isn’t enough memory for dictation right now.</string>
+    <string name="local_model_stego_pending">Local model hiding and recovery are still under review. Both devices need the exact same model and hiding profile. Installing a chat model alone does not enable this format.</string>
 </resources>

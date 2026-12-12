@@ -316,7 +316,7 @@ class ZeroInputView @JvmOverloads constructor(
     }.apply { visibility = GONE; filterTouchesWhenObscured = true }
     private var copySelectionAvailable = false
     private val primaryTools: List<View> = listOf(shapeButton, stegoButton, privateDraftButton, secureClipboardButton,
-        aiButton, numbersButton, emojiButton, copySelectionButton, toolsButton)
+        aiButton, toolsButton, numbersButton, emojiButton, copySelectionButton)
     private val toolbarRow = createToolbar()
     private val additionalTools = (primaryTools.size until toolbarRow.childCount).map(toolbarRow::getChildAt)
     private var additionalToolsFirst = false
@@ -896,11 +896,16 @@ class ZeroInputView @JvmOverloads constructor(
         updatePanelLayout()
     }
 
-    fun clearAiSession() {
+    fun clearAiSession(keepLocalPanel: Boolean = false) {
         ai.reset()
         aiSnapshot = EngineSnapshot.Empty
         aiCandidatesExpanded = false
-        if (mode == PanelMode.AI) showMode(PanelMode.KEYBOARD, userInitiated = false)
+        if (mode == PanelMode.AI) {
+            if (keepLocalPanel) {
+                ai.renderLocalModelMode(true)
+                ai.setEditing(true)
+            } else showMode(PanelMode.KEYBOARD, userInitiated = false)
+        }
     }
 
     fun renderAiDraft(text: String, state: InputSessionState, preedit: String = "",
@@ -1149,7 +1154,7 @@ class ZeroInputView @JvmOverloads constructor(
             if (mode == PanelMode.AI) {
                 if (!it) setAiCandidatesExpanded(false)
                 setPanelVisible(keyboardColumn, it && !aiCandidatesExpanded)
-                keyboard.startEditor(EditorInputOptions())
+                if (it) keyboard.startEditor(EditorInputOptions(), restarting = true)
                 updateKeyboardLayout()
                 updatePanelLayout()
                 refreshHeader()
@@ -1358,8 +1363,13 @@ class ZeroInputView @JvmOverloads constructor(
         renderedHeader = state
         if (additionalToolsFirst != manualTools) {
             additionalToolsFirst = manualTools
-            val trailingTools = if (manualTools) primaryTools - copySelectionButton else additionalTools
-            trailingTools.forEach(toolbarRow::bringChildToFront)
+            // Keep AI reachable beside the selection shortcut in the expanded tools row.
+            // Restore the primary order when leaving it so repeated visits do not reorder keys.
+            val order = if (manualTools) {
+                listOf(copySelectionButton, aiButton) + additionalTools +
+                    primaryTools.filterNot { it === copySelectionButton || it === aiButton }
+            } else primaryTools + additionalTools
+            order.forEach(toolbarRow::bringChildToFront)
             toolbar.scrollTo(0, 0)
         }
         expansionButton.visibility = if (mode == PanelMode.KEYBOARD || isPrivateDraftOpen) GONE else VISIBLE

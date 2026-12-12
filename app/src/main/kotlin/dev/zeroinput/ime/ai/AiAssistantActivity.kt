@@ -96,6 +96,7 @@ class AiAssistantActivity : AppCompatActivity() {
             storageFailed = { Toast.makeText(this, dev.zeroinput.ime.ui.R.string.ai_storage_failed, Toast.LENGTH_LONG).show() },
             localModels = graph.localModels, localConversations = graph.localAiConversations,
             localEnabled = { graph.settings.localAiEnabled },
+            preference = graph.settings.assistantModel,
         )
     }
 
@@ -283,6 +284,8 @@ class AiAssistantActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         started = true
+        workbench.restoreModelMode()
+        panel.renderLocalModelMode(workbench.localMode)
         ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         settingsObserver = graph.settings.addChangeListener { main.post { revoke() } }
@@ -314,6 +317,7 @@ class AiAssistantActivity : AppCompatActivity() {
         val unlocked = unlocked()
         val permitted = allowed(unlocked)
         val localAllowed = permitted && config?.enabled == true
+        workbench.refreshModels()
         val ready = localAllowed && if (workbench.localMode) workbench.canSubmitLocal
             else config?.networkAllowed == true && config.hasActiveKey()
         val message = when {
@@ -330,7 +334,6 @@ class AiAssistantActivity : AppCompatActivity() {
         val showSettings = permitted && !ready && (config != null || configurationReadFailed)
         panel.ready(getString(message), ready, graph.settings.aiThinkingVisible, showSettings, canChooseModel = localAllowed)
         panel.enableLocalTools(localAllowed)
-        workbench.refreshModels()
     }
 
     private fun revoke() {

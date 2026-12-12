@@ -506,11 +506,13 @@ internal class StegoWorkspace(
             addAll(labels)
             if (!decrypt) add(R.string.stego_mapping)
             add(if (canChooseWording) R.string.stego_wording_category else R.string.stego_wording_unavailable)
+            add(R.string.local_model_stego_unavailable)
         }
         dialogs.choose(if (decrypt) R.string.stego_received_format else R.string.stego_transport,
             choices.map(view.context::getString), help = if (decrypt) R.string.stego_receive_help else R.string.stego_send_help) { index ->
             if (!editable()) return@choose
             when (val label = choices[index]) {
+                R.string.local_model_stego_unavailable -> dialogs.message(R.string.local_model_stego_pending)
                 R.string.stego_wording_unavailable -> dialogs.message(
                     if (localNoteSelected && StegoWordingCodec.available) R.string.stego_wording_local_note
                     else R.string.stego_wording_explanation)

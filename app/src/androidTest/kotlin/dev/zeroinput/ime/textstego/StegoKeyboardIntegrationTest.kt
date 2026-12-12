@@ -497,6 +497,24 @@ class StegoKeyboardIntegrationTest {
         }
     }
 
+    @Test fun pendingModelFormatOnlyExplainsAvailabilityOnBothRoutes() = withEditor {
+        Device.onMain { keyboard().onTextStegoRequested() }
+        for (action in listOf(StegoAction.ENCRYPT, StegoAction.DECRYPT)) {
+            Device.onMain {
+                keyboard().textStegoPanel.onAction(action)
+                keyboard().textStegoPanel.onAction(StegoAction.TRANSPORT)
+            }
+            Device.click(Device.context.getString(dev.zeroinput.ime.R.string.local_model_stego_unavailable))
+            val explanation = Device.context.getString(dev.zeroinput.ime.R.string.local_model_stego_pending)
+            await { onMain { WindowInspector.getGlobalWindowViews().any { explanation in labels(it) } } }
+            Device.onMain {
+                val window = WindowInspector.getGlobalWindowViews().single { explanation in labels(it) }
+                assertTrue(window.findViewById<View>(android.R.id.button1).performClick())
+            }
+            Device.instrumentation.waitForIdleSync()
+        }
+    }
+
     @Test fun carrierHelpExplainsSendingAndReceiving() = withEditor {
         Device.onMain { keyboard().onTextStegoRequested() }
         for ((action, help) in listOf(StegoAction.ENCRYPT to dev.zeroinput.ime.R.string.stego_send_help,
@@ -529,7 +547,8 @@ class StegoKeyboardIntegrationTest {
         Device.onMain { keyboard().textStegoPanel.onAction(StegoAction.TRANSPORT) }
         val resources = onMain { keyboard().resources }
         val category = dev.zeroinput.ime.R.string.stego_wording_category
-        if (checkReceiveMenu) assertCarrierMenu(dev.zeroinput.ime.R.string.stego_exact_auto, category)
+        if (checkReceiveMenu) assertCarrierMenu(dev.zeroinput.ime.R.string.stego_exact_auto, category,
+            dev.zeroinput.ime.R.string.local_model_stego_unavailable)
         Device.click(resources.getString(category))
         if (checkReceiveMenu) assertCarrierMenu(dev.zeroinput.ime.R.string.stego_wording,
             dev.zeroinput.ime.R.string.stego_wording_seven,

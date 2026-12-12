@@ -491,6 +491,9 @@ in ADR 0048. A download carries only the public file request. Staged sizes,
 hashes and GGUF metadata determine activation. Model selection, encrypted local
 history, editor-bound previews and recording authorization stay at the app
 boundary. The keyboard stops on cancellation and clears its audio buffers.
+The assistant and keyboard each remember a local catalog ID across restarts.
+These preferences contain no text or credentials. AI data clearing removes both
+choices. Removing weights clears the matching choice and keeps the local route.
 Public weights are removed separately from AI drafts, history and credentials.
 The model-conditioned carrier protocol remains host research. [ADR 0048](docs/adr/0048-optional-local-models.md)
 

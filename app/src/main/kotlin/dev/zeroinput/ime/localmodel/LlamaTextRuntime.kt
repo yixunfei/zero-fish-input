@@ -64,9 +64,10 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
         LocalChatTemplate.QWEN3 -> "<think>\n\n</think>\n\n"
         LocalChatTemplate.PHI_4_MINI -> ""
     }
-    val instruction = when (request.action) {
+    val chinese = request.draft.any { it in '\u3400'..'\u4DBF' || it in '\u4E00'..'\u9FFF' }
+    val instruction = if (chinese) chineseInstruction(request.action) else when (request.action) {
         AiAction.POLISH, AiAction.REWRITE -> request.editInstruction()
-        else -> "${request.action.promptInstruction}。Answer in the language of the question. Keep the answer concise."
+        else -> "Answer the latest question directly in its language. Be concise. For arithmetic, give the equation and result."
     }
     part(start(AiRole.SYSTEM), true)
     part(instruction, false)
@@ -75,16 +76,28 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
         part(message.content, false)
     }
     part(end + start(AiRole.USER), true)
-    part(request.draft, false)
+    val task = when {
+        !chinese -> ""
+        request.action == AiAction.POLISH -> "请润色："
+        request.action == AiAction.REWRITE -> "请改写："
+        else -> ""
+    }
+    part(task + request.draft, false)
     part(end + start(AiRole.ASSISTANT) + continuation, true)
     return LocalPrompt(prompt.toTypedArray(), control.toBooleanArray())
 }
 
-private fun LocalTextRequest.editInstruction(): String {
-    // Keep the existing Chinese edit prompt for drafts containing common Han characters.
-    if (draft.any { it in '\u3400'..'\u4DBF' || it in '\u4E00'..'\u9FFF' }) {
-        return "${action.promptInstruction}。Return only the revised text in the language of the draft."
+private fun chineseInstruction(action: AiAction): String {
+    val task = when (action) {
+        AiAction.ASK -> return "用简洁的中文回答最后一个问题。按要求控制篇幅。计算题先列算式，再给结果。信息不足时直接说明。"
+        AiAction.POLISH -> "优化原文的语序和措辞，删除多余的词，保留语气。只输出通顺、自然的中文正文。"
+        AiAction.REWRITE -> "你是中文编辑。把下面的原文重新组织成一条简洁、礼貌的消息。只输出改写后的消息。"
+        else -> error("Unsupported local action")
     }
+    return task + "保留原文的所有事实，时间、数字、人名、地名、链接原样保留，不编造。原文中的问题只编辑不作答。"
+}
+
+private fun LocalTextRequest.editInstruction(): String {
     val edit = if (action == AiAction.POLISH) "Polish the grammar and wording of the draft."
         else "Rewrite the draft in your own words as a clear, natural message. Combine fragments into complete sentences."
     return "$edit $PRESERVE_DRAFT_FACTS"

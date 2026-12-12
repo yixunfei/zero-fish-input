@@ -248,6 +248,7 @@ class ZeroInputService : InputMethodService() {
             storageFailed = { showAiFeedback(dev.zeroinput.ime.ui.R.string.ai_storage_failed) },
             localModels = graph.localModels, localConversations = graph.localAiConversations,
             localEnabled = { graph.settings.localAiEnabled },
+            preference = graph.settings.keyboardModel,
         )
     }
 
@@ -576,7 +577,7 @@ class ZeroInputService : InputMethodService() {
             personalPromotionThreshold = { graph.settings.personalPromotionThreshold },
             learnFromCommittedText = { graph.settings.learnFromCommittedText },
         )
-        val session = InputSession(token, newController, connectionBinding, attribute.packageName)
+        val session = InputSession(token, newController, connectionBinding, attribute.packageName, currentSubtype)
         activeSession = session
         controller = newController
         inputView?.startEditor(dev.zeroinput.ime.core.EditorInputOptions.from(attribute), restarting = preserveKeyboardPage)
@@ -867,7 +868,13 @@ class ZeroInputService : InputMethodService() {
             cancelLocalDictation()
             handwritingCoordinator?.invalidate()
             inputView?.clearHandwriting()
-            if (inputView?.isAiOpen == true) invalidateAiRequest()
+            if (inputView?.isAiOpen == true) {
+                // A cursor move revokes insertion and the entire turn. In the same eligible
+                // editor the empty local workspace can stay visible without switching panels.
+                val keepPanel = aiWorkbench.localMode && inputView?.isAiDeviceAgentMode == false &&
+                    aiAllowed() && isDeviceUnlocked()
+                invalidateAiRequest(keepLocalPanel = keepPanel)
+            }
             if (inputView?.isPrivateDraftOpen == true) registerInteraction()
             if (inputView?.isTextStegoOpen == true) {
                 Toast.makeText(this, R.string.stego_selection_cleared, Toast.LENGTH_LONG).show()
@@ -918,17 +925,26 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onCurrentInputMethodSubtypeChanged(newSubtype: InputMethodSubtype?) {
+        // Android may deliver the subtype already read in onStartInput after generation began.
+        // A duplicate must not close an offline model picker or interrupt local generation.
+        val session = activeSession
+        val language = languageForSubtype(newSubtype)
+        val duplicateLocal = session != null && language != null && newSubtype == session.subtype &&
+            language == session.controller.state.language && language == graph.settings.lastLanguage &&
+            inputView?.isAiDeviceAgentMode == false && aiAllowed() && isDeviceUnlocked() &&
+            (aiWorkbench.localMode || inputView?.isAiEditing == true && graph.aiConfigurationSnapshot()?.networkAllowed == false)
+        session?.subtype = newSubtype
         val reopenDraft = inputView?.isPrivateDraftOpen == true
         inputView?.closeAuxiliaryInput()
         inputView?.clearExpressionSession()
-        invalidateAiRequest()
+        if (!duplicateLocal) invalidateAiRequest()
         super.onCurrentInputMethodSubtypeChanged(newSubtype)
         // A subtype change is an input-surface interaction even when the
         // locale is not one of our built-in labels.  It must invalidate a
         // pending authenticated paste just like a keyboard-page change.
         registerInteraction()
         invalidatePendingPersonalization()
-        languageForSubtype(newSubtype)?.let(::switchTo)
+        language?.let(::switchTo)
         activeSession?.let { scheduleEngineWarmup(it, force = true) }
         if (reopenDraft) openDefaultPrivateDraft()
     }
@@ -1262,7 +1278,7 @@ class ZeroInputService : InputMethodService() {
                     view.returnToKeyboard()
                     return@aiVisibility
                 }
-                if (aiWorkbench.localMode) graph.localModels.refresh()
+                aiWorkbench.restoreModelMode()
                 view.renderLocalModelMode(aiWorkbench.localMode)
                 aiWorkbench.refreshModels()
                 renderAiContent()
@@ -1724,14 +1740,18 @@ class ZeroInputService : InputMethodService() {
         if (aiPageBinding.isInitialized()) aiPages.invalidate()
     }
 
-    private fun invalidateAiRequest() {
+    private fun invalidateAiRequest(keepLocalPanel: Boolean = false) {
         aiNameEditor.reset()
         if (aiPageBinding.isInitialized()) aiPages.invalidate()
         clearAiAttachments()
         aiWorkbench.invalidate()
-        inputView?.clearAiSession()
+        inputView?.clearAiSession(keepLocalPanel)
         aiDraft.close()
         deviceAgentDraft.close()
+        if (keepLocalPanel && aiAllowed()) {
+            aiDraft.start(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
+            aiWorkbench.refreshModels()
+        }
     }
 
     private fun clearAiAttachments() {
@@ -2580,6 +2600,7 @@ class ZeroInputService : InputMethodService() {
         val controller: InputSessionController,
         val connectionBinding: SessionConnectionBinding,
         val packageName: String?,
+        var subtype: InputMethodSubtype?,
     ) {
         fun matchesWarmup(request: EngineWarmupRequest?, options: ChineseInputOptions, retry: Boolean): Boolean {
             val state = controller.state

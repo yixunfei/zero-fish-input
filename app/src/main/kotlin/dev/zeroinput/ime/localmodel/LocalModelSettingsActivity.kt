@@ -366,8 +366,13 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 val token = ++revision
                 removingId = entry.release.id
                 render()
+                val settings = graph.settings
                 graph.localModels.remove(entry.release.id) { removed ->
                     runOnUiThread {
+                        if (removed) {
+                            settings.keyboardModel.forget(entry.release.id)
+                            settings.assistantModel.forget(entry.release.id)
+                        }
                         if (revision != token) return@runOnUiThread
                         removingId = null
                         if (removed) downloadFeedback.remove(entry.release.id)

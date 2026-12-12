@@ -90,6 +90,13 @@ content hashes and split metadata before publishing, then verifies leased
 files before passing them to a native parser. Invalid replacement leaves the
 previous verified release available. Download and inference can be cancelled.
 
+Each entry point remembers its own local catalog ID without retaining a draft.
+A missing or disabled local model cannot redirect the next request to a network
+provider. Deletion drops matching IDs and AI data clearing resets both choices.
+An unexpected cursor move revokes pending generation and insertion, clears
+the draft and result and may leave the empty local panel visible only within
+the same eligible editor. A new binding still invalidates the workspace.
+
 Local generation sees bounded drafts and user-selected history from its own
 route. The app rechecks authorization after worker completion. Explicit IME
 insertion checks the active editor binding. The app uses the existing remote

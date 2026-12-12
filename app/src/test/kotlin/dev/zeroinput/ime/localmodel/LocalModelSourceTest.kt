@@ -6,10 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalModelSourceTest {
-    @Test fun onlyTheFirstTwoReviewedDownloadsAreAvailableInDeviceTestBuilds() {
+    @Test fun onlyTheFirstThreeReviewedDownloadsAreAvailableInDeviceTestBuilds() {
         val enabled = LocalModelCatalog.entries.filter { it.openForDownloads }.map { it.release.id }
         val expected = if (dev.zeroinput.ime.BuildConfig.DEBUG) {
-            listOf(LocalModelCatalog.DICTATION_ID, "qwen3-0-6b")
+            listOf(LocalModelCatalog.DICTATION_ID, "qwen3-0-6b", "qwen3-1-7b")
         } else emptyList()
         assertEquals(expected, enabled)
     }

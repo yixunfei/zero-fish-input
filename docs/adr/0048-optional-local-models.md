@@ -28,6 +28,16 @@ require explicit opt-in. Local history uses a dedicated encrypted store, and
 changing routes clears the current draft and output. AI-data clearing cancels
 inference and clears both histories. Model files have their own removal action.
 
+The assistant and keyboard remember the last local selection independently
+across process restarts. A missing ID on the local route requires the user to
+select an installed model. An explicit return to the network route clears that
+entry's local preference. Deleting weights clears the matching ID while keeping
+the local route. Clearing AI data removes both preferences. The preferences
+contain no draft or history.
+
+Chinese questions ask for a concise answer and a calculation for arithmetic.
+Chinese editing prompts distinguish polishing from restructuring, instruct
+the model to preserve facts and repeat the action immediately before the draft.
 The v3 Qwen and Phi chat contracts ask the model to rewrite non-Han drafts in
 its own words and turn fragments into complete sentences. The prior contract
 could return English notes verbatim. Both editing actions still direct the
@@ -101,9 +111,10 @@ and combined to the declared ONNX length and SHA-256. The token table matched
 its own length and SHA-256. This host evidence and direct Android source
 availability are recorded independently. The cellular emulator probe had a
 default route and still timed out before receiving bytes. An ARM64 tester subsequently
-downloaded and used SenseVoiceSmall in the app. The Debug catalog now also
-allows Qwen3-0.6B for the next device download check. Larger models stay
-pending and Release downloads stay closed.
+downloaded and used SenseVoiceSmall in the app and confirmed basic offline
+chat with Qwen3-0.6B. The Debug catalog now allows Qwen3-1.7B for the next
+device download check. Both split models stay pending and Release downloads
+stay closed.
 
 The catalog pins each file's original name, exact length and SHA-256. The store
 stages and verifies files under `noBackupFilesDir` before switching the active
@@ -140,6 +151,7 @@ verifies the files again before loading them.
 ## Model-conditioned carriers
 
 The public interval reference is retained under `tools/local-models/`. It is a
-host research artifact with no app entry point. Production eligibility requires
+host research artifact. Both carrier menus explain that model generation and
+recovery are unavailable. Production eligibility requires
 independent protocol review, corpus and cross-ABI evidence, and explicit
 approval.

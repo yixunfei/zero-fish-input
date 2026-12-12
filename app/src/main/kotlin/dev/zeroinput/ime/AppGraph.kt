@@ -294,6 +294,7 @@ class AppGraph(context: Context) : AutoCloseable {
 
     fun clearAiData(completed: (Boolean) -> Unit) {
         val token = revokeAiConfiguration()
+        settings.clearLocalModelChoices()
         enqueueAiControl(completed) {
             aiConfigurationStorage.clear()
             check(aiConfigurationState.publish(token, AiConfiguration(), explicitControl = true))

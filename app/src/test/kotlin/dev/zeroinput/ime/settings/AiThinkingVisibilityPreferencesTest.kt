@@ -21,6 +21,25 @@ class AiThinkingVisibilityPreferencesTest {
         context.getSharedPreferences("zeroinput-ai-display", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun independentOfflineChoicesSurviveRecreationWithoutInvalidatingTheEditor() {
+        val settings = SettingsRepository(context)
+        val changes = mutableListOf<Unit>()
+        settings.addChangeListener { changes += Unit }.use {
+            settings.keyboardModel.selection = "qwen3-0-6b"
+            settings.assistantModel.selection = "qwen3-1-7b"
+            val restored = SettingsRepository(context)
+            assertTrue(restored.keyboardModel.selection == "qwen3-0-6b")
+            assertTrue(restored.assistantModel.selection == "qwen3-1-7b")
+            restored.keyboardModel.forget("qwen3-0-6b")
+            assertTrue(settings.keyboardModel.selection == "")
+            assertTrue(settings.assistantModel.selection == "qwen3-1-7b")
+            settings.clearLocalModelChoices()
+            assertTrue(restored.keyboardModel.selection == null && restored.assistantModel.selection == null)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        assertTrue(changes.isEmpty())
+    }
+
     @Test fun reasoningVisibilityDefaultsOnAndPersistsIndependently() {
         val settings = SettingsRepository(context)
         assertTrue(settings.aiThinkingVisible)

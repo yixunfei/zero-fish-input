@@ -30,6 +30,7 @@ internal class AiWorkbenchController(
     private val localModels: LocalModels? = null,
     private val localConversations: AiConversationRepository? = null,
     private val localEnabled: () -> Boolean = { false },
+    private val preference: dev.zeroinput.ime.settings.LocalModelPreference? = null,
 ) {
     private val context = AiContextSelection()
     val contextState: AiContextState get() = context.state
@@ -191,16 +192,21 @@ internal class AiWorkbenchController(
         catch (_: Exception) { stop(); false }
     }
 
+    /** Restore only on entry to an empty workspace. Never change the destination of an existing draft. */
+    fun restoreModelMode() {
+        localMode = preference?.selection != null && localModels != null && localConversations != null
+        if (localMode && localEnabled()) localModels?.refresh()
+    }
+
     fun refreshModels() {
         reconcilePersistence()
         if (localMode) {
             val models = if (allowed() && localEnabled() && configuration()?.enabled == true)
                 localModels?.installedChatModels().orEmpty() else emptyList()
-            val current = models.firstOrNull { it.release.id == selectedLocalModel }
-            if (current == null && selectedLocalModel != null) {
-                selectedLocalModel = null
-                stop()
-            }
+            val requested = selectedLocalModel ?: preference?.selection
+            val current = models.firstOrNull { it.release.id == requested }
+            if (current == null && selectedLocalModel != null) stop()
+            selectedLocalModel = current?.release?.id
             renderModels(models.map { it.name }, current?.name)
             return
         }
@@ -213,6 +219,7 @@ internal class AiWorkbenchController(
         if (local && (localModels == null || localConversations == null || !localEnabled() || configuration()?.enabled != true)) return false
         newConversation()
         localMode = local
+        preference?.selection = if (local) "" else null
         selectedLocalModel = null
         selectedModel = null
         if (local) localModels?.refresh()
@@ -230,6 +237,7 @@ internal class AiWorkbenchController(
             if (selectedLocalModel == choice.release.id) return false
             newConversation()
             selectedLocalModel = choice.release.id
+            preference?.selection = choice.release.id
             refreshModels()
             return true
         }
