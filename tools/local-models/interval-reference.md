@@ -1240,6 +1240,60 @@ check solely because it used a slash between two pronouns. These checks
 can miss substantive errors and reject ordinary prose. The fixtures are
 calibration examples and do not qualify for a held-out quality evaluation.
 
+### Two public AES envelope sizes
+
+The host-only `encode_sized` and `decode_sized` entry points use a separate
+profile. The single-stage AES v1 envelope has 98 bytes of overhead plus
+a frame of `64 * ceil((36 + payload_bytes) / 64)` bytes. The existing
+application rejects empty plaintext. A 1–28 byte public UTF-8 message needs
+162 envelope bytes. At 29–92 bytes the envelope grows to 226 bytes.
+A 93-byte message needs 290 bytes and exceeds the one-byte transport
+length. These bounds describe the experimental transport. Actual text
+capacity also depends on the model and the available sections.
+
+The new fingerprint is SHA-256 over ASCII
+`ZeroInput sized public sections v1`, a zero byte, the previous 32-byte
+rolling profile digest and the two bytes `a2 e2` in that order. Both
+sizes share this fingerprint. The base partition still sums to 162.
+It binds the opening context and identifies which sections have bodies.
+The sender and receiver use the same salt bootstrap and keyed length
+block as before. A length other than 162 or 226 stops decoding immediately.
+For 226, divide the additional 64 bytes equally among active sections,
+giving one more byte to each of the first remainder sections. Keep the
+original section indices for key ordering and the same rolling sentence
+cuts. The receiver takes no size, cut table or original paragraphs from
+the sender. It does not try another profile on failure.
+
+The [frozen public vectors](../../security/src/test/resources/message/rolling-public-v1.txt)
+use only the literal public test phrase `public fixture passphrase`.
+`PublicRollingEnvelopeTest` checks the standard Argon2id derivations and
+authenticates the four ciphertexts with the existing JVM implementation.
+`test_sized_sections.py` verifies the exact cover digest, envelope and
+visible SHA-256 for each row with a synthetic four-symbol model. The
+cover is lowercase hexadecimal SHA-256 of the ASCII domain
+`ZeroInput public password envelope fixture v1`, a zero byte, the profile,
+outer salt and base opening context. The public test roots are for these
+vectors only. The receiver derives the root from its passphrase and the
+recovered salt. Model inference uses neither root nor passphrase.
+
+A separate Qwen3-0.6B calibration used the Mandarin title experiment with
+profile `d8f9def33838cfcc21ac143e8b577da245f9d96ce2ad6614547fdde384f78a7e`.
+The 92-byte public message used 226 envelope bytes with nominal parts
+15, 31 and six parts of 30. Windows produced a 7,214-byte carrier.
+The reader received only that carrier file and used fresh offline Android
+x86_64 inference with the same public model and profile. Host Python ran
+the transport and the JVM supplied the credential operations. The reader
+had no sender openings or expected message. The recovered message digest
+and envelope digest matched. Each side used 976 predictions. The reader
+rejected wrong mapping and envelope passwords, a wrong profile, appended
+punctuation and a Friday-to-Saturday edit. The edit reached authentication
+with the original ciphertext after 164 additional predictions.
+
+The prose introduced identity checks and transportation permits absent
+from the public exercise. This sample fails quality review. It is excluded
+from the held-out corpus. The existing authored case collector remains
+limited to its original 162-byte envelope experiment.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan

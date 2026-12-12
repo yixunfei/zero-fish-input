@@ -8,6 +8,8 @@ import sectioned_reference as sections
 
 SECTION_LIMIT = 512
 SOFT_LIMIT = SECTION_LIMIT - sections.MAX_TAIL_TOKENS
+# The two single-stage AES frame sizes that fit the existing one-byte length.
+AES_SIZES = (sections.ENVELOPE_BYTES, sections.ENVELOPE_BYTES + 64)
 
 
 def profile_for(base, parts=sections.PART_BYTES):
@@ -16,6 +18,28 @@ def profile_for(base, parts=sections.PART_BYTES):
         raise ValueError('Expected a frozen base predictor fingerprint')
     return sha256(b'ZeroInput balanced public sections v1\0' + base + bytes((count, *parts))
                   + SECTION_LIMIT.to_bytes(2, 'big') + bytes([sections.MAX_TAIL_TOKENS])).digest()
+
+
+def sized_profile_for(base, parts=sections.PART_BYTES):
+    """Bind both public frame sizes and the base layout before deriving any key."""
+    return sha256(b'ZeroInput sized public sections v1\0' + profile_for(base, parts) + bytes(AES_SIZES)).digest()
+
+
+def sized_parts(size, parts=sections.PART_BYTES):
+    """Share the extra padding block across active sections in visible order."""
+    sections.checked_parts(parts)
+    if type(size) is not int or size not in AES_SIZES:
+        raise ValueError('Unsupported public AES envelope size')
+    share, remainder = divmod(size - sections.ENVELOPE_BYTES, sum(length > 0 for length in parts))
+    lengths = []
+    for length in parts:
+        if not length:
+            lengths.append(0)
+            continue
+        lengths.append(length + share + int(remainder > 0))
+        if remainder:
+            remainder -= 1
+    return tuple(lengths)
 
 
 class SectionPath:
@@ -98,14 +122,25 @@ class SectionPath:
 
 
 def encode(openings, envelope, salt, base, root_for_salt, model, *, parts=sections.PART_BYTES):
-    if len(envelope) != sections.ENVELOPE_BYTES or len(salt) != codec.SALT_BYTES:
+    if len(envelope) != sections.ENVELOPE_BYTES:
+        raise ValueError('Invalid rolling fixture frame')
+    return _encode(openings, envelope, salt, profile_for(base, parts), root_for_salt, model, parts, parts)
+
+
+def encode_sized(openings, envelope, salt, base, root_for_salt, model, *, parts=sections.PART_BYTES):
+    lengths = sized_parts(len(envelope), parts)
+    return _encode(openings, envelope, salt, sized_profile_for(base, parts), root_for_salt, model, parts, lengths)
+
+
+def _encode(openings, envelope, salt, profile, root_for_salt, model, parts, lengths):
+    if len(salt) != codec.SALT_BYTES:
         raise ValueError('Invalid rolling fixture frame')
     path = SectionPath(openings, parts, model)
-    key = codec.interval_key(root_for_salt(salt), salt, profile_for(base, parts))
+    key = codec.interval_key(root_for_salt(salt), salt, profile)
     tape = codec.encode_block(salt, path.predict)
     tape += codec.encode_block(bytes([len(envelope)]), path.predict, tape, key, layer=1)
     offset = 0
-    for index, length in enumerate(parts):
+    for index, length in enumerate(lengths):
         if length:
             tape += codec.encode_block(envelope[offset:offset + length], path.predict, tape, key, layer=index + 2)
             path.completed_block = index
@@ -136,6 +171,14 @@ def _read_block(path, tokens, offset, length, key=None, layer=0):
 
 
 def decode(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES):
+    return _decode(carrier, profile_for(base, parts), root_for_salt, model, authenticate, parts, sized=False)
+
+
+def decode_sized(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES):
+    return _decode(carrier, sized_profile_for(base, parts), root_for_salt, model, authenticate, parts, sized=True)
+
+
+def _decode(carrier, profile, root_for_salt, model, authenticate, parts, *, sized):
     codec.visible_bytes(carrier)
     count = sections.checked_parts(parts)
     first, *rest = carrier.split(sections.SECTION_BREAK, count)
@@ -151,14 +194,14 @@ def decode(carrier, base, root_for_salt, model, authenticate, *, parts=sections.
         observed.append(body)
     path = SectionPath(openings, parts, model, observed)
     tokens = tuple(token for body in observed for token in body)
-    profile = profile_for(base, parts)
     salt, offset = _read_block(path, tokens, 0, codec.SALT_BYTES)
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     size, offset = _read_block(path, tokens, offset, 1, key, 1)
-    if size != bytes([sections.ENVELOPE_BYTES]):
+    if not sized and size != bytes([sections.ENVELOPE_BYTES]):
         raise ValueError('Unexpected rolling envelope size')
+    lengths = sized_parts(size[0], parts) if sized else parts
     blocks = []
-    for index, length in enumerate(parts):
+    for index, length in enumerate(lengths):
         if length:
             block, offset = _read_block(path, tokens, offset, length, key, index + 2)
             path.completed_block = index
