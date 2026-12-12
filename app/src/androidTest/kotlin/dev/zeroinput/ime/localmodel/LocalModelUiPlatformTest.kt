@@ -1,7 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
 import android.Manifest
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Point
@@ -10,12 +9,13 @@ import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.text.InputType
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.EditText
@@ -342,10 +342,6 @@ class LocalModelUiPlatformTest {
             DeviceTouch.tapVisible { checkNotNull(microphone()) }
             await(15_000) { !editor.hasWindowFocus() }
             instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_prompt", attempt) })
-            if (arguments.getString("publicLocalSpeechApi29Dialog") == "true") {
-                val deny = attempt == 1 && arguments.getString("publicLocalSpeechDenyFirst") == "true"
-                chooseEmulatorPermission(deny)
-            }
         }
         requestPermission(1)
         if (arguments.getString("publicLocalSpeechDenyFirst") == "true") {
@@ -371,32 +367,13 @@ class LocalModelUiPlatformTest {
                 instrumentation.sendStatus(0, Bundle().apply { putString("dictation_touch", "${position.x},${position.y}") })
                 await(60_000) { editor.editor.text.toString() == "开放时间早上9点至下午5点。" }
             }
-            arguments.getString("publicLocalSilentMic") == "true" -> verifySilentRecorder(editor, position, ::microphone)
-        }
-    }
-
-    private fun chooseEmulatorPermission(deny: Boolean) {
-        check(android.os.Build.VERSION.SDK_INT == 29 && android.os.Build.MODEL.contains("sdk", ignoreCase = true))
-        val automation = instrumentation.uiAutomation
-        val original = automation.serviceInfo
-        val updated = automation.serviceInfo
-        updated.flags = updated.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-        automation.serviceInfo = updated
-        try {
-            val controller = "com.android.permissioncontroller"
-            val id = if (deny) "permission_deny_button" else "permission_allow_button"
-            val end = SystemClock.elapsedRealtime() + 10_000
-            while (SystemClock.elapsedRealtime() < end) {
-                val root = automation.rootInActiveWindow
-                if (root?.packageName == controller) {
-                    val button = root.findAccessibilityNodeInfosByViewId("$controller:id/$id").singleOrNull()
-                    if (button != null && button.isEnabled && button.isVisibleToUser && button.isClickable &&
-                        button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            arguments.getString("publicLocalSilentMic") == "true" -> {
+                verifySilentRecorder(editor, position, ::microphone)
+                if (arguments.getString("publicLocalSpeechInterruptions") == "true") {
+                    verifyRecordingBoundaries(editor, ::microphone)
                 }
-                SystemClock.sleep(100)
             }
-            error("No matching API 29 microphone permission button")
-        } finally { automation.serviceInfo = original }
+        }
     }
 
     private fun verifySilentRecorder(editor: InputFixtureActivity, position: Point, microphone: () -> View?) {
@@ -433,6 +410,115 @@ class LocalModelUiPlatformTest {
             await(7_000) { !recording() && microphone() != null }
             onMain { assertTrue(editor.editor.text.isEmpty()) }
         }
+    }
+
+    /** Dedicated silent emulator only. Keep the pointer down until the IME has revoked capture. */
+    private fun verifyRecordingBoundaries(activity: InputFixtureActivity, microphone: () -> View?) {
+        val original = activity.editor
+        val container = onMain { original.parent as ViewGroup }
+        val imm = checkNotNull(activity.getSystemService(InputMethodManager::class.java))
+        val audio = checkNotNull(context.getSystemService(AudioManager::class.java))
+        val models = graph.localModels
+        val id = LocalModelCatalog.DICTATION_ID
+        val settings = graph.settings
+        val learning = settings.learningEnabled
+        val incognito = settings.incognitoMode
+        val fields = mutableListOf<EditText>()
+        fun recording() = audio.activeRecordingConfigurations.any {
+            it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION
+        }
+        fun idle() = !recording() && models.worker.activeModelId() == null
+        fun verifyField(field: EditText, allowed: Boolean) {
+            await(10_000) {
+                field.hasFocus() && imm.isActive(field) && idle() &&
+                    views().filterIsInstance<ZeroInputView>().singleOrNull()?.dictationSurfaceAvailable == allowed &&
+                    (microphone() != null) == allowed
+            }
+            onMain { assertTrue(original.text.isEmpty() && fields.all { it.text.isEmpty() }) }
+        }
+        fun switch(type: Int, allowed: Boolean, options: Int = 0) {
+            val field = onMain {
+                EditText(activity).apply {
+                    inputType = type
+                    imeOptions = options
+                    isSaveEnabled = false
+                    container.addView(this)
+                    fields.add(this)
+                    check(requestFocus())
+                    imm.showSoftInput(this, 0)
+                }
+            }
+            verifyField(field, allowed)
+        }
+        fun interrupt(action: () -> Unit) {
+            withHeldMicrophone(microphone, ::recording) {
+                assertTrue(models.worker.activeModelId() == id)
+                action()
+                await(7_000) { idle() }
+            }
+            onMain { assertTrue(original.text.isEmpty() && fields.all { it.text.isEmpty() }) }
+        }
+        try {
+            verifyField(original, true)
+            interrupt { awaitRecordingTimeout(activity) }
+            verifyField(original, true)
+            interrupt { switch(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, false) }
+            switch(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, true)
+            interrupt { switch(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, false) }
+            switch(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, true)
+            interrupt { switch(InputType.TYPE_CLASS_TEXT, false, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) }
+            onMain { settings.learningEnabled = false }
+            switch(InputType.TYPE_CLASS_TEXT, true)
+            interrupt { onMain { settings.incognitoMode = true } }
+            verifyField(fields.last(), false)
+            onMain { settings.incognitoMode = false }
+            verifyField(fields.last(), true)
+            interrupt { onMain { settings.localDictationEnabled = false } }
+            verifyField(fields.last(), false)
+            onMain { settings.localDictationEnabled = true }
+            verifyField(fields.last(), true)
+            val files = checkNotNull(models.store.acquire(id) { false }).use { it.files }
+            interrupt {
+                val removed = CountDownLatch(1)
+                models.remove(id) { if (it) removed.countDown() }
+                assertTrue(removed.await(10, TimeUnit.SECONDS))
+            }
+            verifyField(fields.last(), false)
+            assertTrue(files.none { it.exists() })
+        } finally {
+            onMain {
+                fields.forEach(container::removeView)
+                settings.incognitoMode = incognito
+                settings.learningEnabled = learning
+            }
+        }
+    }
+
+    private fun withHeldMicrophone(microphone: () -> View?, recording: () -> Boolean, work: () -> Unit) {
+        val position = onMain {
+            val button = checkNotNull(microphone())
+            val origin = IntArray(2).also(button::getLocationOnScreen)
+            Point(origin[0] + button.width / 2, origin[1] + button.height / 2)
+        }
+        val down = SystemClock.uptimeMillis()
+        tapEvent(position, down, MotionEvent.ACTION_DOWN)
+        try {
+            await(7_000, recording)
+            work()
+        } finally { tapEvent(position, down, MotionEvent.ACTION_UP) }
+    }
+
+    private fun awaitRecordingTimeout(activity: InputFixtureActivity) {
+        val expected = activity.getString(R.string.local_dictation_timed_out)
+        val start = SystemClock.elapsedRealtime()
+        val feedback = instrumentation.uiAutomation.executeAndWaitForEvent({}, { event ->
+            event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                event.packageName == context.packageName && event.text.any { it.toString() == expected }
+        }, 37_000)
+        feedback.recycle()
+        val duration = SystemClock.elapsedRealtime() - start
+        instrumentation.sendStatus(2, Bundle().apply { putLong("recording_timeout_ms", duration) })
+        assertTrue(duration in 28_000L..35_000L)
     }
 
     private fun tapEvent(position: Point, down: Long, action: Int) {

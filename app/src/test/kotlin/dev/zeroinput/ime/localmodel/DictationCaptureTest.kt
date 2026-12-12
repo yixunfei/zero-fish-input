@@ -76,6 +76,30 @@ class DictationCaptureTest {
         assertFalse(microphone.started)
     }
 
+    @Test fun `losing the microphone after audible input closes it and discards the entire clip`() {
+        for (revoked in listOf(false, true)) {
+            val source = object : DictationMicrophone {
+                var closed = false
+                lateinit var captured: ShortArray
+                override fun start() = Unit
+                override fun read(samples: ShortArray, offset: Int, maximum: Int): Int {
+                    captured = samples
+                    if (offset >= 3_200) {
+                        if (revoked) throw SecurityException()
+                        return -6 // AudioRecord.ERROR_DEAD_OBJECT
+                    }
+                    samples.fill(800, offset, offset + maximum)
+                    return maximum
+                }
+                override fun close() { closed = true }
+            }
+            val result = DictationCapture { source }.record(DictationHold { 0 }) { true }
+            assertSame(DictationCaptureResult.Unavailable, result)
+            assertTrue(source.closed)
+            assertTrue(source.captured.all { it == 0.toShort() })
+        }
+    }
+
     private class LabeledPcm(private val value: Short, private val afterRead: (Int) -> Unit) : DictationMicrophone {
         private var reads = 0
         var started = false
