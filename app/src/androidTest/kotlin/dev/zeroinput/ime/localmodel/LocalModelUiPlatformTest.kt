@@ -346,16 +346,16 @@ class LocalModelUiPlatformTest {
         assertTrue("Rewrite must keep the form", form.containsMatchIn(edited))
     }
 
-    // Run prepare and verify on the same disposable offline emulator, rebooting between invocations.
+    // Run prepare, verify and afterRemoval on one disposable offline emulator, rebooting between stages.
     @Test fun independentChoicesSurviveEmulatorReboot() {
         val arguments = InstrumentationRegistry.getArguments()
         val stage = arguments.getString("publicLocalModelReboot")
-        assumeTrue(stage == "prepare" || stage == "verify")
+        assumeTrue(stage in listOf("prepare", "verify", "afterRemoval"))
         check(shell("getprop ro.kernel.qemu").trim() == "1" && "Active default network: none" in shell("dumpsys connectivity"))
         val assistant = LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }
         val keyboardEntry = LocalModelCatalog.entries.single { it.release.id == "qwen3-0-6b" }
         val config = graph.aiConfiguration.read()
-        check(!config.saveConversations && !config.hasActiveKey())
+        check(!config.saveConversations && !config.networkAllowed && !config.hasActiveKey())
         val prepare = stage == "prepare"
         if (prepare) {
             check(!config.enabled && graph.settings.assistantModel.selection == null &&
@@ -372,8 +372,12 @@ class LocalModelUiPlatformTest {
             val previousBoot = checkNotNull(arguments.getString("previousBootCount")).toInt()
             check(previousBoot >= 0 && shell("settings get global boot_count").trim().toInt() > previousBoot)
             check(config.enabled && graph.settings.localAiEnabled)
-            assertTrue(graph.settings.assistantModel.selection == assistant.release.id)
             assertTrue(graph.settings.keyboardModel.selection == keyboardEntry.release.id)
+            if (stage == "afterRemoval") {
+                verifyIndependentRemoval(assistant, keyboardEntry)
+                return
+            }
+            assertTrue(graph.settings.assistantModel.selection == assistant.release.id)
         }
         val activity = launchAssistant()
         try {
@@ -400,6 +404,51 @@ class LocalModelUiPlatformTest {
             assertTrue(graph.settings.assistantModel.selection == assistant.release.id)
             assertTrue(graph.settings.keyboardModel.selection == keyboardEntry.release.id)
         }
+        if (!prepare) {
+            removeFromSettings(assistant)
+            assertTrue(graph.settings.assistantModel.selection == "")
+            assertTrue(graph.settings.keyboardModel.selection == keyboardEntry.release.id)
+            assertTrue(graph.localModels.isInstalled(keyboardEntry.release.id))
+        }
+    }
+
+    private fun verifyIndependentRemoval(removed: LocalModelEntry, retained: LocalModelEntry) {
+        assertTrue(graph.settings.assistantModel.selection == "")
+        assertTrue(graph.localModels.store.installed(removed.release.id) == null)
+        graph.localModels.refresh()
+        await(15_000) { graph.localModels.isInstalled(retained.release.id) }
+        verifyEmptyLocalAssistant()
+        withOfflineKeyboard(retained, choose = false) { editor ->
+            assertTrue("巴黎" in runKeyboardPrompt(retained.name, "after_removal", "法国的首都是哪里？"))
+            onMain { assertTrue(editor.editor.text.isEmpty()) }
+        }
+        // Reinstalling the same public weights must not restore a forgotten choice.
+        installPublicModel(removed)
+        graph.localModels.refresh()
+        await(15_000) { graph.localModels.isInstalled(removed.release.id) }
+        verifyEmptyLocalAssistant()
+        assertTrue(graph.settings.assistantModel.selection == "")
+        assertTrue(graph.settings.keyboardModel.selection == retained.release.id)
+    }
+
+    private fun verifyEmptyLocalAssistant() {
+        val activity = launchAssistant()
+        try {
+            await(15_000) {
+                activity.hasWindowFocus() && views().filterIsInstance<TextView>().any {
+                    it.text == it.context.getString(R.string.local_model_route_setup)
+                }
+            }
+            onMain {
+                assertTrue(views().filterIsInstance<TextView>().any {
+                    it.isEnabled && it.text == it.context.getString(UiR.string.ai_local_choose_model)
+                })
+                assertTrue(!activity.findViewById<View>(UiR.id.ai_assistant_send).isEnabled)
+                assertTrue(activity.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.isEmpty())
+                assertTrue(activity.findViewById<TextView>(UiR.id.ai_assistant_result).text.isEmpty())
+            }
+        } finally { onMain { activity.finish() } }
+        await(10_000) { activity.isDestroyed }
     }
 
     private fun withOfflineKeyboard(entry: LocalModelEntry, choose: Boolean = true, work: (InputFixtureActivity) -> Unit) {
@@ -521,6 +570,22 @@ class LocalModelUiPlatformTest {
         }
     }
 
+    private fun removeFromSettings(entry: LocalModelEntry) {
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            clickView("remove installed model") {
+                it.contentDescription == it.context.getString(R.string.local_model_remove_named, entry.name)
+            }
+            clickView("confirm model removal") {
+                it is TextView && it.contentDescription == null && it.text == it.context.getString(R.string.local_model_remove)
+            }
+            val id = entry.release.id
+            await(15_000) {
+                !graph.localModels.isInstalled(id) && graph.settings.keyboardModel.selection != id &&
+                    graph.settings.assistantModel.selection != id
+            }
+        }
+    }
+
     @Test fun settingsRemoveModelWhileAnExistingReaderKeepsItsLease() = withPublicModel { entry ->
         val id = entry.release.id
         val lease = checkNotNull(graph.localModels.store.acquire(id) { false })
@@ -530,20 +595,11 @@ class LocalModelUiPlatformTest {
             graph.settings.assistantModel.selection = id
         }
         lease.use {
-            ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
-                clickView("remove installed model") {
-                    it.contentDescription == it.context.getString(R.string.local_model_remove_named, entry.name)
-                }
-                clickView("confirm model removal") {
-                    it is TextView && it.contentDescription == null && it.text == it.context.getString(R.string.local_model_remove)
-                }
-                await(15_000) {
-                    !graph.localModels.isInstalled(id) && graph.settings.keyboardModel.selection == "" &&
-                        graph.settings.assistantModel.selection == ""
-                }
-                assertTrue(files.all { it.isFile })
-                assertTrue(graph.localModels.store.acquire(id) { false } == null)
-            }
+            removeFromSettings(entry)
+            assertTrue(graph.settings.keyboardModel.selection == "")
+            assertTrue(graph.settings.assistantModel.selection == "")
+            assertTrue(files.all { it.isFile })
+            assertTrue(graph.localModels.store.acquire(id) { false } == null)
         }
         assertTrue(files.none { it.exists() })
     }
