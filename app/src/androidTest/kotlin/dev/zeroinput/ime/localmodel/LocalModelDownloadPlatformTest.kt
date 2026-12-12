@@ -141,8 +141,8 @@ class LocalModelDownloadPlatformTest {
         ).bufferedReader().use { it.readText() }
         check("Active default network: none" in connectivity) { "Test requires an offline emulator" }
         val entries = LocalModelCatalog.entries
-        assertTrue(entries.filter { it.openForDownloads } == entries.take(4))
-        entries.take(4).forEach(::verifyOfflineRetry)
+        assertTrue(entries.all { it.openForDownloads })
+        entries.forEach(::verifyOfflineRetry)
     }
 
     private fun verifyOfflineRetry(entry: LocalModelEntry) {

@@ -82,7 +82,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("Qwen3-4B-Q4_K_M-00002-of-00002.gguf", 702_421_280,
                     "897ed51c3fda8b719bd2601da7b76bdf28cf4cf883538e11539d8f5b65d0db91"),
             ),
-        ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = false,
+        ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = BuildConfig.DEBUG,
             parameterCount = 4_000_000_000, modelCard = "https://huggingface.co/Qwen/Qwen3-4B",
             upstreamWeights = LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b")),
     )
