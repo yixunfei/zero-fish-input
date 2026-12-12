@@ -10,6 +10,47 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class LocalModelExecutorTest {
+    @Test fun speechPressureStopsCaptureWithoutAReaderAndFollowsOnlyTheCurrentCancellationHook() {
+        val capture = LocalModelExecutor.Task("speech")
+        capture.checkMemory { error("Not recording yet") }
+        capture.beginSpeechWatch().use {
+            capture.checkMemory { false }
+            assertFalse(capture.cancelled)
+            capture.checkMemory { true }
+            capture.checkMemory { error("Recording already stopped") }
+        }
+        assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, capture.stopReason)
+
+        val inference = LocalModelExecutor.Task("speech")
+        var signalled = 0
+        inference.beginSpeechWatch().use {
+            val waiting = inference.registerCancellation { error("No longer waiting for model load") }
+            var running: AutoCloseable? = null
+            inference.checkMemory {
+                waiting.close()
+                running = inference.registerCancellation { signalled++ }
+                true
+            }
+            running?.close()
+            inference.cancel()
+        }
+        assertEquals(1, signalled)
+        assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, inference.stopReason)
+    }
+
+    @Test fun aLateSpeechCheckCannotCancelAClosedScopeOrReplaceTheFirstStopReason() {
+        val task = LocalModelExecutor.Task("speech")
+        val watch = task.beginSpeechWatch()
+        task.checkMemory { watch.close(); true }
+        assertFalse(task.cancelled)
+        task.checkMemory { error("Closed speech scope") }
+        task.beginSpeechWatch().use {
+            watch.close()
+            task.checkMemory { task.cancel(); true }
+        }
+        assertEquals(LocalModelExecutor.Task.Stop.CANCELLED, task.stopReason)
+    }
+
     @Test fun deadlineSignalsTheReaderOnceAndWinsOverLatePressureAndCancellation() {
         val signal = CountDownLatch(1)
         val finished = CountDownLatch(1)

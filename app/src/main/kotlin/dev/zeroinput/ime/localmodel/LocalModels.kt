@@ -242,7 +242,7 @@ internal class LocalModels(
                 lease.use {
                     checkActive(task)
                     if (!hasRuntimeMemory()) throw AiProviderError.LowMemory()
-                    val text = worker.watchTextMemory(task, isLowMemory).use {
+                    val text = watchRuntimeMemory(task).use {
                         LlamaTextRuntime().generate(lease.files.first(), style, request, task) {
                             listener(AiStreamEvent.LocalGenerating)
                         }
@@ -273,6 +273,8 @@ internal class LocalModels(
 
     // Called by explicit inference tasks on the worker, never by the keyboard event path.
     fun hasRuntimeMemory(): Boolean = !isLowMemory()
+
+    fun watchRuntimeMemory(task: LocalModelExecutor.Task): AutoCloseable = worker.watchMemory(task, isLowMemory)
 
     fun cancelChat() { catalog.values.filter { it.chat != null }.forEach { worker.cancel(it.release.id) } }
 

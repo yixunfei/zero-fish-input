@@ -71,6 +71,12 @@ no audio or editor reference. Cancellation invalidates delivery immediately.
 The reservation and lease remain held through native cleanup, including when
 a cancelled load is still returning from session creation.
 
+An independent worker checks Android memory pressure during capture,
+loading and recognition. It receives no audio or editor data. A positive
+check on the same active hold cancels recording or inference and prevents
+commit. Closing that watch invalidates delayed checks. A non-interruptible
+session creation may finish after cancellation, with the lease still held.
+
 The permitted data flow is single-channel 16 kHz PCM to the local recognizer.
 The recorder stops at release, interruption
 or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal

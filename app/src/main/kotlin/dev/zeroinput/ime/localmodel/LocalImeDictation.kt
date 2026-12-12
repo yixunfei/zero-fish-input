@@ -26,7 +26,13 @@ internal class LocalImeDictation(
         val hold = DictationHold(SystemClock::elapsedRealtime)
         val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000) { task ->
             val result = recognize(token, hold, task)
-            main.post { complete(token, if (task.cancelled) Outcome.Failed(State.UNAVAILABLE) else result) }
+            main.post {
+                complete(token, when (task.stopReason) {
+                    LocalModelExecutor.Task.Stop.LOW_MEMORY -> Outcome.Failed(State.LOW_MEMORY)
+                    null -> result
+                    else -> Outcome.Failed(State.UNAVAILABLE)
+                })
+            }
         }
         if (handle == null) {
             render(State.BUSY, 0)
@@ -65,7 +71,9 @@ internal class LocalImeDictation(
                 if (task.cancelled || hold.stopped() != null) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
                 if (!stillHeld(token)) return Outcome.Failed(State.IDLE)
-                SenseVoiceWarmup().use { warmup -> captureAndTranscribe(token, hold, task, lease, warmup) }
+                SenseVoiceWarmup().use { warmup ->
+                    models.watchRuntimeMemory(task).use { captureAndTranscribe(token, hold, task, lease, warmup) }
+                }
             }
         } catch (_: CancellationException) {
             Outcome.Failed(State.IDLE)

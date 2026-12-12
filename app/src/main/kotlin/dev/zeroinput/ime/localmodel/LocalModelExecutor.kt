@@ -32,10 +32,18 @@ internal class LocalModelExecutor : AutoCloseable {
         allowCoreThreadTimeOut(true)
     }
 
-    fun watchTextMemory(task: Task, lowMemory: () -> Boolean): AutoCloseable {
-        require(task.text)
-        val check = memoryChecks.scheduleWithFixedDelay({ task.checkMemory(lowMemory) }, 1, 1, TimeUnit.SECONDS)
-        return AutoCloseable { check.cancel(false) }
+    fun watchMemory(task: Task, lowMemory: () -> Boolean): AutoCloseable {
+        val voice = if (task.text) null else task.beginSpeechWatch()
+        val check = try {
+            memoryChecks.scheduleWithFixedDelay({ task.checkMemory(lowMemory) }, 1, 1, TimeUnit.SECONDS)
+        } catch (error: RejectedExecutionException) {
+            voice?.close()
+            throw error
+        }
+        return AutoCloseable {
+            voice?.close()
+            check.cancel(false)
+        }
     }
 
     fun submit(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? =
@@ -106,6 +114,7 @@ internal class LocalModelExecutor : AutoCloseable {
     internal class Task(val modelId: String, val text: Boolean = false) : AiRequestHandle {
         private val monitor = Any()
         private var onCancel: (() -> Unit)? = null
+        private var speechWatch: Any? = null
 
         enum class Stop { CANCELLED, LOW_MEMORY, TIMEOUT }
 
@@ -114,12 +123,26 @@ internal class LocalModelExecutor : AutoCloseable {
             private set
         val cancelled: Boolean get() = stopReason != null
 
+        // Capture, cold load and ONNX inference share one reservation but have different cancellation hooks.
+        fun beginSpeechWatch(): AutoCloseable = synchronized(monitor) {
+            check(!text && speechWatch == null)
+            val scope = Any()
+            speechWatch = scope
+            AutoCloseable { synchronized(monitor) { if (speechWatch === scope) speechWatch = null } }
+        }
+
+        private fun activeReader(): Any? = when {
+            cancelled -> null
+            text -> onCancel
+            else -> speechWatch
+        }
+
         fun checkMemory(lowMemory: () -> Boolean) {
-            val reader = synchronized(monitor) { if (text) onCancel else null } ?: return
+            val reader = synchronized(monitor) { activeReader() } ?: return
             if (!lowMemory()) return
             synchronized(monitor) {
                 // The model may have finished or the user may have stopped it during the query.
-                if (onCancel === reader) stop(Stop.LOW_MEMORY)
+                if (activeReader() === reader) stop(Stop.LOW_MEMORY)
             }
         }
 

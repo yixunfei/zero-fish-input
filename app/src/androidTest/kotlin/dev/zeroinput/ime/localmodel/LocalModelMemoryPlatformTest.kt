@@ -53,6 +53,11 @@ class LocalModelMemoryPlatformTest {
                 awaitInstalled(models, speech)
                 verifyDictationDiscardsRecordedAudio(models, synthetic)
             }
+            val pressure = AtomicBoolean()
+            LocalModels(isolated, isLowMemory = pressure::get).use { models ->
+                awaitInstalled(models, speech, text)
+                verifyPressureWhileHoldingAndSwitchToText(models, pressure)
+            }
         } finally { assertTrue(root.deleteRecursively()) }
     }
 
@@ -105,6 +110,30 @@ class LocalModelMemoryPlatformTest {
         assertTrue(fixture.buffer?.all { it == 0.toShort() } == true)
     }
 
+    private fun verifyPressureWhileHoldingAndSwitchToText(models: LocalModels, pressure: AtomicBoolean) {
+        val fixture = AudibleFixture()
+        val idle = CountDownLatch(1)
+        models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+            verifyDictationPressure(models, open = { fixture }) {
+                assertTrue(fixture.ready.await(10, TimeUnit.SECONDS))
+                assertEquals(speech.release.id, models.worker.activeModelId())
+                // No release gesture. A live pressure check must stop the recorder itself.
+                pressure.set(true)
+                assertTrue("Recording continued under memory pressure", fixture.closed.await(5, TimeUnit.SECONDS))
+            }
+            assertTrue(idle.await(10, TimeUnit.SECONDS))
+        }
+        assertTrue(fixture.buffer?.all { it == 0.toShort() } == true)
+        pressure.set(false)
+        val events = ArrayBlockingQueue<AiStreamEvent>(1)
+        val request = LocalTextRequest(text.release.id, AiAction.ASK, "What is the capital of France?")
+        val handle = models.generate(request) { if (it != AiStreamEvent.LocalGenerating) events.offer(it) }
+        try {
+            val reply = events.poll(40, TimeUnit.SECONDS) as? AiStreamEvent.Completed
+            assertTrue(reply?.text?.contains("Paris", ignoreCase = true) == true)
+        } finally { handle.cancel() }
+    }
+
     private fun verifyDictationPressure(models: LocalModels, open: () -> DictationMicrophone?,
         beforeResult: (LocalImeDictation) -> Unit) {
         val states = ArrayBlockingQueue<LocalImeDictation.State>(1)
@@ -127,6 +156,7 @@ class LocalModelMemoryPlatformTest {
 
     private class AudibleFixture : DictationMicrophone {
         val ready = CountDownLatch(1)
+        val closed = CountDownLatch(1)
         var buffer: ShortArray? = null
             private set
 
@@ -139,6 +169,6 @@ class LocalModelMemoryPlatformTest {
             return maximum
         }
 
-        override fun close() = Unit
+        override fun close() = closed.countDown()
     }
 }

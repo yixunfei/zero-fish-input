@@ -71,6 +71,13 @@ native reader and lease before reporting low memory without partial output.
 The app keeps the installed weights and lets the user retry explicitly.
 This is best effort. Android can still reclaim the process between checks.
 
+Dictation uses the same background memory checks once the editor has
+authorized capture. The watcher covers one hold, including cold loading
+and inference. A low-memory signal stops capture even if the user has
+not released Space. During decoding it signals the current ONNX run.
+The watcher ends before cleanup. A pending check cannot cancel a later
+hold, and the exclusive model reservation still covers native cleanup.
+
 Dictation has an independent switch that starts off. The permission activity
 returns without starting a recording. The keyboard requires a fresh long
 press on Space. A short tap retains ordinary keyboard behavior. Sliding off the
