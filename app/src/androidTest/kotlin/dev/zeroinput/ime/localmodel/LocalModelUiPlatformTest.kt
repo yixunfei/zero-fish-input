@@ -214,6 +214,65 @@ class LocalModelUiPlatformTest {
 
     private fun showsStatus(label: Int) = views().filterIsInstance<TextView>().any { it.text.toString() == it.context.getString(label) }
 
+    @Test fun restartingTheSameEditorRevokesLocalGenerationAndPreviewButKeepsTheModel() = withPublicModel { entry ->
+        withOfflineKeyboard(entry) { activity ->
+            val field = activity.editor
+            val imm = activity.getSystemService(InputMethodManager::class.java)
+            val service = onMain { keyboardService(keyboard()) }
+            val options = onMain { field.imeOptions }
+            fun restart(flags: Int) {
+                onMain {
+                    if (field.imeOptions != flags) field.imeOptions = flags
+                    imm.restartInput(field)
+                }
+            }
+            fun verifyCleared() {
+                val panel = keyboard()
+                assertTrue("Binding change must not require a new IME service", keyboardService(panel) === service)
+                assertTrue(field.text.isEmpty())
+                assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.isEmpty())
+                assertTrue(panel.findViewById<TextView>(UiR.id.ai_result_text).text.isEmpty())
+                assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+            }
+            fun reopen() {
+                clickView("reopen local panel") { it.contentDescription == it.context.getString(UiR.string.ai_open) }
+                await(15_000) {
+                    keyboard().isAiEditing && keyboard().findViewById<View>(UiR.id.ai_model_button).let {
+                        it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
+                    }
+                }
+                onMain { verifyCleared() }
+            }
+
+            val submit = onMain {
+                keyboard().onAiDraftChanged(KeyboardAction.LiteralText("List the integers from 1 to 200 in order."))
+                walk(keyboard()).filterIsInstance<TextView>().single { it.text == it.context.getString(UiR.string.ai_submit) }
+            }
+            await(15_000) { submit.isEnabled }
+            onMain { assertTrue(submit.performClick() && !submit.isEnabled) }
+            await(90_000) { showsStatus(UiR.string.ai_generating) && graph.localModels.worker.activeModelId() == entry.release.id }
+            // Same package, view, text, flags and cursor. Only the Android binding changes.
+            restart(options)
+            await(10_000) { views().filterIsInstance<ZeroInputView>().singleOrNull()?.isAiOpen == false }
+            reopen()
+            await(15_000) { graph.localModels.worker.activeModelId() == null }
+            instrumentation.waitForIdleSync()
+            onMain { verifyCleared() }
+            assertTrue("巴黎" in runKeyboardPrompt(entry.name, "after_restart", "法国的首都是哪里？"))
+
+            restart(options or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+            await(10_000) {
+                views().any { it.contentDescription == it.context.getString(UiR.string.ai_entry_unavailable) } &&
+                    !keyboard().isAiOpen
+            }
+            onMain { verifyCleared() }
+            restart(options)
+            reopen()
+            assertTrue("北京" in runKeyboardPrompt(entry.name, "after_reauthorization", "中国的首都是哪里？"))
+            onMain { assertTrue(field.text.isEmpty()) }
+        }
+    }
+
     @Test fun queuedLocalTimeoutKeepsTheKeyboardDraftForExplicitRetry() = withPublicModel { entry ->
         withOfflineKeyboard(entry) { editor ->
             val panel = onMain { keyboard() }
