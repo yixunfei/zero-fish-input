@@ -7,6 +7,7 @@ import android.graphics.Point
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Debug
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.text.InputType
@@ -209,6 +210,68 @@ class LocalModelUiPlatformTest {
                 assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.isEmpty())
                 assertTrue(editor.editor.text.toString() == "AB")
             }
+        }
+    }
+
+    @Test fun keyboardContinuesAfterIdlePreviewAndUnsentDraft() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalIdleProbe") == "true")
+        withPublicModel { entry ->
+            withOfflineKeyboard(entry) { editor ->
+                val panel = onMain { keyboard() }
+                val first = "中国的首都是哪里？"
+                val next = "法国的首都是哪里？"
+                val answer = runKeyboardPrompt(entry.name, "before_idle", first)
+                assertTrue("北京" in answer)
+                verifyIdlePanel(panel, editor, entry, "preview")
+                onMain {
+                    assertTrue(panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+                    assertTrue(panel.findViewById<TextView>(UiR.id.ai_result_text).text.toString() == answer)
+                    assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick())
+                    repeat(first.length) { panel.onAiDraftChanged(KeyboardAction.Backspace) }
+                    panel.onAiDraftChanged(KeyboardAction.LiteralText(next))
+                }
+                verifyIdlePanel(panel, editor, entry, "draft")
+                val followUp = submitKeyboardPrompt(entry.name, "after_idle", next)
+                assertTrue("巴黎" in followUp && "北京" !in followUp)
+                onMain { assertTrue(keyboard() === panel && panel.isAiOpen) }
+                insertKeyboardPreview(editor, followUp)
+            }
+        }
+    }
+
+    private fun verifyIdlePanel(panel: ZeroInputView, editor: InputFixtureActivity, entry: LocalModelEntry, phase: String) {
+        val worker = graph.localModels.worker
+        await(10_000) { worker.activeModelId() == null }
+        val interrupted = CountDownLatch(1)
+        val listener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) = interrupted.countDown()
+        }
+        fun checkPanel() = onMain {
+            assertTrue(editor.hasWindowFocus() && editor.editor.text.isEmpty())
+            assertTrue(keyboard() === panel && panel.isAttachedToWindow && panel.isAiOpen)
+            val model = panel.findViewById<View>(UiR.id.ai_model_button)
+            assertTrue(model.contentDescription == model.context.getString(UiR.string.ai_switch_named_model, entry.name))
+        }
+        checkPanel()
+        onMain { panel.addOnAttachStateChangeListener(listener) }
+        try {
+            worker.observeUsage { if (worker.activeModelId() != null) interrupted.countDown() }.use {
+                val before = Debug.getPss()
+                val started = SystemClock.elapsedRealtime()
+                // Exceed the text deadline without polling the UI or generating touch events.
+                assertTrue("Keyboard detached or model started while idle", !interrupted.await(125, TimeUnit.SECONDS))
+                instrumentation.sendStatus(0, Bundle().apply {
+                    putString("idle_phase", phase)
+                    putLong("idle_ms", SystemClock.elapsedRealtime() - started)
+                    putLong("before_idle_pss_kib", before)
+                    putLong("after_idle_pss_kib", Debug.getPss())
+                })
+                checkPanel()
+                assertTrue(interrupted.count == 1L && worker.activeModelId() == null)
+            }
+        } finally {
+            onMain { panel.removeOnAttachStateChangeListener(listener) }
         }
     }
 
@@ -478,6 +541,10 @@ class LocalModelUiPlatformTest {
 
     private fun runKeyboardPrompt(model: String, operation: String, text: String): String {
         onMain { keyboard().onAiDraftChanged(KeyboardAction.LiteralText(text)) }
+        return submitKeyboardPrompt(model, operation, text)
+    }
+
+    private fun submitKeyboardPrompt(model: String, operation: String, text: String): String {
         fun submitButton() = walk(keyboard()).filterIsInstance<TextView>().single {
             it.text == it.context.getString(UiR.string.ai_submit)
         }
