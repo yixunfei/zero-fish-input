@@ -118,6 +118,15 @@ storage and verification failures on the affected model row. A retry asks for
 consent again. The status uses local resource strings, without source URLs from
 responses or network exception details.
 
+An explicit offline check verifies the length and SHA-256 of every installed
+file on the storage worker. Leaving settings cancels the scan. Ordinary
+refreshes only inspect the active pointers. A failed check on acquisition
+or during the scan excludes that installation from inference and leaves its
+files available for rechecking, replacement or removal. The in-memory failure
+belongs to the exact installation directory. A stale reader cannot flag a
+replacement with the same fingerprint. After process restart, inference
+verifies the files again before loading them.
+
 ## Model-conditioned carriers
 
 The public interval reference is retained under `tools/local-models/`. It is a

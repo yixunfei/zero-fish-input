@@ -99,7 +99,38 @@ class LocalModelStoreTest {
         abandoned.resolve("partial").writeBytes(weights)
         val reopened = LocalModelStore(root, listOf(release))
         assertNull(reopened.acquire(release.id) { false })
+        assertTrue(reopened.status(release.id).failedCheck)
+        assertThrows(DamagedLocalModel::class.java) { install(reopened, release, altered) }
+        assertTrue(reopened.status(release.id).failedCheck)
+        install(reopened, release, weights)
+        assertFalse(reopened.status(release.id).failedCheck)
         assertFalse(abandoned.exists())
+    }
+
+    @Test fun cancelledVerificationAndOldReadersCannotFlagAReplacement() {
+        val release = gguf(weights)
+        val store = LocalModelStore(temp.newFolder(), listOf(release))
+        install(store, release, weights)
+        assertThrows(CancellationException::class.java) { store.acquire(release.id) { true } }
+        assertFalse(store.status(release.id).failedCheck)
+        val file = checkNotNull(store.acquire(release.id) { false }).use { it.files.single() }
+        file.writeBytes(altered)
+        var replaced = false
+        assertNull(store.acquire(release.id) {
+            if (!replaced) {
+                install(store, release, weights)
+                replaced = true
+            }
+            false
+        })
+        assertTrue(replaced)
+        assertFalse(store.status(release.id).failedCheck)
+        val current = checkNotNull(store.acquire(release.id) { false }).use { it.files.single() }
+        assertTrue(current.delete())
+        assertNull(store.acquire(release.id) { false })
+        assertTrue(store.status(release.id).failedCheck)
+        store.remove(release.id)
+        assertEquals(LocalModelStore.Status(null, false), store.status(release.id))
     }
 
     @Test fun `GGUF shard files must retain reviewed order and stay below two GiB`() {

@@ -23,16 +23,23 @@ internal class LocalModelStore(
     private val monitor = Any()
     private val recovered = mutableSetOf<String>()
     private val leases = mutableMapOf<File, Int>()
+    private val failedChecks = mutableMapOf<String, File>()
     private var installing: Installation? = null
 
     init {
         require(catalog.values.all { versions -> versions.distinctBy { it.fingerprint }.size == versions.size })
     }
 
-    fun installed(id: String): LocalModelRelease? = synchronized(monitor) {
+    data class Status(val release: LocalModelRelease?, val failedCheck: Boolean)
+
+    fun status(id: String): Status = synchronized(monitor) {
         recover(id)
-        readActive(id)?.release
+        val current = readActive(id)
+        if (current == null) return Status(null, Files.exists(activeFile(id).toPath(), NOFOLLOW_LINKS))
+        Status(current.release, failedChecks[id] == current.directory)
     }
+
+    fun installed(id: String): LocalModelRelease? = status(id).release
 
     /** open supplies only the reviewed installed files after any archive checks. */
     fun install(
@@ -80,6 +87,7 @@ internal class LocalModelStore(
                 checkActive()
                 Files.move(staging.toPath(), destination.toPath(), ATOMIC_MOVE)
                 publish(modelRoot, destination.name, release.fingerprint, ::checkActive)
+                failedChecks.remove(id)
             }
         } finally {
             synchronized(monitor) {
@@ -104,16 +112,21 @@ internal class LocalModelStore(
         try {
             for ((index, spec) in current.release.files.withIndex()) {
                 val file = files[index]
-                if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) || file.length() != spec.bytes) return null
+                if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) || file.length() != spec.bytes) throw DamagedLocalModel()
                 file.inputStream().use { source -> verify(source, spec, { active(cancelled) }) }
             }
             synchronized(monitor) {
                 active(cancelled)
                 if (readActive(id) != current) return null
+                failedChecks.remove(id)
                 acquired = true
                 return lease
             }
         } catch (_: IOException) {
+            synchronized(monitor) {
+                active(cancelled)
+                if (readActive(id) == current) failedChecks[id] = current.directory
+            }
             return null
         } finally {
             if (!acquired) lease.close()
@@ -125,6 +138,7 @@ internal class LocalModelStore(
         recover(id)
         installing?.takeIf { it.id == id }?.removed = true
         Files.deleteIfExists(activeFile(id).toPath())
+        failedChecks.remove(id)
         collect(id, null)
     }
 

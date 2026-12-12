@@ -35,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import dev.zeroinput.ime.ui.R as UiR
@@ -226,6 +227,64 @@ class LocalModelUiPlatformTest {
         await(15_000) { keyboard().findViewById<View>(UiR.id.ai_insert_result)?.isEnabled == true }
         onMain { assertTrue(keyboard().findViewById<View>(UiR.id.ai_insert_result).performClick()) }
         await(15_000) { editor.editor.text.toString() == preview }
+    }
+
+    @Test fun checkingAnInstalledModelDetectsAndRecoversFromSameSizeCorruption() = withPublicModel { entry ->
+        val models = graph.localModels
+        val id = entry.release.id
+        val file = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
+        fun flipLastByte() = RandomAccessFile(file, "rw").use { data ->
+            val position = data.length() - 1
+            data.seek(position)
+            val original = data.readUnsignedByte()
+            data.seek(position)
+            data.writeByte(original xor 1)
+        }
+        fun hasStatus(label: Int) = views().filterIsInstance<TextView>().any { it.text.endsWith(it.context.getString(label)) }
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            await(10_000) { hasStatus(R.string.local_model_installed) }
+            flipLastByte()
+            click(R.string.local_model_check)
+            await(90_000) { hasStatus(R.string.local_model_damaged) && !models.isInstalled(id) }
+            assertTrue(models.installedChatModels().none { it.release.id == id })
+            assertTrue(file.isFile)
+            flipLastByte()
+            click(R.string.local_model_check)
+            await(90_000) { hasStatus(R.string.local_model_installed) && models.isInstalled(id) }
+            assertTrue(models.installedChatModels().any { it.release.id == id })
+        }
+    }
+
+    @Test fun damagedSpeechTableRequiresConfirmationBeforeAnotherDownload() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicSpeechRepairProbe") == "true")
+        check("Active default network: none" in shell("dumpsys connectivity"))
+        val models = graph.localModels
+        val id = LocalModelCatalog.DICTATION_ID
+        val entry = LocalModelCatalog.entries.single { it.release.id == id }
+        check(models.store.status(id) == LocalModelStore.Status(null, false))
+        val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
+        try {
+            models.store.install(entry.release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
+            models.refresh()
+            await(15_000) { models.isInstalled(id) }
+            val table = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
+            check(table.delete())
+            ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+                click(R.string.local_model_check)
+                await(60_000) { !models.isInstalled(id) && models.status(id)?.failedCheck == true }
+                clickView("download the damaged model again") {
+                    it.contentDescription == it.context.getString(R.string.local_model_download_named, entry.name)
+                }
+                await(10_000) { views().filterIsInstance<TextView>().any {
+                    it.id == android.R.id.message && it.text.contains(checkNotNull(entry.source).license.displayName)
+                } }
+                click(R.string.cancel)
+                assertTrue(models.store.installed(id) == entry.release && !table.exists())
+            }
+        } finally {
+            models.store.remove(id)
+            models.refresh()
+        }
     }
 
     @Test fun settingsRemoveModelWhileAnExistingReaderKeepsItsLease() = withPublicModel { entry ->

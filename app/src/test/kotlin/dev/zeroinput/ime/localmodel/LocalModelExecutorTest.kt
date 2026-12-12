@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -9,6 +10,28 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class LocalModelExecutorTest {
+    @Test fun usageStaysVisibleDuringCancellationUntilTheWorkerReleasesItsReader() {
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val idle = CountDownLatch(1)
+        LocalModelExecutor().use { executor ->
+            executor.observeUsage {
+                if (executor.activeModelId() == null) idle.countDown() else started.countDown()
+            }.use {
+                val handle = checkNotNull(executor.submitText("first", 5_000) { finish.await(5, TimeUnit.SECONDS) })
+                try {
+                    assertTrue(started.await(2, TimeUnit.SECONDS))
+                    handle.cancel()
+                    assertEquals("first", executor.activeModelId())
+                } finally {
+                    finish.countDown()
+                }
+                assertTrue(idle.await(2, TimeUnit.SECONDS))
+                assertNull(executor.activeModelId())
+            }
+        }
+    }
+
     @Test fun cancellationKeepsOtherModelsOutUntilTheNativeReaderCloses() {
         val running = CountDownLatch(1)
         val cancelled = CountDownLatch(1)

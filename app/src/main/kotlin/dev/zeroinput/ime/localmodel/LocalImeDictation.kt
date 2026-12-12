@@ -64,7 +64,7 @@ internal class LocalImeDictation(
     }
 
     private fun runRecognition(audio: DictationCaptureResult.Audio, task: LocalModelExecutor.Task): Outcome = try {
-        val lease = models.store.acquire(LocalModelCatalog.DICTATION_ID) { task.cancelled }
+        val lease = models.acquireForInference(LocalModelCatalog.DICTATION_ID, task)
         lease?.use {
             when {
                 task.cancelled -> Outcome.Failed(State.IDLE)

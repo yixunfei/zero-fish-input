@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
 import dev.zeroinput.ai.api.AiRequestHandle
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -12,6 +13,15 @@ internal class LocalModelExecutor : AutoCloseable {
     private var active: Task? = null
     private var waiting: Task? = null
     private var closed = false
+    private val usageListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun activeModelId(): String? = synchronized(monitor) { active?.modelId }
+
+    fun observeUsage(listener: () -> Unit): AutoCloseable {
+        usageListeners += listener
+        return AutoCloseable { usageListeners -= listener }
+    }
+
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "zeroinput-local-model") }
     private val deadlines = ScheduledThreadPoolExecutor(1) { Thread(it, "zeroinput-local-model-deadline") }
         .apply { removeOnCancelPolicy = true }
@@ -37,10 +47,14 @@ internal class LocalModelExecutor : AutoCloseable {
         }
         try {
             worker.execute {
-                try { work(task) }
+                try {
+                    usageListeners.forEach { it() }
+                    work(task)
+                }
                 finally {
                     deadline.cancel(false)
                     synchronized(monitor) { release(task) }
+                    usageListeners.forEach { it() }
                 }
             }
             task
@@ -71,6 +85,7 @@ internal class LocalModelExecutor : AutoCloseable {
     override fun close() {
         synchronized(monitor) { closed = true }
         cancelActive()
+        usageListeners.clear()
         deadlines.shutdownNow()
         worker.shutdownNow()
     }

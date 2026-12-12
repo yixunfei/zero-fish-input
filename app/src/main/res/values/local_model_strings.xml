@@ -6,6 +6,13 @@
     <string name="local_model_enable_dictation">启用键盘听写</string>
     <string name="local_model_dictation_notice">按住键盘听写键说话，松开后在本机转写。首次允许使用麦克风后，请再按住一次。</string>
     <string name="local_model_check">检查本地模型</string>
+    <string name="local_model_checking">正在检查本地模型…</string>
+    <string name="local_model_check_passed">已安装的模型均已通过校验。</string>
+    <string name="local_model_none_installed">尚未安装本地模型。</string>
+    <string name="local_model_check_busy">暂时无法检查，请稍后重试。</string>
+    <string name="local_model_damaged">模型文件未通过校验，请重新检查或下载。</string>
+    <string name="local_model_in_use">正在使用</string>
+    <string name="local_model_removing">正在删除…</string>
     <string name="local_model_purpose_speech">普通话听写</string>
     <string name="local_model_purpose_text">离线对话、润笔和改写</string>
     <string name="local_model_installed">已安装</string>

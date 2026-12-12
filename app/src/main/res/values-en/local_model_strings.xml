@@ -6,6 +6,13 @@
     <string name="local_model_enable_dictation">Enable keyboard dictation</string>
     <string name="local_model_dictation_notice">Hold the keyboard dictation key to speak. Release it to transcribe on this device. After granting microphone access, press and hold again.</string>
     <string name="local_model_check">Check local models</string>
+    <string name="local_model_checking">Checking local models…</string>
+    <string name="local_model_check_passed">All installed models passed verification.</string>
+    <string name="local_model_none_installed">No local models installed.</string>
+    <string name="local_model_check_busy">Unable to check right now. Try again later.</string>
+    <string name="local_model_damaged">Model files failed verification. Check again or download the model again.</string>
+    <string name="local_model_in_use">In use</string>
+    <string name="local_model_removing">Deleting…</string>
     <string name="local_model_purpose_speech">Mandarin dictation</string>
     <string name="local_model_purpose_text">Offline chat, polishing and rewriting</string>
     <string name="local_model_installed">Installed</string>

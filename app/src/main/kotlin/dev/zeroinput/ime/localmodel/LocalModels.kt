@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 internal data class LocalModelEntry(
@@ -113,21 +114,50 @@ internal class LocalModels(
     val store by lazy {
         LocalModelStore(File(context.noBackupFilesDir, "local-models"), catalog.values.flatMap { listOf(it.release) + it.previousReleases })
     }
-    private val installed = AtomicReference<Map<String, LocalModelRelease>>(emptyMap())
+    private val installations = AtomicReference<Map<String, LocalModelStore.Status>>(emptyMap())
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val management = BoundedExecutors.singleThread("zeroinput-model-storage", 4, idleTimeoutMillis = 15_000)
     private val transfer = AtomicReference<LocalModelTransfer>()
     private val download by lazy { LocalModelDownloadTransport() }
     val worker = LocalModelExecutor()
 
-    fun installedChatModels(): List<LocalModelEntry> = installed.get().keys.mapNotNull { id -> catalog[id]?.takeIf { it.chat != null } }
+    fun installedChatModels(): List<LocalModelEntry> = catalog.values.filter { it.chat != null && isInstalled(it.release.id) }
 
-    fun installedRelease(id: String): LocalModelRelease? = installed.get()[id]
+    fun status(id: String): LocalModelStore.Status? = installations.get()[id]
 
-    fun isInstalled(id: String): Boolean = installedRelease(id) != null
+    fun installedRelease(id: String): LocalModelRelease? = status(id)?.release
+
+    fun isInstalled(id: String): Boolean = status(id)?.let { it.release != null && !it.failedCheck } == true
 
     fun refresh() {
         try { management.execute(::reload) } catch (_: RejectedExecutionException) { /* Refresh on the next foreground request. */ }
+    }
+
+    /** Only an explicit settings check reads all installed files. Ordinary refresh reads pointers. */
+    fun verifyInstalled(completed: () -> Unit): AutoCloseable? {
+        val cancelled = AtomicBoolean()
+        try {
+            management.execute {
+                try {
+                    for (id in catalog.keys) {
+                        if (cancelled.get()) break
+                        store.acquire(id, cancelled::get)?.close()
+                    }
+                } catch (_: CancellationException) {
+                    return@execute
+                } finally {
+                    reload()
+                }
+                if (!cancelled.get()) completed()
+            }
+        } catch (_: RejectedExecutionException) { return null }
+        return AutoCloseable { cancelled.set(true) }
+    }
+
+    fun acquireForInference(id: String, task: LocalModelExecutor.Task): LocalModelStore.Lease? {
+        val lease = store.acquire(id) { task.cancelled }
+        if (lease == null) refresh()
+        return lease
     }
 
     fun remove(id: String, completed: (Boolean) -> Unit) {
@@ -148,8 +178,8 @@ internal class LocalModels(
     }
 
     private fun reload() {
-        val next = catalog.keys.mapNotNull { id -> store.installed(id)?.let { id to it } }.toMap()
-        if (installed.getAndSet(next) != next) listeners.forEach { it() }
+        val next = catalog.keys.associateWith(store::status)
+        if (installations.getAndSet(next) != next) listeners.forEach { it() }
     }
 
     fun install(id: String, progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
@@ -206,7 +236,7 @@ internal class LocalModels(
             val event = try {
                 checkActive(task)
                 if (!hasRuntimeMemory()) throw AiProviderError.LowMemory()
-                val lease = store.acquire(request.modelId) { task.cancelled }
+                val lease = acquireForInference(request.modelId, task)
                     ?: throw AiProviderError.Configuration("Local AI model is unavailable")
                 lease.use {
                     checkActive(task)

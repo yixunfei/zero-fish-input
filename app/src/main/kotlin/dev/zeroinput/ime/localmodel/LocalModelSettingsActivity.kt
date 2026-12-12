@@ -19,7 +19,11 @@ import java.text.NumberFormat
 class LocalModelSettingsActivity : AppCompatActivity() {
     private val graph get() = (application as ZeroInputApplication).graph
     private lateinit var list: LinearLayout
+    private lateinit var checkButton: Button
     private var observer: AutoCloseable? = null
+    private var usageObserver: AutoCloseable? = null
+    private var verification: AutoCloseable? = null
+    private var removingId: String? = null
     private var confirmation: androidx.appcompat.app.AlertDialog? = null
     private var download: LocalModelTransfer? = null
     private var downloadingId: String? = null
@@ -53,10 +57,11 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             }
         })
         content.addView(TextView(this).apply { setText(R.string.local_model_dictation_notice) })
-        content.addView(Button(this).apply {
+        checkButton = Button(this).apply {
             setText(R.string.local_model_check)
-            setOnClickListener { graph.localModels.refresh() }
-        })
+            setOnClickListener { checkInstalledModels() }
+        }
+        content.addView(checkButton)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(list)
         setContentView(ScrollView(this).apply {
@@ -68,6 +73,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         observer = graph.localModels.observe { runOnUiThread { if (observer != null) render() } }
+        usageObserver = graph.localModels.worker.observeUsage { runOnUiThread { if (usageObserver != null) render() } }
         graph.localModels.refresh()
         render()
     }
@@ -75,6 +81,11 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     override fun onStop() {
         confirmation?.dismiss()
         revision++
+        verification?.close()
+        verification = null
+        removingId = null
+        usageObserver?.close()
+        usageObserver = null
         download?.cancel()
         download = null
         downloadingId = null
@@ -86,15 +97,25 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     private fun render() {
         list.removeAllViews()
         val format = bytesFormat()
+        val available = download == null && removingId == null && verification == null
+        checkButton.isEnabled = available
+        checkButton.setText(if (verification == null) R.string.local_model_check else R.string.local_model_checking)
+        val inUse = graph.localModels.worker.activeModelId()
         LocalModelCatalog.entries.forEach { entry ->
             val release = entry.release
-            val installed = graph.localModels.installedRelease(release.id)
+            val state = graph.localModels.status(release.id)
+            val installed = state?.release
+            val damaged = state?.failedCheck == true
             val update = installed != null && installed.fingerprint != release.fingerprint && entry.openForDownloads
             list.addView(TextView(this).apply { text = entry.name; textSize = 19f })
             list.addView(TextView(this).apply {
                 val status = when {
                     downloadingId == release.id -> getString(R.string.local_model_download_progress,
                         (downloadedBytes * 100 / release.downloadBytes).coerceIn(0, 100).toInt())
+                    removingId == release.id -> getString(R.string.local_model_removing)
+                    state == null -> getString(R.string.local_model_checking)
+                    damaged -> getString(R.string.local_model_damaged)
+                    inUse == release.id -> getString(R.string.local_model_in_use)
                     update -> getString(R.string.local_model_update_available)
                     installed != null -> getString(R.string.local_model_installed)
                     entry.openForDownloads -> getString(R.string.local_model_available)
@@ -118,11 +139,13 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                     setOnClickListener { download?.cancel(); isEnabled = false }
                 })
                 else -> {
-                    if (entry.openForDownloads && (installed == null || update)) addDownloadButton(entry, update)
-                    if (installed != null) list.addView(Button(this).apply {
+                    if (state != null && entry.openForDownloads && (installed == null || update || damaged)) {
+                        addDownloadButton(entry, update, available)
+                    }
+                    if (installed != null || damaged) list.addView(Button(this).apply {
                         setText(R.string.local_model_remove)
                         contentDescription = getString(R.string.local_model_remove_named, entry.name)
-                        isEnabled = download == null
+                        isEnabled = available
                         setOnClickListener { confirmRemoval(entry) }
                     })
                 }
@@ -130,10 +153,31 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun addDownloadButton(entry: LocalModelEntry, update: Boolean) = list.addView(Button(this).apply {
+    private fun checkInstalledModels() {
+        val token = ++revision
+        verification = graph.localModels.verifyInstalled {
+            runOnUiThread {
+                if (revision != token) return@runOnUiThread
+                verification = null
+                render()
+                val feedback = when {
+                    LocalModelCatalog.entries.any { graph.localModels.status(it.release.id)?.failedCheck == true } ->
+                        R.string.local_model_damaged
+                    LocalModelCatalog.entries.none { graph.localModels.isInstalled(it.release.id) } ->
+                        R.string.local_model_none_installed
+                    else -> R.string.local_model_check_passed
+                }
+                Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (verification == null) Toast.makeText(this, R.string.local_model_check_busy, Toast.LENGTH_SHORT).show()
+        render()
+    }
+
+    private fun addDownloadButton(entry: LocalModelEntry, update: Boolean, available: Boolean) = list.addView(Button(this).apply {
         setText(if (update) R.string.local_model_update else R.string.local_model_download)
         contentDescription = getString(if (update) R.string.local_model_update_named else R.string.local_model_download_named, entry.name)
-        isEnabled = download == null
+        isEnabled = available
         setOnClickListener { confirmDownload(entry) }
     })
 
@@ -181,7 +225,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         val message = buildString {
             appendLine(purpose(entry))
             appendLine(storageDetails(release, format))
-            if (installed != null && installed.fingerprint != release.fingerprint) {
+            if (installed != null) {
                 appendLine(getString(R.string.local_model_upgrade_storage, format.format(release.installedBytes)))
             }
             append(sourceDetails(entry, source))
@@ -263,9 +307,16 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             .setMessage(getString(R.string.local_model_remove_question, entry.name))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.local_model_remove) { _, _ ->
+                val token = ++revision
+                removingId = entry.release.id
+                render()
                 graph.localModels.remove(entry.release.id) { removed ->
-                    if (!removed) runOnUiThread {
-                        if (observer != null) Toast.makeText(this, R.string.local_model_remove_failed, Toast.LENGTH_SHORT).show()
+                    runOnUiThread {
+                        if (revision != token) return@runOnUiThread
+                        removingId = null
+                        if (removed) downloadFeedback.remove(entry.release.id)
+                        else Toast.makeText(this, R.string.local_model_remove_failed, Toast.LENGTH_SHORT).show()
+                        render()
                     }
                 }
             }.show()
