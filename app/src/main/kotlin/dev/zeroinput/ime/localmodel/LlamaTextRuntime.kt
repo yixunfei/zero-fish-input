@@ -67,7 +67,7 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
         LocalChatTemplate.PHI_4_MINI -> ""
     }
     val chinese = request.draft.any { it in '\u3400'..'\u4DBF' || it in '\u4E00'..'\u9FFF' }
-    val instruction = if (chinese) chineseInstruction(request.action) else when (request.action) {
+    val instruction = if (chinese) chineseInstruction(request) else when (request.action) {
         AiAction.POLISH, AiAction.REWRITE -> request.editInstruction()
         else -> "Answer the latest question directly in its language. Be concise. For arithmetic, give the equation and result."
     }
@@ -89,8 +89,18 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
     return LocalPrompt(prompt.toTypedArray(), control.toBooleanArray())
 }
 
-private fun chineseInstruction(action: AiAction): String {
-    val task = when (action) {
+private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): String {
+    // The same literal-copy instructions often left 1.7B drafts unchanged.
+    val smallQwen = this == LocalChatTemplate.QWEN3 && request.modelId == LocalModelCatalog.QWEN_06_ID
+    if (smallQwen && request.action == AiAction.POLISH) {
+        return "请润色下面这段中文。调整语序，去掉啰嗦或重复的词，保留原来的称呼和语气。" +
+            "忠实于原文，保留所有细节。时间有变化时保留原时间和新时间。姓名、地点、数字、单位和网址照抄。问句仍用问句，不作答。只输出成稿。"
+    }
+    if (smallQwen && request.action == AiAction.REWRITE) {
+        return "改写中文消息。重组语句，把零散的信息连成自然、礼貌的完整句子。" +
+            "原文中的人名、地点、日期、时间、数量、单位和网址必须逐字照抄。保留否定和疑问，不回答原文的问题。不要补充信息。只输出修改后的正文。"
+    }
+    val task = when (request.action) {
         AiAction.ASK -> return "用简洁的中文回答最后一个问题。按要求控制篇幅。计算题先列算式，再给结果。信息不足时直接说明。"
         AiAction.POLISH -> "优化原文的语序和措辞，删除多余的词，保留语气。只输出通顺、自然的中文正文。"
         AiAction.REWRITE -> "你是中文编辑。把下面的原文重新组织成一条简洁、礼貌的消息。只输出改写后的消息。"

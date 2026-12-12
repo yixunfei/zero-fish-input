@@ -128,6 +128,51 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
+    @Test fun smallQwenPolishKeepsTheDirectionOfAChangeAndTheQuestion() = withSmallQwen { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_polish)
+            val draft = "能帮我确认一下吗，7月9日改成7月19日了，对吗？"
+            val polished = runAssistantPrompt(assistant, entry.name, "polish_date_change", draft)
+            val oldDate = polished.indexOf("7月9日")
+            val newDate = polished.indexOf("7月19日")
+            assertTrue("Keep both dates in their original order", oldDate >= 0 && newDate > oldDate)
+            val relation = polished.substring(oldDate + "7月9日".length, newDate).trim()
+            val change = Regex("(?:已|已经)?(?:调整|变更|更改|改|推迟|延后)(?:为|到|成|至)").matches(relation)
+            val question = '？' in polished
+            val revised = polished.trim() != draft
+            assertTrue("Date edit: change=$change, question=$question, revised=$revised, " +
+                "adjustment=${"调整" in relation}, postponement=${"推迟" in relation}, range=${relation == "至" || relation == "到"}",
+                change && question && revised)
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun smallQwenKeyboardRewriteKeepsBothQuantitiesAndTheQuestion() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_rewrite)
+            val draft = "面包每袋8.50元。要4袋。小齐可以先垫付吗？"
+            val edited = runKeyboardPrompt(entry.name, "rewrite_amounts", draft)
+            assertTrue("Keep the price and number of bags", "8.50元" in edited && "4袋" in edited)
+            assertTrue("Do not answer the question", "小齐" in edited && "垫付" in edited && '？' in edited)
+            assertTrue("Combine fragments into a message", edited.trim() != draft)
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
+    @Test fun smallQwenPolishKeepsTheCompleteLinkAndTheQuestion() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_polish)
+            val link = "https://example.org/a-b?qty=4&lang=zh"
+            val draft = "请确认链接 $link 能打开吗？"
+            val edited = runKeyboardPrompt(entry.name, "polish_link", draft)
+            assertTrue("Keep the entire public URL once", edited.split(link).size == 2)
+            assertTrue("Keep the question", '？' in edited)
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
     @Test fun offlineAssistantRewritesTheEnglishDraftAndKeepsItsFacts() = withPublicModel { entry ->
         val assistant = launchAssistant()
         try {
@@ -921,6 +966,12 @@ class LocalModelUiPlatformTest {
         val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
         graph.localModels.store.install(entry.release, { fixtures.resolve(it.name).inputStream() },
             { GgufMetadata.verify(it, architecture) }, { false }, {})
+    }
+
+    private fun withSmallQwen(work: (LocalModelEntry) -> Unit) {
+        val arguments = InstrumentationRegistry.getArguments()
+        assumeTrue((arguments.getString("publicLocalModelUiId") ?: LocalModelCatalog.QWEN_06_ID) == LocalModelCatalog.QWEN_06_ID)
+        withPublicModel(work)
     }
 
     private fun withPublicModel(work: (LocalModelEntry) -> Unit) {

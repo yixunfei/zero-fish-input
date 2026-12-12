@@ -45,6 +45,7 @@ internal data class LocalModelWeightOrigin(val repository: String, val revision:
 
 internal object LocalModelCatalog {
     const val DICTATION_ID = "sensevoice-small-2024"
+    const val QWEN_06_ID = "qwen3-0-6b"
 
     val entries = listOf(
         LocalModelEntry("SenseVoiceSmall", LocalModelRelease(
@@ -57,7 +58,7 @@ internal object LocalModelCatalog {
         ), null, LocalModelSource("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
             "2365baeacb507f821a0c8120fcee3d484dba7a07", LocalModelLicense.FUN_ASR_1_1), openForDownloads = BuildConfig.DEBUG,
             parameterCount = 234_000_000, modelCard = "https://huggingface.co/FunAudioLLM/SenseVoiceSmall"),
-        qwen("0.6B", "qwen3-0-6b", 600_000_000, 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+        qwen("0.6B", QWEN_06_ID, 600_000_000, 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
             "50968a4468ef4233ed78cd7c3de230dd1d61a56b"),
         qwen("1.7B", "qwen3-1-7b", 1_700_000_000, 1_107_409_472, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
             "d7f544eead698dbd1f15126ef60b45a1e1933222"),
@@ -93,7 +94,7 @@ internal object LocalModelCatalog {
             digest(QWEN_CHAT_CONTRACT),
             listOf(LocalModelFile("$name-Q4_K_M.gguf", bytes, hash)),
         ), LocalChatTemplate.QWEN3, LocalModelSource("unsloth/$name-GGUF", revision, LocalModelLicense.APACHE_2),
-            openForDownloads = BuildConfig.DEBUG && id in setOf("qwen3-0-6b", "qwen3-1-7b"), parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name")
+            openForDownloads = BuildConfig.DEBUG && id in setOf(QWEN_06_ID, "qwen3-1-7b"), parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name")
     }
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()

@@ -46,6 +46,14 @@ contain no draft or history.
 Chinese questions ask for a concise answer and a calculation for arithmetic.
 Chinese editing prompts distinguish polishing from restructuring, instruct
 the model to preserve facts and repeat the action immediately before the draft.
+Qwen3-0.6B uses separate Chinese editing instructions. Polishing asks for
+both the previous and revised times and retains questions. Rewriting asks
+for complete sentences, keeping negation, questions, names, quantities,
+units and URLs. These instructions apply only to the current editing task.
+Tests use public messages to check date order, question marks, decimal
+amounts and complete URLs. The user must still review the preview. The
+larger models retain their prompts because a more literal copying instruction
+often caused Qwen3-1.7B to return the original message unchanged.
 The v3 Qwen and Phi chat contracts ask the model to rewrite non-Han drafts in
 its own words and turn fragments into complete sentences. The prior contract
 could return English notes verbatim. Both editing actions still direct the
