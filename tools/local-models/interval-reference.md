@@ -1096,6 +1096,15 @@ no carrier for the independent Windows receiver. The earlier wider-row run
 used a different profile and input slice, so the comparison cannot measure
 the effect of grouping on capacity.
 
+In a paired check, offline Android replayed the same 84-token ordinary
+excerpt under both rules. Its 85 native rankings matched the prior Android
+and Windows runs. The previous rules admitted 16 observed tokens, with
+0.292909 bits of cumulative observed information. Grouping admitted all 84
+with 30.313482 bits on this exact path. It changed 34 integer rows and used
+51 additional native rankings for lookahead. This fixed-path measurement
+demonstrates that the character boundary blocked a real continuation. It
+does not establish that a sender can encode an arbitrary 26-byte payload.
+
 An authored case plan can declare the protected fact challenge for its exact
 profile. The default challenge requires a modified opening to reproduce the
 original ciphertext and fail authentication. A `source-conditioned` plan
