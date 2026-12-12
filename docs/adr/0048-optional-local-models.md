@@ -48,11 +48,15 @@ native model. The app keeps the installed weights and lets the user retry
 explicitly.
 
 Dictation has an independent switch that starts off. The permission activity
-returns without starting a recording. The keyboard requires another press.
-While the key shows preparation, the worker verifies the installed weights
+returns without starting a recording. The keyboard requires a fresh long
+press on Space. A short tap retains ordinary keyboard behavior. Sliding off the
+key cancels recording. While the keyboard header shows preparation, the worker verifies the installed weights
 and token table and obtains a fresh session check from the IME thread.
 Releasing the key during preparation cancels the request. The timer starts
-when the recorder starts. The keyboard holds mono 16 kHz PCM in memory for
+when the recorder starts. A single background thread can then prepare the
+session under the existing exclusive reservation. The header shows recording
+time, pending model loading and local transcription without moving the keys.
+The keyboard holds mono 16 kHz PCM in memory for
 at most 30 seconds. A regular release permits
 transcription. Cancellation, an ineligible editor, a lost binding or an expired
 hold discards the recording. Transcription rechecks the editor and interaction
@@ -96,8 +100,10 @@ All 29 model ranges reached the approved CDN through the Hugging Face origin
 and combined to the declared ONNX length and SHA-256. The token table matched
 its own length and SHA-256. This host evidence and direct Android source
 availability are recorded independently. The cellular emulator probe had a
-default route and still timed out before receiving bytes. The availability
-gate continues to require a verified device download.
+default route and still timed out before receiving bytes. An ARM64 tester subsequently
+downloaded and used SenseVoiceSmall in the app. The Debug catalog now also
+allows Qwen3-0.6B for the next device download check. Larger models stay
+pending and Release downloads stay closed.
 
 The catalog pins each file's original name, exact length and SHA-256. The store
 stages and verifies files under `noBackupFilesDir` before switching the active

@@ -18,7 +18,29 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
     internal val boundAction: KeyboardAction? get() = action
     private var longPressed = false
     private var palette: KeyPalette? = null
-    private val longPress = Runnable { if (holding) longPressed = performLongClick() }
+    private var activeVoice: DictationTouch? = null
+    var dictation: DictationTouch? = null
+        set(value) {
+            if (field === value) return
+            cancelTouch()
+            field = value
+            filterTouchesWhenObscured = value != null
+            if (action == KeyboardAction.Space) {
+                contentDescription = context.getString(if (value != null) R.string.dictation_hold else R.string.key_space)
+            }
+            val mic = value?.let { context.getDrawable(R.drawable.ic_dictation_mic)?.mutate()?.apply { setTint(currentTextColor) } }
+            setCompoundDrawablesWithIntrinsicBounds(null, null, null, mic)
+        }
+    private val longPress = Runnable {
+        if (!holding) return@Runnable
+        val voice = dictation
+        if (voice != null && gestureAction == KeyboardAction.Space && isEnabled && isShown) {
+            longPressed = true
+            activeVoice = voice
+            parent.requestDisallowInterceptTouchEvent(true)
+            voice.begin()
+        } else if (isLongClickable) longPressed = performLongClick()
+    }
     var onAction: (KeyboardAction) -> Unit = {}
 
     init {
@@ -37,7 +59,9 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
         if (action != spec.action && !(preserveCaseGesture && holding && sameLetter)) { revision++; cancelTouch() }
         action = spec.action
         if (text != spec.label) text = spec.label
-        contentDescription = spec.contentDescription
+        contentDescription = if (action == KeyboardAction.Space && dictation != null) {
+            context.getString(R.string.dictation_hold)
+        } else spec.contentDescription
         isEnabled = spec.enabled
     }
 
@@ -67,15 +91,17 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
                 isPressed = true
                 gestureRevision = revision
                 gestureAction = action
-                if (isLongClickable) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                if (isLongClickable || dictation != null) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> if (!inside(event)) cancelTouch()
+            MotionEvent.ACTION_MOVE -> if (!inside(event) || dictation != null && !onKey(event)) cancelTouch()
+            MotionEvent.ACTION_POINTER_DOWN -> disarmVoice()
             MotionEvent.ACTION_UP -> {
                 val click = holding && !longPressed && inside(event)
                 holding = false
                 isPressed = false
                 removeCallbacks(longPress)
                 // View's posted PerformClick can sit behind another frame and queued keys.
+                finishVoice(onKey(event))
                 if (click) performClick()
                 cancelTouch()
             }
@@ -84,7 +110,33 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
         return true
     }
 
+    private fun onKey(event: MotionEvent) = event.x >= 0 && event.y >= 0 && event.x < width && event.y < height
+
+    fun disarmVoice() {
+        if (dictation != null) removeCallbacks(longPress)
+        if (activeVoice != null) cancelTouch()
+    }
+
+    private fun finishVoice(released: Boolean) {
+        val voice = activeVoice ?: return
+        activeVoice = null
+        parent?.requestDisallowInterceptTouchEvent(false)
+        voice.end(released)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus && dictation != null) cancelTouch()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onFilterTouchEventForSecurity(event: MotionEvent): Boolean {
+        val accepted = super.onFilterTouchEventForSecurity(event)
+        if (!accepted) cancelTouch()
+        return accepted
+    }
+
     fun cancelTouch() {
+        finishVoice(false)
         holding = false
         isPressed = false
         gestureRevision = null

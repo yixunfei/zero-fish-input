@@ -75,6 +75,12 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private var symbolSwipeCancelled = false
     private var geometry = emptyList<List<Float>>()
     private val keys = mutableListOf<KeyboardKeyView>()
+    internal var spaceDictation: DictationTouch? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            keys.filter { it.boundAction == KeyboardAction.Space }.forEach { it.dictation = value }
+        }
     private val glide = GlideTouchTracker(this, ::glideKeys)
     private var glideLayout: GlideLayout? = null
     var onGlideStarted: () -> Unit = {}
@@ -171,7 +177,9 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             }
             return true
         }
-        return super.dispatchTouchEvent(event)
+        val handled = super.dispatchTouchEvent(event)
+        if (event.pointerCount > 1 && spaceDictation != null) keys.forEach { it.disarmVoice() }
+        return handled
     }
 
     override fun dispatchDraw(canvas: Canvas) { super.dispatchDraw(canvas); glide.draw(canvas) }
@@ -476,6 +484,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             else original.copy(label = if (shift == Shift.LOCKED) "⇪" else "⇧")
         } else original
         view.bind(spec, preserveCaseGesture)
+        view.dictation = spaceDictation.takeIf { spec.action == KeyboardAction.Space }
         if (original.action == KeyboardAction.Shift) {
             val longPressLabel = if (syllableSelection) R.string.select_single_syllable else R.string.key_caps_lock
             ViewCompat.replaceAccessibilityAction(view, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,

@@ -339,10 +339,20 @@ class LocalModelUiPlatformTest {
         fun microphone() = views().firstOrNull { it.contentDescription == it.context.getString(UiR.string.dictation_hold) }
         fun requestPermission(attempt: Int) {
             await(15_000) { editor.hasWindowFocus() && microphone() != null }
-            DeviceTouch.tapVisible { checkNotNull(microphone()) }
-            await(15_000) { !editor.hasWindowFocus() }
+            // Wait for the system dialog transition and transient permission feedback to leave the key.
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(if (attempt == 1) 500 else 3_000)
+            val point = onMain { spaceCenter(checkNotNull(microphone())) }
+            val down = SystemClock.uptimeMillis()
+            tapEvent(point, down, MotionEvent.ACTION_DOWN)
+            try { await(15_000) { !editor.hasWindowFocus() } }
+            finally { tapEvent(point, down, MotionEvent.ACTION_UP) }
             instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_permission_prompt", attempt) })
         }
+        await(15_000) { editor.hasWindowFocus() && microphone() != null }
+        DeviceTouch.tapVisible { checkNotNull(microphone()) }
+        await(5_000) { editor.editor.text.toString() == " " && editor.hasWindowFocus() }
+        onMain { editor.editor.text.clear() }
         requestPermission(1)
         if (arguments.getString("publicLocalSpeechDenyFirst") == "true") {
             await(30_000) {
@@ -355,12 +365,10 @@ class LocalModelUiPlatformTest {
         }
         await(30_000) { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         await(15_000) { editor.hasWindowFocus() && microphone() != null }
-        SystemClock.sleep(500)
+        SystemClock.sleep(3_000)
         val position = onMain {
             assertTrue(editor.editor.text.isEmpty())
-            val button = checkNotNull(microphone())
-            val origin = IntArray(2).also(button::getLocationOnScreen)
-            Point(origin[0] + button.width / 2, origin[1] + button.height / 2)
+            spaceCenter(checkNotNull(microphone()))
         }
         when {
             arguments.getString("publicLocalSpeechInjection") == "true" -> {
@@ -381,13 +389,23 @@ class LocalModelUiPlatformTest {
         fun recording() = audio.activeRecordingConfigurations.any {
             it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION
         }
-        assertTrue("Granting microphone permission must leave the recorder idle", !recording())
+        fun idle() = !recording() && graph.localModels.worker.activeModelId() == null
+        assertTrue("Granting microphone permission must leave the recorder idle", idle())
+        withHeldMicrophone(microphone, ::recording) { down ->
+            val above = Point(position.x, position.y - onMain { checkNotNull(microphone()).height })
+            tapEvent(above, down, MotionEvent.ACTION_MOVE)
+            await(7_000) { idle() }
+        }
         for (finish in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
             val down = SystemClock.uptimeMillis()
             tapEvent(position, down, MotionEvent.ACTION_DOWN)
             var closedGesture = false
             try {
-                await(7_000) { recording() }
+                await(7_000) {
+                    recording() && views().filterIsInstance<TextView>().any {
+                        it.text == it.context.getString(UiR.string.dictation_elapsed_description, 0)
+                    }
+                }
                 onMain { assertTrue(editor.editor.text.isEmpty()) }
                 SystemClock.sleep(400)
                 if (finish == MotionEvent.ACTION_UP) {
@@ -400,6 +418,7 @@ class LocalModelUiPlatformTest {
                             event.packageName == context.packageName && event.text.any { it.toString() == noSpeech }
                     }, 7_000)
                     feedback.recycle()
+                    SystemClock.sleep(4_000)
                 } else {
                     tapEvent(position, down, finish)
                     closedGesture = true
@@ -407,7 +426,7 @@ class LocalModelUiPlatformTest {
             } finally {
                 if (!closedGesture) tapEvent(position, down, MotionEvent.ACTION_CANCEL)
             }
-            await(7_000) { !recording() && microphone() != null }
+            await(7_000) { idle() && microphone() != null }
             onMain { assertTrue(editor.editor.text.isEmpty()) }
         }
     }
@@ -461,6 +480,7 @@ class LocalModelUiPlatformTest {
         try {
             verifyField(original, true)
             interrupt { awaitRecordingTimeout(activity) }
+            SystemClock.sleep(4_000)
             verifyField(original, true)
             interrupt { switch(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, false) }
             switch(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, true)
@@ -494,17 +514,15 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    private fun withHeldMicrophone(microphone: () -> View?, recording: () -> Boolean, work: () -> Unit) {
+    private fun withHeldMicrophone(microphone: () -> View?, recording: () -> Boolean, work: (Long) -> Unit) {
         val position = onMain {
-            val button = checkNotNull(microphone())
-            val origin = IntArray(2).also(button::getLocationOnScreen)
-            Point(origin[0] + button.width / 2, origin[1] + button.height / 2)
+            spaceCenter(checkNotNull(microphone()))
         }
         val down = SystemClock.uptimeMillis()
         tapEvent(position, down, MotionEvent.ACTION_DOWN)
         try {
             await(7_000, recording)
-            work()
+            work(down)
         } finally { tapEvent(position, down, MotionEvent.ACTION_UP) }
     }
 
@@ -519,6 +537,11 @@ class LocalModelUiPlatformTest {
         val duration = SystemClock.elapsedRealtime() - start
         instrumentation.sendStatus(2, Bundle().apply { putLong("recording_timeout_ms", duration) })
         assertTrue(duration in 28_000L..35_000L)
+    }
+
+    private fun spaceCenter(button: View): Point {
+        val origin = IntArray(2).also(button::getLocationOnScreen)
+        return Point(origin[0] + button.width / 2, origin[1] + button.height / 2)
     }
 
     private fun tapEvent(position: Point, down: Long, action: Int) {

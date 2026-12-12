@@ -1108,7 +1108,6 @@ class ZeroInputService : InputMethodService() {
         view.onDictationRelease = { released ->
             if (dictationDelegate.isInitialized()) { if (released) dictation.release() else dictation.cancel() }
         }
-        view.onDictationHint = { showAiFeedback(R.string.local_dictation_hold_again) }
         view.renderPrivateDraftSetting(graph.settings.privateDraftEnabled)
         bindTextStego(view)
         view.onPrivateDraftRequested = { enabled -> requestPrivateDraft(view, enabled) }
@@ -2159,7 +2158,8 @@ class ZeroInputService : InputMethodService() {
     private fun renderDictation(state: LocalImeDictation.State, seconds: Int) {
         inputView?.renderDictationProgress(seconds.takeIf { state == LocalImeDictation.State.RECORDING },
             transcribing = state == LocalImeDictation.State.TRANSCRIBING,
-            preparing = state == LocalImeDictation.State.PREPARING)
+            preparing = state == LocalImeDictation.State.PREPARING,
+            loading = state == LocalImeDictation.State.LOADING)
         when (state) {
             LocalImeDictation.State.NO_SPEECH -> showAiFeedback(R.string.local_dictation_no_speech)
             LocalImeDictation.State.TOO_LONG -> showAiFeedback(R.string.local_dictation_timed_out)

@@ -93,7 +93,7 @@ internal object LocalModelCatalog {
             digest(QWEN_CHAT_CONTRACT),
             listOf(LocalModelFile("$name-Q4_K_M.gguf", bytes, hash)),
         ), LocalChatTemplate.QWEN3, LocalModelSource("unsloth/$name-GGUF", revision, LocalModelLicense.APACHE_2),
-            openForDownloads = false, parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name")
+            openForDownloads = BuildConfig.DEBUG && id == "qwen3-0-6b", parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name")
     }
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()

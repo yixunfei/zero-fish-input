@@ -4,7 +4,7 @@
     <string name="local_model_intro">Installed models work offline. Turn on the main AI switch before enabling local chat.</string>
     <string name="local_model_enable_ai">Enable offline chat and polishing</string>
     <string name="local_model_enable_dictation">Enable keyboard dictation</string>
-    <string name="local_model_dictation_notice">Hold the dictation key and speak when the timer starts. Release to transcribe on this device. After granting microphone access, press and hold again.</string>
+    <string name="local_model_dictation_notice">Install SenseVoiceSmall, then hold Space. Speak when the timer starts. Release to transcribe or slide off to cancel. Hold again after granting microphone access.</string>
     <string name="local_model_check">Check local models</string>
     <string name="local_model_checking">Checking local models…</string>
     <string name="local_model_check_passed">All installed models passed verification.</string>
@@ -51,14 +51,14 @@
     <string name="local_model_download_failed">The model could not be installed. Try again.</string>
     <string name="local_model_no_space">Free up space to install this model.</string>
     <string name="local_model_download_busy">Another model is downloading. Try again in a moment.</string>
-    <string name="local_model_details">%1$s · %2$s bytes · %3$s</string>
+    <string name="local_model_details">%1$s · %2$s bytes</string>
     <string name="local_model_remove">Delete model</string>
     <string name="local_model_remove_question">Delete the local files for %1$s?</string>
     <string name="local_model_remove_failed">The model could not be deleted. Try again in a moment.</string>
     <string name="local_model_route_ready">The on-device model is ready for offline chat.</string>
     <string name="local_model_route_setup">Choose an installed local model.</string>
-    <string name="local_dictation_hold_again">Hold the dictation key again and speak when the timer starts.</string>
-    <string name="local_dictation_permission_denied">Allow microphone access to use hold-to-dictate.</string>
+    <string name="local_dictation_hold_again">Hold Space again and speak when the timer starts.</string>
+    <string name="local_dictation_permission_denied">Allow microphone access to dictate by holding Space.</string>
     <string name="local_dictation_no_speech">No clear speech was detected. Please try again.</string>
     <string name="local_dictation_timed_out">The 30-second limit was reached. Release, then hold again to dictate.</string>
     <string name="local_dictation_busy">A local model is busy. Try holding to dictate again in a moment.</string>

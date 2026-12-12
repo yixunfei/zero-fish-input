@@ -26,7 +26,7 @@ internal class LocalImeDictation(
         val hold = DictationHold(SystemClock::elapsedRealtime)
         val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000) { task ->
             val result = recognize(token, hold, task)
-            main.post { complete(token, if (task.cancelled) Outcome.Failed(State.IDLE) else result) }
+            main.post { complete(token, if (task.cancelled) Outcome.Failed(State.UNAVAILABLE) else result) }
         }
         if (handle == null) {
             render(State.BUSY, 0)
@@ -39,8 +39,11 @@ internal class LocalImeDictation(
     fun release() {
         val recording = current ?: return
         if (recording.started == null) return cancel()
+        if (recording.hold.stopped() != null) return
         recording.hold.release()
         main.removeCallbacks(timer)
+        recording.waitingForModel = recording.loading()
+        render(if (recording.waitingForModel) State.LOADING else State.TRANSCRIBING, 0)
     }
 
     fun cancel() {
@@ -62,7 +65,7 @@ internal class LocalImeDictation(
                 if (task.cancelled || hold.stopped() != null) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
                 if (!stillHeld(token)) return Outcome.Failed(State.IDLE)
-                captureAndTranscribe(token, hold, task, lease)
+                SenseVoiceWarmup().use { warmup -> captureAndTranscribe(token, hold, task, lease, warmup) }
             }
         } catch (_: CancellationException) {
             Outcome.Failed(State.IDLE)
@@ -90,11 +93,13 @@ internal class LocalImeDictation(
     }
 
     private fun captureAndTranscribe(token: Long, hold: DictationHold, task: LocalModelExecutor.Task,
-        lease: LocalModelStore.Lease): Outcome {
+        lease: LocalModelStore.Lease, warmup: SenseVoiceWarmup): Outcome {
         val capture = DictationCapture(openMicrophone).record(hold, started = { time ->
+            warmup.start(lease.files, task)
             main.post {
                 val recording = current?.takeIf { it.token == token } ?: return@post
                 if (!recording.active() || task.cancelled) return@post cancel()
+                recording.loading = { warmup.loading }
                 recording.started = time
                 tick(token)
             }
@@ -107,8 +112,16 @@ internal class LocalImeDictation(
             is DictationCaptureResult.Audio -> capture.use { audio ->
                 if (task.cancelled) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
-                main.post { if (current?.token == token) render(State.TRANSCRIBING, 0) }
-                val text = SenseVoiceRuntime().transcribe(lease.files, audio, task)
+                // While waiting on native initialization no decoder is reading this buffer yet.
+                val recognizer = task.registerCancellation { audio.close() }.use { warmup.awaitReady() }
+                    ?: return Outcome.Failed(State.UNAVAILABLE)
+                if (task.cancelled) return Outcome.Failed(State.IDLE)
+                if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
+                main.post {
+                    val recording = current
+                    if (recording?.token == token && recording.waitingForModel) render(State.TRANSCRIBING, 0)
+                }
+                val text = recognizer.transcribe(audio)
                 if (text == null) Outcome.Failed(State.UNAVAILABLE) else Outcome.Transcript(text)
             }
         }
@@ -137,12 +150,15 @@ internal class LocalImeDictation(
     }
 
     private class Recording(val token: Long, val hold: DictationHold, val handle: AiRequestHandle,
-        val active: () -> Boolean, val commit: (String) -> Boolean, var started: Long? = null)
+        val active: () -> Boolean, val commit: (String) -> Boolean, var started: Long? = null) {
+        var loading: () -> Boolean = { false }
+        var waitingForModel = false
+    }
 
     private sealed interface Outcome {
         class Transcript(val text: String) : Outcome
         class Failed(val state: State) : Outcome
     }
 
-    enum class State { IDLE, PREPARING, RECORDING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE, LOW_MEMORY }
+    enum class State { IDLE, PREPARING, RECORDING, LOADING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE, LOW_MEMORY }
 }

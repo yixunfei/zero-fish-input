@@ -36,31 +36,56 @@ class CompactLandscapeTest {
                     val panel = ZeroInputView(context)
                     try {
                         panel.renderDictationAvailability(true)
-                        val key = descendants(panel).filterIsInstance<TextView>().single {
+                        fun spaceKey() = descendants(panel).filterIsInstance<TextView>().single {
                             it.contentDescription == context.getString(UiR.string.dictation_hold)
                         }
                         fun bounds(): Rect {
                             panel.measure(View.MeasureSpec.makeMeasureSpec(dp(panel, width), View.MeasureSpec.EXACTLY),
                                 View.MeasureSpec.makeMeasureSpec(dp(panel, height), View.MeasureSpec.AT_MOST))
                             panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
+                            // The initial layout can replace four rows with the compact three-row keyboard.
+                            val key = spaceKey()
                             assertEquals(View.VISIBLE, key.visibility)
-                            assertTrue(key.width >= dp(panel, 48) && key.height >= dp(panel, 48))
+                            assertTrue("Space at $width x $height measured ${key.width} x ${key.height}",
+                                key.width >= dp(panel, 48) && key.height >= dp(panel, 48))
                             assertTrue(key.paint.measureText(key.text.toString()) <= key.width - key.totalPaddingLeft - key.totalPaddingRight)
                             return Rect(0, 0, key.width, key.height).also { panel.offsetDescendantRectToMyCoords(key, it) }
                         }
                         val expected = bounds()
+                        val key = spaceKey()
+                        assertNotNull(key.compoundDrawables[3])
+                        fun status(text: String) {
+                            assertEquals(expected, bounds())
+                            val label = descendants(panel).filterIsInstance<TextView>().single { it.text == text }
+                            assertTrue(label.height > 0 && label.layout.getLineEnd(label.lineCount - 1) == text.length)
+                            assertTrue(label.layout.height <= label.height)
+                        }
                         assertTrue(Rect(0, 0, panel.width, panel.height).contains(expected))
                         panel.renderDictationProgress(null, preparing = true)
-                        assertEquals(context.getString(UiR.string.dictation_preparing), key.contentDescription)
+                        status(context.getString(UiR.string.dictation_preparing))
                         assertEquals(expected, bounds())
                         panel.renderDictationProgress(29)
-                        assertEquals(context.getString(UiR.string.dictation_elapsed_description, 29), key.contentDescription)
+                        status(context.getString(UiR.string.dictation_elapsed_description, 29))
+                        panel.renderDictationProgress(null, loading = true)
+                        status(context.getString(UiR.string.dictation_loading))
                         assertEquals(expected, bounds())
                         panel.renderDictationProgress(null, transcribing = true)
-                        assertEquals(expected, bounds())
+                        var cancelled = false
+                        panel.onDictationRelease = { cancelled = !it }
+                        status(context.getString(UiR.string.dictation_processing))
+                        val message = descendants(panel).filterIsInstance<TextView>().single {
+                            it.text == context.getString(UiR.string.dictation_processing)
+                        }
+                        descendants(message.parent as ViewGroup).filterIsInstance<TextView>().single {
+                            it.text == context.getString(android.R.string.cancel) && it.visibility == View.VISIBLE
+                        }.performClick()
+                        assertTrue(cancelled)
                         panel.renderDictationProgress(null)
                         assertEquals(context.getString(UiR.string.dictation_hold), key.contentDescription)
                         assertEquals(expected, bounds())
+                        panel.renderDictationAvailability(false)
+                        assertNull(key.compoundDrawables[3])
+                        assertEquals(context.getString(UiR.string.key_space), key.contentDescription)
                     } finally { panel.release() }
                 }
             }

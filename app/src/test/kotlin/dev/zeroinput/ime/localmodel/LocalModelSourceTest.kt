@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalModelSourceTest {
+    @Test fun onlyTheFirstTwoReviewedDownloadsAreAvailableInDeviceTestBuilds() {
+        val enabled = LocalModelCatalog.entries.filter { it.openForDownloads }.map { it.release.id }
+        val expected = if (dev.zeroinput.ime.BuildConfig.DEBUG) {
+            listOf(LocalModelCatalog.DICTATION_ID, "qwen3-0-6b")
+        } else emptyList()
+        assertEquals(expected, enabled)
+    }
+
     @Test fun projectReleaseRedirectIsBoundToItsRepositoryAndAssetPath() {
         val entry = LocalModelCatalog.entries.single { it.release.id == "phi-4-mini-instruct" }
         val source = checkNotNull(entry.source)

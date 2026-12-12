@@ -115,15 +115,24 @@ class LocalImeDictationPlatformTest {
                 instrumentation.waitForIdleSync()
                 assertEquals(listOf(LocalImeDictation.State.PREPARING, LocalImeDictation.State.RECORDING), states.take(2))
                 assertEquals(0, commits)
+                if (scenario == Scenario.RELEASED) android.os.SystemClock.sleep(2_000)
+                val releaseTime = android.os.SystemClock.elapsedRealtime()
                 instrumentation.runOnMainSync {
                     if (scenario == Scenario.CANCELLED) dictation.cancel()
                     dictation.release()
                     dictation.release()
+                    assertEquals(if (scenario == Scenario.CANCELLED) 0 else 1,
+                        states.count { it == LocalImeDictation.State.LOADING || it == LocalImeDictation.State.TRANSCRIBING })
+                    if (scenario == Scenario.CANCEL_AFTER_RELEASE) dictation.cancel()
                 }
                 assertTrue(idle.await(60, TimeUnit.SECONDS))
                 // Completion is posted before the reservation is released. Drain that callback on its owner thread.
                 instrumentation.waitForIdleSync()
-                assertEquals(scenario != Scenario.CANCELLED, transcribing)
+                if (scenario == Scenario.RELEASED) instrumentation.sendStatus(2, android.os.Bundle().apply {
+                    putLong("release_to_idle_ms", android.os.SystemClock.elapsedRealtime() - releaseTime)
+                })
+                if (scenario != Scenario.CANCEL_AFTER_RELEASE) assertEquals(scenario != Scenario.CANCELLED, transcribing)
+                if (scenario == Scenario.CANCEL_AFTER_RELEASE) assertEquals(LocalImeDictation.State.IDLE, states.last())
                 assertEquals(if (scenario == Scenario.RELEASED) 1 else 0, commits)
                 assertEquals(scenario == Scenario.RELEASED, matched)
                 assertTrue(microphone.captured?.all { it == 0.toShort() } == true)
@@ -134,7 +143,7 @@ class LocalImeDictationPlatformTest {
         }
     }
 
-    private enum class Scenario { RELEASED, EDITOR_CHANGED, CANCELLED }
+    private enum class Scenario { RELEASED, EDITOR_CHANGED, CANCELLED, CANCEL_AFTER_RELEASE }
 
     private class PublicRecording(private val pcm: ShortArray) : DictationMicrophone {
         val consumed = CountDownLatch(1)

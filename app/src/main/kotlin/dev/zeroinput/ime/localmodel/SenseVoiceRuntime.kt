@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
+import java.util.concurrent.CompletableFuture
 
 internal class SenseVoiceFeatures {
     fun compute(audio: DictationCaptureResult.Audio): FloatArray? {
@@ -22,24 +23,45 @@ internal class SenseVoiceFeatures {
 
 /** Worker-owned recognizer for the reviewed 2024 CPU graph. */
 internal class SenseVoiceRuntime(private val features: SenseVoiceFeatures = SenseVoiceFeatures()) {
-    fun transcribe(files: List<File>, audio: DictationCaptureResult.Audio, task: LocalModelExecutor.Task): String? {
+    fun transcribe(files: List<File>, audio: DictationCaptureResult.Audio, task: LocalModelExecutor.Task): String? =
+        prepare(files, task)?.use { it.transcribe(audio) }
+
+    fun prepare(files: List<File>, task: LocalModelExecutor.Task): Prepared? {
         require(files.map { it.name } == listOf("model.int8.onnx", "tokens.txt"))
         if (task.cancelled) return null
-        val raw = features.compute(audio) ?: return null
-        return try {
+        val tokens = readTokens(files[1])
+        if (task.cancelled) return null
+        val environment = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL)
+        val options = OrtSession.SessionOptions()
+        var transferred = false
+        try {
+            options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL)
+            options.setIntraOpNumThreads(2)
+            options.setInterOpNumThreads(1)
             if (task.cancelled) return null
-            val environment = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL)
-            OrtSession.SessionOptions().use { options ->
-                options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL)
-                options.setIntraOpNumThreads(2)
-                options.setInterOpNumThreads(1)
-                environment.createSession(files[0].absolutePath, options).use { session ->
-                    if (task.cancelled) return null
-                    val tokens = readTokens(files[1])
-                    evaluate(environment, session, raw, tokens, task)
-                }
-            }
-        } finally { raw.fill(0f) }
+            val session = environment.createSession(files[0].absolutePath, options)
+            return Prepared(environment, options, session, tokens, task).also { transferred = true }
+        } finally { if (!transferred) options.close() }
+    }
+
+    inner class Prepared(
+        private val environment: OrtEnvironment,
+        private val options: OrtSession.SessionOptions,
+        private val session: OrtSession,
+        private val tokens: List<String>,
+        private val task: LocalModelExecutor.Task,
+    ) : AutoCloseable {
+        fun transcribe(audio: DictationCaptureResult.Audio): String? {
+            if (task.cancelled) return null
+            val raw = features.compute(audio) ?: return null
+            return try {
+                if (task.cancelled) null else evaluate(environment, session, raw, tokens, task)
+            } finally { raw.fill(0f) }
+        }
+
+        override fun close() {
+            try { session.close() } finally { options.close() }
+        }
     }
 
     private fun evaluate(environment: OrtEnvironment, session: OrtSession, raw: FloatArray,
@@ -150,5 +172,28 @@ internal class SenseVoiceRuntime(private val features: SenseVoiceFeatures = Sens
         const val SHIFT = 6
         const val FEATURES = BINS * WINDOW
         const val VOCABULARY = 25_055
+    }
+}
+
+/** One loader per active voice reservation. It never receives PCM or an editor reference. */
+internal class SenseVoiceWarmup : AutoCloseable {
+    @Volatile private var pending: CompletableFuture<SenseVoiceRuntime.Prepared?>? = null
+
+    fun start(files: List<File>, task: LocalModelExecutor.Task) {
+        check(pending == null)
+        pending = CompletableFuture.supplyAsync({ SenseVoiceRuntime().prepare(files, task) }) { work ->
+            Thread(work, "zeroinput-speech-load").start()
+        }
+    }
+
+    val loading get() = pending?.isDone == false
+
+    fun awaitReady() = pending?.join()
+
+    override fun close() {
+        // Native creation cannot be interrupted. Retain the lease and reservation through cleanup,
+        // including cancellation, silence and recorder errors. Only the model worker waits here.
+        pending?.handle { prepared, _ -> prepared }?.join()?.close()
+        pending = null
     }
 }

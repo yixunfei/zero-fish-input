@@ -53,7 +53,9 @@ The enable guide displays static local text. Continuing starts the original auth
 
 ## Local dictation capture
 
-The worker-only capture component accepts one held foreground gesture. Its caller
+Only a sustained touch on the enabled space key can request capture. A tap,
+a synthetic click and the permission result cannot start the recorder. Leaving
+the key or adding a second pointer revokes the hold. The caller
 must supply a current, separately enabled keyboard session and revoke it on focus,
 editor, settings, lock or model changes. A permission result grants no gesture.
 The editor policy rejects credentials, unknown fields, incognito mode and an
@@ -63,7 +65,11 @@ preferences grant no editor read access and do not prevent explicit dictation.
 Before opening the microphone the worker verifies the weights and token table
 under one lease. It then requests a fresh editor and permission check on the
 IME thread. Failed verification, an overdue check or release during preparation
-prevents recording. The same lease stays pinned until transcription ends.
+prevents recording. After recording starts, a single background loader may
+prepare the verified graph and token table under that same lease. It receives
+no audio or editor reference. Cancellation invalidates delivery immediately.
+The reservation and lease remain held through native cleanup, including when
+a cancelled load is still returning from session creation.
 
 The permitted data flow is single-channel 16 kHz PCM to the local recognizer.
 The recorder stops at release, interruption

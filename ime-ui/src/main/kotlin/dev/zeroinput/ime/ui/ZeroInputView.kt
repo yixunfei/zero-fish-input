@@ -120,7 +120,6 @@ class ZeroInputView @JvmOverloads constructor(
     var onLocalModelSettings: () -> Unit = {}
     var onDictationPress: () -> Unit = {}
     var onDictationRelease: (Boolean) -> Unit = {}
-    var onDictationHint: () -> Unit = {}
     var onAiVisibilityChanged: (Boolean) -> Unit = {}
     var onAiDraftChanged: (KeyboardAction) -> Unit = {}
     var onAiDeviceAgentDraftChanged: (KeyboardAction) -> Unit = {}
@@ -288,11 +287,9 @@ class ZeroInputView @JvmOverloads constructor(
     private val aiButton = aiEntryButton(context, ::requestAi)
         .apply { layoutParams = LayoutParams(dp(48), dp(48)) }
     private val dictationTouch = DictationTouch({ onDictationPress() }, { onDictationRelease(it) })
-    private val dictationButton = toolbarButton(context.getString(R.string.dictation_short), context.getString(R.string.dictation_hold)) {
-        onDictationHint()
-    }.apply { visibility = GONE; filterTouchesWhenObscured = true; setOnTouchListener(dictationTouch) }
+    private val dictationStatus = DictationStatus(context) { onDictationRelease(false) }
     private var dictationEnabled = false
-    val dictationSurfaceAvailable: Boolean get() = mode == PanelMode.KEYBOARD && dictationButton.isShown
+    val dictationSurfaceAvailable: Boolean get() = mode == PanelMode.KEYBOARD && keyboard.isShown && keyboard.spaceDictation != null
     private val secondaryTools = mutableListOf<View>()
     private val toolsButton = toolbarButton("☰", context.getString(R.string.keyboard_tools), ::showTools)
     private val stegoButton = toolbarButton(context.getString(R.string.stego_short), context.getString(R.string.stego_open)) {
@@ -318,7 +315,7 @@ class ZeroInputView @JvmOverloads constructor(
         onCopySelectionRequested()
     }.apply { visibility = GONE; filterTouchesWhenObscured = true }
     private var copySelectionAvailable = false
-    private val primaryTools: List<View> = listOf(dictationButton, shapeButton, stegoButton, privateDraftButton, secureClipboardButton,
+    private val primaryTools: List<View> = listOf(shapeButton, stegoButton, privateDraftButton, secureClipboardButton,
         aiButton, numbersButton, emojiButton, copySelectionButton, toolsButton)
     private val toolbarRow = createToolbar()
     private val additionalTools = (primaryTools.size until toolbarRow.childCount).map(toolbarRow::getChildAt)
@@ -345,6 +342,7 @@ class ZeroInputView @JvmOverloads constructor(
         addView(commitRecovery, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(expansionButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
         addView(hideKeyboardButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
+        addView(dictationStatus, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
     private val backNavigation = PanelBackNavigation(this, { canNavigateBack }) { navigateBack() }
 
@@ -355,7 +353,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        dictationTouch.finish(dictationButton, false)
+        keyboard.cancelPendingGestures()
         commitFailureNotice.clear()
         backNavigation.clear()
         super.onDetachedFromWindow()
@@ -758,7 +756,6 @@ class ZeroInputView @JvmOverloads constructor(
         onLocalModelSettings = {}
         onDictationPress = {}
         onDictationRelease = {}
-        onDictationHint = {}
         onAiVisibilityChanged = {}
         onAiDraftChanged = {}
         onAiSettingsRequested = {}
@@ -881,28 +878,17 @@ class ZeroInputView @JvmOverloads constructor(
     fun renderDictationAvailability(enabled: Boolean) {
         if (dictationEnabled == enabled) return
         dictationEnabled = enabled
-        updateDictationButton()
+        updateSpaceDictation()
     }
 
-    fun renderDictationProgress(seconds: Int?, transcribing: Boolean = false, preparing: Boolean = false) {
-        dictationButton.text = when {
-            preparing -> context.getString(R.string.dictation_preparing_short)
-            seconds != null -> context.getString(R.string.dictation_elapsed, seconds)
-            transcribing -> context.getString(R.string.dictation_processing_short)
-            else -> context.getString(R.string.dictation_short)
-        }
-        dictationButton.contentDescription = when {
-            preparing -> context.getString(R.string.dictation_preparing)
-            seconds != null -> context.getString(R.string.dictation_elapsed_description, seconds)
-            transcribing -> context.getString(R.string.dictation_processing)
-            else -> context.getString(R.string.dictation_hold)
-        }
+    fun renderDictationProgress(seconds: Int?, transcribing: Boolean = false, preparing: Boolean = false, loading: Boolean = false) {
+        dictationStatus.render(seconds, transcribing, preparing, loading)
     }
 
-    private fun updateDictationButton() {
+    private fun updateSpaceDictation() {
         val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive
-        if (!visible) dictationTouch.finish(dictationButton, false)
-        dictationButton.isVisible = visible
+        keyboard.spaceDictation = if (visible) dictationTouch else null
+        if (!visible) renderDictationProgress(null)
     }
 
     fun renderAiImportedContent(available: Boolean, names: List<String>) {
@@ -1429,7 +1415,7 @@ class ZeroInputView @JvmOverloads constructor(
             mode == PanelMode.KEYBOARD && !sensitive && editorOptions.layout == EditorLayout.TEXT
         secureClipboardButton.isVisible = !sensitive && (mode == PanelMode.KEYBOARD || manualTools)
         numbersButton.isVisible = mode == PanelMode.KEYBOARD && editorOptions.layout == EditorLayout.TEXT
-        updateDictationButton()
+        updateSpaceDictation()
         secondaryTools.forEach { it.isVisible = manualTools }
         val chineseTools = manualTools && mode != PanelMode.AI && !isSearchEditing &&
             currentLanguage == InputLanguage.CHINESE && currentPack == null && !sensitive &&

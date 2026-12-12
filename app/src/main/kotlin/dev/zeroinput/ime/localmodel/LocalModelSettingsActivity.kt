@@ -3,15 +3,21 @@ package dev.zeroinput.ime.localmodel
 import android.icu.text.CompactDecimalFormat
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.R as MaterialR
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import java.text.NumberFormat
@@ -30,6 +36,18 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     private var downloadedBytes = 0L
     private val downloadFeedback = mutableMapOf<String, Int>()
     private var revision = 0L
+    private var progressView: LinearProgressIndicator? = null
+    private var progressLabel: TextView? = null
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun modelSwitch() = MaterialSwitch(this).apply {
+        minHeight = dp(56)
+        textSize = 16f
+        switchPadding = dp(12)
+    }
+
+    private fun outlineButton() = MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +58,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             setPadding(inset, inset, inset, inset)
         }
         content.addView(TextView(this).apply { setText(R.string.local_model_intro) })
-        content.addView(SwitchMaterial(this).apply {
+        content.addView(modelSwitch().apply {
             setText(R.string.local_model_enable_ai)
             isChecked = graph.settings.localAiEnabled
             setOnCheckedChangeListener { _, enabled ->
@@ -48,7 +66,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 if (!enabled) graph.localModels.cancelChat()
             }
         })
-        content.addView(SwitchMaterial(this).apply {
+        content.addView(modelSwitch().apply {
             setText(R.string.local_model_enable_dictation)
             isChecked = graph.settings.localDictationEnabled
             setOnCheckedChangeListener { _, enabled ->
@@ -57,7 +75,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             }
         })
         content.addView(TextView(this).apply { setText(R.string.local_model_dictation_notice) })
-        checkButton = Button(this).apply {
+        checkButton = outlineButton().apply {
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
             setText(R.string.local_model_check)
             setOnClickListener { checkInstalledModels() }
         }
@@ -96,6 +115,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
 
     private fun render() {
         list.removeAllViews()
+        progressLabel = null
+        progressView = null
         val format = bytesFormat()
         val available = download == null && removingId == null && verification == null
         checkButton.isEnabled = available
@@ -107,11 +128,21 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             val installed = state?.release
             val damaged = state?.failedCheck == true
             val update = installed != null && installed.fingerprint != release.fingerprint && entry.openForDownloads
-            list.addView(TextView(this).apply { text = entry.name; textSize = 19f })
+            list.addView(View(this).apply {
+                setBackgroundColor(MaterialColors.getColor(list, MaterialR.attr.colorOutlineVariant, 0x44808080))
+            }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { setMargins(0, dp(16), 0, dp(14)) })
+            list.addView(TextView(this).apply {
+                text = entry.name
+                textSize = 19f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            list.addView(TextView(this).apply {
+                text = getString(R.string.local_model_details, purpose(entry), format.format(release.downloadBytes))
+                setPadding(0, dp(4), 0, dp(4))
+            })
             list.addView(TextView(this).apply {
                 val status = when {
-                    downloadingId == release.id -> getString(R.string.local_model_download_progress,
-                        (downloadedBytes * 100 / release.downloadBytes).coerceIn(0, 100).toInt())
+                    downloadingId == release.id -> getString(R.string.local_model_download_progress, 0)
                     removingId == release.id -> getString(R.string.local_model_removing)
                     state == null -> getString(R.string.local_model_checking)
                     damaged -> getString(R.string.local_model_damaged)
@@ -121,18 +152,32 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                     entry.openForDownloads -> getString(R.string.local_model_available)
                     else -> getString(R.string.local_model_source_pending)
                 }
-                text = getString(R.string.local_model_details, purpose(entry), format.format(release.downloadBytes), status)
+                text = status
+                if (damaged || installed != null || downloadingId == release.id) {
+                    setTextColor(MaterialColors.getColor(this, if (damaged) MaterialR.attr.colorError
+                        else MaterialR.attr.colorPrimary, currentTextColor))
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }
+                if (downloadingId == release.id) progressLabel = this
             })
-            list.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            if (downloadingId == release.id) {
+                val bar = LinearProgressIndicator(this)
+                progressView = bar
+                list.addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+                updateProgress(release.downloadBytes)
+            }
+            val actions = ModelActions(this)
+            actions.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
                 setText(R.string.local_model_view_details)
                 contentDescription = getString(R.string.local_model_view_details_named, entry.name)
                 setOnClickListener { showDetails(entry) }
             })
+            actions.addView(android.widget.Space(this), LayoutParams(0, 1, 1f))
             downloadFeedback[release.id]?.let { message ->
                 list.addView(TextView(this).apply { setText(message) })
             }
             when {
-                downloadingId == release.id -> list.addView(Button(this).apply {
+                downloadingId == release.id -> actions.addView(outlineButton().apply {
                     setText(R.string.cancel)
                     contentDescription = getString(R.string.local_model_cancel_named, entry.name)
                     isEnabled = download?.isStopped() == false
@@ -140,9 +185,10 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 })
                 else -> {
                     if (state != null && entry.openForDownloads && (installed == null || update || damaged)) {
-                        addDownloadButton(entry, update, available)
+                        addDownloadButton(actions, entry, update, available)
                     }
-                    if (installed != null || damaged) list.addView(Button(this).apply {
+                    if (installed != null || damaged) actions.addView(outlineButton().apply {
+                        setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorError, currentTextColor))
                         setText(R.string.local_model_remove)
                         contentDescription = getString(R.string.local_model_remove_named, entry.name)
                         isEnabled = available
@@ -150,7 +196,14 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                     })
                 }
             }
+            list.addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
+    }
+
+    private fun updateProgress(total: Long) {
+        val percent = (downloadedBytes * 100 / total).coerceIn(0, 100).toInt()
+        progressLabel?.text = getString(R.string.local_model_download_progress, percent)
+        progressView?.progress = percent
     }
 
     private fun checkInstalledModels() {
@@ -174,12 +227,15 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         render()
     }
 
-    private fun addDownloadButton(entry: LocalModelEntry, update: Boolean, available: Boolean) = list.addView(Button(this).apply {
-        setText(if (update) R.string.local_model_update else R.string.local_model_download)
-        contentDescription = getString(if (update) R.string.local_model_update_named else R.string.local_model_download_named, entry.name)
-        isEnabled = available
-        setOnClickListener { confirmDownload(entry) }
-    })
+    private fun addDownloadButton(actions: LinearLayout, entry: LocalModelEntry, update: Boolean, available: Boolean) {
+        actions.addView(MaterialButton(this).apply {
+            setText(if (update) R.string.local_model_update else R.string.local_model_download)
+            val label = if (update) R.string.local_model_update_named else R.string.local_model_download_named
+            contentDescription = getString(label, entry.name)
+            isEnabled = available
+            setOnClickListener { confirmDownload(entry) }
+        })
+    }
 
     private fun showDetails(entry: LocalModelEntry) {
         val release = entry.release
@@ -269,7 +325,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (revision == token) {
                         downloadedBytes = bytes
-                        render()
+                        updateProgress(entry.release.downloadBytes)
                     }
                 }
             }
@@ -320,5 +376,22 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                     }
                 }
             }.show()
+    }
+}
+
+/** Keep every action reachable when repair and deletion are both available or labels grow. */
+private class ModelActions(context: android.content.Context) : LinearLayout(context) {
+    init { gravity = android.view.Gravity.CENTER_VERTICAL }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = MeasureSpec.getSize(widthMeasureSpec)
+        var needed = 0
+        for (index in 0 until childCount) {
+            val button = getChildAt(index) as? Button ?: continue
+            button.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+            needed += button.measuredWidth
+        }
+        orientation = if (needed > available) VERTICAL else HORIZONTAL
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
