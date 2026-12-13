@@ -3,8 +3,12 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import dev.zeroinput.security.message.MessageFailure;
 import dev.zeroinput.ime.core.stego.StegoOperationGate;
+import dev.zeroinput.ime.localmodel.LocalModelExecutor;
+import kotlin.Unit;
 
 /** One bounded public test request on stdin. No draft, password or message CLI options. */
 abstract class FreshTrial {
@@ -15,11 +19,46 @@ abstract class FreshTrial {
         final int code;
         GenerationFailure(int code) { this.code = code; }
     }
-    private StegoOperationGate gate;
-    private long token;
+    private LocalModelExecutor.Task workerTask;
+    byte[] rowDigest;
+
+    /** Bind every emitted token's public, pre-permutation CDF, including unchosen candidates. */
+    static final class Rows {
+        private final java.security.MessageDigest hash;
+        private final ByteBuffer buffer = ByteBuffer.allocate(2 + 24 * 8);
+        private int lastSection = -1;
+
+        Rows() throws java.security.NoSuchAlgorithmException {
+            hash = java.security.MessageDigest.getInstance("SHA-256");
+        }
+
+        void add(int section, int[][] row) {
+            check(section == lastSection || section == lastSection + 1);
+            lastSection = section;
+            check(row.length >= 1 && row.length <= 24);
+            buffer.clear();
+            buffer.put((byte)section).put((byte)row.length);
+            int cumulative = 0, previous = -1;
+            for (int[] choice : row) {
+                check(choice[0] > previous && choice[1] > 0 && choice[1] <= 65536);
+                previous = choice[0];
+                cumulative += choice[1];
+                buffer.putInt(previous).putInt(cumulative);
+            }
+            check(cumulative == 65536);
+            hash.update(buffer.array(), 0, buffer.position());
+        }
+
+        byte[] finish() {
+            check(lastSection == 7);
+            return hash.digest();
+        }
+    }
 
     final void checkpoint() {
-        if (gate != null && !gate.accepts(token)) throw new Expired();
+        if (workerTask == null || !workerTask.getCancelled()) return;
+        if (workerTask.getStopReason() == LocalModelExecutor.Task.Stop.TIMEOUT) throw new Expired();
+        throw new CancellationException();
     }
 
     final PublicPredictor predictor(String probe, String weights) throws IOException {
@@ -39,7 +78,14 @@ abstract class FreshTrial {
         openings(carrier, true);
         String[] sections = carrier.split("\n\n(?=## )", -1);
         PublicPredictor.Section[] parts = new PublicPredictor.Section[sections.length];
-        for (int i = 0; i < parts.length; i++) parts[i] = model.replay(sections[i], false);
+        Rows rows = new Rows();
+        for (int i = 0; i < parts.length; i++) {
+            parts[i] = model.replay(sections[i], false);
+            for (int step = 0; step < parts[i].body.length; step++) rows.add(i, parts[i].rows[step]);
+        }
+        byte[] replayed = rows.finish();
+        if (rowDigest != null && !Arrays.equals(rowDigest, replayed)) throw new GenerationFailure(9);
+        rowDigest = replayed;
         return new CompactIntervals(parts).receive(profile, phrase);
     }
 
@@ -108,6 +154,37 @@ abstract class FreshTrial {
         return new DataInputStream(new ByteArrayInputStream(PublicPredictor.unhex(hex.toString())));
     }
 
+    // Only the isolated command-line judge waits. The gate belongs to the caller thread.
+    private byte[] scheduled(DataInputStream input, String probe, String weights, long remaining) throws Exception {
+        if (remaining <= 0) throw new Expired();
+        CompletableFuture<byte[]> released = new CompletableFuture<>();
+        try (LocalModelExecutor worker = new LocalModelExecutor()) {
+            var handle = worker.submitCarrier("qwen3-0-6b", remaining, (task, result) -> {
+                released.complete(result);
+                return Unit.INSTANCE;
+            }, task -> {
+                workerTask = task;
+                try {
+                    checkpoint();
+                    return execute(input, probe, weights);
+                } catch (Exception failure) {
+                    workerFailure = failure;
+                    return null;
+                }
+            });
+            if (handle == null) throw new IllegalStateException();
+            byte[] output = released.get(remaining + 30_000, TimeUnit.MILLISECONDS);
+            check(worker.activeModelId() == null);
+            checkpoint();
+            if (workerFailure != null) throw workerFailure;
+            return Objects.requireNonNull(output);
+        } catch (java.util.concurrent.TimeoutException stalled) {
+            throw new Expired();
+        }
+    }
+
+    private Exception workerFailure;
+
     final void run(String[] args) {
         try {
             boolean timed = args.length > 0 && args[args.length - 1].equals("--workspace");
@@ -119,12 +196,11 @@ abstract class FreshTrial {
             byte[] id = new byte[16];
             input.readFully(id);
             phrase = "public trial " + PublicPredictor.hex(id);
-            if (timed) {
-                gate = new StegoOperationGate(() -> System.nanoTime() / 1_000_000);
-                gate.open();
-                token = Objects.requireNonNull(gate.begin());
-            }
-            byte[] output = execute(input, probe, weights);
+            StegoOperationGate gate = new StegoOperationGate(() -> System.nanoTime() / 1_000_000);
+            if (timed) gate.open();
+            long token = timed ? Objects.requireNonNull(gate.begin()) : 0;
+            byte[] output = timed ? scheduled(input, probe, weights, gate.remainingMillis())
+                                  : execute(input, probe, weights);
             try {
                 if (timed) {
                     boolean result = isReader();
@@ -133,12 +209,15 @@ abstract class FreshTrial {
                     if (!gate.complete(token, result) || !gate.consume(phase)) throw new Expired();
                     check(!gate.consume(phase));
                 }
+                System.err.println("trial-rows " + PublicPredictor.hex(rowDigest));
                 System.out.println(PublicPredictor.hex(output));
             } finally { Arrays.fill(output, (byte)0); }
         } catch (GenerationFailure failure) {
             System.exit(failure.code);
         } catch (Expired limit) {
             System.exit(5);
+        } catch (PublicPredictor.UnverifiedModel missing) {
+            System.exit(10);
         } catch (CompactIntervals.Capacity limit) {
             System.exit(4);
         } catch (CancellationException cancelled) {

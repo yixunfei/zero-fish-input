@@ -50,7 +50,7 @@ class FreshReceiptTest(unittest.TestCase):
 
         def invoke(role, data, expected=0):
             calls.append((role, data, expected))
-            return (carrier if role == 'sender' else payload), 1
+            return (carrier if role == 'sender' else payload), 1, b'rows'
 
         with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
             fresh.judge(invoke, 9, 25, False, reuse=True, mismatch=True)
@@ -72,7 +72,7 @@ class FreshReceiptTest(unittest.TestCase):
             calls.append((role, data, expected))
             if expected:
                 return b'', 1
-            return (carrier if role == 'sender' else payload), 1
+            return (carrier if role == 'sender' else payload), 1, b'rows'
 
         with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
             fresh.judge(invoke, 3, 25, True)
@@ -87,7 +87,7 @@ class FreshReceiptTest(unittest.TestCase):
 
         def invoke(role, data):
             calls.append(data)
-            return (carrier if role == 'sender' else payload), 1
+            return (carrier if role == 'sender' else payload), 1, b'rows'
 
         with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
             for reuse in (False, True):
@@ -99,13 +99,13 @@ class FreshReceiptTest(unittest.TestCase):
         key, payload, source = trials.trial(0, 1)
         carrier = b'\n\n'.join(section + b'\n\n!' for section in source.split(b'\n\n'))
         for changed in (carrier, b'X' + carrier):
-            results = iter([(changed, 1), (payload + b'x', 1)])
+            results = iter([(changed, 1, b'rows'), (payload + b'x', 1, b'rows')])
             with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
                 with self.assertRaises(ValueError):
                     fresh.judge(lambda *_: next(results), 0, 1, False)
 
     def test_pilot_counts_failed_attempts_and_preserves_no_sample(self):
-        for code in (2, 4, 6, 7):
+        for code in (2, 4, 6, 7, 8):
             with patch.object(fresh, 'generate', side_effect=fresh.TrialRejected(code, 5)) as send, \
                     redirect_stdout(io.StringIO()):
                 report = fresh.run_pilot(None, 1, True)
@@ -118,9 +118,10 @@ class FreshReceiptTest(unittest.TestCase):
         def generate(_, scene, size, reuse):
             if scene == 2:
                 raise fresh.WorkspaceExpired()
-            return bytes([scene]), b'payload', b'source', b'carrier', 200 + scene
+            return bytes([scene]), b'payload', b'source', b'carrier', 200 + scene, bytes([scene])
 
-        def receive(_, key, payload, carrier, elapsed):
+        def receive(_, key, payload, carrier, elapsed, rows):
+            self.assertEqual(key, rows)
             self.assertEqual((key, payload, carrier), (bytes([elapsed - 200]), b'payload', b'carrier'))
             return elapsed + 1
 
@@ -142,6 +143,20 @@ class FreshReceiptTest(unittest.TestCase):
             with patch.object(subprocess, 'run', return_value=result), redirect_stdout(io.StringIO()):
                 with self.assertRaises(error):
                     fresh.execute([], b'', None, 2)
+
+    def test_missing_duplicate_malformed_or_divergent_tables_cannot_pass(self):
+        evidence = b'trial-rows ' + b'0' * 64 + b'\n'
+        for bad in (b'', evidence + evidence, evidence[:-2], evidence.upper(), evidence + b'trial-rows x'):
+            result = subprocess.CompletedProcess([], 0, b'00\n', bad)
+            with patch.object(subprocess, 'run', return_value=result), self.assertRaises(ValueError):
+                fresh.execute([], b'', None)
+        with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'00\n', evidence)):
+            self.assertEqual(fresh.execute([], b'', None)[2], evidence.strip())
+        with self.assertRaisesRegex(ValueError, 'tables diverged'):
+            fresh.receive(lambda *_: (b'ok', 10, b'different'), bytes(16), b'ok', b'text', 1, evidence)
+        with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 2, b'', evidence)), \
+                self.assertRaises(ValueError):
+            fresh.execute([], b'', None, 2)
 
     def test_bounds_and_canonical_output_including_failure(self):
         key = bytes(16)

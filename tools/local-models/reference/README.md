@@ -11,8 +11,10 @@ credential fixture and reference kernels stay out of the application.
 
 The [independent receipt contract](public-receipt.md) reuses the compact
 Mandarin context profile. Build the current probe below with both incremental
-prediction and batch replay. Use the existing Debug security and IME classes
-and a matching ordinary Debug APK. Keep these experiments on dedicated
+prediction and batch replay. Build the ordinary Debug app from the same
+checkout first. The command line uses its compiled executor, AI request
+handle, security and IME classes. Android uses those classes in the matching
+Debug APK. Keep these experiments on dedicated
 offline test devices. No personal data or user credentials are accepted by
 the Python commands.
 
@@ -45,7 +47,10 @@ replays the final bytes through batch prediction and checks the recovered
 payload before output. Both roles run in fresh directories. Android uses
 lowercase hexadecimal in both directions to avoid Windows adb translating
 control bytes. The host uses binary input and hex output. The judge checks
-the openings and compares the original bytes after receipt.
+the openings and compares the original bytes after receipt. It also checks
+the [public prediction tables](public-receipt.md#prediction-agreement).
+Require `same_rows` on each successful delivery. Missing, duplicate or
+different evidence fails the test even when the returned bytes match.
 
 For a separate timing comparison add `--reuse`. In this mode the sender
 retains up to 8 × 512 public candidate rows in memory for this request
@@ -57,14 +62,25 @@ batch agreement there. The independent reader always regenerates its
 own predictions from visible text in a fresh process. Keep full replay
 as the default and report the two timings separately.
 
-Use `--workspace` to apply the existing IME operation gate to both public
-processes. The clock starts before checking the model. The gate is checked
-before probe requests and after closing the model. A running native batch
-may finish before cancellation takes effect. Expiry (exit 5) suppresses
-all output bytes. On success the test judge consumes the preview or result
-once and verifies a duplicate is denied. This tests the deadline and
-publication state only. It does not exercise actual editor binding, a model
-lease, the UI or a human review interval.
+Use `--workspace` to run each role on an isolated instance of the app's
+single model executor. The existing IME operation gate starts before
+model verification. The carrier reservation takes the remaining budget.
+Probe requests check cancellation and the judge checks the gate again
+after release. A running native batch may finish before cancellation
+takes effect. Expiry (exit 5) suppresses all output bytes. The judge
+consumes the preview or result once and verifies a duplicate is denied.
+The command-line process alone waits for completion. This tests scheduling
+and publication without an editor binding, model store, UI or human review.
+The parser smoke tests require exit 10 for unavailable weights so that
+startup failures cannot pass as a missing model.
+
+To check the Android store separately, stage the pinned public GGUF as
+`no_backup/local-model-cpu-probe/Qwen3-0.6B-Q4_K_M.gguf` in the Debug app
+on the disposable offline emulator. Run the instrumentation class
+`dev.zeroinput.ime.localmodel.LocalModelCarrierPlatformTest` with
+`-e publicCarrierLease true`. It uses an isolated store, a real lease and
+synthetic output to test low memory, deletion during work and reopening.
+Remove the staged fixture after the test.
 
 Require a delivery record and successful exit. With `--negative`, also
 require four silent rejections (wrong credential, changed heading, body
@@ -106,7 +122,8 @@ python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model 
 The final JSON counts attempts, complete carriers and exact deliveries.
 No completion means a null recovery rate. The report lists per-scene
 outcomes including early model stops, empty candidate rows, capacity
-limits, other invalid results and expiry. Failed receipt stops the run
+limits, incomplete section coverage, other invalid results and expiry.
+Failed receipt stops the run
 with a nonzero exit. A send already in flight can finish but no further
 receipt is scheduled. The median and nearest-rank P95 cover delivered
 cases only. For this small sample P95 equals the maximum. Report every

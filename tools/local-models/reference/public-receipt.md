@@ -94,6 +94,23 @@ may reuse this operation's unpermuted prediction rows after matching the
 entire retokenized path. It cannot validate a second inference path locally.
 This option never affects the receiver or the wire.
 
+## Prediction agreement
+
+The external judge compares SHA-256 digests computed independently by each
+role over every emitted answer token, including the canonical tail. For
+each token hash a zero-based section byte and candidate count byte, then
+each candidate ID and inclusive cumulative mass in ascending ID order,
+both big-endian u32. Use the full public distribution before keyed
+reordering. The last mass must be 65536. Exclude model stops and unused
+lookahead rows, which emit no token. Stop and boundary rules are checked
+separately during interval recovery.
+
+Only a successful public process returns this measurement on its diagnostic
+pipe. The judge keeps it in memory and reports equality. Neither role
+receives the other digest. This check can detect computation differences
+even when the selected tokens still recover the same bytes. It has no
+role in authentication, profile selection or the visible carrier.
+
 ## Short prompt variant
 
 The isolated short profile is

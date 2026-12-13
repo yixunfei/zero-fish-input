@@ -37,7 +37,10 @@ def check_reader(data, short=False):
 
 def dependencies():
     home = Path(os.environ.get('GRADLE_USER_HOME', Path.home()/'.gradle'))
-    return classpath(home.resolve()) + os.pathsep + str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug')
+    return os.pathsep.join([classpath(home.resolve()),
+                            str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug'),
+                            str(ROOT / 'app/build/tmp/kotlin-classes/debug'),
+                            str(ROOT / 'ai-api/build/classes/kotlin/main')])
 
 
 def build(output, sender, android, short=False):

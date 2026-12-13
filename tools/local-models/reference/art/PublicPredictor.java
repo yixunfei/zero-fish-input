@@ -8,6 +8,7 @@ import java.util.regex.*;
 /** Command pipe to the standalone one-thread reference model. Only public text enters this pipe. */
 final class PublicPredictor implements AutoCloseable {
     static final class NoChoices extends IllegalArgumentException {}
+    static final class UnverifiedModel extends IOException {}
     private final Process child;
     private final Runnable checkpoint;
     private final BufferedReader replies;
@@ -48,14 +49,14 @@ final class PublicPredictor implements AutoCloseable {
     }
 
     static void checkModel(File model) throws Exception {
-        if (!model.isFile() || model.length() != 396705472L) throw new IOException("Missing public model");
+        if (!model.isFile() || model.length() != 396705472L) throw new UnverifiedModel();
         MessageDigest hash = MessageDigest.getInstance("SHA-256");
         byte[] block = new byte[65536];
         try (InputStream stream = new FileInputStream(model)) {
             int length;
             while ((length = stream.read(block)) != -1) hash.update(block, 0, length);
         }
-        if (!hex(hash.digest()).equals(Rules.MODEL)) throw new IOException("Unexpected public model");
+        if (!hex(hash.digest()).equals(Rules.MODEL)) throw new UnverifiedModel();
     }
 
     PublicPredictor() throws IOException {

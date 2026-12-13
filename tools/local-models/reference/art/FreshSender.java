@@ -20,6 +20,8 @@ public final class FreshSender extends FreshTrial {
             throw new GenerationFailure(6);
         } catch (CompactWriter.EarlyStop stopped) {
             throw new GenerationFailure(7);
+        } catch (CompactWriter.IncompleteSections incomplete) {
+            throw new GenerationFailure(8);
         } finally { Arrays.fill(payload, (byte)0); }
     }
 
@@ -31,6 +33,8 @@ public final class FreshSender extends FreshTrial {
              MessageCredential key = new MessageCredential(MessageCredentialMode.PASSPHRASE,
                      phrase.toCharArray(), null, null)) {
             CompactWriter writer = new CompactWriter(model, false, source);
+            Rows rows = new Rows();
+            writer.observeRow = rows::add;
             measure("prepare");
             if (mode == 3) writer.retainRows();
             if (mode == 1) writer.budget = 1;
@@ -41,6 +45,7 @@ public final class FreshSender extends FreshTrial {
                 var mapping = CompactIntervals.mapping(salt, profile, phrase);
                 measure("seal");
                 byte[] output = writer.generate(salt, wire, mapping);
+                rowDigest = rows.finish();
                 measure("generate");
                 String document = text(output);
                 check(Arrays.equals(source, openings(document, true)));

@@ -42,14 +42,16 @@ def execute(command, data, cwd, expected=0):
     start = monotonic_ns()
     result = subprocess.run(command, cwd=cwd, input=data, capture_output=True, timeout=PROBE_TIMEOUT_SECONDS)
     elapsed = (monotonic_ns() - start) // 1_000_000
-    timings = {}
+    timings, rows = {}, []
     for line in (result.stderr or b'').splitlines():
         timing = re.fullmatch(rb'trial-ms (prepare|seal|generate|selfcheck|recover) ([0-9]{1,8})', line)
+        if line.startswith(b'trial-rows'):
+            rows.append(line)
         if timing:
             timings[timing[1].decode()] = int(timing[2])
     if timings:
         print(json.dumps(dict(phase_ms=timings)), flush=True)
-    if result.returncode and result.stdout:
+    if result.returncode and (result.stdout or rows):
         raise ValueError('Output on failed trial')
     if result.returncode == 5:
         print(json.dumps(dict(expired=1, elapsed_ms=elapsed)), flush=True)
@@ -57,14 +59,16 @@ def execute(command, data, cwd, expected=0):
     if result.returncode != expected:
         raise TrialRejected(result.returncode, elapsed)
     if expected:
-        return b'', elapsed
+        return b'', elapsed, None
     if len(result.stdout) > 32770:
         raise ValueError('Oversized trial result')
     raw = bytes.fromhex(result.stdout.decode('ascii'))
     exact = raw.hex().encode('ascii')
     if not 0 < len(raw) <= 16384 or result.stdout not in (exact+b'\n', exact+b'\r\n'):
         raise ValueError('Noncanonical trial result')
-    return raw, elapsed
+    if len(rows) != 1 or not re.fullmatch(rb'trial-rows [0-9a-f]{64}', rows[0]):
+        raise ValueError('Missing or ambiguous public prediction evidence')
+    return raw, elapsed, rows[0]
 
 
 def run(args):
@@ -127,26 +131,28 @@ def generate(invoke, scene, size, reuse):
     from reference.art.trials import trial
     key, payload, source = trial(scene, size)
     print(json.dumps(dict(attempt=1, scene=scene, size=size, reuse=reuse)), flush=True)
-    carrier, send_ms = invoke('sender', request(key, source, payload, 3 if reuse else 0))
+    carrier, send_ms, rows = invoke('sender', request(key, source, payload, 3 if reuse else 0))
     parts = carrier.decode().split('\n\n## ')
     if len(parts) != 8 or '\n\n## '.join(p.partition('\n\n')[0] for p in parts).encode() != source:
         raise ValueError('Opening changed')
     print(json.dumps(dict(generated=1, send_ms=send_ms, carrier_bytes=len(carrier))), flush=True)
-    return key, payload, source, carrier, send_ms
+    return key, payload, source, carrier, send_ms, rows
 
 
-def receive(invoke, key, payload, carrier, send_ms):
-    output, read_ms = invoke('reader', request(key, carrier))
+def receive(invoke, key, payload, carrier, send_ms, sent_rows):
+    output, read_ms, replayed_rows = invoke('reader', request(key, carrier))
     if output != payload:
         raise ValueError('Fresh public receipt mismatch')
-    print(json.dumps(dict(delivered=1, read_ms=read_ms, within_screen=max(send_ms, read_ms) <= 100_000)),
+    if sent_rows != replayed_rows:
+        raise ValueError('Independent public prediction tables diverged')
+    print(json.dumps(dict(delivered=1, same_rows=True, read_ms=read_ms, within_screen=max(send_ms, read_ms) <= 100_000)),
           flush=True)
     return read_ms
 
 
 def judge(invoke, scene, size, negative, reuse=False, mismatch=False):
-    key, payload, source, carrier, send_ms = generate(invoke, scene, size, reuse)
-    receive(invoke, key, payload, carrier, send_ms)
+    key, payload, source, carrier, send_ms, rows = generate(invoke, scene, size, reuse)
+    receive(invoke, key, payload, carrier, send_ms, rows)
     if mismatch:
         invoke('mismatch', request(key, carrier), 2)
         print(json.dumps(dict(profile_rejected=1)), flush=True)
@@ -182,9 +188,10 @@ def run_pilot(invoke, size, reuse):
                 record = dict(scene=scene, status='error')
                 results.append(record)
                 try:
-                    key, payload, _, carrier, elapsed = generate(invoke, scene, size, reuse)
+                    key, payload, _, carrier, elapsed, rows = generate(invoke, scene, size, reuse)
                 except TrialRejected as failure:
-                    reason = {2: 'invalid', 4: 'capacity', 6: 'no_choices', 7: 'early_stop'}.get(failure.code)
+                    reason = {2: 'invalid', 4: 'capacity', 6: 'no_choices', 7: 'early_stop',
+                              8: 'incomplete_sections'}.get(failure.code)
                     if not reason:
                         raise
                     record.update(status=reason, send_ms=failure.elapsed)
@@ -193,7 +200,7 @@ def run_pilot(invoke, size, reuse):
                 else:
                     record.update(status='generated', carrier_bytes=len(carrier), send_ms=elapsed)
                     collect(pending)
-                    pending = record, reader.submit(receive, invoke, key, payload, carrier, elapsed)
+                    pending = record, reader.submit(receive, invoke, key, payload, carrier, elapsed, rows)
                     continue
                 print(json.dumps(record), flush=True)
             collect(pending)

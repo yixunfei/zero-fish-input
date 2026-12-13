@@ -6,6 +6,7 @@ import javax.crypto.Mac;
 /** Interval generation shared by frozen vectors and fresh public trials. */
 final class CompactWriter {
     static final class EarlyStop extends IllegalArgumentException {}
+    static final class IncompleteSections extends IllegalArgumentException {}
     private final PublicPredictor model;
     private final boolean botanical;
     final PublicPredictor.Section[] sections = new PublicPredictor.Section[8];
@@ -15,6 +16,7 @@ final class CompactWriter {
     int predictions;
     int budget = 8 * 513;
     boolean cancelAfterFirst;
+    java.util.function.BiConsumer<Integer, int[][]> observeRow;
     private Evidence[] evidence;
 
     // Sender-local only. Keep unpermuted rows and their exact public token path until verification.
@@ -86,6 +88,7 @@ final class CompactWriter {
         if (cancelAfterFirst && predictions > 0) throw new java.util.concurrent.CancellationException();
         if (count >= 512 || ++predictions > budget) throw new CompactIntervals.Capacity();
         int[][] row = model.predict(sections[current], botanical, context, reply, prefix);
+        if (row != null && observeRow != null) observeRow.accept(current, row);
         if (evidence != null) {
             if (row == null) evidence[current].stopped = true;
             // reorder moves pairs without changing their values.
@@ -182,13 +185,16 @@ final class CompactWriter {
             offset = end;
             completed = i;
         }
-        check(offset == wire.length && current == sections.length - 1);
+        check(offset == wire.length);
+        if (current != sections.length - 1) throw new IncompleteSections();
         int start = count;
         while (!sentenceEnd()) {
             if (count - start >= 64) throw new CompactIntervals.Capacity();
             int[][] row = predict();
             if (row == null) throw new EarlyStop();
-            append(model.continuation(row));
+            int token = model.continuation(row);
+            if (token < 0) throw new PublicPredictor.NoChoices();
+            append(token);
         }
         return PublicPredictor.bytes(document.toString());
     }
