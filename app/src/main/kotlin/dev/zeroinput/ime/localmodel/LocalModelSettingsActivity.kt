@@ -146,7 +146,6 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         list.removeAllViews()
         progressLabel = null
         progressView = null
-        val format = bytesFormat()
         val available = download == null && removingId == null && verification == null
         checkButton.isEnabled = available
         checkButton.setText(if (verification == null) R.string.local_model_check else R.string.local_model_checking)
@@ -166,7 +165,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             list.addView(TextView(this).apply {
-                text = getString(R.string.local_model_details, purpose(entry), format.format(release.downloadBytes))
+                text = modelListSummary(entry)
                 setPadding(0, dp(4), 0, dp(4))
             })
             list.addView(TextView(this).apply {
@@ -310,6 +309,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         val message = buildString {
             appendLine(getString(R.string.local_model_catalog_description, purpose(entry), parameters.format(entry.parameterCount),
                 getString(format), getString(languages)))
+            ramAdvice(entry)?.let { appendLine(it) }
             if (entry.chat != null) appendLine(getString(R.string.local_model_stego_unavailable))
             appendLine()
             appendLine(storageDetails(release, bytes))
@@ -342,6 +342,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         val retained = retries[release.id]?.bytes ?: 0L
         val message = buildString {
             appendLine(purpose(entry))
+            ramAdvice(entry)?.let { appendLine(it) }
             appendLine(storageDetails(release, format))
             if (retained > 0) {
                 appendLine(resumeMessage(release, retained))
@@ -387,10 +388,6 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             })
         })
     }
-
-    private fun purpose(entry: LocalModelEntry) = getString(
-        if (entry.chat == null) R.string.local_model_purpose_speech else R.string.local_model_purpose_text,
-    )
 
     private fun bytesFormat() = NumberFormat.getIntegerInstance(resources.configuration.locales[0])
 
@@ -488,6 +485,21 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 }
             }.show()
     }
+}
+
+private fun android.content.Context.purpose(entry: LocalModelEntry) = getString(
+    if (entry.chat == null) R.string.local_model_purpose_speech else R.string.local_model_purpose_text,
+)
+
+private fun android.content.Context.ramAdvice(entry: LocalModelEntry) =
+    entry.recommendedRamGb?.let { getString(R.string.local_model_recommended_ram, it) }
+
+internal fun android.content.Context.modelListSummary(entry: LocalModelEntry): String = buildString {
+    val bytes = entry.release.downloadBytes
+    val size = if (bytes < 1_000_000_000L) getString(R.string.local_model_size_mb, bytes / 1e6)
+        else getString(R.string.local_model_size_gb, bytes / 1e9)
+    append(getString(R.string.local_model_details, purpose(entry), size))
+    ramAdvice(entry)?.let { append('\n').append(it) }
 }
 
 /** Bytes are cumulative across the ordered files. Only publication makes a model available. */

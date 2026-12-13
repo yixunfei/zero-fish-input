@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalModelSourceTest {
+    @Test fun onlyChatModelsHaveDeviceRamRecommendations() {
+        assertEquals(
+            mapOf("sensevoice-small-2024" to null, "qwen3-0-6b" to 4, "qwen3-1-7b" to 6,
+                "phi-4-mini-instruct" to 8, "qwen3-4b" to 8),
+            LocalModelCatalog.entries.associate { it.release.id to it.recommendedRamGb },
+        )
+    }
+
     @Test fun allFiveReviewedDownloadsAreAvailableOnlyInDeviceTestBuilds() {
         val enabled = LocalModelCatalog.entries.filter { it.openForDownloads }.map { it.release.id }
         val expected = if (dev.zeroinput.ime.BuildConfig.DEBUG) {

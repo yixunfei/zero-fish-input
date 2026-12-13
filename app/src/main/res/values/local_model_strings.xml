@@ -63,7 +63,10 @@
     <string name="local_model_download_failed">无法安装模型，请重试。</string>
     <string name="local_model_no_space">可用空间不足，无法安装这个模型。</string>
     <string name="local_model_download_busy">已有模型正在下载，请稍后再试。</string>
-    <string name="local_model_details">%1$s · %2$s 字节</string>
+    <string name="local_model_details">%1$s · 下载约 %2$s</string>
+    <string name="local_model_size_mb">%1$.1f MB</string>
+    <string name="local_model_size_gb">%1$.2f GB</string>
+    <string name="local_model_recommended_ram">建议手机运行内存至少 %1$d GB</string>
     <string name="local_model_remove">删除模型</string>
     <string name="local_model_remove_question">删除 %1$s 的本地模型文件？</string>
     <string name="local_model_remove_failed">暂时无法删除模型，请稍后重试。</string>

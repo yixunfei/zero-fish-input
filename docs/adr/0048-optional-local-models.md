@@ -312,6 +312,15 @@ version. Removing a model unpublishes it and postpones deletion for any native
 reader that still has a lease. Release availability is checked in ascending
 download order after real-device-runtime and model-management verification.
 
+The offline list rounds download totals to decimal MB or GB. Both the details
+and download confirmation retain exact bytes. The list, details and consent
+(including resume) recommend total device RAM for chat models only. The
+initial targets are 4 GB for Qwen3-0.6B, 6 GB for Qwen3-1.7B and 8 GB for
+Qwen3-4B. Phi-4-mini provisionally shares the 8 GB target based on the same
+estimated working set. These are planning estimates pending handset tests.
+Displaying them reads no device RAM, starts no inference and has no effect on
+download eligibility or the release fingerprint.
+
 The model details dialog reads the compiled catalog offline, including for
 candidates that are still under review. It shows the model's role, published
 parameter scale, weight format, languages, download and installed file sizes,

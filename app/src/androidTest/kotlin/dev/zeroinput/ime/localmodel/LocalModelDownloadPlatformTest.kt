@@ -89,19 +89,36 @@ class LocalModelDownloadPlatformTest {
         }
     }
 
+    @Test fun modelSummariesSeparateDownloadSizeFromRecommendedDeviceRam() {
+        val sizes = listOf("239.5 MB", "396.7 MB", "1.11 GB", "2.49 GB", "2.50 GB")
+        for (locale in listOf(java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.US)) {
+            val config = android.content.res.Configuration(context.resources.configuration).apply { setLocale(locale) }
+            val localized = context.createConfigurationContext(config)
+            LocalModelCatalog.entries.forEachIndexed { index, entry ->
+                val lines = localized.modelListSummary(entry).lines()
+                assertTrue(sizes[index] in lines.first())
+                val ram = entry.recommendedRamGb
+                if (ram == null) assertTrue(lines.size == 1)
+                else assertTrue(lines.size == 2 && lines.last() == if (locale.language == "zh")
+                    "建议手机运行内存至少 $ram GB" else "$ram GB RAM or more recommended")
+            }
+        }
+    }
+
     @Test fun offlineCatalogExposesPinnedDetailsInDownloadOrder() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalCatalogProbe") == "true")
         val entries = LocalModelCatalog.entries
         assertTrue(entries.map { it.release.downloadBytes } == listOf(
             239_549_735L, 396_705_472L, 1_107_409_472L, 2_491_874_464L, 2_497_280_448L,
         ))
-        val buttons = entries.map { context.getString(R.string.local_model_view_details_named, it.name) }
-        val acceptLabel = context.getString(R.string.local_model_accept_download)
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            val buttons = entries.map { context.getString(R.string.local_model_view_details_named, it.name) }
+            val acceptLabel = context.getString(R.string.local_model_accept_download)
             await(10_000) { onMain {
                 views().filterIsInstance<Button>().map { it.contentDescription }.filter { it in buttons }.toList() == buttons
             } }
             for ((entry, button) in entries.zip(buttons)) {
+                assertTrue(onMain { views().filterIsInstance<TextView>().any { it.text == context.modelListSummary(entry) } })
                 press { it.contentDescription == button }
                 await(10_000) { onMain {
                     val message = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
@@ -111,19 +128,27 @@ class LocalModelDownloadPlatformTest {
                     true
                 } }
                 press { it.text == context.getString(R.string.local_model_details_close) }
+                press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
+                checkFreshChoice()
+                await(10_000) { onMain {
+                    val message = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
+                        ?: return@onMain false
+                    val purpose = if (entry.chat == null) R.string.local_model_purpose_speech else R.string.local_model_purpose_text
+                    message.text.contains(context.getString(purpose)) && hasExpectedAdvice(entry, message.text) &&
+                        message.text.contains(checkNotNull(entry.source).license.displayName) &&
+                        views().filterIsInstance<Button>().any { it.text == acceptLabel }
+                } }
+                press { it.text == context.getString(R.string.cancel) }
             }
-            val speech = entries.first()
-            press { it.contentDescription == context.getString(R.string.local_model_download_named, speech.name) }
-            await(10_000) { onMain {
-                val message = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
-                    ?: return@onMain false
-                message.text.contains(context.getString(R.string.local_model_purpose_speech)) &&
-                    message.text.contains(checkNotNull(speech.source).license.displayName) &&
-                    views().filterIsInstance<Button>().any { it.text == acceptLabel }
-            } }
         }
         assertTrue(entries.none { models.isInstalled(it.release.id) })
+        assertTrue(models.worker.activeModelId() == null)
     }
+
+    private fun hasExpectedAdvice(entry: LocalModelEntry, text: CharSequence) =
+        LocalModelCatalog.entries.mapNotNull { it.recommendedRamGb }.distinct().all { ram ->
+            (context.getString(R.string.local_model_recommended_ram, ram) in text) == (entry.recommendedRamGb == ram)
+        }
 
     private fun verifyCatalogMessage(entry: LocalModelEntry, message: TextView) {
         val release = entry.release
@@ -133,6 +158,7 @@ class LocalModelDownloadPlatformTest {
         val parameters = CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT)
             .apply { maximumFractionDigits = 2 }
         val text = message.text.toString()
+        assertTrue(hasExpectedAdvice(entry, text))
         assertTrue(parameters.format(entry.parameterCount) in text)
         assertTrue(sizes.format(release.downloadBytes) in text && sizes.format(release.installedBytes) in text)
         assertTrue(source.repository in text && source.revision in text && source.license.displayName in text)
@@ -169,8 +195,9 @@ class LocalModelDownloadPlatformTest {
 
     private fun verifyOfflineRetry(entry: LocalModelEntry) {
         check(models.store.installed(entry.release.id) == null) { "Use a clean emulator without this model" }
-        val networkFailure = context.getString(R.string.local_model_source_unavailable)
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+            // Between activities the test context can temporarily use the system language.
+            val networkFailure = context.getString(R.string.local_model_source_unavailable)
             press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
             confirmScreenChoice(scenario, keepAwake = entry.chat != null)
             await(25_000) { onMain { views().filterIsInstance<TextView>().any { it.text == networkFailure } } }
@@ -252,13 +279,13 @@ class LocalModelDownloadPlatformTest {
         val entry = LocalModelCatalog.entries.single { it.release.id == "phi-4-mini-instruct" }
         val id = entry.release.id
         check(models.store.installed(id) == null)
-        val resume = context.getString(R.string.local_model_resume_named, entry.name)
-        val discard = context.getString(R.string.local_model_discard_named, entry.name)
-        val download = context.getString(R.string.local_model_download_named, entry.name)
         val modelDir = context.noBackupFilesDir.resolve("local-models/$id")
         fun staged() = modelDir.listFiles().orEmpty().any { it.name.startsWith("staging-") }
         fun visible(label: String) = onMain { views().any { it.isEnabled && it.contentDescription == label } }
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+            val resume = context.getString(R.string.local_model_resume_named, entry.name)
+            val discard = context.getString(R.string.local_model_discard_named, entry.name)
+            val download = context.getString(R.string.local_model_download_named, entry.name)
             await(10_000) { visible(download) }
             repeat(3) { attempt ->
                 lateinit var row: LocalModelStore.Retry
@@ -278,9 +305,10 @@ class LocalModelDownloadPlatformTest {
                 await(120_000) { visible(resume) && visible(discard) }
                 assertTrue(staged() && row.bytes == 4096L && !models.isInstalled(id))
                 press { it.contentDescription == resume }
-                await(10_000) { onMain { views().filterIsInstance<Button>().any {
-                    it.text == context.getString(R.string.local_model_accept_resume)
-                } } }
+                await(10_000) { onMain {
+                    views().filterIsInstance<Button>().any { it.text == context.getString(R.string.local_model_accept_resume) } &&
+                        views().filterIsInstance<TextView>().any { it.id == android.R.id.message && hasExpectedAdvice(entry, it.text) }
+                } }
                 assertTrue(staged() && row.bytes == 4096L)
                 if (attempt == 0) {
                     press { it.contentDescription == null && it.text == context.getString(R.string.local_model_discard) }
