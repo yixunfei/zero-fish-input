@@ -1586,6 +1586,59 @@ False alarms also occurred, including the measure pattern matching
 the middle of “统一分配”. Keep that prediction filter frozen. These
 ordinary outputs provide no new profile, capacity or acceptance evidence.
 
+### A visible situation before each Mandarin question
+
+`context_question_reference.py` is a public calibration experiment.
+Use the same eight-section layout and standalone question rules. In each
+author-supplied opening, the complete sentence immediately before the
+question must end with `。` and occupy at most 64 code points including the
+period. Apply the Mandarin prose and source checks and the focused measure
+check to it. Reject missing or invalid sentences. The user turn is the
+exact concatenation of that sentence and the question. There is no inserted
+space, inferred subject, lookup by title or preceding answer. Earlier facts
+are bound in the authenticated opening bytes. These checks cannot identify
+all names or validate the truth of the situation.
+
+Apply `predictor_fingerprint` to the same plain Qwen3-0.6B base, then
+`sized_profile_for` with `PAIRED_PART_BYTES`. The resulting fingerprint is
+`408ed546cf6b86b2fb5f022976f7b646002885fb0bd4e97bc089ce0035a66e21`.
+Both sides use the module's fixed style and source guard, including the
+ban on copying the whole situation or question. Forced rows are allowed.
+Only the frozen chat delimiters use special-token parsing.
+
+The host reader `decode_fixture` requires the matching base from an adapter
+that has verified the public weights and runtime. It reconstructs each
+prompt from the carrier. The adapter supplies the canonical tokenizer,
+token pieces and causal prediction rows starting at the last prompt
+token and ending after the last visible answer token. Each row has an
+end decision and 64 distinct ordinary tokens in descending bin order
+with ascending token IDs for ties. Validate the entire row before filtering.
+The native fixture accepts individual piece lookups. Start the answer at
+zero bytes and append each observed piece before processing the next row.
+The model has no access to the credential callbacks. The existing rolling
+decoder checks canonical form and requires authentication before returning
+the synthetic payload.
+
+On Windows the sender requested 730 predictions. The isolated reader used
+an offline x86_64 API 29 emulator for 733 predictions including terminal
+rows, host arithmetic and a JVM credential oracle. The input directory
+contained the reader code and carrier only. The received 162-byte envelope
+digest matched and authentication recovered all 25 public bytes. A wrong
+profile stopped before prediction and a wrong passphrase failed during
+the first section. This comparison does not establish ARM64 equivalence.
+
+With eight public situations and the same eight questions, ordinary
+Qwen3-0.6B sampling used seed 1301 per question and the top 24 bins,
+with a 512-token ceiling. All replies stopped naturally. With the situation
+the replies used 676 tokens, with one guard finding. Omitting only the
+situation used 735 tokens, with zero findings. Without the situation one
+answer suggested signing in on the floor plan. With it another recommended
+using scissors to draw an outline. The 6,611-byte carrier passed automatic
+review but repeated a verb in place of the tool return instruction and
+introduced an unsupported marking procedure. The 6,182-byte matched
+ordinary control failed automatic review. This recipe fails the quality
+gate. Keep both samples out of the held-out set.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
