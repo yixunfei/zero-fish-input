@@ -1,6 +1,7 @@
 """Fixed inputs, strict ART reports and cleanup of the offline replay directory."""
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 import context_trace as trace
 from reference import replay
-from reference.art import run
+from reference.art import prepare, run
 
 
 class PublicArtTest(unittest.TestCase):
@@ -17,6 +18,76 @@ class PublicArtTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / 'carrier.txt'
+        self.reader = self.path.with_name('reader.dex')
+        self.writer = self.path.with_name('writer.dex')
+        self.reader.write_bytes(b'dex\nLPublicReceiver;')
+        self.writer.write_bytes(self.reader.read_bytes() + b'LPublicSender;LInputs;')
+
+    @staticmethod
+    def drawing():
+        rows = json.loads((Path(__file__).parent / 'fixtures/compact-mandarin-context-v1.json').read_bytes())
+        return '\n\n'.join(item['text'] for item in rows).encode()
+
+    def test_separate_dex_roles_and_absence_of_precomputed_replies(self):
+        sections = trace.public_sections(self.drawing(), drawing=True)
+        reader = self.reader.read_bytes()
+        openings = b'\0'.join(item.partition('\n\n')[0].encode() for item in sections)
+        answer = sections[-1].partition('\n\n')[2].encode()
+        writer = self.writer.read_bytes() + openings
+        prepare.verify_layout(reader, sections, False)
+        prepare.verify_layout(writer, sections, True)
+        for data, sender in ((reader + openings, False), (reader + answer, False), (reader + b'LInputs;', False),
+                             (reader, True), (writer, False), (writer + answer, True), (self.writer.read_bytes(), True)):
+            with self.assertRaises(ValueError):
+                prepare.verify_layout(data, sections, sender)
+        with patch.object(run, 'stage_android') as stage:
+            for reader_path, writer_path, sample, profile in (
+                    (self.writer, self.reader, None, 'drawing'), (self.reader, self.reader, None, 'drawing'),
+                    (self.reader, self.writer, self.path, 'drawing'), (self.reader, self.writer, None, 'auto')):
+                with self.assertRaises(ValueError):
+                    run.replay('test', None, None, reader_path, None, sample, profile, writer_path)
+            stage.assert_not_called()
+
+    def test_generated_bytes_are_the_only_artifact_passed_to_a_fresh_receiver(self):
+        raw = self.drawing()
+        phases = []
+
+        @contextmanager
+        def stage(serial, probe, model, *, art):
+            dex, _, sample = art
+            if dex == self.writer:
+                self.assertIsNone(sample)
+                phases.append('send')
+                yield 'arm64-v8a', ['adb'], 'sender'
+                phases.append('clean')
+            else:
+                self.assertEqual(phases, ['send', 'clean'])
+                self.assertEqual(dex, self.reader)
+                self.assertEqual(sample.read_bytes(), raw)
+                phases.append('receive')
+                yield 'arm64-v8a', ['adb'], 'receiver'
+
+        report = f'Verified {trace.DRAWING_TRACE} 410 0 {trace.DRAWING_ENVELOPE} {trace.PAYLOAD}\n'.encode()
+        with patch.object(run, 'stage_android', stage), patch.object(run.sys, 'stderr'), patch.object(subprocess, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, raw.hex().encode() + b'\r\n'),
+                subprocess.CompletedProcess([], 0, report)]) as command:
+            result = run.replay('test', self.reader, None, self.reader, self.writer, None, 'drawing', self.writer)
+        self.assertEqual(result['carrier_bytes'], len(raw))
+        self.assertEqual(phases, ['send', 'clean', 'receive'])
+        self.assertIn('PublicSender drawing', command.call_args_list[0].args[0][-1])
+        self.assertIn('PublicReceiver drawing', command.call_args_list[1].args[0][-1])
+
+    def test_invalid_generation_never_starts_the_receiver(self):
+        line = self.drawing().hex().encode() + b'\n'
+        for code, output, profile in ((1, line, 'drawing'), (0, line, 'botanical'), (0, b'', 'drawing'),
+                                      (0, line[:-1], 'drawing'), (0, line + b'\n', 'drawing'),
+                                      (0, line.upper(), 'drawing'), (0, line[2:], 'drawing')):
+            with patch.object(run, 'stage_android') as stage, patch.object(
+                    subprocess, 'run', return_value=subprocess.CompletedProcess([], code, output)):
+                stage.return_value.__enter__.return_value = ('x86_64', ['adb'], 'sender')
+                with self.assertRaises(ValueError):
+                    run.replay('test', None, None, self.reader, None, None, profile, self.writer)
+                stage.assert_called_once()
 
     def test_only_the_exact_matching_document_can_reach_adb(self):
         for profile, name in [('drawing', 'mandarin-context'), ('botanical', 'botanical')]:

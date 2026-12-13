@@ -1,4 +1,4 @@
-"""Build an isolated test DEX. Only fixed profile rules and public check digests are compiled."""
+"""Build the receiver DEX or a separate generation DEX for the two fixed public vectors."""
 import argparse
 import json
 import os
@@ -43,7 +43,31 @@ def rules():
     yield '}'
 
 
-def prepare(output, home, sdk):
+def inputs(classpath):
+    from reference.send_public import fixture
+    yield 'final class Inputs {'
+    for name in ('DRAWING', 'BOTANICAL'):
+        openings, salt, _, wire = fixture(classpath, name == 'BOTANICAL')
+        values = ','.join(json.dumps(s, ensure_ascii=False) for s in openings)
+        yield 'static final String[] ' + name + ' = {' + values + '};'
+        yield f'static final String {name}_SALT = "{salt.hex()}";'
+        yield f'static final String {name}_WIRE = "{wire.hex()}";'
+    yield '}'
+
+
+def verify_layout(dex, sections, sender):
+    # These two frozen documents contain BMP text only. Check the literal UTF-8 strings
+    # in our local D8 output to catch accidental fixture inclusion, not as a trust check.
+    if (len(dex) > 1024 * 1024 or not dex.startswith(b'dex\n') or b'LPublicReceiver;' not in dex
+            or any((marker in dex) != sender for marker in (b'LInputs;', b'LPublicSender;'))):
+        raise ValueError('Unexpected public DEX role')
+    for section in sections:
+        opening, reply = section.split('\n\n', 1)
+        if (opening.encode() in dex) != sender or reply.encode() in dex:
+            raise ValueError('Unexpected sample text in public DEX')
+
+
+def prepare(output, home, sdk, *, sender_classpath=None):
     cp = classpath(home) + os.pathsep + str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug')
     d8 = sdk / 'build-tools/36.0.0' / ('d8.bat' if os.name == 'nt' else 'd8')
     output.mkdir(parents=True, exist_ok=False)
@@ -51,25 +75,34 @@ def prepare(output, home, sdk):
         build = Path(tmp)
         generated = build / 'Rules.java'
         generated.write_text('\n'.join(rules()), encoding='utf-8')
+        extra = []
+        if sender_classpath is not None:
+            source = build / 'Inputs.java'
+            source.write_text('\n'.join(inputs(sender_classpath)), encoding='utf-8')
+            extra.extend((source, HERE / 'PublicSender.java'))
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', cp, '-d', build, ROOT / 'tools/themed-verse/CompactSevenReview.java',
                         generated, HERE / 'PublicReceiver.java', HERE / 'PublicPredictor.java',
-                        HERE / 'PublicIntervals.java'], check=True, timeout=60)
+                        HERE / 'PublicIntervals.java', *extra], check=True, timeout=60)
         subprocess.run([d8, '--min-api', '26', '--lib', sdk / 'platforms/android-36/android.jar',
                         '--output', output, *sorted(build.glob('*.class'))], check=True, timeout=120)
+    dex = (output / 'classes.dex').read_bytes()
     for name in ('drawing', 'botanical'):
         botanical = name == 'botanical'
         fixture = 'compact-botanical-v1.json' if botanical else 'compact-mandarin-context-v1.json'
         records = json.loads((HERE.parents[1] / 'fixtures' / fixture).read_bytes())
         raw = '\n\n'.join(item['text'] for item in records).encode()
-        trace.public_sections(raw, drawing=not botanical, botanical=botanical)
-        (output / (name + '.txt')).write_bytes(raw)
+        sections = trace.public_sections(raw, drawing=not botanical, botanical=botanical)
+        verify_layout(dex, sections, sender_classpath is not None)
+        if sender_classpath is None:
+            (output / (name + '.txt')).write_bytes(raw)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--sender-classpath', help='Build the separate sender with the public JVM fixture checker')
     parser.add_argument('--gradle-home', type=Path, default=Path(os.environ.get('GRADLE_USER_HOME', Path.home()/'.gradle')))
     parser.add_argument('--sdk', type=Path, default=Path(os.environ.get('ANDROID_HOME', '.')))
     args = parser.parse_args()
-    prepare(args.output.resolve(), args.gradle_home.resolve(), args.sdk.resolve())
+    prepare(args.output.resolve(), args.gradle_home.resolve(), args.sdk.resolve(), sender_classpath=args.sender_classpath)

@@ -78,13 +78,13 @@ final class PublicIntervals {
         } finally { Arrays.fill(root, (byte)0); }
     }
 
-    private static byte[] order(Mac hmac, int layer, int index, int token) {
+    static byte[] order(Mac hmac, int layer, int index, int token) {
         hmac.update(PublicPredictor.bytes("ZeroInput token interval v1\0"));
         hmac.update((byte)layer);
         return hmac.doFinal(ByteBuffer.allocate(8).putInt(index).putInt(token).array());
     }
 
-    private static boolean earlier(byte[] left, int a, byte[] right, int b) {
+    static boolean earlier(byte[] left, int a, byte[] right, int b) {
         for (int i=0; i<left.length; ++i) {
             int d = (left[i] & 255) - (right[i] & 255);
             if (d != 0) return d < 0;
@@ -154,6 +154,24 @@ final class PublicIntervals {
         return PublicReceiver.sha(data.toByteArray());
     }
 
+    static int partLength(int section, int size) {
+        check(size == 88 || size == 152 || size == 216);
+        return FIRST[section] + (size - 88)/8;
+    }
+
+    // Only the fixed authenticated public envelope may drive the separate generation test.
+    Mac publicMapping(boolean botanical, byte[] salt, byte[] wire) throws Exception {
+        check(salt.length == 16 && wire.length == 88);
+        check(PublicPredictor.hex(PublicReceiver.sha(wire)).equals(
+                botanical ? Rules.BOTANICAL_ENVELOPE : Rules.DRAWING_ENVELOPE));
+        byte[] profile = PublicPredictor.unhex(botanical ? Rules.BOTANICAL_PROFILE : Rules.DRAWING_PROFILE);
+        byte[] digest = authenticate(binding(profile, salt), wire, PUBLIC);
+        check(MessageDigest.isEqual(digest, PublicPredictor.unhex(Rules.PAYLOAD)));
+        byte[] key = mappingKey(salt, profile, PUBLIC);
+        try { return mac(key); }
+        finally { Arrays.fill(key, (byte)0); }
+    }
+
     private byte[] restore(byte[] salt, byte[] profile, String phrase) throws Exception {
         byte[] key = mappingKey(salt, profile, phrase);
         try {
@@ -162,7 +180,7 @@ final class PublicIntervals {
             check(size == 88 || size == 152 || size == 216);
             ByteBuffer wire = ByteBuffer.allocate(size);
             for (int i=0; i<FIRST.length; ++i) {
-                wire.put(block(FIRST[i] + (size - 88)/8, hmac, i+2));
+                wire.put(block(partLength(i, size), hmac, i+2));
                 completed = i;
             }
             finish();

@@ -9,6 +9,7 @@ from time import monotonic_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from reference.replay import digest, PROBE_TIMEOUT_SECONDS, stage_android
+from reference.art.prepare import verify_layout
 import context_trace as trace
 
 COUNTS = {'drawing': (410, 0), 'botanical': (457, 4)}
@@ -34,26 +35,67 @@ def validate(profile, result):
                 envelope=envelope, payload=trace.PAYLOAD)
 
 
-def replay(serial, probe, model, dex, apk, carrier, profile):
-    raw = public_sample(carrier, profile)
+def check_role(dex, sender):
+    with dex.open('rb') as stream:
+        data = stream.read(1024 * 1024 + 1)
+    verify_layout(data, (), sender)
+
+
+def generate(serial, probe, model, sender_dex, apk, profile):
+    if profile not in COUNTS:
+        raise ValueError('Select a fixed public profile')
+    check_role(sender_dex, True)
+    with stage_android(serial, probe, model, art=(sender_dex, apk, None)) as (abi, adb, directory):
+        command = f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk PublicSender {profile}'
+        result = subprocess.run(adb + ['shell', '-T', command], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=PROBE_TIMEOUT_SECONDS)
+        if result.returncode or len(result.stdout) > 32770:
+            raise ValueError('On-device public generation failed')
+        line = result.stdout
+        raw = bytes.fromhex(line.decode('ascii'))
+        encoded = raw.hex().encode('ascii')
+        if line not in (encoded + b'\n', encoded + b'\r\n'):
+            raise ValueError('Unexpected public generation output')
+        trace.public_sections(raw, drawing=profile == 'drawing', botanical=profile == 'botanical')
+        return abi, raw
+
+
+def replay(serial, probe, model, dex, apk, carrier, profile, sender_dex=None):
     started = monotonic_ns()
+    sender = {}
+    if sender_dex is None:
+        raw = public_sample(carrier, profile)
+        check_role(dex, False)
+    else:
+        if carrier is not None:
+            raise ValueError('Use separate sender and receiver DEX files without a carrier argument')
+        check_role(dex, False)
+        sender_abi, raw = generate(serial, probe, model, sender_dex, apk, profile)
+        sender = dict(sender_ms=(monotonic_ns()-started)//1_000_000, sender_dex_sha256=digest(sender_dex),
+                      carrier_bytes=len(raw))
+        print(f'Generated {len(raw)} verified public bytes on {sender_abi}', file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         # Copy only checked bytes, even if the caller replaces the source during staging.
         sample = Path(tmp) / 'carrier.txt'
         sample.write_bytes(raw)
         with stage_android(serial, probe, model, art=(dex, apk, sample)) as (abi, adb, directory):
+            if sender and sender_abi != abi:
+                raise ValueError('The device ABI changed')
             command = f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk PublicReceiver {profile}'
             result = subprocess.run(adb + ['shell', '-T', command], stdin=subprocess.DEVNULL,
                                     capture_output=True, timeout=PROBE_TIMEOUT_SECONDS)
             report = validate(profile, result)
     return dict(abi=abi, probe_sha256=digest(probe), dex_sha256=digest(dex), apk_sha256=digest(apk),
-                elapsed_ms=(monotonic_ns() - started) // 1_000_000, **report)
+                elapsed_ms=(monotonic_ns() - started) // 1_000_000, **sender, **report)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
     parser.add_argument('--profile', choices=COUNTS, required=True)
-    for name in ('probe', 'model', 'dex', 'apk', 'carrier'):
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--carrier', type=Path)
+    source.add_argument('--sender-dex', type=Path)
+    for name in ('probe', 'model', 'dex', 'apk'):
         parser.add_argument('--' + name, type=Path, required=True)
     print(json.dumps(replay(**vars(parser.parse_args()))))

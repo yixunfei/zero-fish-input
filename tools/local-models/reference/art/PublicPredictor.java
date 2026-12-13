@@ -70,7 +70,7 @@ final class PublicPredictor implements AutoCloseable {
         return result.substring(3);
     }
 
-    private String tokenize(String text) throws IOException { return request("T " + hex(bytes(text))); }
+    String tokenize(String text) throws IOException { return request("T " + hex(bytes(text))); }
 
     private String special(String text) throws IOException { return request("S " + hex(bytes(text))); }
 
@@ -79,7 +79,7 @@ final class PublicPredictor implements AutoCloseable {
         return pieces.get(token);
     }
 
-    private String piece(int token) throws IOException {
+    String piece(int token) throws IOException {
         byte[] raw = rawPiece(token);
         String text = new String(raw, StandardCharsets.UTF_8);
         return Arrays.equals(raw, bytes(text)) ? text : "";
@@ -148,7 +148,7 @@ final class PublicPredictor implements AutoCloseable {
         private static final Pattern REPEATED = Pattern.compile("(\\p{P})(?:\\n*\\1){7}");
     }
 
-    private static int[] ids(String line) {
+    static int[] ids(String line) {
         String[] values = line.split(" ");
         require(values.length > 0 && values.length < 2048);
         int[] out = new int[values.length];
@@ -157,6 +157,27 @@ final class PublicPredictor implements AutoCloseable {
             require(out[i] >= 0);
         }
         return out;
+    }
+
+    String header(Section part, boolean botanical) throws IOException {
+        return special(Rules.SYSTEM) + " " + tokenize(botanical ? Rules.BOTANICAL : Rules.DRAWING)
+                + " " + special(Rules.USER) + " " + tokenize(part.scene + part.question) + " " + special(Rules.ASSISTANT);
+    }
+
+    int[][] predict(Section part, boolean botanical, String context, String reply, String prefix) throws IOException {
+        return condition(part, botanical, request("P " + context), part.opening + "\n\n", reply, prefix);
+    }
+
+    int continuation(int[][] row) throws IOException {
+        // IDs are ascending. Equal weights keep the lower ID.
+        int highest = 0, token = -1;
+        for (int[] choice : row) {
+            if (choice[1] > highest && !piece(choice[0]).endsWith("\n")) {
+                token = choice[0];
+                highest = choice[1];
+            }
+        }
+        return token;
     }
 
     Section replay(String visible, boolean botanical) throws IOException {
@@ -184,8 +205,7 @@ final class PublicPredictor implements AutoCloseable {
             if (index == part.prefix.length) require(Arrays.equals(bytes(front), rendered.toByteArray()));
         }
         require(Arrays.equals(bytes(visible), rendered.toByteArray()));
-        String header = special(Rules.SYSTEM) + " " + tokenize(botanical ? Rules.BOTANICAL : Rules.DRAWING)
-                + " " + special(Rules.USER) + " " + tokenize(part.scene + part.question) + " " + special(Rules.ASSISTANT);
+        String header = header(part, botanical);
         int first = ids(header).length - 1;
         require(first + part.rows.length < 2048);
         send("B batch32 " + first + " " + header + " " + suffix);
@@ -202,14 +222,7 @@ final class PublicPredictor implements AutoCloseable {
             part.rows[i] = condition(part, botanical, raw[i], front, reply, prefix);
             if (i < part.body.length) {
                 require(part.rows[i] != null);
-                // IDs are ascending. Equal weights keep the lower ID.
-                int highest = 0;
-                for (int[] choice : part.rows[i]) {
-                    if (choice[1] > highest && !piece(choice[0]).endsWith("\n")) {
-                        part.tailTokens[i] = choice[0];
-                        highest = choice[1];
-                    }
-                }
+                part.tailTokens[i] = continuation(part.rows[i]);
                 reply += part.fragments[i];
                 prefix += " " + part.body[i];
             }

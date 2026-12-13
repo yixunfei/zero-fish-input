@@ -146,8 +146,10 @@ def stage_android(serial, probe, model, *, art=None):
     files = [(probe, executable, digest(probe)), (model, directory + '/public.gguf', MODEL)]
     if art is not None:
         dex, apk, carrier = art
-        for name, path in (('classes.dex', dex), ('app.apk', apk), ('carrier.txt', carrier)):
+        for name, path in (('classes.dex', dex), ('app.apk', apk)):
             files.append((path, directory + '/' + name, digest(path)))
+        if carrier is not None:
+            files.append((carrier, directory + '/carrier.txt', digest(carrier)))
     run('shell', 'mkdir', '-m', '700', directory)
     try:
         for path, remote, expected in files:

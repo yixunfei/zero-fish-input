@@ -225,6 +225,47 @@ These two calibration samples failed factual review and contribute no
 independent cases to the language evaluation. This tool cannot process
 private messages or certify a handset from an emulator run.
 
+## Regenerating both compact samples in Android Runtime
+
+This optional test performs the interval encoding and decoding on the
+device in separate ART processes. It uses the same offline prerequisites
+as the preceding receipt test. Use the incremental probe built for the
+live sender test, the ordinary Debug APK, the receiver DEX from the
+preceding example and the public JVM checker classpath `$drawingCp`.
+The two public test documents have known factual errors.
+
+```powershell
+python -I -S -B "$ref/art/prepare.py" "$out/sender" --sender-classpath $drawingCp
+if ($LASTEXITCODE) { throw 'Public sender preparation failed' }
+foreach ($name in 'drawing', 'botanical') {
+    python -I -S -B "$ref/art/run.py" --serial $serial --probe "$out/probe" `
+        --model $model --apk $apk --dex "$out/art/classes.dex" `
+        --sender-dex "$out/sender/classes.dex" --profile $name
+    if ($LASTEXITCODE) { throw 'Public generation or receipt failed' }
+}
+```
+
+During preparation the host recovers the original public salt and sealed
+envelope from each authenticated test vector. Only the sender DEX includes
+these inputs and the eight openings per vector. Neither DEX includes the
+generated replies or recorded prediction rows. The build checks both
+documents for accidental inclusion of the literal text in the DEX files.
+These checks assume trusted local builds.
+
+The sender accepts only a fixed profile name. It verifies the model,
+binding and authenticated public payload before computing live rows.
+The test reuses the frozen ciphertext and does not seal a new message.
+The native predictor receives the public prompts and generated tokens.
+The sender checks the complete document digest before writing its UTF-8
+bytes as one hexadecimal line to preserve line endings across ADB.
+The host checks and transfers just that document after cleaning up the
+sender directory. A new process uses the separate receiver DEX with
+the original model and profile. It receives no sender state or input
+length. The receiver performs the same trace and negative checks as
+above. The two documents have 3,002 and 3,331 bytes respectively.
+`sender_ms` includes the first transfer and cleanup. `elapsed_ms` covers
+both stages, including starting the second model process.
+
 ## Compact envelope calibration on the host
 
 This separate experiment uses synthetic rows and two recorded public CPU
