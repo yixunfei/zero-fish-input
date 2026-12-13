@@ -1,7 +1,5 @@
 package dev.zeroinput.ime.localmodel
 
-import android.os.Bundle
-import android.os.Debug
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,9 +20,6 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 internal fun awaitMappedModel(file: File, timeoutMillis: Long = 25_000) {
     // The version directory and filename identify the mapping across Android data path aliases.
@@ -162,41 +157,12 @@ class LocalModelCpuPlatformTest {
         return DictationCapture { source }.record(hold) { true }
     }
 
-    private fun sample(name: String, text: Boolean = false, run: () -> String?): String? {
-        val report = Bundle()
-        val measureText = text && InstrumentationRegistry.getArguments().getString("localModelTextTiming") == "true"
-        val baseline = processPssKiB()
-        val finished = CountDownLatch(1)
-        var peak = baseline
-        var samples = 0
-        val sampler = thread(name = "public-model-memory-probe", isDaemon = true) {
-            while (!finished.await(200, TimeUnit.MILLISECONDS)) {
-                peak = maxOf(peak, processPssKiB())
-                samples++
-            }
+    private fun sample(name: String, text: Boolean = false, run: () -> String?): String? =
+        samplePublicModel(name) { report ->
+            if (text && InstrumentationRegistry.getArguments().getString("localModelTextTiming") == "true") {
+                PublicLocalTextTiming.measure(run) { PublicLocalTextTiming.addMetrics(report, name, it) }
+            } else run()
         }
-        val start = SystemClock.elapsedRealtime()
-        val (result, elapsed) = try {
-            val result = if (measureText) PublicLocalTextTiming.measure(run) { PublicLocalTextTiming.addMetrics(report, name, it) }
-                else run()
-            result to (SystemClock.elapsedRealtime() - start)
-        } finally {
-            finished.countDown()
-            sampler.join(2_000)
-            check(!sampler.isAlive) { "Public model memory probe did not stop" }
-        }
-        val after = processPssKiB()
-        instrumentation.sendStatus(0, report.apply {
-            putLong("${name}_ms", elapsed)
-            putInt("${name}_pss_kb", after)
-            putInt("${name}_baseline_pss_kib", baseline)
-            putInt("${name}_peak_sampled_pss_kib", maxOf(peak, after))
-            putInt("${name}_inference_pss_samples", samples)
-        })
-        return result
-    }
-
-    private fun processPssKiB(): Int = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
 
     private fun fixture(name: String, bytes: Long, sha256: String): File = fixtureRoot.resolve(name).also { file ->
         assertEquals(bytes, file.length())

@@ -1,6 +1,14 @@
 package dev.zeroinput.ime.localmodel
 
+import android.os.Build
 import android.os.Bundle
+import android.os.Debug
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** Available only in a Debug build made with -PpublicLocalTextBenchmark=true. */
 internal object PublicLocalTextTiming {
@@ -24,6 +32,52 @@ internal object PublicLocalTextTiming {
         if (tokens > 1L) report.putDouble("${name}_tokens_per_second", (tokens - 1L) * 1e9 / span)
     }
 
-    private external fun start(): Boolean
-    private external fun finish(): LongArray?
+    external fun start(): Boolean
+    external fun finish(): LongArray?
 }
+
+internal fun <T> samplePublicModel(name: String, run: (Bundle) -> T): T {
+    val report = Bundle()
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val power = instrumentation.targetContext.getSystemService(PowerManager::class.java)
+    fun thermal() = if (Build.VERSION.SDK_INT >= 29) power?.currentThermalStatus ?: -1 else -1
+    val initialThermal = thermal()
+    var peakThermal = initialThermal
+    val baseline = processPssKiB()
+    val finished = CountDownLatch(1)
+    var peak = baseline
+    var samples = 0
+    val sampler = thread(name = "public-model-memory-probe", isDaemon = true) {
+        while (!finished.await(200, TimeUnit.MILLISECONDS)) {
+            peak = maxOf(peak, processPssKiB())
+            peakThermal = maxOf(peakThermal, thermal())
+            samples++
+        }
+    }
+    val start = SystemClock.elapsedRealtime()
+    val (result, elapsed) = try {
+        val result = run(report)
+        result to (SystemClock.elapsedRealtime() - start)
+    } finally {
+        finished.countDown()
+        sampler.join(2_000)
+        check(!sampler.isAlive) { "Public model memory probe did not stop" }
+    }
+    val after = processPssKiB()
+    val finalThermal = thermal()
+    instrumentation.sendStatus(0, report.apply {
+        if (initialThermal >= 0) {
+            putInt("${name}_thermal_before", initialThermal)
+            putInt("${name}_thermal_peak", maxOf(peakThermal, finalThermal))
+            putInt("${name}_thermal_after", finalThermal)
+        }
+        putLong("${name}_ms", elapsed)
+        putInt("${name}_pss_kb", after)
+        putInt("${name}_baseline_pss_kib", baseline)
+        putInt("${name}_peak_sampled_pss_kib", maxOf(peak, after))
+        putInt("${name}_inference_pss_samples", samples)
+    })
+    return result
+}
+
+private fun processPssKiB(): Int = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
