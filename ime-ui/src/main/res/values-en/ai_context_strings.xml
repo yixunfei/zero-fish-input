@@ -2,6 +2,12 @@
 <resources>
     <string name="ai_storage_failed">Conversation operation failed. Please try again.</string>
     <string name="ai_context_count">References: %1$d · History: %2$d · Characters: %3$d/%4$d</string>
+    <string name="ai_local_context_count">History %1$d/%2$d · %3$d/%4$d characters</string>
+    <string name="ai_local_context_preview">Preview selection</string>
+    <string name="ai_local_context_clear">Deselect all</string>
+    <string name="ai_local_context_hint">The local model uses only your draft and selected messages. If chat saving is on, questions and answers are saved on this device.</string>
+    <string name="ai_local_context_empty">No history selected. Only your current draft will be used.</string>
+    <string name="ai_local_context_rejected">The selection expired or exceeded the limit. Please select the messages again.</string>
     <string name="ai_context_choose">Select</string>
     <string name="ai_context_preview">Preview</string>
     <string name="ai_context_recent">Recent history</string>

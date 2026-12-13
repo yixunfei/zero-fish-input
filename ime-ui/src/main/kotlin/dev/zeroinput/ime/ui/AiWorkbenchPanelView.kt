@@ -517,8 +517,14 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun renderLocalModelMode(local: Boolean) {
         modelMenu.renderMode(local)
+        updateModelControls()
+    }
+
+    private fun updateModelControls() {
+        val local = modelMenu.local
+        pageButton.isVisible = !deviceAgentMode && !local
         val supported = dev.zeroinput.ai.api.LocalTextRequest.SUPPORTED_ACTIONS
-        actions.forEach { (value, button) -> button.isVisible = !local || value in supported }
+        actions.forEach { (value, button) -> button.isVisible = !deviceAgentMode && (!local || value in supported) }
         if (local && action !in supported) {
             action = AiAction.ASK
             updateActionStyles()
@@ -622,7 +628,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     private fun showMore() {
         val menu = androidx.appcompat.widget.PopupMenu(context, more)
-        val commands = listOf(assistant, importContent, addContent, settings).filter { it !== importContent || importContent.isVisible }
+        val commands = if (modelMenu.local) listOf(assistant, settings)
+        else listOf(assistant, importContent, addContent, settings).filter { it !== importContent || importContent.isVisible }
         commands.forEachIndexed { index, button -> menu.menu.add(0, index, index, button.text) }
         menu.setOnMenuItemClickListener { commands[it.itemId].performClick(); true }
         menu.show()
@@ -704,11 +711,11 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         controlsRow.visibility = if (ordinary) VISIBLE else GONE
         attachmentViewport.visibility = if (ordinary && attachmentRow.isNotEmpty()) VISIBLE else GONE
         detail.visibility = if (ordinary && !editing) VISIBLE else GONE
-        listOf(pageButton, contextButton, conversationsButton, answerButton, deviceAgent,
+        listOf(contextButton, conversationsButton, answerButton, deviceAgent,
             renameCancel, target, reasoning, edit, sectionMode, insert, more).forEach {
             it.visibility = if (ordinary) VISIBLE else GONE
         }
-        actions.values.forEach { it.visibility = if (ordinary) VISIBLE else GONE }
+        updateModelControls()
         deviceCancel.visibility = if (deviceAgentMode) VISIBLE else GONE
     }
 

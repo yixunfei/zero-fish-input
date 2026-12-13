@@ -1338,7 +1338,8 @@ class ZeroInputService : InputMethodService() {
             }
             if (!accepted) {
                 view.renderAiContext(aiWorkbench.contextState)
-                showAiContextRejected()
+                if (aiWorkbench.localMode) showAiFeedback(dev.zeroinput.ime.ui.R.string.ai_local_context_rejected)
+                else showAiContextRejected()
             }
         }
         view.onAiPageRequested = { syncSessionPrivacy(); if (!aiWorkbench.localMode) aiPages.request() }

@@ -2,6 +2,12 @@
 <resources>
     <string name="ai_storage_failed">会话操作失败，请重试</string>
     <string name="ai_context_count">页面/导入引用 %1$d 条 · 历史 %2$d 条 · %3$d/%4$d 字符</string>
+    <string name="ai_local_context_count">已选历史 %1$d/%2$d 条 · %3$d/%4$d 字符</string>
+    <string name="ai_local_context_preview">预览所选历史</string>
+    <string name="ai_local_context_clear">取消全部勾选</string>
+    <string name="ai_local_context_hint">本地模型只使用当前草稿和勾选的历史。开启会话保存后，问答会保存在本机。</string>
+    <string name="ai_local_context_empty">未选择历史，本次只使用当前草稿。</string>
+    <string name="ai_local_context_rejected">历史选择已失效或超出上限，请重新勾选。</string>
     <string name="ai_context_choose">修改上下文选择</string>
     <string name="ai_context_preview">预览将发送的上下文</string>
     <string name="ai_context_recent">选择最近历史</string>

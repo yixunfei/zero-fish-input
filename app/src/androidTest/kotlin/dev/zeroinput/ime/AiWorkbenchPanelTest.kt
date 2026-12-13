@@ -7,17 +7,24 @@ import android.graphics.Rect
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.button.MaterialButton
+import dev.zeroinput.ai.api.AiContextState
+import dev.zeroinput.ai.api.AiMessage
+import dev.zeroinput.ai.api.AiRole
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
+import dev.zeroinput.ime.ui.AiAssistantPanelView
+import dev.zeroinput.ime.ui.AiContextCommand
 import dev.zeroinput.ime.ui.AiWorkbenchPanelView
+import dev.zeroinput.ime.ui.R as UiR
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
@@ -25,6 +32,72 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AiWorkbenchPanelTest {
+    @Test fun rejectedLocalHistoryEditsKeepTheReviewedSelectionInBothPanels() = onMain {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val state = AiContextState(
+            revision = 7, localMode = true, selectedHistory = setOf(0),
+            messages = listOf(AiMessage(AiRole.USER, "First"), AiMessage(AiRole.ASSISTANT, "Second")),
+        )
+        val actions = mutableListOf<AiContextCommand>()
+        val assistant = AiAssistantPanelView(ContextThemeWrapper(target, R.style.Theme_ZeroInput)).apply {
+            onContextAction = { actions += it }
+            renderLocalModelMode(true)
+            renderContext(state)
+        }
+        val keyboard = AiWorkbenchPanelView(ContextThemeWrapper(target, R.style.Theme_ZeroInput_InputMethod)).apply {
+            onContextAction = { actions += it; renderContext(state) }
+            renderLocalModelMode(true)
+            setDeviceAgentMode(true)
+            setDeviceAgentMode(false)
+            renderContext(state)
+        }
+        fun click(panel: ViewGroup, label: String) = panel.descendants.filterIsInstance<TextView>()
+            .single { it.text.toString() == label }.performClick()
+        click(assistant, target.getString(UiR.string.ai_context_title))
+        click(keyboard, target.getString(UiR.string.ai_context_short_count, 1))
+        fun has(panel: ViewGroup, id: Int) = visible(panel).filterIsInstance<TextView>().any {
+            it.text.toString() == target.getString(id)
+        }
+        assertFalse(has(assistant, UiR.string.ai_workspace_skills))
+        assertFalse(has(assistant, UiR.string.ai_workspace_compact))
+        assertFalse(has(keyboard, UiR.string.ai_page_reference))
+        for (panel in listOf(assistant, keyboard)) {
+            actions.clear()
+            val boxes = visible(panel).filterIsInstance<CheckBox>()
+            assertEquals(2, boxes.size)
+            boxes.first().performClick()
+            boxes.last().performClick()
+            assertEquals(listOf(AiContextCommand.History(7, 0, false), AiContextCommand.History(7, 1, true)), actions)
+            assertTrue(boxes.first().isChecked)
+            assertFalse(boxes.last().isChecked)
+            assertFalse(has(panel, UiR.string.ai_context_transient))
+            assertTrue(has(panel, UiR.string.ai_local_context_hint))
+            click(panel, target.getString(UiR.string.ai_local_context_preview))
+            val preview = visible(panel).filterIsInstance<TextView>().map { it.text.toString() }
+            assertTrue(boxes.first().text.toString() in preview)
+            assertFalse(boxes.last().text.toString() in preview)
+            click(panel, target.getString(UiR.string.ai_context_choose))
+            click(panel, target.getString(UiR.string.ai_local_context_clear))
+            assertEquals(AiContextCommand.Clear(7), actions.last())
+        }
+        assistant.renderContext(AiContextState(localMode = true))
+        assertTrue(has(assistant, UiR.string.ai_local_context_empty))
+        assertFalse(has(assistant, UiR.string.ai_context_empty))
+        assistant.renderLocalModelMode(false)
+        assistant.renderContext(AiContextState())
+        keyboard.renderLocalModelMode(false)
+        keyboard.renderContext(AiContextState())
+        assertTrue(has(assistant, UiR.string.ai_workspace_skills))
+        assertTrue(has(assistant, UiR.string.ai_workspace_compact))
+        assertTrue(has(keyboard, UiR.string.ai_page_reference))
+        for (panel in listOf(assistant, keyboard)) {
+            assertTrue(has(panel, UiR.string.ai_context_transient))
+            assertTrue(has(panel, UiR.string.ai_context_empty))
+            assertTrue(has(panel, UiR.string.ai_context_clear))
+            assertFalse(has(panel, UiR.string.ai_local_context_hint))
+        }
+    }
+
     @Test fun sectionRowsAreCreatedOnDemandAndSelectionsSurviveToggling() = onMain {
         val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext, R.style.Theme_ZeroInput_InputMethod)
         val panel = AiWorkbenchPanelView(context)

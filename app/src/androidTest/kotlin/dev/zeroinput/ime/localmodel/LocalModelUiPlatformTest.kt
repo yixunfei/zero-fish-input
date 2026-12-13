@@ -665,12 +665,12 @@ class LocalModelUiPlatformTest {
                 press(context.getString(UiR.string.ai_conversations_title))
                 press(chat.title)
                 openHistory(3)
-                await(10_000) { button(context.getString(UiR.string.ai_context_clear)) != null }
+                await(10_000) { button(context.getString(UiR.string.ai_local_context_clear)) != null }
                 onMain {
                     val choices = walk(panel).filterIsInstance<android.widget.CheckBox>().toList()
                     assertTrue(choices.size == 4 && !choices.first().isEnabled && choices.drop(1).all { it.isChecked })
                     assertTrue(walk(panel).filterIsInstance<TextView>().any {
-                        it.text.toString() == context.getString(UiR.string.ai_context_count, 0, 3, 2404, 4096)
+                        it.text.toString() == context.getString(UiR.string.ai_local_context_count, 3, 12, 2404, 4096)
                     })
                     assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick())
                 }
@@ -686,7 +686,7 @@ class LocalModelUiPlatformTest {
                     assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled && editor.editor.text.isEmpty())
                 }
                 openHistory(3)
-                press(context.getString(UiR.string.ai_context_clear))
+                press(context.getString(UiR.string.ai_local_context_clear))
                 val answer = submitKeyboardPrompt(entry.name, "retry_after_context_limit", draft)
                 assertTrue("巴黎" in answer)
                 onMain { assertTrue(panel === keyboard() && panel.isAiOpen && editor.editor.text.isEmpty()) }

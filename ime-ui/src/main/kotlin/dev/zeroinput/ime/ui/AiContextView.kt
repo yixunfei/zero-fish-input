@@ -36,17 +36,22 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
         if (value.messages.size == AiLimits.MAX_HISTORY_MESSAGES) {
             addView(label(resources.getQuantityString(R.plurals.ai_context_history_retention, AiLimits.MAX_HISTORY_MESSAGES, AiLimits.MAX_HISTORY_MESSAGES)))
         }
-        addView(label(context.getString(R.string.ai_context_count, value.references.size,
+        val local = value.localMode
+        addView(label(if (local) context.getString(R.string.ai_local_context_count, value.selectedHistory.size,
+            AiReference.MAX_CONTEXT_MESSAGES, value.characterCount, value.characterLimit)
+        else context.getString(R.string.ai_context_count, value.references.size,
             value.selectedHistory.size, value.characterCount, value.characterLimit)))
         addView(android.widget.HorizontalScrollView(context).apply {
             addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
-                addView(button(if (preview) R.string.ai_context_choose else R.string.ai_context_preview) {
+                val previewLabel = if (local) R.string.ai_local_context_preview else R.string.ai_context_preview
+                addView(button(if (preview) R.string.ai_context_choose else previewLabel) {
                     preview = !preview; render(state)
                 })
                 if (!preview) {
                     addView(button(R.string.ai_context_recent) { onRecent(value.revision) })
-                    addView(button(R.string.ai_context_clear) { onClear(value.revision) })
+                    val clearLabel = if (local) R.string.ai_local_context_clear else R.string.ai_context_clear
+                    addView(button(clearLabel) { onClear(value.revision) })
                 }
             })
         })
@@ -77,19 +82,24 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
             else if (message.role != AiRole.SYSTEM) addView(MaterialCheckBox(context).apply {
                 this.text = text
                 isChecked = index in value.selectedHistory
-                if (value.localMode && !isChecked) {
+                if (local && !isChecked) {
                     isEnabled = message.content.length <= value.characterLimit - value.characterCount &&
                         value.selectedHistory.size < AiReference.MAX_CONTEXT_MESSAGES
                 }
                 isSaveEnabled = false
                 minHeight = dp(48)
-                setOnCheckedChangeListener { _, checked -> onHistory(value.revision, index, checked) }
+                setOnCheckedChangeListener { _, checked ->
+                    onHistory(value.revision, index, checked)
+                    // Accepted edits synchronously replace the rows. A rejected edit leaves this row attached.
+                    if (local && parent === this@AiContextView) isChecked = index in value.selectedHistory
+                }
             })
         }
-        addView(label(context.getString(R.string.ai_context_transient)).apply { textSize = 12f })
+        val hint = if (local) R.string.ai_local_context_hint else R.string.ai_context_transient
+        addView(label(context.getString(hint)).apply { textSize = 12f })
         if (value.workspace.characterCount == 0 && value.references.isEmpty() &&
             (if (preview) value.selectedHistory.isEmpty() else value.messages.isEmpty())) {
-            addView(label(context.getString(R.string.ai_context_empty)))
+            addView(label(context.getString(if (local) R.string.ai_local_context_empty else R.string.ai_context_empty)))
         }
     }
 

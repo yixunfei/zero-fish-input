@@ -66,6 +66,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     private val chatSettings = button(R.string.ai_chat_open_settings) { onSettings() }.apply { visibility = GONE }
     private val status = label(14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val workspace = button(R.string.ai_workspace_context) { onContextLibrary() }.apply { id = R.id.ai_workspace_context }
+    private val skills = button(R.string.ai_workspace_skills) { onSkills() }
     private val transcript = label(15f)
     private val result = label(16f).apply { id = R.id.ai_assistant_result; setTextIsSelectable(true) }
     private val thinking = label(14f).apply { visibility = GONE }
@@ -135,7 +136,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
 
     private val contextButton = button(R.string.ai_context_title) {
         contextRows.isVisible = contextRows.isGone
-        contextTools.visibility = contextRows.visibility
+        contextTools.isVisible = contextRows.isVisible && !localMode
     }
     private val localTools = label(14f).apply {
         setText(R.string.ai_local_tools)
@@ -169,7 +170,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         })
         content.addView(button(R.string.ai_capabilities) { onCapabilities() })
         content.addView(workspace)
-        content.addView(button(R.string.ai_workspace_skills) { onSkills() })
+        content.addView(skills)
         content.addView(button(R.string.ai_tool_task) { onToolTask() })
         content.addView(button(R.string.ai_native_assistant) { onNativeAssistant() })
         content.addView(localTools)
@@ -288,6 +289,9 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
 
     fun renderLocalModelMode(local: Boolean) {
         localMode = local
+        workspace.isVisible = !local
+        skills.isVisible = !local
+        contextTools.isVisible = contextRows.isVisible && !local
         modelMenu.renderMode(local)
         if (local && action !in dev.zeroinput.ai.api.LocalTextRequest.SUPPORTED_ACTIONS) {
             action = AiAction.ASK
