@@ -124,7 +124,7 @@ def require_offline(status):
 
 
 @contextmanager
-def android_probe(serial, probe, model):
+def stage_android(serial, probe, model, *, art=None):
     if not re.fullmatch(r'[a-zA-Z0-9_.-]+', serial):
         raise ValueError('Use the serial of a dedicated USB device or emulator')
     adb = ['adb', '-s', serial]
@@ -139,14 +139,32 @@ def android_probe(serial, probe, model):
     checked_files(abi, probe, model)
     require_offline(run('shell', 'dumpsys', 'connectivity'))
     directory = '/data/local/tmp/zi-context-' + secrets.token_hex(12)
-    executable, weights = directory + '/probe', directory + '/public.gguf'
+    executable = directory + '/probe'
+    files = [(probe, executable, digest(probe)), (model, directory + '/public.gguf', MODEL)]
+    if art is not None:
+        dex, apk, carrier = art
+        for name, path in (('classes.dex', dex), ('app.apk', apk), ('carrier.txt', carrier)):
+            files.append((path, directory + '/' + name, digest(path)))
     run('shell', 'mkdir', '-m', '700', directory)
     try:
-        for path, remote, expected in ((probe, executable, digest(probe)), (model, weights, MODEL)):
+        for path, remote, expected in files:
             run('push', str(path.resolve()), remote)
             if run('shell', 'sha256sum', remote).split() != [expected, remote]:
                 raise ValueError('Public device file mismatch')
         run('shell', 'chmod', '700', executable)
+        if art is not None:
+            run('shell', 'chmod', '400', directory + '/classes.dex', directory + '/app.apk')
+        yield abi, adb, directory
+        require_offline(run('shell', 'dumpsys', 'connectivity'))
+    finally:
+        run('shell', 'rm', '-f', *(remote for _, remote, _ in files))
+        run('shell', 'rmdir', directory)
+
+
+@contextmanager
+def android_probe(serial, probe, model):
+    with stage_android(serial, probe, model) as (abi, adb, directory):
+        executable, weights = directory + '/probe', directory + '/public.gguf'
         with subprocess.Popen(adb + ['shell', '-T', executable, weights],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
             deadline = Timer(PROBE_TIMEOUT_SECONDS, process.kill)
@@ -161,10 +179,6 @@ def android_probe(serial, probe, model):
                 deadline.cancel()
                 if process.poll() is None:
                     process.kill()
-        require_offline(run('shell', 'dumpsys', 'connectivity'))
-    finally:
-        run('shell', 'rm', '-f', executable, weights)
-        run('shell', 'rmdir', directory)
 
 
 def collect(reader, visible, *, botanical=False):

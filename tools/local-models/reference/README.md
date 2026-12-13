@@ -141,6 +141,49 @@ stops. The expected trace digest is
 The host checker below also verifies this second compact transport
 vector. Neither control document is an input to the recipient.
 
+## Complete compact receipt on Android
+
+This second path runs the tokenizer, model, candidate filtering, integer
+interval decoder and authenticated opening on the test device. It uses
+Android Runtime (ART) from the shell. The regular Debug APK supplies the
+existing security classes on the classpath. The command neither installs
+the APK nor launches the keyboard. Use only the trusted local Debug build,
+probe and test DEX you built yourself. The copy checks detect changes in
+transit and cannot establish that executable inputs are safe.
+
+Use the same prerequisites and offline device as above, plus SDK platform
+36, Build Tools 36.0.0 and about 510 MB of free device storage. Set
+`$apk` to the locally built Debug APK. Use a fresh output directory.
+
+```powershell
+python -I -S -B "$ref/art/prepare.py" "$out/art"
+foreach ($name in 'drawing', 'botanical') {
+    python -I -S -B "$ref/art/run.py" --serial $serial --probe "$out/probe" `
+        --model $model --apk $apk --dex "$out/art/classes.dex" `
+        --profile $name --carrier "$out/art/$name.txt"
+    if ($LASTEXITCODE) { throw 'Public replay failed' }
+}
+```
+
+The preparation script exports the two visible documents separately
+from the DEX. The DEX includes fixed profile rules, the public calibration
+passphrase and expected digests. It contains no recorded predictions,
+opening paragraphs, salts or sender output. The runner copies just the
+selected document, model, probe, DEX and Debug APK to an isolated directory.
+It attempts cleanup even on failure. A disconnected device may need
+manual cleanup under `/data/local/tmp/zi-context-*`.
+
+Both sides require an exact public carrier digest before inference.
+The receiver derives the visible questions, verifies the full prediction
+trace, recovers the salt, length and envelope, and checks the authenticated
+payload digest. It also requires rejection of the wrong public passphrase,
+the other interval profile, changed binding and a modified tag. Only a
+successful report contains the three expected digests. The elapsed time
+includes file transfers, inference, negative checks and cleanup.
+These two calibration samples failed factual review and contribute no
+independent cases to the language evaluation. This tool cannot process
+private messages or certify a handset from an emulator run.
+
 ## Compact envelope calibration on the host
 
 This separate experiment uses synthetic rows and two recorded public CPU
