@@ -98,6 +98,16 @@ class TestMandarinSource(unittest.TestCase):
             (1, 'fixed-schedule-change'), (2, 'identity-or-record'), (3, 'permission-or-proof'),
             (3, 'payment-or-benefit'), (4, 'permission-or-proof')))
 
+    def test_review_flags_switching_material_without_changing_the_receiver_rows(self):
+        opening = '## 山景的远近\n我用水彩画山。怎样调色？'
+        for body in ('用水粉叠加，给远山加深油彩。', '可以换成水彩笔。', '试试油画颜料。'):
+            self.assertIsNone(source_guard(opening)(body))
+            self.assertEqual(tuple(review_claims(opening, body)), ('new-art-medium',))
+        self.assertFalse(tuple(review_claims(opening, '把水彩调淡些。')))
+        self.assertFalse(tuple(review_claims(opening + '也可以用油彩。', '可以用油画颜料。')))
+        self.assertFalse(tuple(review_claims('## 素描\n我用彩色铅笔。', '可以试试彩铅。')))
+        self.assertFalse(tuple(review_claims('## 素描\n用什么画好？', '可以试试铅笔。')))
+
     def test_introduced_marking_procedure_requires_review_only_in_the_affected_section(self):
         opening = '## 归还工具\n把工具放回盒子。'
         self.assertFalse(list(review_claims(opening, '可以将路线标记在手机地图上。')))

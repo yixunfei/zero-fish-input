@@ -89,7 +89,8 @@ Keep physical device results separate from CPU emulation.
 
 ## Compact envelope calibration on the host
 
-This separate experiment uses synthetic prediction rows. Build the Debug
+This separate experiment uses synthetic rows and a recorded public CPU
+trace. Build the Debug
 classes for `security` and `ime-core` first. Use the same Gradle user home
 and a local Rust toolchain with the locked dependencies already cached.
 
@@ -101,6 +102,11 @@ python -B tools/local-models/reference/check_compact.py tools/stego-vectors/targ
 The checker compiles both Java helpers in a temporary directory. It
 regenerates the frozen carrier from the existing synthetic row fixture,
 checks its SHA-256 and replays it on a new reader with no source argument.
+For the [drawing questions](../interval-reference.md#compact-public-answers-from-the-visible-question)
+it checks the frozen digest, decodes the recorded Qwen3-0.6B rows, opens the
+recovered envelope with both implementations and reconstructs the exact
+carrier. The recorded test runs without inference. It checks a different
+profile from the Android replay above.
 The JVM checks the recovered public sample and rejects changes to the
 password, binding and tag. Rust and the JVM also exchange fresh envelopes
 for 1, 25, 28, 29, 92, 93 and 156 bytes independently of the carrier.

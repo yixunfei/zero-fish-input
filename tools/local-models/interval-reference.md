@@ -1851,6 +1851,43 @@ no carrier. This trial used fresh randomness and cannot isolate a
 timing or quality effect. The synthetic result provides no evidence
 of successful real-model recovery with this profile.
 
+### Compact public answers from the visible question
+
+This separate host profile uses the same compact envelope, salt, length,
+partition and binding rules with the [visible situation and question](#a-visible-situation-before-each-mandarin-question)
+predictor. Each reply starts at its first predicted token. No answer
+lead is supplied or moved. The profile fingerprint is
+`675015319060bc24ba257b155e4178218bd8f1f5a0954ebed1eab750a6eefc8c`.
+The receiver requires an exact profile match and never tries another
+prompt layout after a failure.
+
+On Windows x86_64 the Qwen3-0.6B CPU sender used 402 predictions in
+244 seconds to carry the 88-byte envelope for 25 public bytes. The
+visible document occupied 3,002 UTF-8 bytes. An independent receiver
+with the visible document, matching model and public test credential
+recomputed 410 rows in batches of 32, including a final prediction for
+each section. Authentication completed in about 315 seconds including
+model work. The [public regression trace](fixtures/compact-mandarin-context-v1.json)
+follows the [earlier row format](#frozen-mandarin-context-vector).
+The [offline checker](reference/README.md#compact-envelope-calibration-on-the-host)
+also opens the recovered wire in Rust and the JVM and verifies byte-exact
+reconstruction of the carrier. It requires no sender draft.
+
+The sample fails review. All eight openings survived, including the name,
+date, issue number and URL. In section six the question specified
+watercolour but the answer introduced gouache and oil paint. The first
+answer repeats a phrase and several responses stop before giving useful
+advice. The sender now flags a new drawing medium when the original
+paragraph names one. It can flag legitimate comparisons or miss
+unrecognized terms. This check changes neither interval rows nor decoding.
+
+An ordinary control used the same eight prompts, seed 1301 per question
+and the first 24 ranked entries. All answers stopped naturally. Its
+second answer suggested watercolour for a pencil exercise. The ordinary
+answers totalled 1,352 code points, versus 571 in the carrier. The pair
+fails the 20% length constraint. Neither document counts toward holdout
+evidence. This profile has no independent security or handset approval.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

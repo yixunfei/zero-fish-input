@@ -76,6 +76,14 @@ def source_guard(opening):
 
 
 # Sender review only. These signals do not filter token rows or change a frozen profile.
+_MEDIA = re.compile(r'水彩笔|水彩|水粉|油彩|油画颜料|丙烯颜料|彩色铅笔|彩铅|铅笔|炭笔|粉彩|油画棒')
+_MEDIUM_NAMES = {'油画颜料': '油彩', '彩色铅笔': '彩铅'}
+
+
+def _media(text):
+    return {_MEDIUM_NAMES.get(term, term) for term in _MEDIA.findall(text)}
+
+
 _REVIEW_TERMS = (
     ('identity-or-record', ('身份', '实名', '冒名', '录入', '建档', '个人信息', '个人资料')),
     ('permission-or-proof', ('许可', '授权', '凭证', '证明文件', '证明材料', '批准书', '通行证', '法规')),
@@ -109,6 +117,9 @@ _SCHEDULE_CHANGE = re.compile(
 def review_claims(opening, body):
     """Flag possible new premises for human review, including conditional statements."""
     paragraph = opening.partition('\n')[2]
+    declared = _media(paragraph)
+    if declared and _media(body) - declared:
+        yield 'new-art-medium'
     for category, terms in _REVIEW_TERMS:
         if any(term in body and term not in paragraph for term in terms):
             yield category

@@ -67,40 +67,9 @@ def continuation_guard(opening):
     return lambda text: 'copied-lead' if lead in text else check(text)
 
 
-class PublicSender:
-    """One public calibration run. Only visible prompt and answer tokens enter prediction."""
-
+class PublicSender(context.PublicSender):
     def __init__(self, model):
-        if model.plain_profile != context.QWEN_BASE:
-            raise ValueError('Expected the matching public Qwen3 profile')
-        self.model = model
-        self.render = model.render
-        self.tokenize = model.tokenize
-        self.last_stop = None
-        self.opening = None
-
-    def predict(self, prefix):
-        opening, separator, body = self.render(prefix).partition(PARAGRAPH_BREAK)
-        if not separator:
-            raise ValueError('Missing public opening boundary')
-        front = opening + separator
-        if self.opening != opening:
-            self.initial = self.tokenize(front)
-            self.header = header(self.model, opening)
-            self.guard = continuation_guard(opening)
-            self.opening = opening
-        if prefix[:len(self.initial)] != self.initial:
-            raise ValueError('Noncanonical public opening')
-        tokens = self.header + prefix[len(self.initial):]
-        if not self.header or len(tokens) >= 2048:
-            raise ValueError('Outside the public prediction window')
-        raw = self.model.raw_prediction(tokens)
-        row = context.checked_prediction(self.model, prefix, front, body.encode(), raw, self.guard)
-        self.last_stop = prefix if raw[0] == 'end=1' else None
-        return row
-
-    def natural_end(self, prefix):
-        return self.last_stop == prefix
+        super().__init__(model, header, continuation_guard)
 
 
 def _blocks(text):
