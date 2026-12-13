@@ -68,7 +68,7 @@ internal class AiWorkbenchController(
         selectedLocalModel = null
         renderModels(emptyList(), null)
         selected = null
-        context.reset()
+        context.reset(localMode = localMode)
         renderContext(context.state)
         showConversation(null)
         renderList(emptyList())
@@ -100,7 +100,7 @@ internal class AiWorkbenchController(
         compactionUndo = null
         stop()
         selected = null
-        context.reset()
+        context.reset(localMode = localMode)
         renderContext(context.state)
         showConversation(null)
     }
@@ -195,6 +195,10 @@ internal class AiWorkbenchController(
     /** Restore only on entry to an empty workspace. Never change the destination of an existing draft. */
     fun restoreModelMode() {
         localMode = preference?.selection != null && localModels != null && localConversations != null
+        if (context.state.localMode != localMode) {
+            context.reset(localMode = localMode)
+        }
+        renderContext(context.state)
         if (localMode && localEnabled()) localModels?.refresh()
     }
 
@@ -217,8 +221,8 @@ internal class AiWorkbenchController(
     fun selectMode(local: Boolean): Boolean {
         if (!allowed() || localMode == local) return false
         if (local && (localModels == null || localConversations == null || !localEnabled() || configuration()?.enabled != true)) return false
-        newConversation()
         localMode = local
+        newConversation()
         preference?.selection = if (local) "" else null
         selectedLocalModel = null
         selectedModel = null
@@ -400,6 +404,10 @@ internal class AiWorkbenchController(
         val choice = selectedLocalModel
         if (!canSubmitLocal || generator == null || choice == null || config == null || attachments.isNotEmpty()) {
             fail(AiProviderError.Configuration("Local AI is unavailable"))
+            return
+        }
+        if (input.length > LocalTextRequest.MAX_DRAFT_CHARS) {
+            fail(AiProviderError.LocalInputLimit())
             return
         }
         val request = try { LocalTextRequest(choice, action, input, context.history()) }

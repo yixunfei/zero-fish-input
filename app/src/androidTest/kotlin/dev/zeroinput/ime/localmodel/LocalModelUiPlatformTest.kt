@@ -25,6 +25,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ai.api.AiConversation
+import dev.zeroinput.ai.api.AiMessage
+import dev.zeroinput.ai.api.AiRole
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ai.AiAssistantActivity
@@ -406,7 +409,7 @@ class LocalModelUiPlatformTest {
                 assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
                 val result = panel.findViewById<TextView>(UiR.id.ai_result_text)
                 assertTrue("The timeout should be visible", result.isShown)
-                assertTrue("The keyboard should report timeout", result.text.toString() == result.context.getString(UiR.string.ai_local_timeout))
+                assertTrue("The keyboard should report timeout", result.text.toString() == result.context.getString(UiR.string.ai_local_generation_timeout))
                 assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.toString() == draft)
                 assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
                 assertTrue(submit.performClick() && !submit.isEnabled)
@@ -416,6 +419,77 @@ class LocalModelUiPlatformTest {
                 assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
                 assertTrue("巴黎" in panel.findViewById<TextView>(UiR.id.ai_result_text).text)
             }
+        }
+    }
+
+    @Test fun assistantKeepsAnOversizedLocalRequestAvailableToEdit() = withSmallQwen { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            val draft = "丙丁".repeat(1200)
+            val result = runAssistantPrompt(assistant, entry.name, "over_token_limit", draft)
+            assertTrue(result.isEmpty())
+            await(10_000) { showsStatus(UiR.string.ai_assistant_local_input_limit) }
+            click(UiR.string.ai_queue_edit)
+            await(10_000) { assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.toString() == draft }
+            val answer = runAssistantPrompt(assistant, entry.name, "shortened_retry", "中国的首都是哪里？")
+            assertTrue("北京" in answer)
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun longSavedLocalHistoryCanBeReducedAndRetriedWithoutClosingTheKeyboard() = withSmallQwen { entry ->
+        val chats = graph.localAiConversations
+        check(chats.listSummaries().isEmpty()) { "Use a disposable installation" }
+        val messages = listOf(
+            AiMessage(AiRole.USER, "甲乙".repeat(1200)), AiMessage(AiRole.ASSISTANT, "收到"),
+            AiMessage(AiRole.USER, "丙丁".repeat(1200)), AiMessage(AiRole.ASSISTANT, "好的"),
+        )
+        val chat = AiConversation(title = "Public offline history", messages = messages)
+        save(AiConfiguration(enabled = true, saveConversations = true))
+        try {
+            chats.upsert(chat)
+            withOfflineKeyboard(entry) { editor ->
+                val panel = onMain { keyboard() }
+                fun button(text: String) = walk(panel).filterIsInstance<TextView>().singleOrNull {
+                    it.isEnabled && it.text.toString() == text
+                }
+                fun press(text: String) {
+                    await(15_000) { button(text) != null }
+                    onMain { assertTrue(checkNotNull(button(text)).performClick()) }
+                }
+                fun openHistory(count: Int) = press(context.getString(UiR.string.ai_context_short_count, count))
+                press(context.getString(UiR.string.ai_conversations_title))
+                press(chat.title)
+                openHistory(3)
+                await(10_000) { button(context.getString(UiR.string.ai_context_clear)) != null }
+                onMain {
+                    val choices = walk(panel).filterIsInstance<android.widget.CheckBox>().toList()
+                    assertTrue(choices.size == 4 && !choices.first().isEnabled && choices.drop(1).all { it.isChecked })
+                    assertTrue(walk(panel).filterIsInstance<TextView>().any {
+                        it.text.toString() == context.getString(UiR.string.ai_context_count, 0, 3, 2404, 4096)
+                    })
+                    assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick())
+                }
+                val draft = "法国的首都是哪里？"
+                onMain { panel.onAiDraftChanged(KeyboardAction.LiteralText(draft)) }
+                press(context.getString(UiR.string.ai_submit))
+                await(RESPONSE_TIMEOUT_MILLIS) {
+                    check(panel === keyboard() && panel.isAiOpen)
+                    showsStatus(UiR.string.ai_local_input_limit)
+                }
+                onMain {
+                    assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.toString() == draft)
+                    assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled && editor.editor.text.isEmpty())
+                }
+                openHistory(3)
+                press(context.getString(UiR.string.ai_context_clear))
+                val answer = submitKeyboardPrompt(entry.name, "retry_after_context_limit", draft)
+                assertTrue("巴黎" in answer)
+                onMain { assertTrue(panel === keyboard() && panel.isAiOpen && editor.editor.text.isEmpty()) }
+                insertKeyboardPreview(editor, answer)
+            }
+        } finally {
+            chats.delete(chat.id)
         }
     }
 

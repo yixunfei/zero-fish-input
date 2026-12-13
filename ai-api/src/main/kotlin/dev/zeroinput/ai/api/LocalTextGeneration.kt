@@ -22,7 +22,7 @@ class LocalTextRequest(
     companion object {
         val SUPPORTED_ACTIONS = setOf(AiAction.ASK, AiAction.POLISH, AiAction.REWRITE)
         const val MAX_DRAFT_CHARS = 4096
-        private const val MAX_HISTORY_CHARS = 4096
+        const val MAX_HISTORY_CHARS = 4096
         private const val MAX_TURNS = 12
     }
 }

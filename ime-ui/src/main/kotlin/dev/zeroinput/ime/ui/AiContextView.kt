@@ -37,7 +37,7 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
             addView(label(resources.getQuantityString(R.plurals.ai_context_history_retention, AiLimits.MAX_HISTORY_MESSAGES, AiLimits.MAX_HISTORY_MESSAGES)))
         }
         addView(label(context.getString(R.string.ai_context_count, value.references.size,
-            value.selectedHistory.size, value.characterCount, AiReference.MAX_CONTEXT_CHARS)))
+            value.selectedHistory.size, value.characterCount, value.characterLimit)))
         addView(android.widget.HorizontalScrollView(context).apply {
             addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
@@ -77,6 +77,10 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
             else if (message.role != AiRole.SYSTEM) addView(MaterialCheckBox(context).apply {
                 this.text = text
                 isChecked = index in value.selectedHistory
+                if (value.localMode && !isChecked) {
+                    isEnabled = message.content.length <= value.characterLimit - value.characterCount &&
+                        value.selectedHistory.size < AiReference.MAX_CONTEXT_MESSAGES
+                }
                 isSaveEnabled = false
                 minHeight = dp(48)
                 setOnCheckedChangeListener { _, checked -> onHistory(value.revision, index, checked) }

@@ -262,7 +262,12 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
                 result.text = answer.toString(); thinking.text = thoughts.toString()
                 status.setText(R.string.ai_assistant_finished)
             }
-            is AiStreamEvent.Failed -> { streaming = false; clearOutput(); status.setText(aiErrorMessage(event.error)) }
+            is AiStreamEvent.Failed -> {
+                streaming = false
+                clearOutput()
+                status.setText(if (event.error is AiProviderError.LocalInputLimit)
+                    R.string.ai_assistant_local_input_limit else aiErrorMessage(event.error))
+            }
             AiStreamEvent.Cancelled -> { streaming = false; clearOutput(); status.setText(R.string.ai_assistant_stopped) }
         }
         thinking.visibility = if (thinkingVisible && thoughts.isNotEmpty()) VISIBLE else GONE
@@ -299,7 +304,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         contextRows.render(value)
         workspace.text = context.getString(R.string.ai_workspace_summary,
             value.workspace.persona?.name ?: context.getString(R.string.ai_workspace_default),
-            value.workspace.memories.size, value.characterCount, AiReference.MAX_CONTEXT_CHARS, value.workspace.skills.size)
+            value.workspace.memories.size, value.characterCount, value.characterLimit, value.workspace.skills.size)
     }
     fun renderConversations(values: List<AiConversationSummary>) = history.render(values)
     fun renderHistoryStatus(saving: Boolean, loading: Boolean, failed: Boolean) = history.status(saving, loading, failed)

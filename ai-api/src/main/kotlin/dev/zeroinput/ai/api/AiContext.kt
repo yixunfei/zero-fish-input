@@ -37,7 +37,9 @@ class AiContextState(
     val references: List<AiReference> = emptyList(),
     val workspace: AiWorkspaceContext = AiWorkspaceContext(),
     val latestTurnOmitted: Boolean = false,
+    val localMode: Boolean = false,
 ) {
+    val characterLimit: Int get() = if (localMode) LocalTextRequest.MAX_HISTORY_CHARS else AiReference.MAX_CONTEXT_CHARS
     val characterCount: Int get() = messages.filterIndexed { index, _ -> index in selectedHistory }
         .sumOf { it.content.length } + references.sumOf { it.text.length } + workspace.characterCount
     override fun toString() = "AiContextState(redacted)"

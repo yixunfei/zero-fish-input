@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
 import dev.zeroinput.ai.api.AiAction
+import dev.zeroinput.ai.api.AiProviderError
 import dev.zeroinput.ai.api.AiRole
 import dev.zeroinput.ai.api.LocalTextRequest
 import java.io.File
@@ -24,6 +25,7 @@ internal class LlamaTextRuntime {
                 val prompt = template.prompt(request)
                 try {
                     val answer = nativeGenerate(handle, prompt.parts, prompt.controls) ?: return null
+                    if (answer.isEmpty()) throw AiProviderError.LocalInputLimit()
                     return try { if (task.cancelled) null else decode(answer) }
                     finally { answer.fill(0) }
                 } finally { prompt.parts.forEach { part -> part.fill(0) } }

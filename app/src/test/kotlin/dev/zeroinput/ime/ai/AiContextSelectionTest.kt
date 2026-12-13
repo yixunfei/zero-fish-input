@@ -5,6 +5,50 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiContextSelectionTest {
+    @Test fun localSelectionHonorsTheRequestBudgetWithoutDiscardingEarlierChoices() {
+        val selection = AiContextSelection()
+        val first = listOf(AiMessage(AiRole.USER, "x".repeat(4095)), AiMessage(AiRole.ASSISTANT, "a"))
+        val next = listOf(AiMessage(AiRole.USER, "b"), AiMessage(AiRole.ASSISTANT, "c"))
+        selection.reset(first, includeRecent = true, localMode = true)
+        val full = selection.state
+        assertEquals(LocalTextRequest.MAX_HISTORY_CHARS, full.characterLimit)
+        assertEquals(full.characterLimit, full.characterCount)
+        selection.append(first + next, 0)
+        assertTrue(selection.state.latestTurnOmitted)
+        assertEquals(first, selection.history())
+        assertFalse(selection.include(selection.state.revision, 2, true))
+        assertFalse(selection.recent(full.revision))
+        assertTrue(selection.recent(selection.state.revision))
+        assertFalse(selection.state.latestTurnOmitted)
+        assertEquals((first + next).takeLast(3), selection.history())
+        assertTrue(selection.clear(selection.state.revision))
+        assertEquals(4096, selection.state.characterLimit)
+        assertTrue(selection.history().isEmpty())
+        selection.reset(first + next, includeRecent = true)
+        assertEquals(3, selection.history().size)
+        assertFalse(selection.include(selection.state.revision, 0, true))
+        selection.reset(first + next, includeRecent = true, localMode = false)
+        assertEquals(AiReference.MAX_CONTEXT_CHARS, selection.state.characterLimit)
+        assertEquals(first + next, selection.history())
+    }
+
+    @Test fun localHistoryRejectsUnrelatedContextAndKeepsTheDraftBudgetSeparate() {
+        val selection = AiContextSelection()
+        selection.reset(localMode = true)
+        val revision = selection.state.revision
+        assertFalse(selection.add(revision, listOf(AiReference("page"))))
+        assertFalse(selection.workspace(revision, AiWorkspaceContext()))
+        assertFalse(selection.restore(revision, AiContextState()))
+        val pair = listOf(AiMessage(AiRole.USER, "x".repeat(4096)), AiMessage(AiRole.ASSISTANT, "answer"))
+        selection.append(pair, 0)
+        assertTrue(selection.state.latestTurnOmitted)
+        assertTrue(selection.history().isEmpty())
+        assertEquals(pair, selection.state.messages)
+        assertTrue(selection.include(selection.state.revision, 0, true))
+        val request = LocalTextRequest("fixture", AiAction.ASK, "q".repeat(4096), selection.history())
+        assertEquals(4096, request.history.single().content.length)
+    }
+
     @Test fun fullSelectionKeepsChosenHistoryAndFlagsMissingLatestTurnUntilReselected() {
         val selection = AiContextSelection()
         val messages = mutableListOf<AiMessage>()

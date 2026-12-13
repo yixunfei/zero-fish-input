@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -84,34 +85,38 @@ bool copy_bytes(JNIEnv *env, jbyteArray bytes, std::string &result, jsize limit)
     return !env->ExceptionCheck();
 }
 
-bool tokenize(JNIEnv *env, const llama_vocab *vocab, jobjectArray parts, jbooleanArray controls,
+enum class Tokenization { Ready, TooLong, Failed };
+
+Tokenization tokenize(JNIEnv *env, const llama_vocab *vocab, jobjectArray parts, jbooleanArray controls,
               std::vector<llama_token> &tokens, Task *task) {
-    if (parts == nullptr || controls == nullptr) return false;
+    if (parts == nullptr || controls == nullptr) return Tokenization::Failed;
     const jsize count = env->GetArrayLength(parts);
-    if (count < 1 || count > 32 || env->GetArrayLength(controls) != count) return false;
+    if (count < 1 || count > 32 || env->GetArrayLength(controls) != count) return Tokenization::Failed;
     std::array<jboolean, 32> markers{};
     env->GetBooleanArrayRegion(controls, 0, count, markers.data());
-    if (env->ExceptionCheck()) return false;
+    if (env->ExceptionCheck()) return Tokenization::Failed;
     int input_bytes = 0;
     for (jsize index = 0; index < count; ++index) {
-        if (stopped(task)) return false;
+        if (stopped(task)) return Tokenization::Failed;
         Cleared<std::string> part;
         const auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(parts, index));
-        if (env->ExceptionCheck()) return false;
+        if (env->ExceptionCheck()) return Tokenization::Failed;
         const bool copied = copy_bytes(env, bytes, part.value, kMaxTextBytes - input_bytes);
         env->DeleteLocalRef(bytes);
-        if (!copied) return false;
+        if (!copied) return Tokenization::Failed;
         input_bytes += static_cast<int>(part.value.size());
         Cleared<std::vector<llama_token>> current;
         const int remaining = kInputTokens - static_cast<int>(tokens.size());
-        if (remaining <= 0) return false;
+        if (remaining <= 0) return Tokenization::TooLong;
         current.value.resize(remaining);
         const int size = llama_tokenize(vocab, part.value.data(), static_cast<int>(part.value.size()),
             current.value.data(), remaining, false, markers[index] == JNI_TRUE);
-        if (size < 0 || size > remaining) return false;
+        // llama_tokenize reports the negated required size for an undersized buffer.
+        if (size < -remaining && size != INT32_MIN) return Tokenization::TooLong;
+        if (size < 0 || size > remaining) return Tokenization::Failed;
         tokens.insert(tokens.end(), current.value.begin(), current.value.begin() + size);
     }
-    return !tokens.empty();
+    return tokens.empty() ? Tokenization::Failed : Tokenization::Ready;
 }
 
 jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
@@ -238,7 +243,10 @@ Java_dev_zeroinput_ime_localmodel_LlamaTextRuntime_nativeGenerate(JNIEnv *env, j
         Cleared<std::vector<llama_token>> tokens;
         tokens.value.reserve(kInputTokens);
         const llama_vocab *vocab = llama_model_get_vocab(task->model.get());
-        if (!tokenize(env, vocab, parts, controls, tokens.value, task)) return nullptr;
+        const auto status = tokenize(env, vocab, parts, controls, tokens.value, task);
+        if (status == Tokenization::Failed || stopped(task)) return nullptr;
+        // A successful answer is never empty. Reserve an empty array for prompt overflow.
+        if (status == Tokenization::TooLong) return env->NewByteArray(0);
         return generate(env, task, tokens.value);
     } catch (...) {
         return nullptr;

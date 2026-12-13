@@ -128,6 +128,7 @@ sealed class AiProviderError(message: String, cause: Throwable? = null) : Except
     class Policy(message: String) : AiProviderError(message)
     class Storage : AiProviderError("AI conversation storage operation failed")
     class LowMemory : AiProviderError("Device memory is low for local inference")
+    class LocalInputLimit : AiProviderError("Local model input is too long")
     class LocalTimeout : AiProviderError("Local inference timed out")
 }
 

@@ -7,8 +7,8 @@ internal class AiContextSelection {
     var state = AiContextState()
         private set
 
-    fun reset(messages: List<AiMessage> = emptyList(), includeRecent: Boolean = false) {
-        state = AiContextState(state.revision + 1, messages.toList())
+    fun reset(messages: List<AiMessage> = emptyList(), includeRecent: Boolean = false, localMode: Boolean = state.localMode) {
+        state = AiContextState(state.revision + 1, messages.toList(), localMode = localMode)
         if (includeRecent) recent(state.revision)
     }
 
@@ -22,7 +22,7 @@ internal class AiContextSelection {
 
     fun recent(revision: Long): Boolean {
         if (revision != state.revision) return false
-        var remaining = AiReference.MAX_CONTEXT_CHARS - state.references.sumOf { it.text.length } - state.workspace.characterCount
+        var remaining = state.characterLimit - state.references.sumOf { it.text.length } - state.workspace.characterCount
         var count = 0
         val indices = linkedSetOf<Int>()
         for (index in state.messages.indices.reversed()) {
@@ -49,12 +49,12 @@ internal class AiContextSelection {
 
     fun clear(revision: Long): Boolean {
         if (revision != state.revision) return false
-        state = AiContextState(state.revision + 1, state.messages)
+        state = AiContextState(state.revision + 1, state.messages, localMode = state.localMode)
         return true
     }
 
     fun workspace(revision: Long, value: AiWorkspaceContext): Boolean {
-        if (revision != state.revision || runCatching { value.validate(history(), state.references) }.isFailure) return false
+        if (state.localMode || revision != state.revision || runCatching { value.validate(history(), state.references) }.isFailure) return false
         state = AiContextState(state.revision + 1, state.messages, state.selectedHistory, state.references, value, state.latestTurnOmitted)
         return true
     }
@@ -68,7 +68,7 @@ internal class AiContextSelection {
     }
 
     fun restore(revision: Long, previous: AiContextState): Boolean {
-        if (revision != state.revision || previous.messages != state.messages) return false
+        if (state.localMode || previous.localMode || revision != state.revision || previous.messages != state.messages) return false
         state = AiContextState(state.revision + 1, previous.messages, previous.selectedHistory, previous.references, previous.workspace, previous.latestTurnOmitted)
         return true
     }
@@ -84,17 +84,22 @@ internal class AiContextSelection {
         val pair = if (messages.size >= 2) setOf(messages.lastIndex - 1, messages.lastIndex) else emptySet()
         val selected = previous + pair
         val history = messages.filterIndexed { index, _ -> index in selected }
-        val fits = runCatching { state.workspace.validate(history, state.references) }.isSuccess
+        val fits = fitsContext(history, state.references)
         state = AiContextState(state.revision + 1, messages.toList(), if (fits) selected else previous,
-            state.references, state.workspace, latestTurnOmitted = !fits)
+            state.references, state.workspace, latestTurnOmitted = !fits, localMode = state.localMode)
+    }
+
+    private fun fitsContext(history: List<AiMessage>, references: List<AiReference>): Boolean {
+        if (state.localMode && (references.isNotEmpty() || history.sumOf { it.content.length } > state.characterLimit)) return false
+        return runCatching { state.workspace.validate(history, references) }.isSuccess
     }
 
     private fun replace(selected: Set<Int>, references: List<AiReference>): Boolean {
         val history = state.messages.filterIndexed { index, _ -> index in selected }
-        if (runCatching { state.workspace.validate(history, references) }.isFailure) return false
+        if (!fitsContext(history, references)) return false
         state = AiContextState(state.revision + 1, state.messages, selected.toSet(), references.toList(), state.workspace,
             latestTurnOmitted = state.latestTurnOmitted &&
-                (state.messages.lastIndex !in selected || state.messages.lastIndex - 1 !in selected))
+                (state.messages.lastIndex !in selected || state.messages.lastIndex - 1 !in selected), localMode = state.localMode)
         return true
     }
 }

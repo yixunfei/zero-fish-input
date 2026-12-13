@@ -36,6 +36,14 @@ after cleanup. Manual cancellation invalidates pending progress and results.
 The keyboard keeps the current draft available for an explicit retry while
 its original editor session remains valid.
 
+Both local entry points select at most 12 history messages totaling 4,096
+UTF-16 code units. The 4,096-unit draft limit is separate. If a complete
+new turn cannot fit, the existing selection is kept and the context review
+flags the omitted turn. The tokenizer checks the entire formatted input
+against 1,536 tokens before inference. On overflow neither entry point
+truncates the request or retries automatically. The keyboard keeps its
+draft and the assistant makes the failed message available for editing.
+
 The assistant and keyboard remember the last local selection independently
 across process restarts. A missing ID on the local route requires the user to
 select an installed model. An explicit return to the network route clears that
