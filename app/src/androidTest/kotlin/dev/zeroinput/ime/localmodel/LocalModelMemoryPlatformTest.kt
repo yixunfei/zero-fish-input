@@ -1,5 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
+import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +32,39 @@ class LocalModelMemoryPlatformTest {
     private val main = Handler(Looper.getMainLooper())
     private val text = LocalModelCatalog.entries.single { it.release.id == "qwen3-0-6b" }
     private val speech = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
+
+    @Suppress("DEPRECATION")
+    @Test fun memorySignalsRespectReaderLifetimeAndIgnoreUiVisibility() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("localModelLowMemoryProbe") == "true")
+        val application = app.applicationContext as Application
+        val old = LocalModelExecutor.Task(text.release.id, text = true)
+        val voice = LocalModelExecutor.Task(speech.release.id)
+        LocalModels(app, isLowMemory = { false }).use { models ->
+            val staleCalls = AtomicInteger()
+            old.registerCancellation { staleCalls.incrementAndGet() }.use {
+                models.watchRuntimeMemory(old).use {
+                    instrumentation.runOnMainSync {
+                        application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                        application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                        application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+                    }
+                    assertFalse(old.cancelled)
+                }
+                models.watchRuntimeMemory(voice).use {
+                    instrumentation.runOnMainSync { application.onLowMemory() }
+                    assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, voice.stopReason)
+                    assertFalse(old.cancelled)
+                    assertEquals(0, staleCalls.get())
+                }
+            }
+            val cancelled = LocalModelExecutor.Task(text.release.id, text = true)
+            models.watchRuntimeMemory(cancelled).use {
+                cancelled.cancel()
+                instrumentation.runOnMainSync { application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) }
+                assertEquals(LocalModelExecutor.Task.Stop.CANCELLED, cancelled.stopReason)
+            }
+        }
+    }
 
     @Test fun lowMemoryStopsHeavyWorkAndKeepsVerifiedModels() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("localModelLowMemoryProbe") == "true")

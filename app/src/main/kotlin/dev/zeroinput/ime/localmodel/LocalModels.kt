@@ -1,7 +1,9 @@
 package dev.zeroinput.ime.localmodel
 
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import dev.zeroinput.ai.api.AiProviderError
 import dev.zeroinput.ai.api.AiRequestHandle
 import dev.zeroinput.ai.api.AiStreamEvent
@@ -119,6 +121,7 @@ internal class LocalModels(
     context: Context,
     private val isLowMemory: () -> Boolean = { systemLowMemory(context) },
 ) : LocalTextGenerator, AutoCloseable {
+    private val application = context.applicationContext
     private val catalog = LocalModelCatalog.entries.associateBy { it.release.id }
     val store by lazy {
         LocalModelStore(File(context.noBackupFilesDir, "local-models"), catalog.values.flatMap { listOf(it.release) + it.previousReleases })
@@ -292,7 +295,21 @@ internal class LocalModels(
     // Called by explicit inference tasks on the worker, never by the keyboard event path.
     fun hasRuntimeMemory(): Boolean = !isLowMemory()
 
-    fun watchRuntimeMemory(task: LocalModelExecutor.Task): AutoCloseable = worker.watchMemory(task, isLowMemory)
+    fun watchRuntimeMemory(task: LocalModelExecutor.Task): AutoCloseable {
+        val poll = worker.watchMemory(task, isLowMemory)
+        // Bind the callback to this task. A delayed notification must never look up a new reader.
+        val signals = RuntimeMemorySignals(task)
+        try {
+            application.registerComponentCallbacks(signals)
+        } catch (failure: RuntimeException) {
+            poll.close()
+            throw failure
+        }
+        return AutoCloseable {
+            poll.close()
+            application.unregisterComponentCallbacks(signals)
+        }
+    }
 
     fun cancelChat() { catalog.values.filter { it.chat != null }.forEach { worker.cancel(it.release.id) } }
 
@@ -306,6 +323,19 @@ internal class LocalModels(
     private fun checkActive(task: LocalModelExecutor.Task) {
         if (task.cancelled) throw CancellationException()
     }
+}
+
+// Some devices deliver no trim callbacks. Periodic checks remain active on every API level.
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+private class RuntimeMemorySignals(private val task: LocalModelExecutor.Task) : ComponentCallbacks2 {
+    override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+    override fun onTrimMemory(level: Int) {
+        // UI_HIDDEN and background levels have larger numbers but do not imply critical pressure.
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) task.checkMemory { true }
+    }
+
+    override fun onLowMemory() = task.checkMemory { true }
 }
 
 private fun systemLowMemory(context: Context): Boolean {

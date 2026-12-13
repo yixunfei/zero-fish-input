@@ -428,6 +428,37 @@ class LocalModelUiPlatformTest {
         }
     }
 
+    @Test fun criticalMemoryDuringGenerationKeepsTheLocalKeyboardForRetry() = withPublicModel { entry ->
+        check(shell("getprop ro.kernel.qemu").trim() == "1")
+        withOfflineKeyboard(entry) { editor ->
+            val panel = onMain { keyboard() }
+            val draft = "List the integers from 1 to 200 in order."
+            val submit = onMain {
+                panel.onAiDraftChanged(KeyboardAction.LiteralText(draft))
+                walk(panel).filterIsInstance<TextView>().single { it.text == it.context.getString(UiR.string.ai_submit) }
+            }
+            await(15_000) { submit.isEnabled }
+            onMain { assertTrue(submit.performClick() && !submit.isEnabled) }
+            await(90_000) { showsStatus(UiR.string.ai_generating) && graph.localModels.worker.activeModelId() == entry.release.id }
+            // Deliver the Android memory signal to this disposable test process without exhausting the device.
+            check(shell("am send-trim-memory ${context.packageName} RUNNING_CRITICAL").isBlank())
+            await(15_000) { submit.isEnabled && graph.localModels.worker.activeModelId() == null }
+            onMain {
+                assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
+                assertTrue("Expected low-memory feedback", showsStatus(UiR.string.ai_local_low_memory))
+                val draftView = panel.findViewById<TextView>(UiR.id.ai_draft_text)
+                assertTrue(draftView.text.toString() == draft)
+                assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+                assertTrue(draftView.performClick() && panel.isAiEditing)
+                repeat(draft.length) { panel.onAiDraftChanged(KeyboardAction.Backspace) }
+                assertTrue(draftView.text.isEmpty())
+            }
+            val result = runKeyboardPrompt(entry.name, "after_pressure", "法国的首都是哪里？")
+            assertTrue("巴黎" in result)
+            onMain { assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty()) }
+        }
+    }
+
     @Test fun queuedLocalTimeoutKeepsTheKeyboardDraftForExplicitRetry() = withPublicModel { entry ->
         withOfflineKeyboard(entry) { editor ->
             val panel = onMain { keyboard() }

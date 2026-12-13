@@ -93,7 +93,14 @@ reader registered when the check began. Closing the reader or stopping it
 manually invalidates the pending check. The model worker releases the
 native reader and lease before reporting low memory without partial output.
 The app keeps the installed weights and lets the user retry explicitly.
-This is best effort. Android can still reclaim the process between checks.
+
+During each runtime watch, the application also listens for
+`onLowMemory` and exactly `TRIM_MEMORY_RUNNING_CRITICAL`. Either signal
+uses the same task-scoped stop path as a positive memory check. UI hiding
+and other trim levels do not trigger it. The callback is removed when
+that watch closes and cannot select a later request. Polling remains
+active on devices that omit these callbacks. Android can still reclaim
+the process before the model releases its memory.
 
 Dictation uses the same background memory checks once the editor has
 authorized capture. The watcher covers one hold, including cold loading
