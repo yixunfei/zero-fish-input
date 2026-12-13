@@ -81,7 +81,7 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
     }
     part(end + start(AiRole.USER), true)
     val task = when {
-        !chinese -> ""
+        !chinese -> questionEditPrefix(request)
         request.action == AiAction.POLISH -> "请润色："
         request.action == AiAction.REWRITE -> "请改写："
         else -> ""
@@ -89,6 +89,18 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
     part(task + request.draft, false)
     part(end + start(AiRole.ASSISTANT) + continuation, true)
     return LocalPrompt(prompt.toTypedArray(), control.toBooleanArray())
+}
+
+// The smallest Qwen can answer a request even with the system editing instruction.
+// Keep this reminder with the current literal draft, never with a selected history turn.
+private fun LocalChatTemplate.questionEditPrefix(request: LocalTextRequest): String {
+    if (this != LocalChatTemplate.QWEN3 || request.modelId != LocalModelCatalog.QWEN_06_ID ||
+        !request.draft.trimEnd().endsWith('?') || request.draft.none { it in 'A'..'Z' || it in 'a'..'z' }) return ""
+    return when (request.action) {
+        AiAction.POLISH -> "Polish this message without answering it:\n"
+        AiAction.REWRITE -> "Rewrite this message without answering it:\n"
+        else -> ""
+    }
 }
 
 private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): String {

@@ -188,6 +188,32 @@ class LocalModelUiPlatformTest {
         }
     }
 
+    @Test fun smallQwenPolishesTheEnglishQuestionWithoutChangingTheAmount() = withSmallQwen { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_polish)
+            val draft = "Can you please please confirm the total is $12.50, not $21.50?"
+            val edited = runAssistantPrompt(assistant, entry.name, "polish_amounts_en", draft)
+            assertTrue("Keep the question", edited.endsWith('?') && edited.startsWith("Can you", ignoreCase = true))
+            assertTrue("Remove the repeated word", !edited.contains("please please", ignoreCase = true))
+            assertTrue("Keep the amount and the correction", edited.contains("$12.50, not $21.50"))
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun smallQwenKeyboardEditsTheEnglishRequestWithoutAcceptingIt() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_rewrite)
+            val draft = "Can you send me the 3 forms by 11:30 on Friday?"
+            val edited = runKeyboardPrompt(entry.name, "rewrite_request_en", draft)
+            assertTrue("Keep the request and its recipient", edited.endsWith('?') &&
+                Regex("^(Can|Could|Would) you .*send me ", RegexOption.IGNORE_CASE).containsMatchIn(edited))
+            assertTrue("Keep the count and deadline", "3 forms" in edited && "11:30" in edited && "Friday" in edited)
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
     @Test fun offlineAssistantRewritesTheEnglishDraftAndKeepsItsFacts() = withPublicModel { entry ->
         val assistant = launchAssistant()
         try {

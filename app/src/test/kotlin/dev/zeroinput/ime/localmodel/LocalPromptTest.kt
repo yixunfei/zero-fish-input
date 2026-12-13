@@ -9,6 +9,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalPromptTest {
+    @Test fun smallQwenQuestionReminderStaysInTheCurrentLiteralEditTurn() {
+        val draft = "Can you send me the 3 forms by 11:30 on Friday?  "
+        val history = listOf(AiMessage(AiRole.USER, draft), AiMessage(AiRole.ASSISTANT, "Noted."))
+        val actions = mapOf(AiAction.POLISH to "Polish", AiAction.REWRITE to "Rewrite", AiAction.ASK to "")
+        for ((action, verb) in actions) {
+            val request = LocalTextRequest(LocalModelCatalog.QWEN_06_ID, action, draft, history)
+            val prompt = LocalChatTemplate.QWEN3.prompt(request)
+            val other = LocalChatTemplate.QWEN3.prompt(LocalTextRequest("qwen3-1-7b", action, draft, history))
+            val prefix = if (verb.isEmpty()) "" else "$verb this message without answering it:\n"
+            assertTrue(prompt.controls.contentEquals(other.controls))
+            val actual = prompt.parts.map { it.decodeToString() }
+            val expected = other.parts.map { it.decodeToString() }
+            assertEquals(expected.dropLast(2), actual.dropLast(2))
+            assertEquals(expected.last(), actual.last())
+            assertEquals(history.map { it.content } + (prefix + draft),
+                actual.filterIndexed { i, _ -> !prompt.controls[i] }.drop(1))
+            assertEquals(draft, expected[expected.lastIndex - 1])
+        }
+    }
+
     @Test fun smallQwenChineseEditingIsScopedToTheSelectedModelAndCurrentAction() {
         val small = LocalModelCatalog.QWEN_06_ID
         val larger = "qwen3-1-7b"
@@ -16,7 +36,7 @@ class LocalPromptTest {
         fun parts(id: String, action: AiAction, draft: String) =
             LocalChatTemplate.QWEN3.prompt(LocalTextRequest(id, action, draft)).parts.map { it.decodeToString() }
         for (action in listOf(AiAction.ASK, AiAction.POLISH, AiAction.REWRITE)) {
-            val english = "Can we meet on Friday instead of Wednesday?"
+            val english = "Please check https://example.org/join?id=7 before Monday."
             assertEquals(parts(larger, action, english), parts(small, action, english))
             val actual = parts(small, action, chinese)
             val other = parts(larger, action, chinese)
