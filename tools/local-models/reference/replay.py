@@ -157,8 +157,7 @@ def require_offline(status):
         raise ValueError('Confirm offline status on a supported dedicated test device')
 
 
-@contextmanager
-def stage_android(serial, probe, model, *, art=None):
+def check_android(serial, probe, model):
     if not re.fullmatch(r'[a-zA-Z0-9_.-]+', serial):
         raise ValueError('Use the serial of a dedicated USB device or emulator')
     adb = ['adb', '-s', serial]
@@ -172,6 +171,12 @@ def stage_android(serial, probe, model, *, art=None):
     abi = run('shell', 'getprop', 'ro.product.cpu.abi')
     checked_files(abi, probe, model)
     require_offline(run('shell', 'dumpsys', 'connectivity'))
+    return abi, adb, run
+
+
+@contextmanager
+def stage_android(serial, probe, model, *, art=None):
+    abi, adb, run = check_android(serial, probe, model)
     directory = '/data/local/tmp/zi-context-' + secrets.token_hex(12)
     executable = directory + '/probe'
     files = [(probe, executable, digest(probe)), (model, directory + '/public.gguf', MODEL)]

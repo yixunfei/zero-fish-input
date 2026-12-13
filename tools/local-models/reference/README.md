@@ -317,6 +317,37 @@ above. The two documents have 3,002 and 3,331 bytes respectively.
 `sender_ms` includes the first transfer and cleanup. `elapsed_ms` covers
 both stages, including starting the second model process.
 
+### Transfer between two offline Android devices
+
+Prepare both DEX files as above. Connect two dedicated devices without
+personal data. Disable Wi-Fi and mobile data on both. Build the probe for
+each ABI in a separate directory. Set `$writerSerial` and `$readerSerial`
+to distinct entries from `adb devices`, and `$writerProbe` and `$readerProbe`
+to their matching binaries. Devices of the same ABI can use the same binary.
+The APK only provides Java classes. Each device runs its own native probe.
+
+```powershell
+python -I -S -B "$ref/art/run.py" --profile drawing --model $model --apk $apk `
+    --sender-serial $writerSerial --sender-probe $writerProbe --sender-dex "$out/sender/classes.dex" `
+    --serial $readerSerial --probe $readerProbe --dex "$out/art/classes.dex"
+if ($LASTEXITCODE) { throw 'Public device transfer failed' }
+```
+
+For the reverse test select `botanical` and swap the serials and probes.
+Keep the DEX files in their original roles. Wait for the devices to cool
+between runs. The reader must pass the offline, ABI and file checks before
+generation and again before receipt. The sender directory must be removed
+before the reader receives any files. Only the verified visible UTF-8
+carrier passes between the two runs. Each side uses the same pinned model.
+
+Require a final JSON report with `separate_devices` true. The `sender_abi`
+and `abi` fields identify the sending and receiving architectures. The two
+probe digests can differ. The sender time includes receiver preflight.
+The elapsed time includes both transfers and cleanup. The script checks
+distinct ADB serials without recording them. Confirm the physical devices
+and their Android versions separately. Neither two emulators nor a mock
+ABI test establishes interoperability between handsets.
+
 ## Compact envelope calibration on the host
 
 This separate experiment uses synthetic rows and two recorded public CPU

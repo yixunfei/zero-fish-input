@@ -1,4 +1,4 @@
-"""Run the two fixed public compact vectors on an offline Android test device."""
+"""Run a fixed public compact vector on one or two dedicated offline Android devices."""
 import argparse
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ import tempfile
 from time import monotonic_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from reference.replay import digest, PROBE_TIMEOUT_SECONDS, stage_android
+from reference.replay import check_android, digest, PROBE_TIMEOUT_SECONDS, stage_android
 from reference.art.prepare import verify_layout
 import context_trace as trace
 
@@ -60,9 +60,14 @@ def generate(serial, probe, model, sender_dex, apk, profile):
         return abi, raw
 
 
-def replay(serial, probe, model, dex, apk, carrier, profile, sender_dex=None):
+def replay(serial, probe, model, dex, apk, carrier, profile, sender_dex=None, *,
+           sender_serial=None, sender_probe=None):
     started = monotonic_ns()
     sender = {}
+    paired = sender_serial is not None or sender_probe is not None
+    if paired and (not sender_serial or sender_probe is None or sender_serial == serial
+                   or sender_dex is None or carrier is not None or profile not in COUNTS):
+        raise ValueError('Use a distinct sender device, its probe and the public sender DEX')
     if sender_dex is None:
         raw = public_sample(carrier, profile)
         check_role(dex, False)
@@ -70,17 +75,25 @@ def replay(serial, probe, model, dex, apk, carrier, profile, sender_dex=None):
         if carrier is not None:
             raise ValueError('Use separate sender and receiver DEX files without a carrier argument')
         check_role(dex, False)
-        sender_abi, raw = generate(serial, probe, model, sender_dex, apk, profile)
+        if paired:
+            # Check the receiver before a potentially long send. Staging checks it again.
+            expected_abi, _, _ = check_android(serial, probe, model)
+        else:
+            sender_serial, sender_probe = serial, probe
+        sender_abi, raw = generate(sender_serial, sender_probe, model, sender_dex, apk, profile)
+        if not paired:
+            expected_abi = sender_abi
         sender = dict(sender_ms=(monotonic_ns()-started)//1_000_000, sender_dex_sha256=digest(sender_dex),
-                      carrier_bytes=len(raw))
+                      sender_abi=sender_abi, sender_probe_sha256=digest(sender_probe),
+                      separate_devices=paired, carrier_bytes=len(raw))
         print(f'Generated {len(raw)} verified public bytes on {sender_abi}', file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         # Copy only checked bytes, even if the caller replaces the source during staging.
         sample = Path(tmp) / 'carrier.txt'
         sample.write_bytes(raw)
         with stage_android(serial, probe, model, art=(dex, apk, sample)) as (abi, adb, directory):
-            if sender and sender_abi != abi:
-                raise ValueError('The device ABI changed')
+            if sender and expected_abi != abi:
+                raise ValueError('The receiver ABI changed')
             command = f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk PublicReceiver {profile}'
             result = subprocess.run(adb + ['shell', '-T', command], stdin=subprocess.DEVNULL,
                                     capture_output=True, timeout=PROBE_TIMEOUT_SECONDS)
@@ -91,7 +104,9 @@ def replay(serial, probe, model, dex, apk, carrier, profile, sender_dex=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--serial', required=True)
+    parser.add_argument('--serial', required=True, help='Receiver or single test device')
+    parser.add_argument('--sender-serial', help='Optional second device for public generation')
+    parser.add_argument('--sender-probe', type=Path, help='Reference executable built for the second device')
     parser.add_argument('--profile', choices=COUNTS, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--carrier', type=Path)

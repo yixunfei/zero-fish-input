@@ -73,9 +73,114 @@ class PublicArtTest(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, report)]) as command:
             result = run.replay('test', self.reader, None, self.reader, self.writer, None, 'drawing', self.writer)
         self.assertEqual(result['carrier_bytes'], len(raw))
+        self.assertFalse(result['separate_devices'])
         self.assertEqual(phases, ['send', 'clean', 'receive'])
         self.assertIn('PublicSender drawing', command.call_args_list[0].args[0][-1])
         self.assertIn('PublicReceiver drawing', command.call_args_list[1].args[0][-1])
+
+    def test_distinct_devices_receive_only_their_own_executables_and_the_public_carrier(self):
+        raw = self.drawing()
+        events = []
+        incoming, outgoing = 'test-reader', 'test-writer'
+        model = self.path.with_name('public.gguf')
+        apk = self.path.with_name('app.apk')
+        apk.write_bytes(b'apk')
+        probes = {incoming: self.path.with_name('arm'), outgoing: self.path.with_name('x86')}
+        for device, path in probes.items():
+            path.write_bytes(device.encode())
+
+        @contextmanager
+        def stage(device, probe, weights, *, art):
+            self.assertEqual((probe, weights), (probes[device], model))
+            dex, library, sample = art
+            self.assertEqual(library, apk)
+            if device == outgoing:
+                self.assertEqual((dex, sample), (self.writer, None))
+                abi = 'x86_64'
+            else:
+                self.assertEqual(events, [('run', outgoing), ('clean', outgoing)])
+                self.assertEqual(dex, self.reader)
+                self.assertEqual(sample.read_bytes(), raw)
+                abi = 'arm64-v8a'
+            events.append(('run', device))
+            yield abi, ['adb', '-s', device], 'tmp'
+            events.append(('clean', device))
+
+        report = f'Verified {trace.DRAWING_TRACE} 410 0 {trace.DRAWING_ENVELOPE} {trace.PAYLOAD}\n'.encode()
+        responses = [subprocess.CompletedProcess([], 0, raw.hex().encode() + b'\n'),
+                     subprocess.CompletedProcess([], 0, report)]
+        with patch.object(run, 'check_android', return_value=('arm64-v8a', [], None)) as preflight, \
+                patch.object(run, 'stage_android', stage), patch.object(run.sys, 'stderr'), \
+                patch.object(subprocess, 'run', side_effect=responses) as command:
+            result = run.replay(incoming, probes[incoming], model, self.reader, apk, None, 'drawing', self.writer,
+                                sender_serial=outgoing, sender_probe=probes[outgoing])
+        preflight.assert_called_once_with(incoming, probes[incoming], model)
+        self.assertEqual([call.args[0][2] for call in command.call_args_list], [outgoing, incoming])
+        self.assertEqual(events[-1], ('clean', incoming))
+        self.assertTrue(result['separate_devices'])
+        self.assertEqual((result['sender_abi'], result['abi']), ('x86_64', 'arm64-v8a'))
+        self.assertEqual(result['sender_probe_sha256'], replay.digest(probes[outgoing]))
+        self.assertEqual(result['probe_sha256'], replay.digest(probes[incoming]))
+        for device in probes:
+            self.assertNotIn(device, json.dumps(result))
+
+    def test_incomplete_or_identical_pair_never_transfers_a_file(self):
+        with patch.object(subprocess, 'run') as command:
+            for serial, probe, dex, carrier in (
+                    ('other', None, self.writer, None), (None, self.reader, self.writer, None),
+                    ('test', self.writer, self.writer, None), ('other', self.writer, None, self.path),
+                    ('other', self.writer, self.writer, self.path)):
+                with self.assertRaises(ValueError):
+                    run.replay('test', None, None, self.reader, None, carrier, 'drawing', dex,
+                               sender_serial=serial, sender_probe=probe)
+            command.assert_not_called()
+
+    def test_receiver_must_be_offline_before_generation_and_at_staging(self):
+        for networks in (['100'], ['none', '100']):
+            statuses = iter(networks)
+
+            def adb(command, **kwargs):
+                self.assertEqual(command[:3], ['adb', '-s', 'reader'])
+                self.assertIn(command[3:5], (['shell', 'getprop'], ['shell', 'dumpsys']))
+                value = 'arm64-v8a' if 'getprop' in command else 'Active default network: ' + next(statuses)
+                return subprocess.CompletedProcess(command, 0, value.encode())
+
+            with patch.object(subprocess, 'run', adb), patch.object(replay, 'checked_files'), \
+                    patch.object(run, 'generate', return_value=('x86_64', self.drawing())) as send, \
+                    patch.object(run.sys, 'stderr'), self.assertRaisesRegex(ValueError, 'offline'):
+                run.replay('reader', self.reader, None, self.reader, self.writer, None, 'drawing', self.writer,
+                           sender_serial='writer', sender_probe=self.writer)
+            self.assertEqual(send.call_count, len(networks) - 1)
+
+    def test_receiver_abi_cannot_change_during_generation(self):
+        for paired in (False, True):
+            kwargs = dict(sender_serial='writer', sender_probe=self.writer) if paired else {}
+            with patch.object(run, 'check_android', return_value=('x86_64', [], None)), \
+                    patch.object(run, 'stage_android') as stage, patch.object(run.sys, 'stderr'), \
+                    patch.object(run, 'generate', return_value=('x86_64', self.drawing())), \
+                    patch.object(subprocess, 'run') as command:
+                stage.return_value.__enter__.return_value = ('arm64-v8a', ['adb'], 'receiver')
+                with self.assertRaisesRegex(ValueError, 'receiver ABI changed'):
+                    run.replay('reader', self.reader, None, self.reader, self.writer, None, 'drawing',
+                               self.writer, **kwargs)
+                stage.return_value.__exit__.assert_called_once()
+                command.assert_not_called()
+
+    def test_sender_cleanup_error_stops_the_transfer(self):
+        @contextmanager
+        def stage(device, probe, weights, *, art):
+            self.assertEqual(device, 'writer')
+            yield 'arm64-v8a', ['adb'], 'sender'
+            raise RuntimeError('cleanup')
+
+        output = self.drawing().hex().encode() + b'\n'
+        with patch.object(run, 'check_android', return_value=('x86_64', [], None)), \
+                patch.object(run, 'stage_android', stage), patch.object(subprocess, 'run',
+                    return_value=subprocess.CompletedProcess([], 0, output)) as command:
+            with self.assertRaisesRegex(RuntimeError, 'cleanup'):
+                run.replay('reader', self.reader, None, self.reader, self.writer, None, 'drawing', self.writer,
+                           sender_serial='writer', sender_probe=self.writer)
+            command.assert_called_once()
 
     def test_invalid_generation_never_starts_the_receiver(self):
         line = self.drawing().hex().encode() + b'\n'
