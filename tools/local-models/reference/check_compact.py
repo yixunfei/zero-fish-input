@@ -9,8 +9,10 @@ import secrets
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
-from prepare_host import HERE, ROOT, classpath
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from reference.prepare_host import HERE, ROOT, classpath
 import brief_drawing_reference as brief
 import compact_answer_reference as compact
 import context_question_reference as context
@@ -24,6 +26,13 @@ SAMPLE = b'public sectioned password'
 LENGTHS = (1, 25, 28, 29, 92, 93, 156)
 
 
+class Boundary(NamedTuple):
+    length: int
+    salt: bytes
+    wire: bytes
+    carrier: bytes
+
+
 def isolated_check(cp, carrier, expected):
     # The sender's salt, source text, packet length and fixture file are absent from the arguments.
     result = subprocess.run([sys.executable, '-I', '-S', '-B', HERE / 'read_synthetic.py', cp],
@@ -35,24 +44,33 @@ def isolated_check(cp, carrier, expected):
         raise ValueError('Unexpected isolated public recovery result')
 
 
-def verify_boundaries(cp, java, pipe):
+def frozen_boundaries(derive):
     fixture = json.loads((HERE.parent / 'fixtures/compact-context-boundaries-v1.json').read_bytes())
+    if sha256(json.dumps(fixture, sort_keys=True).encode()).hexdigest() != (
+            'f72d68d9f8259eee049a6fe859e4742a13a105f2219309883cfd1783bb38f66e'):
+        raise ValueError('Use the frozen public length exercise')
     if fixture['profile'] != compact.CONTEXT_PROFILE.hex():
         raise ValueError('Wrong public context profile')
 
-    def derive(salt):
-        return java(salt, 'derive')
-
     for length, case in zip(LENGTHS, fixture['cases'], strict=True):
-        message = (SAMPLE * 7)[:length]
         size = compact.envelope_size(length)
         wire = bytes.fromhex(case['wire'])
         if case['length'] != length or len(wire) != size:
             raise ValueError('Invalid frozen public boundary')
-        frozen = compact.encode_context(SOURCES, PublicRows(), bytes.fromhex(case['salt']), derive,
-                                        lambda _: wire).encode()
+        salt = bytes.fromhex(case['salt'])
+        frozen = compact.encode_context(SOURCES, PublicRows(), salt, derive, lambda _: wire).encode()
         if sha256(frozen).hexdigest() != case['carrier_sha256']:
             raise ValueError('Changed public boundary carrier')
+        yield Boundary(length, salt, wire, frozen)
+
+
+def verify_boundaries(cp, java, pipe):
+    def derive(salt):
+        return java(salt, 'derive')
+
+    for length, _, wire, frozen in frozen_boundaries(derive):
+        size = len(wire)
+        message = (SAMPLE * 7)[:length]
         isolated_check(cp, frozen, sha256(message).digest())
 
         def seal(binding):

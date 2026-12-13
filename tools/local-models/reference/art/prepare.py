@@ -57,11 +57,12 @@ def inputs(classpath):
     yield '}'
 
 
-def verify_layout(dex, sections, sender):
+def verify_layout(dex, sections, sender, *, synthetic=False):
     # These two frozen documents contain BMP text only. Check the literal UTF-8 strings
     # in our local D8 output to catch accidental fixture inclusion, not as a trust check.
     if (len(dex) > 1024 * 1024 or not dex.startswith(b'dex\n') or b'LPublicReceiver;' not in dex
-            or any((marker in dex) != sender for marker in (b'LInputs;', b'LPublicSender;'))):
+            or any((marker in dex) != sender for marker in (b'LInputs;', b'LPublicSender;'))
+            or (b'LPublicBoundaries;' in dex) != synthetic or (synthetic and sender)):
         raise ValueError('Unexpected public DEX role')
     # The receiver knows the public carrier allowlist and profile, but never the answers
     # against which the host will check its independent computation.
@@ -77,7 +78,9 @@ def verify_layout(dex, sections, sender):
             raise ValueError('Unexpected sample text in public DEX')
 
 
-def prepare(output, home, sdk, *, sender_classpath=None):
+def prepare(output, home, sdk, *, sender_classpath=None, boundary_hashes=None):
+    if boundary_hashes is not None and sender_classpath is not None:
+        raise ValueError('The synthetic reader has no sender inputs')
     cp = classpath(home) + os.pathsep + str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug')
     d8 = sdk / 'build-tools/36.0.0' / ('d8.bat' if os.name == 'nt' else 'd8')
     output.mkdir(parents=True, exist_ok=False)
@@ -90,6 +93,12 @@ def prepare(output, home, sdk, *, sender_classpath=None):
             source = build / 'Inputs.java'
             source.write_text('\n'.join(inputs(sender_classpath)), encoding='utf-8')
             extra.extend((source, HERE / 'PublicSender.java'))
+        if boundary_hashes is not None:
+            boundary = build / 'BoundaryRules.java'
+            values = ','.join(map(json.dumps, sorted(boundary_hashes)))
+            boundary.write_text('final class BoundaryRules { static final String[] CARRIERS = {'
+                                + values + '}; }', encoding='ascii')
+            extra.extend((boundary, HERE / 'PublicBoundaries.java'))
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', cp, '-d', build, ROOT / 'tools/themed-verse/CompactSevenReview.java',
                         generated, HERE / 'PublicReceiver.java', HERE / 'PublicPredictor.java',
@@ -103,8 +112,8 @@ def prepare(output, home, sdk, *, sender_classpath=None):
         records = json.loads((HERE.parents[1] / 'fixtures' / fixture).read_bytes())
         raw = '\n\n'.join(item['text'] for item in records).encode()
         sections = trace.public_sections(raw, drawing=not botanical, botanical=botanical)
-        verify_layout(dex, sections, sender_classpath is not None)
-        if sender_classpath is None:
+        verify_layout(dex, sections, sender_classpath is not None, synthetic=boundary_hashes is not None)
+        if sender_classpath is None and boundary_hashes is None:
             (output / (name + '.txt')).write_bytes(raw)
 
 

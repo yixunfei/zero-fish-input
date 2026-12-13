@@ -157,7 +157,7 @@ def require_offline(status):
         raise ValueError('Confirm offline status on a supported dedicated test device')
 
 
-def check_android(serial, probe, model):
+def offline_android(serial):
     if not re.fullmatch(r'[a-zA-Z0-9_.-]+', serial):
         raise ValueError('Use the serial of a dedicated USB device or emulator')
     adb = ['adb', '-s', serial]
@@ -169,17 +169,30 @@ def check_android(serial, probe, model):
         return result.stdout.decode().strip()
 
     abi = run('shell', 'getprop', 'ro.product.cpu.abi')
-    checked_files(abi, probe, model)
     require_offline(run('shell', 'dumpsys', 'connectivity'))
     return abi, adb, run
 
 
-@contextmanager
+def check_android(serial, probe, model):
+    device = offline_android(serial)
+    checked_files(device[0], probe, model)
+    return device
+
+
 def stage_android(serial, probe, model, *, art=None):
-    abi, adb, run = check_android(serial, probe, model)
+    return _stage(check_android(serial, probe, model), probe, model, art)
+
+
+def stage_synthetic(serial, dex, apk):
+    return _stage(offline_android(serial), None, None, (dex, apk, None))
+
+
+@contextmanager
+def _stage(device, probe, model, art):
+    abi, adb, run = device
     directory = '/data/local/tmp/zi-context-' + secrets.token_hex(12)
     executable = directory + '/probe'
-    files = [(probe, executable, digest(probe)), (model, directory + '/public.gguf', MODEL)]
+    files = [] if probe is None else [(probe, executable, digest(probe)), (model, directory + '/public.gguf', MODEL)]
     if art is not None:
         dex, apk, carrier = art
         for name, path in (('classes.dex', dex), ('app.apk', apk)):
@@ -192,7 +205,8 @@ def stage_android(serial, probe, model, *, art=None):
             run('push', str(path.resolve()), remote)
             if run('shell', 'sha256sum', remote).split() != [expected, remote]:
                 raise ValueError('Public device file mismatch')
-        run('shell', 'chmod', '700', executable)
+        if probe is not None:
+            run('shell', 'chmod', '700', executable)
         if art is not None:
             run('shell', 'chmod', '400', directory + '/classes.dex', directory + '/app.apk')
         yield abi, adb, directory

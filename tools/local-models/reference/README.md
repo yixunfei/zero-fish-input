@@ -394,3 +394,43 @@ It requires empty output for a changed time in each bucket, truncation,
 an extra newline and an envelope sealed with a different public password.
 The next bucket exceeds the one-byte wire length. Synthetic rows provide
 no evidence of language quality or the capacity of a real model.
+
+### Compact length boundaries on Android
+
+Use a dedicated offline device with the matching full Debug APK built
+locally. Set `$serial` to its adb serial and `$apk` to the APK path.
+Start with a fresh output directory. This exercise uses the existing
+security and IME Debug classes, JDK 21 and Android build tools 36.0.0.
+It requires no model download or native reference executable.
+
+```powershell
+$ref = 'tools/local-models/reference'
+$out = 'build/public-lengths'
+$cp = python -I -S -B "$ref/prepare_host.py" "$out/host" --drawing
+if ($LASTEXITCODE) { throw 'Public JVM build failed' }
+python -I -S -B "$ref/art/boundaries.py" "$out/reader" --serial $serial --apk $apk --sender-classpath $cp
+```
+
+The host reconstructs the seven frozen carriers and checks their hashes
+before compiling a separate test DEX. Only that DEX and the Debug APK
+are staged on the device. A fresh ART process reads each visible document
+on standard input. It accepts only the seven reviewed document hashes.
+The process reconstructs four synthetic choices using the Mandarin
+filter and the integer weight rules. It uses the public test credential
+and the compact context profile. The sender's JVM classpath, source,
+salt, wire bytes, intended message length and answer digests stay on the
+host. A literal scan of the DEX checks for accidental fixture inclusion.
+
+For each document the reader checks the wrong phrase, wrong profile,
+modified binding and tag. It also removes the final character and appends
+a full stop in separate trials inside the reader. The parser must reject
+both. Changing the visible time leaves the synthetic predictions unchanged
+and must reach authentication and fail. Only then does the reader return
+the two SHA-256 digests for the original envelope and authenticated payload.
+The host checks both and rejects extra output. Separate process checks
+require empty standard output for empty input, a truncated document, an
+extra newline and a changed time in the largest case.
+
+The seven cases passed on an offline Android 10 x86_64 emulator. The
+156-byte case exercises a synthetic 216-byte envelope. It does not
+establish a 156-byte payload capacity for Qwen or handset interoperability.

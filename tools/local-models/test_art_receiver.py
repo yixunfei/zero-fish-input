@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import context_trace as trace
 from reference import replay
-from reference.art import prepare, run
+from reference.art import boundaries, prepare, run
 
 
 class PublicArtTest(unittest.TestCase):
@@ -27,6 +27,52 @@ class PublicArtTest(unittest.TestCase):
     def drawing():
         rows = json.loads((Path(__file__).parent / 'fixtures/compact-mandarin-context-v1.json').read_bytes())
         return '\n\n'.join(item['text'] for item in rows).encode()
+
+    def test_synthetic_length_reader_excludes_sender_data_and_known_answers(self):
+        sample = boundaries.compact.Boundary(28, bytes(range(16)), b'W' * 88, b'public time 14:20\n\npublic reply')
+        dex = self.reader.read_bytes() + b'LPublicBoundaries;' + boundaries.hash_hex(sample.carrier).encode()
+        boundaries.check_dex(dex, [sample])
+        with self.assertRaises(ValueError):
+            prepare.verify_layout(dex, (), False)
+        with self.assertRaises(ValueError):
+            boundaries.check_dex(self.reader.read_bytes(), [sample])
+        for value in (sample.salt, sample.wire, b'public time 14:20', b'public reply', b'LInputs;',
+                      hashlib.sha256(sample.wire).digest(),
+                      hashlib.sha256((boundaries.compact.SAMPLE * 7)[:28]).hexdigest().encode()):
+            with self.assertRaises(ValueError):
+                boundaries.check_dex(dex + value, [sample])
+
+    def test_synthetic_reports_require_both_digests_and_no_extra_output(self):
+        wire = b'x' * 216
+        message = (boundaries.compact.SAMPLE * 7)[:156]
+        line = f'Verified {boundaries.hash_hex(wire)} {boundaries.hash_hex(message)}'.encode()
+        for ending in (b'\n', b'\r\n'):
+            result = subprocess.CompletedProcess([], 0, line + ending)
+            self.assertEqual(boundaries.validate(result, 156, wire)['length'], 156)
+            with self.assertRaises(ValueError):
+                boundaries.validate(result, 155, wire)
+            with self.assertRaises(ValueError):
+                boundaries.validate(result, 156, wire[:-1] + b'y')
+        for status, raw in ((1, line + b'\n'), (0, line), (0, line + b'\n' + message), (0, b'')):
+            with self.assertRaises(ValueError):
+                boundaries.validate(subprocess.CompletedProcess([], status, raw), 156, wire)
+
+    def test_boundary_staging_never_transfers_a_model_fixture_or_native_probe(self):
+        commands = []
+        reader = self.reader
+
+        def adb(*args):
+            commands.append(args)
+            if args[:2] == ('shell', 'sha256sum'):
+                return replay.digest(reader) + '  ' + args[-1]
+            return 'Active default network: none'
+
+        with patch.object(replay, 'offline_android', return_value=('x86_64', [], adb)):
+            with replay.stage_synthetic('test', reader, reader) as (_, _, folder):
+                self.assertEqual([args[-1] for args in commands if args[0] == 'push'],
+                                 [folder + '/classes.dex', folder + '/app.apk'])
+        self.assertEqual(commands[-1], ('shell', 'rmdir', folder))
+        self.assertEqual(commands[-2], ('shell', 'rm', '-f', folder + '/classes.dex', folder + '/app.apk'))
 
     def test_separate_dex_roles_and_absence_of_precomputed_replies(self):
         sections = trace.public_sections(self.drawing(), drawing=True)
