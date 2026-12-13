@@ -10,6 +10,7 @@ import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -25,6 +26,8 @@ import org.junit.runner.RunWith
 import java.io.DataInputStream
 import java.security.MessageDigest
 import java.text.NumberFormat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -257,7 +260,7 @@ class LocalModelDownloadPlatformTest {
         fun visible(label: String) = onMain { views().any { it.isEnabled && it.contentDescription == label } }
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
             await(10_000) { visible(download) }
-            repeat(2) { attempt ->
+            repeat(3) { attempt ->
                 lateinit var row: LocalModelStore.Retry
                 scenario.onActivity { row = it.downloadRow(entry.release) }
                 org.junit.Assert.assertThrows(ModelSourceTimeout::class.java) {
@@ -282,7 +285,7 @@ class LocalModelDownloadPlatformTest {
                 if (attempt == 0) {
                     press { it.contentDescription == null && it.text == context.getString(R.string.local_model_discard) }
                     await(10_000) { visible(download) && !staged() }
-                } else {
+                } else if (attempt == 1) {
                     press { it.text == context.getString(R.string.local_model_accept_resume) }
                     val unavailable = context.getString(R.string.local_model_source_unavailable)
                     await(25_000) { visible(resume) && onMain {
@@ -291,9 +294,43 @@ class LocalModelDownloadPlatformTest {
                     assertTrue(staged() && row.bytes == 4096L && !models.isInstalled(id))
                     scenario.recreate()
                     await(10_000) { visible(download) && !visible(resume) && !staged() }
+                } else {
+                    leaveDuringQueuedResume(scenario, row)
+                    await(10_000) { visible(download) && !visible(resume) && !staged() }
+                    press { it.contentDescription == download }
+                    checkFreshChoice()
                 }
                 assertTrue(row.revoked && row.bytes == 0L && !models.isInstalled(id))
             }
+        }
+    }
+
+    private fun leaveDuringQueuedResume(
+        scenario: ActivityScenario<LocalModelSettingsActivity>,
+        row: LocalModelStore.Retry,
+    ) {
+        // Hold the serial storage worker after verification so offline failure cannot race the lifecycle checks.
+        val ready = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gate = checkNotNull(models.verifyInstalled {
+            ready.countDown()
+            release.await(30, TimeUnit.SECONDS)
+        })
+        try {
+            assertTrue(ready.await(120, TimeUnit.SECONDS))
+            confirmScreenChoice(scenario, keepAwake = true, accept = R.string.local_model_accept_resume)
+            scenario.moveToState(Lifecycle.State.STARTED)
+            assertScreenChoice(scenario, false)
+            assertTrue(!row.revoked && row.bytes == 4096L)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            assertScreenChoice(scenario, true)
+            scenario.moveToState(Lifecycle.State.CREATED)
+            assertTrue(row.revoked && row.bytes == 0L)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            assertScreenChoice(scenario, false)
+        } finally {
+            release.countDown()
+            gate.close()
         }
     }
 
