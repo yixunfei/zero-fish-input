@@ -159,18 +159,23 @@ def check_candidate(carrier, model, sources, leads, *, comparisons=None):
     context.check_candidate(carrier, sources, comparisons=comparisons)
 
 
+def preflight(sources, leads, comparisons):
+    locked = locked_openings(sources, leads)
+    if comparisons is not None:
+        for source, lead, choices in zip(sources, leads, comparisons, strict=True):
+            if choices is not None and context.missing_choices(context.focused.question(source), lead, choices):
+                raise ValueError('Missing a protected alternative in the answer lead')
+    return locked
+
+
 def encode_fixture(sources, leads, model, salt, root_for_salt, seal, *, comparisons=None):
     """Seal the public fixture against all fixed text. Withhold the entire candidate on any finding."""
     sender = PublicSender(model)
     sources, leads = tuple(sources), tuple(leads)
-    locked = locked_openings(sources, leads)
+    comparisons = tuple(comparisons) if comparisons is not None else None
+    locked = preflight(sources, leads, comparisons)
     if not isinstance(salt, bytes) or len(salt) != SALT_BYTES:
         raise ValueError('Invalid public salt')
-    if comparisons is not None:
-        comparisons = tuple(comparisons)
-        for source, lead, choices in zip(sources, leads, comparisons, strict=True):
-            if choices is not None and context.missing_choices(context.focused.question(source), lead, choices):
-                raise ValueError('Missing a protected alternative in the answer lead')
     base = predictor_fingerprint(context.QWEN_BASE)
     profile = rolling.sized_profile_for(base, PAIRED_PART_BYTES)
     wire = seal(salt, profile, envelope_context(locked, part_bytes=PAIRED_PART_BYTES))
@@ -180,13 +185,16 @@ def encode_fixture(sources, leads, model, salt, root_for_salt, seal, *, comparis
     return carrier
 
 
-def decode_fixture(carrier, model, root_for_salt, authenticate):
-    projected = checked_projection(carrier, model)
-
+def reader(model):
     def replay(prefix, body):
         front = model.render(prefix)
         opening = front.removesuffix(PARAGRAPH_BREAK)
         return context.conditioned_replay(model, prefix, body, front, header(model, opening), continuation_guard(opening))
 
+    return replay
+
+
+def decode_fixture(carrier, model, root_for_salt, authenticate):
+    projected = checked_projection(carrier, model)
     return rolling.decode_sized(projected, predictor_fingerprint(context.QWEN_BASE), root_for_salt, model,
-                                authenticate, parts=PAIRED_PART_BYTES, replay=replay)
+                                authenticate, parts=PAIRED_PART_BYTES, replay=reader(model))

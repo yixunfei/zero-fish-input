@@ -175,9 +175,17 @@ def encode_sized(openings, envelope, salt, base, root_for_salt, model, *, parts=
     return _encode(openings, envelope, salt, sized_profile_for(base, parts), root_for_salt, model, parts, lengths)
 
 
+def _check_layout(size, parts, lengths):
+    if (not 1 <= size <= codec.MAX_WIRE_BYTES or len(parts) != len(lengths)
+            or any(type(n) is not int or not 0 <= n <= codec.MAX_BYTES or bool(n) != bool(part)
+                   for n, part in zip(lengths, parts)) or sum(lengths) != size):
+        raise ValueError('Invalid rolling block layout')
+
+
 def _encode(openings, envelope, salt, profile, root_for_salt, model, parts, lengths):
     if len(salt) != codec.SALT_BYTES:
         raise ValueError('Invalid rolling fixture frame')
+    _check_layout(len(envelope), parts, lengths)
     path = SectionPath(openings, parts, model)
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     tape = codec.encode_block(salt, path.predict)
@@ -214,14 +222,14 @@ def _read_block(path, tokens, offset, length, key=None, layer=0):
 
 
 def decode(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES, replay=None):
-    return _decode(carrier, profile_for(base, parts), root_for_salt, model, authenticate, parts, replay, sized=False)
+    return _decode(carrier, profile_for(base, parts), root_for_salt, model, authenticate, parts, replay, None)
 
 
 def decode_sized(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES, replay=None):
-    return _decode(carrier, sized_profile_for(base, parts), root_for_salt, model, authenticate, parts, replay, sized=True)
+    return _decode(carrier, sized_profile_for(base, parts), root_for_salt, model, authenticate, parts, replay, sized_parts)
 
 
-def _decode(carrier, profile, root_for_salt, model, authenticate, parts, replay, *, sized):
+def _decode(carrier, profile, root_for_salt, model, authenticate, parts, replay, partition):
     codec.visible_bytes(carrier)
     count = sections.checked_parts(parts)
     first, *rest = carrier.split(sections.SECTION_BREAK, count)
@@ -240,9 +248,10 @@ def _decode(carrier, profile, root_for_salt, model, authenticate, parts, replay,
     salt, offset = _read_block(path, tokens, 0, codec.SALT_BYTES)
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     size, offset = _read_block(path, tokens, offset, 1, key, 1)
-    if not sized and size != bytes([sections.ENVELOPE_BYTES]):
+    if partition is None and size != bytes([sections.ENVELOPE_BYTES]):
         raise ValueError('Unexpected rolling envelope size')
-    lengths = sized_parts(size[0], parts) if sized else parts
+    lengths = partition(size[0], parts) if partition else parts
+    _check_layout(size[0], parts, lengths)
     blocks = []
     for index, length in enumerate(lengths):
         if length:

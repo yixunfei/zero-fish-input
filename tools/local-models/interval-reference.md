@@ -1825,6 +1825,32 @@ in the conditioned rows. Ordinary generations cannot simply be supplied
 as encoded answers. The result does not demonstrate real-model message
 recovery for this profile or qualify it for the application.
 
+### Compact public answers
+
+This host calibration uses the original bucket sizes of the existing
+compact verse passphrase fixture. There is no raw or compression flag.
+The first two bytes are 01 02. The only accepted envelope lengths are
+88, 152 and 216 bytes. The outer 16-byte salt is independent of the
+envelope salt. The profile commits to the locked predictor, section
+layout, header, allowed lengths and initial partition. The authenticated
+binding covers that profile, the outer salt and every ordered source
+and answer lead. There is no extra input for the recipient.
+
+For the shortest bucket the eight blocks carry 1, 13, 13, 13, 12, 12,
+12 and 12 bytes. The first section also starts the 16-byte salt and the
+one-byte length. Each additional bucket adds eight bytes per block.
+The [synthetic vector](fixtures/compact-public-answers-v1.json) fixes
+the public Rust envelope and the visible carrier digest. See the
+[offline cross-check](reference/README.md#compact-envelope-calibration-on-the-host)
+for the JVM reader and independent boundary checks.
+
+For a 25-byte message this reduces the total from 179 to 105 bytes.
+One Windows CPU Qwen3-0.6B trial still exhausted the eight public
+sections after 324 predictions in 282.2 seconds. The sender returned
+no carrier. This trial used fresh randomness and cannot isolate a
+timing or quality effect. The synthetic result provides no evidence
+of successful real-model recovery with this profile.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

@@ -86,3 +86,23 @@ not select. It does not cover discarded logits. The JVM must recover the
 expected 25 public bytes and reject the wrong password and changed tag
 before the host prints a result. No test accepts a user password or draft.
 Keep physical device results separate from CPU emulation.
+
+## Compact envelope calibration on the host
+
+This separate experiment uses synthetic prediction rows. Build the Debug
+classes for `security` and `ime-core` first. Use the same Gradle user home
+and a local Rust toolchain with the locked dependencies already cached.
+
+```powershell
+cargo build --offline --locked --release --manifest-path tools/stego-vectors/Cargo.toml --bin compact-verse-fixture
+python -B tools/local-models/reference/check_compact.py tools/stego-vectors/target/release/compact-verse-fixture.exe
+```
+
+The checker compiles both Java helpers in a temporary directory. It
+regenerates the frozen carrier from the existing synthetic row fixture,
+checks its SHA-256 and replays it on a new reader with no source argument.
+The JVM checks the recovered public sample and rejects changes to the
+password, binding and tag. Rust and the JVM also exchange fresh envelopes
+for 1, 25, 28, 29, 92, 93 and 156 bytes independently of the carrier.
+The next bucket exceeds the one-byte wire length. These checks exercise
+the transport only. They cannot establish language quality or model capacity.
