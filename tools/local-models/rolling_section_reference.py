@@ -42,15 +42,45 @@ def sized_parts(size, parts=sections.PART_BYTES):
     return tuple(lengths)
 
 
+class VisibleRows:
+    """Read only the current section, with a stop decision for every visible prefix."""
+
+    def __init__(self, replay, prefix, body):
+        self.tape = prefix + body
+        self.position = len(prefix)
+        self.rows = iter(replay(prefix, body))
+
+    def take(self, prefix):
+        if self.position > len(self.tape) or prefix != self.tape[:self.position]:
+            raise ValueError('Replay left the observed token path')
+        item = next(self.rows, None)
+        if not isinstance(item, tuple) or len(item) != 2:
+            raise ValueError('Missing replay prediction or end decision')
+        row, ended = item
+        if type(ended) is not bool or (ended and row is not None):
+            raise ValueError('Invalid replay end decision')
+        self.position += 1
+        return row, ended
+
+    def finish(self):
+        # A sentence cut at the block target may not need the final prediction.
+        if self.position == len(self.tape):
+            self.take(self.tape)
+        exhausted = object()
+        if self.position != len(self.tape) + 1 or next(self.rows, exhausted) is not exhausted:
+            raise ValueError('Unexpected number of replayed section rows')
+
+
 class SectionPath:
     """Consume one forward-only token stream. Model calls see just the current visible section."""
 
-    def __init__(self, openings, parts, model, observed=None):
+    def __init__(self, openings, parts, model, observed=None, replay=None):
         self.model = model
         self.openings = tuple(openings)
         self.context = sections.envelope_context(self.openings, part_bytes=parts)
         self.active = iter(index for index, length in enumerate(parts) if length)
         self.observed = observed
+        self.replay = replay
         self.output = list(self.openings)
         self.start = 0
         self.completed_block = -1
@@ -61,10 +91,23 @@ class SectionPath:
         if self.index is None:
             raise codec.CarrierCapacityError('All public sections exhausted')
         self.prefix = sections.initial_tokens(self.openings[self.index], self.model)
+        self.visible_rows = None
+        if self.replay is not None:
+            self.visible_rows = VisibleRows(self.replay, self.prefix, self.observed[self.index])
+
+    def _prediction(self, prefix):
+        if self.visible_rows is None:
+            row = self.model.predict(prefix)
+            return row, row is None and self.model.natural_end(prefix)
+        # A missing row may also mean all candidates were filtered. Only the
+        # explicit stop at this exact visible prefix permits an early cut.
+        return self.visible_rows.take(prefix)
 
     def _close(self, body):
         if self.observed is not None and self.observed[self.index] != body:
             raise ValueError('Noncanonical section boundary')
+        if self.visible_rows is not None:
+            self.visible_rows.finish()
         text = self.model.render(self.prefix + body)
         opening = self.openings[self.index]
         if sections.parse_section(text, self.model, strict_tail=True) != (opening, self.prefix, body):
@@ -84,10 +127,10 @@ class SectionPath:
             return self._next_row(body)
         if len(body) >= SECTION_LIMIT:
             raise codec.CarrierCapacityError('Section did not reach a sentence boundary')
-        row = self.model.predict(current)
+        row, ended = self._prediction(current)
         if row is not None:
             return row
-        if not self.model.natural_end(current) or not self._sentence_end(body):
+        if not ended or not self._sentence_end(body):
             raise codec.CarrierCapacityError('No complete natural section ending')
         return self._next_row(body)
 
@@ -99,7 +142,7 @@ class SectionPath:
         self._close(body)
         self.start += len(body)
         self._advance()
-        return self.model.predict(self.prefix)
+        return self._prediction(self.prefix)[0]
 
     def finish(self, tape):
         body = tape[self.start:]
@@ -112,7 +155,7 @@ class SectionPath:
                 raise codec.CarrierCapacityError('Section tail exceeds its token budget')
             if self.observed is not None and suffix != self.observed[self.index][:len(suffix)]:
                 raise ValueError('Noncanonical sentence tail')
-            return self.model.predict(prefix)
+            return self._prediction(prefix)[0]
 
         complete = sections.finish_section(self.model, self.prefix, body, tail_row, strict_tail=True)
         self._close(complete)
@@ -170,15 +213,15 @@ def _read_block(path, tokens, offset, length, key=None, layer=0):
     return value, offset + count
 
 
-def decode(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES):
-    return _decode(carrier, profile_for(base, parts), root_for_salt, model, authenticate, parts, sized=False)
+def decode(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES, replay=None):
+    return _decode(carrier, profile_for(base, parts), root_for_salt, model, authenticate, parts, replay, sized=False)
 
 
-def decode_sized(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES):
-    return _decode(carrier, sized_profile_for(base, parts), root_for_salt, model, authenticate, parts, sized=True)
+def decode_sized(carrier, base, root_for_salt, model, authenticate, *, parts=sections.PART_BYTES, replay=None):
+    return _decode(carrier, sized_profile_for(base, parts), root_for_salt, model, authenticate, parts, replay, sized=True)
 
 
-def _decode(carrier, profile, root_for_salt, model, authenticate, parts, *, sized):
+def _decode(carrier, profile, root_for_salt, model, authenticate, parts, replay, *, sized):
     codec.visible_bytes(carrier)
     count = sections.checked_parts(parts)
     first, *rest = carrier.split(sections.SECTION_BREAK, count)
@@ -192,7 +235,7 @@ def _decode(carrier, profile, root_for_salt, model, authenticate, parts, *, size
             raise ValueError('Invalid rolling section length')
         openings.append(opening)
         observed.append(body)
-    path = SectionPath(openings, parts, model, observed)
+    path = SectionPath(openings, parts, model, observed, replay)
     tokens = tuple(token for body in observed for token in body)
     salt, offset = _read_block(path, tokens, 0, codec.SALT_BYTES)
     key = codec.interval_key(root_for_salt(salt), salt, profile)

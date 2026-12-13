@@ -7,7 +7,7 @@ import unittest
 import interval_reference as codec
 import rolling_section_reference as rolling
 import sectioned_reference as sections
-from test_rolling_section_reference import PARTS, SOURCES, ShortSections
+from test_rolling_section_reference import PARTS, SOURCES, ReplayReader, ShortSections, replay_rows
 from test_sectioned_reference import Model, PROFILE
 
 
@@ -61,6 +61,8 @@ class SizedSectionsTest(unittest.TestCase):
                         return value
 
                 self.assertEqual(rolling.decode_sized(text, PROFILE, derive, Model(), expected, parts=PARTS), envelope)
+                self.assertEqual(rolling.decode_sized(text, PROFILE, derive, ReplayReader(), expected, parts=PARTS,
+                                                      replay=lambda p, b: replay_rows(Model(), p, b)), envelope)
                 with self.assertRaises(ValueError):
                     rolling.decode(text, PROFILE, derive, Model(), expected, parts=PARTS)
 
@@ -81,15 +83,21 @@ class SizedSectionsTest(unittest.TestCase):
             if bound_cover(profile, recovered, context) == cover and value == envelope:
                 return value
 
-        def receive(surface):
-            return rolling.decode_sized(surface, PROFILE, derive, OrderedReader(limits), authenticate, parts=PARTS)
+        def receive(surface, batch):
+            reader = OrderedReader(limits)
+            if batch:
+                return rolling.decode_sized(surface, PROFILE, derive, ReplayReader(), authenticate, parts=PARTS,
+                                            replay=lambda p, b: replay_rows(reader, p, b))
+            return rolling.decode_sized(surface, PROFILE, derive, reader, authenticate, parts=PARTS)
 
-        self.assertEqual(receive(text), envelope)
-        with self.assertRaisesRegex(ValueError, 'authentication failed'):
-            receive(text.replace('12 visitors', '13 visitors'))
         damaged = envelope[:-1] + bytes([envelope[-1] ^ 1])
-        with self.assertRaisesRegex(ValueError, 'authentication failed'):
-            receive(rolling.encode_sized(SOURCES, damaged, salt, PROFILE, derive, ShortSections(limits), parts=PARTS))
+        corrupted = rolling.encode_sized(SOURCES, damaged, salt, PROFILE, derive, ShortSections(limits), parts=PARTS)
+        for batch in (False, True):
+            with self.subTest(batch=batch):
+                self.assertEqual(receive(text, batch), envelope)
+                for changed in (text.replace('12 visitors', '13 visitors'), corrupted):
+                    with self.assertRaisesRegex(ValueError, 'authentication failed'):
+                        receive(changed, batch)
         with self.assertRaises(codec.CarrierCapacityError):
             rolling.encode_sized(SOURCES, envelope, salt, PROFILE, derive, ShortSections(), parts=PARTS)
 

@@ -48,7 +48,83 @@ def receive(text, model=None, authenticate=verify):
     return rolling.decode(text, PROFILE, public_root, model or ShortSections(), authenticate, parts=PARTS)
 
 
+class ReplayReader(Model):
+    def predict(self, _prefix):
+        raise AssertionError('Unexpected fallback to live inference')
+
+    def natural_end(self, _prefix):
+        raise AssertionError('End decisions must come from the replayed prefix')
+
+
+def replay_rows(model, prefix, body):
+    for offset in range(len(body) + 1):
+        current = prefix + body[:offset]
+        row = model.predict(current)
+        yield row, row is None and model.natural_end(current)
+
+
 class TestRollingSections(unittest.TestCase):
+    def test_replay_stops_at_first_incompatible_token_without_reading_ahead(self):
+        def replay(_prefix, _body):
+            yield ((ord('z'), codec.TOTAL),), False
+            self.fail('Rejected section was read past its first incompatible token')
+
+        with self.assertRaisesRegex(ValueError, 'outside the frozen profile'):
+            rolling.decode(send(), PROFILE, lambda _: self.fail('Unexpected salt'), ReplayReader(),
+                           lambda *_: self.fail('Unexpected authentication'), parts=PARTS, replay=replay)
+
+    def test_replay_rejects_moved_prefix_and_surplus_after_the_final_prediction(self):
+        prefix, body = (1, 2), (3,)
+        row = ((3, codec.TOTAL),), False
+        rows = rolling.VisibleRows(lambda *_: (row, (None, True), None), prefix, body)
+        self.assertEqual(rows.take(prefix), row)
+        with self.assertRaisesRegex(ValueError, 'token path'):
+            rows.take(prefix + (4,))
+        with self.assertRaisesRegex(ValueError, 'number of replayed'):
+            rows.finish()
+
+    def test_replay_binds_natural_ends_to_visible_sections_and_preserves_the_tail(self):
+        reader = ShortSections()
+        calls = []
+
+        def replay(prefix, body):
+            calls.append(reader.render(prefix).removesuffix(codec.PARAGRAPH_BREAK))
+            return replay_rows(reader, prefix, body)
+
+        text = send()
+        self.assertEqual(rolling.decode(text, PROFILE, public_root, ReplayReader(), verify,
+                                        parts=PARTS, replay=replay), PAYLOAD)
+        self.assertEqual(calls, [opening for opening, size in zip(SOURCES, PARTS, strict=True) if size])
+        with self.assertRaises(ValueError):
+            rolling.decode(text + '.', PROFILE, public_root, ReplayReader(),
+                           lambda *_: self.fail('Unexpected authentication'), parts=PARTS, replay=replay)
+
+    def test_replay_rejects_filtered_stops_conflicting_flags_and_wrong_row_counts(self):
+        text = send()
+        for fault in ('filtered', 'conflict', 'untyped', 'missing', 'extra'):
+            calls = []
+
+            def replay(prefix, body):
+                calls.append(prefix)
+                rows = list(replay_rows(ShortSections(), prefix, body))
+                self.assertEqual(rows[-1], (None, True))
+                if fault == 'filtered':
+                    rows[-1] = None, False
+                elif fault == 'conflict':
+                    rows[0] = rows[0][0], True
+                elif fault == 'untyped':
+                    rows[-1] = None, 1
+                elif fault == 'missing':
+                    rows.pop()
+                else:
+                    rows.append((None, True))
+                return rows
+
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                rolling.decode(text, PROFILE, lambda _: self.fail('Unexpected salt'), ReplayReader(),
+                               lambda *_: self.fail('Unexpected authentication'), parts=PARTS, replay=replay)
+            self.assertEqual(len(calls), 1)
+
     def test_short_sections_preserve_the_same_arithmetic_interval_and_full_envelope(self):
         with self.assertRaises(codec.CarrierCapacityError):
             sections.encode(SOURCES, ENVELOPE, SALT, SELECTED, public_root, ShortSections(),

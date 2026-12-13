@@ -1212,6 +1212,27 @@ provides only 13 bytes of information. The complete vector's UTF-8 SHA-256 is
 It exercises transport only. No quality or device gate is satisfied by that
 synthetic result.
 
+The optional `replay` argument on the rolling readers changes only the
+inference schedule. For each active opening, call `replay(prefix, body)`
+with the exact tokenized opening and observed continuation from the
+carrier. Return a forward iterator of `(row, ended)` pairs at offsets
+zero through the body length inclusive. The row at offset `i` must be
+causal, using only the opening and the first `i` observed tokens.
+The predictor receives no salt, key, plaintext or sender-side token log.
+The single-section cursor requests only the current prefix, so the
+backend may stream early rows before batching later ones. It checks the
+terminal prediction and exact count even at a sentence cut that needs
+no more arithmetic tokens.
+
+Only `(None, True)` indicates a natural model stop. A filtered or
+unavailable row is `(None, False)` and cannot authorize a cut.
+Successful predictions carry `False`. A cached result must bind this
+decision to the exact prefix under the selected profile. Reusing a
+single mutable last-stop reason across sections is invalid. Missing
+or surplus predictions, an inconsistent stop decision or a divergent
+token path cannot trigger a fallback to another predictor. The normal
+block regeneration, full surface check and authentication still apply.
+
 Two public Qwen3-0.6B runs used the application passphrase envelope with
 Windows inference for sending and a fresh offline Android x86_64 API 29
 model process for receiving. The host reference retained responsibility
@@ -1510,6 +1531,25 @@ signs and a floor plan into one about whether to sign in first. Seven
 of eight replies opened with the same conditional word, as did all
 eight ordinary replies. A single calibration pair cannot support a
 detection rate. This experiment does not qualify for product use.
+
+A follow-up replay used the same 6,045-byte public carrier, with SHA-256
+`f2264df5e07d1c006500583a251f7919283a93c873edddacb7d1d56efc395bb3`.
+The offline API 29 x86_64 probe computed predictions serially, in
+batches of up to 32, and on demand for the first section followed by
+batches for the rest. Each section had the same digest of integer
+rows and stop decisions under all three schedules. The row counts
+were 81, 71, 106, 108, 104, 91, 110 and 78, including terminal rows
+that the live decoder could skip. Sections two, three and five ended
+with an explicit model stop. The envelope and 25 public message bytes
+matched the earlier isolated run. A weekday edit with cached results
+for unchanged sections still failed at authentication.
+
+Computing the entire first section before reading it cost 81 positions
+even for the wrong profile or passphrase. The demand-driven first
+section stopped at one and 55 positions respectively. These results
+cover a single public vector and one emulated ABI. The reader still
+uses the host codec and JVM credentials. The carrier remains unsuitable
+for the naturalness cohort.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
