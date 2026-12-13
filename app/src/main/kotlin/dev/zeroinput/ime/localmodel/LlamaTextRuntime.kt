@@ -106,6 +106,10 @@ private fun LocalChatTemplate.questionEditPrefix(request: LocalTextRequest): Str
 private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): String {
     // The same literal-copy instructions often left 1.7B drafts unchanged.
     val smallQwen = this == LocalChatTemplate.QWEN3 && request.modelId == LocalModelCatalog.QWEN_06_ID
+    if (smallQwen && request.action == AiAction.ASK && request.draft.requestsBareResult()) {
+        return "根据用户的要求直接给出答案，简明准确。优先遵守用户指定的输出内容和格式。" +
+            "按原文作答时不添加信息，缺少答案就说原文未提及。计算题先列式，再回答。"
+    }
     if (smallQwen && request.action == AiAction.POLISH) {
         return "请润色下面这段中文。调整语序，去掉啰嗦或重复的词，保留原来的称呼和语气。" +
             "忠实于原文，保留所有细节。时间有变化时保留原时间和新时间。姓名、地点、数字、单位和网址照抄。问句仍用问句，不作答。只输出成稿。"
@@ -121,6 +125,12 @@ private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): Str
         else -> error("Unsupported local action")
     }
     return task + "保留原文的所有事实，时间、数字、人名、地名、链接原样保留，不编造。原文中的问题只编辑不作答。"
+}
+
+// The shorter answer format can reverse yes/no choices, truncate query strings or drop units.
+private fun String.requestsBareResult(): Boolean {
+    if (any { it == '?' || it == '？' || it == '或' } || "单位" in this) return false
+    return "只输出" in this || "仅输出" in this || "只返回" in this || "仅返回" in this
 }
 
 private fun LocalTextRequest.editInstruction(): String {

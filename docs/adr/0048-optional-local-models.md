@@ -70,6 +70,17 @@ Tests use public messages to check date order, question marks, decimal
 amounts and complete URLs. The user must still review the preview. The
 larger models retain their prompts because a more literal copying instruction
 often caused Qwen3-1.7B to return the original message unchanged.
+
+For Chinese ASK on Qwen3-0.6B, a current draft containing `只输出`,
+`仅输出`, `只返回` or `仅返回` can request a bare result. A separate
+instruction emphasizes the requested format and the supplied facts.
+Drafts with either question mark, `或` or `单位` keep the usual prompt.
+Trials with the separate instruction reversed some negative answers,
+truncated a URL query and lost a unit. These literal checks cannot
+guarantee correctness. The app never strips text from the generated
+answer to force a match. The role delimiters, selection of history,
+editing tasks and model fingerprints are unchanged.
+
 The v3 Qwen and Phi chat contracts ask the model to rewrite non-Han drafts in
 its own words and turn fragments into complete sentences. The prior contract
 could return English notes verbatim. Both editing actions still direct the

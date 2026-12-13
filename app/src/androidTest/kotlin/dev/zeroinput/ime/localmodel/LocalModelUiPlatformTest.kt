@@ -149,6 +149,25 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
+    @Test fun smallQwenAssistantReturnsOnlyTheRevisedTime() = withSmallQwen { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            val draft = "班次从18:20调整到19:45。只输出变更后的时间，格式HH:MM。"
+            val answer = runAssistantPrompt(assistant, entry.name, "ask_time_only", draft)
+            assertTrue("Expected just the new time", answer == "19:45")
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun smallQwenKeyboardPreviewsOnlyTheRequestedIdentifier() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            val draft = "退货单号：RT-0138。请只返回单号。"
+            val answer = runKeyboardPrompt(entry.name, "ask_id_only", draft)
+            assertTrue("Expected just the identifier", answer == "RT-0138")
+            insertKeyboardPreview(editor, answer)
+        }
+    }
+
     @Test fun smallQwenPolishKeepsTheDirectionOfAChangeAndTheQuestion() = withSmallQwen { entry ->
         val assistant = launchAssistant()
         try {

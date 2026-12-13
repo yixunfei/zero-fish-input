@@ -9,6 +9,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalPromptTest {
+    @Test fun bareResultInstructionOnlyChangesTheSmallChineseAskSystemTurn() {
+        val small = LocalModelCatalog.QWEN_06_ID
+        val history = listOf(AiMessage(AiRole.USER, "只输出数字"), AiMessage(AiRole.ASSISTANT, "7"))
+        fun prompt(draft: String, id: String = small, action: AiAction = AiAction.ASK) =
+            LocalChatTemplate.QWEN3.prompt(LocalTextRequest(id, action, draft, history))
+        val ordinary = prompt("请帮我提取时间").parts[1].decodeToString()
+        for (marker in listOf("只输出", "仅输出", "只返回", "仅返回")) {
+            val draft = "会议改到14:20。${marker}时间。"
+            val result = prompt(draft)
+            val bigger = prompt(draft, id = "qwen3-1-7b")
+            assertTrue(result.controls.contentEquals(bigger.controls))
+            assertEquals(ordinary, bigger.parts[1].decodeToString())
+            assertTrue("优先遵守用户指定的输出内容和格式" in result.parts[1].decodeToString())
+            assertEquals(history.map { it.content } + draft,
+                result.parts.filterIndexed { i, _ -> !result.controls[i] }.drop(1).map { it.decodeToString() })
+            for (edit in listOf(AiAction.POLISH, AiAction.REWRITE)) {
+                assertEquals(prompt("中文", action = edit).parts[1].decodeToString(),
+                    prompt(draft, action = edit).parts[1].decodeToString())
+            }
+        }
+        for (draft in listOf("闭馆了，能进去吗？只输出答案", "暂未开放，只输出能或不能",
+            "只返回网址 https://example.org/a?id=7", "只输出价格和单位", "法国的首都是哪里？")) {
+            assertEquals(ordinary, prompt(draft).parts[1].decodeToString())
+        }
+    }
+
     @Test fun smallQwenQuestionReminderStaysInTheCurrentLiteralEditTurn() {
         val draft = "Can you send me the 3 forms by 11:30 on Friday?  "
         val history = listOf(AiMessage(AiRole.USER, draft), AiMessage(AiRole.ASSISTANT, "Noted."))
