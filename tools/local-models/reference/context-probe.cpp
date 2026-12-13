@@ -160,7 +160,12 @@ private:
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+#if defined(__ANDROID__)
+    constexpr bool parallel_replay = false;
+#else
+    const bool parallel_replay = argc == 3 && std::string_view(argv[2]) == "--replay-four";
+#endif
+    if (argc != 2 && !parallel_replay) return 2;
     llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
     llama_backend_init();
     auto model_params = llama_model_default_params();
@@ -171,7 +176,10 @@ int main(int argc, char **argv) {
     auto params = llama_context_default_params();
     params.n_ctx = context_tokens;
     params.n_batch = params.n_ubatch = 128;
-    params.n_threads = params.n_threads_batch = 1;
+    // The host comparison changes only the number of workers evaluating a batch.
+    // Keep single-token evaluation and the default probe on the frozen reference path.
+    params.n_threads = 1;
+    params.n_threads_batch = parallel_replay ? 4 : 1;
     params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
     params.type_k = params.type_v = GGML_TYPE_F32;
     std::unique_ptr<llama_context, decltype(&llama_free)> context(llama_init_from_model(model.get(), params), llama_free);
@@ -193,6 +201,7 @@ int main(int argc, char **argv) {
             if (line[0] == 'R') {
                 if (!read_tokens(input, vocab, tokens) || !print_text(vocab, tokens)) return 7;
             } else if (line[0] == 'P') {
+                if (parallel_replay) return 8;
                 if (!read_tokens(input, vocab, tokens) || !predictor.print_next(tokens)) return 8;
             } else {
                 std::string mode;

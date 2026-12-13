@@ -1,6 +1,6 @@
 """Replay the public Qwen3-0.6B vector after tokenization and row conditioning."""
 
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from hashlib import sha256
 import json
 import io
@@ -12,6 +12,7 @@ from unittest.mock import patch
 import context_question_reference as context
 import context_trace as trace
 from context_trace import RecordedPath
+from reference import replay as live
 from reference.replay import Probe, collect, require_offline
 from test_context_question_reference import Replay, ROW, SOURCES
 import focused_question_reference as focused
@@ -178,6 +179,68 @@ class MandarinContextVectorTest(unittest.TestCase):
                        offline + '0', offline + '\nActive default network: 100'):
             with self.subTest(status=status), self.assertRaises(ValueError):
                 require_offline(status)
+
+
+class HostReplayTest(unittest.TestCase):
+    @staticmethod
+    def reader(last=ROW, elapsed=42):
+        data = ''.join(f"ROW 1 OK {' '.join(row)}\nDONE {elapsed}\n" for row in (ROW, last))
+        return live.HostReplay(SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(data.encode())))
+
+    def test_raw_digest_covers_input_order_and_all_candidates_but_not_timing(self):
+        expected = [[1, [4, 7], [ROW]], [1, [5, 8], [ROW]]]
+        digest = sha256(json.dumps(expected, separators=(',', ':')).encode()).hexdigest()
+        for elapsed in (0, 42):
+            reader = self.reader(elapsed=elapsed)
+            reader.replay_rows(1, (4, 7))
+            self.assertNotEqual(reader.raw_digest(), digest)
+            reader.replay_rows(1, (5, 8))
+            self.assertEqual(reader.raw_digest(), digest)
+        reversed_reader = self.reader()
+        for prefix in ((5, 8), (4, 7)):
+            reversed_reader.replay_rows(1, prefix)
+        self.assertNotEqual(reversed_reader.raw_digest(), digest)
+
+    def test_host_check_rejects_changed_raw_stop_or_filtered_alternative_before_credentials(self):
+        reference = self.reader()
+        for tokens in ((4, 7), (5, 8)):
+            reference.replay_rows(1, tokens)
+        model, probe = Path('public.gguf'), Path('test-probe')
+        for threads, row in ((1, ROW), (4, ROW), (4, ('end=1', *ROW[1:])), (4, (*ROW[:-1], '92=-21'))):
+            context.validate_row(row)
+            with self.subTest(threads=threads, last=row[-1]), patch.object(live, 'check_model'), \
+                    patch.dict(live.HOST_BATCH_DIGESTS, {'fixture': reference.raw_digest()}), \
+                    patch.object(live, 'open_probe', return_value=nullcontext(self.reader(row))) as opened:
+                outcome = nullcontext() if row == ROW else self.assertRaisesRegex(ValueError, 'Raw public')
+                with outcome:
+                    with live.host_probe(threads, probe, model, 'fixture') as (_, reader):
+                        reader.replay_rows(1, (4, 7))
+                        reader.replay_rows(1, (5, 8))
+                    self.assertEqual(row, ROW, 'Changed batch passed the check')
+                expected = [probe.resolve(), model.resolve()] + (['--replay-four'] if threads == 4 else [])
+                opened.assert_called_once_with(expected, live.HostReplay)
+
+    def test_unreviewed_host_modes_cannot_start_inference(self):
+        with patch.object(live, 'open_probe') as opened:
+            for threads, digest in ((0, trace.CARRIER), (2, trace.CARRIER), (4, 'unknown')):
+                with self.assertRaises(ValueError), live.host_probe(threads, Path(), Path(), digest):
+                    self.fail('Unreviewed host mode')
+            with self.assertRaisesRegex(ValueError, 'approved public'), \
+                    live.host_probe(4, Path(), TRACE, trace.DRAWING_CARRIER):
+                self.fail('Wrong model file')
+            opened.assert_not_called()
+
+    def test_incomplete_host_replay_never_calls_the_credential_checker(self):
+        raw = '\n\n'.join(item['text'] for item in json.loads(TRACE.read_bytes())).encode()
+        command = ['replay.py', '--host-threads', '4', '--probe', 'probe', '--model', 'model',
+                   '--carrier', 'visible.txt', '--classpath', 'unused']
+        with patch.object(live.sys, 'argv', command), patch.object(Path, 'open', return_value=io.BytesIO(raw)), \
+                patch.object(live, 'check_model'), patch.object(live, 'collect', return_value=[]), \
+                patch.object(live, 'open_probe', return_value=nullcontext(self.reader())), \
+                patch.object(live, 'verify') as verify:
+            with self.assertRaisesRegex(ValueError, 'Raw public predictions'):
+                live.main()
+            verify.assert_not_called()
 
 
 class DrawingReplayTest(unittest.TestCase):

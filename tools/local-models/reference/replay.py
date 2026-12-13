@@ -1,4 +1,4 @@
-"""Replay one fixed public Mandarin carrier on a dedicated, offline Android test device."""
+"""Replay one fixed public Mandarin carrier on the host or a dedicated offline Android device."""
 
 import argparse
 from contextlib import contextmanager
@@ -20,6 +20,13 @@ import context_trace as trace
 MODEL = 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
 ARCH = {'arm64-v8a': 183, 'x86_64': 62}
 PROBE_TIMEOUT_SECONDS = 1800
+
+# Captured from the single-thread probe, before filtering the 64 ordinary candidates.
+HOST_BATCH_DIGESTS = {
+    trace.CARRIER: '3f344803533ea4a31939a29c87396757ad8867787e2e004705cdc59aa515d8d7',
+    trace.DRAWING_CARRIER: 'ad36421b1f416d531690611d9cfe7905d552f40910b4d9e908f0f9e0c04a93c5',
+    trace.BOTANICAL_CARRIER: '087ec5ac0fe5db55b4c847a4ca40a5e9ca842aca6cf47d19b620ee010ab81d8c',
+}
 
 
 def digest(path):
@@ -110,9 +117,33 @@ class Probe:
         return rows
 
 
-def checked_files(abi, probe, model):
+class HostReplay(Probe):
+    """Hash canonical batches in order. Timing and process identifiers are excluded."""
+
+    def __init__(self, process):
+        super().__init__(process)
+        self._batches = hashlib.sha256(b'[')
+
+    def replay_rows(self, first, tokens):
+        rows = super().replay_rows(first, tokens)
+        if len(self.batch_ms) > 1:
+            self._batches.update(b',')
+        self._batches.update(json.dumps([first, tokens, rows], separators=(',', ':')).encode('ascii'))
+        return rows
+
+    def raw_digest(self):
+        digest = self._batches.copy()
+        digest.update(b']')
+        return digest.hexdigest()
+
+
+def check_model(model):
     if model.stat().st_size != 396705472 or digest(model) != MODEL:
         raise ValueError('Expected the approved public Qwen3-0.6B Q4_K_M file')
+
+
+def checked_files(abi, probe, model):
+    check_model(model)
     with probe.open('rb') as source:
         elf = source.read(20)
     if (abi not in ARCH or len(elf) != 20 or elf[:6] != b'\x7fELF\x02\x01'
@@ -167,12 +198,12 @@ def stage_android(serial, probe, model, *, art=None):
 
 
 @contextmanager
-def open_probe(command):
+def open_probe(command, reader_type=Probe):
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
         deadline = Timer(PROBE_TIMEOUT_SECONDS, process.kill)
         deadline.start()
         try:
-            reader = Probe(process)
+            reader = reader_type(process)
             yield reader
             reader.send('Q')
             if process.wait(timeout=20):
@@ -190,20 +221,39 @@ def android_probe(serial, probe, model):
             yield abi, reader
 
 
+@contextmanager
+def host_probe(threads, probe, model, carrier_digest):
+    """Check each unfiltered prediction, including unused alternatives, before authentication."""
+    expected = HOST_BATCH_DIGESTS.get(carrier_digest)
+    if not expected or threads not in (1, 4):
+        raise ValueError('Expected a frozen public host vector and a supported thread count')
+    check_model(model)
+    command = [probe.resolve(), model.resolve()]
+    if threads == 4:
+        command.append('--replay-four')
+    with open_probe(command, HostReplay) as reader:
+        yield 'host', reader
+        if reader.raw_digest() != expected:
+            raise ValueError('Raw public predictions differ from the single-thread reference')
+
+
 def collect(reader, visible, *, botanical=False):
     records = []
+    target = 'host' if isinstance(reader, HostReplay) else 'device'
     for index, section in enumerate(visible, 1):
         records.append(trace.capture_section(reader, section, botanical=botanical))
         if len(reader.batch_ms) != index:
             raise ValueError('Expected one prediction batch per public section')
-        print(f'Completed section {index}/{len(visible)} (device batch {reader.batch_ms[-1]} ms)',
+        print(f'Completed section {index}/{len(visible)} ({target} batch {reader.batch_ms[-1]} ms)',
               file=sys.stderr, flush=True)
     return records
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--serial', required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument('--serial')
+    target.add_argument('--host-threads', type=int, choices=(1, 4), help='Host batch replay only')
     parser.add_argument('--probe', type=Path, required=True)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--carrier', type=Path, required=True)
@@ -213,13 +263,18 @@ def main():
     group.add_argument('--botanical', action='store_true', help='Select only the one-paragraph botanical questions')
     args = parser.parse_args()
     with args.carrier.open('rb') as source:
-        visible = trace.public_sections(source.read(6612), drawing=args.drawing, botanical=args.botanical)
+        raw = source.read(6612)
+    visible = trace.public_sections(raw, drawing=args.drawing, botanical=args.botanical)
     started = monotonic_ns()
-    with android_probe(args.serial, args.probe, args.model) as (abi, reader):
+    session = (android_probe(args.serial, args.probe, args.model) if args.serial is not None else
+               host_probe(args.host_threads, args.probe, args.model, hashlib.sha256(raw).hexdigest()))
+    with session as (abi, reader):
         records = collect(reader, visible, botanical=args.botanical)
     report = verify(records, args.classpath, drawing=args.drawing, botanical=args.botanical)
+    if args.host_threads is not None:
+        report.update(batch_threads=args.host_threads, raw_sha256=reader.raw_digest())
     total_ms = (monotonic_ns() - started) // 1_000_000
-    print(f'Device batches {sum(reader.batch_ms)} ms, whole check {total_ms} ms', file=sys.stderr, flush=True)
+    print(f'Prediction batches {sum(reader.batch_ms)} ms, whole check {total_ms} ms', file=sys.stderr, flush=True)
     print(json.dumps(dict(abi=abi, probe_sha256=digest(args.probe), **report)))
 
 

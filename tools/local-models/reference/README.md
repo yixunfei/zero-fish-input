@@ -44,8 +44,8 @@ bytes after copying. Those checks cannot establish its provenance.
 The preparation step reads two exact upstream files, generates new
 translation units and the 2,048-position RoPE table inside the build
 directory, and leaves the app sources alone. CMake verifies the three
-digest pins plus the locked upstream archive. The CPU reference uses
-one thread, FP32 attention caches, batches of 32, no flash attention,
+digest pins plus the locked upstream archive. The default CPU reference
+uses one thread, FP32 attention caches, batches of 32, no flash attention,
 strict floating point evaluation and the fixed implementations of the
 dot product, softmax, SiLU and SwiGLU. On ARM64, three link wrappers
 select the generic quantization routines described in the
@@ -181,6 +181,57 @@ Only the final JSON indicates success. The times include host work and
 pipe traffic. They exclude initial fixture validation and device staging.
 This calibration deliberately reproduces two public samples that failed
 quality review. It cannot take a custom message, password or prompt.
+
+## Compare host replay with the single-thread reference
+
+The host can replay the three frozen public documents with either one or
+four batch workers. Use the Windows build above. For the compact drawing
+document, reuse the visible file and JVM checker from the drawing example.
+
+```powershell
+foreach ($workers in 1, 4) {
+    python -I -S -B "$ref/replay.py" --host-threads $workers --drawing `
+        --probe "$win/Release/context-probe.exe" --model $model `
+        --carrier "$out/drawing/carrier.txt" --classpath $drawingCp
+    if ($LASTEXITCODE) { throw 'Public drawing replay failed' }
+}
+```
+
+Use the corresponding carrier and classpath for each other document.
+Select `--botanical` for the botanical sample and omit both profile flags
+for the original Mandarin sample. The host option and Android `--serial`
+are mutually exclusive. The four-worker executable mode rejects the sender
+prediction command. Android builds exclude that mode.
+
+Each host run checks `raw_sha256` against the frozen single-thread result
+before calling the JVM. The digest covers an ordered JSON array with one
+`[first, tokens, rows]` entry per visible section. The zero-based index
+`first` selects the final prompt token. The integer array `tokens` includes
+the entire prompt and answer. Each row lists the stop field and all 64
+ranked token and score-difference strings exactly as emitted, including
+on a stop. Serialization uses ASCII, commas and colons without whitespace.
+Timings are excluded. This checks the quantized output of the probe.
+It cannot compare unreported logits or certify a different model or CPU.
+
+The existing conditioned trace, envelope and recovered public payload
+must also match. A disagreement ends the run without trying another
+thread count or profile. No new model or carrier format is enabled.
+
+The Windows x64 Qwen3-0.6B Q4_K_M comparison produced byte-identical
+batch arrays for all three documents. Both runs recovered the expected
+25 public bytes per document. A second four-worker run reproduced each
+raw digest and conditioned trace. The table shows the sum of batch times
+in seconds. Some runs overlapped other builds and model processes, so
+these measurements cannot predict phone latency.
+
+| Public document | Rows | Stops | One worker | Four workers | Four workers, repeat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mandarin context | 733 | 7 | 482.767 | 133.854 | 123.333 |
+| Drawing | 410 | 0 | 343.035 | 90.789 | 95.254 |
+| Botanical | 457 | 4 | 370.475 | 103.021 | 95.622 |
+
+The samples still fail factual review. Replaying them does not add
+independent cases to the naturalness evaluation.
 
 ## Complete compact receipt on Android
 
