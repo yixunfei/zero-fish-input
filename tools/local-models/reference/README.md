@@ -57,7 +57,9 @@ Set `$model` to the local approved Qwen3-0.6B Q4_K_M file. It must contain
 396,705,472 bytes and have SHA-256
 `ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`.
 Set `$serial` to the dedicated test device from `adb devices`. Turn off
-Wi-Fi and mobile data. An unrecognized network status stops the test.
+Wi-Fi and mobile data. The runner checks for a single offline default
+network status before copying files and again after the probe exits.
+An unrecognized status at either check stops the test.
 Allow roughly 401 MB of free device storage for the temporary files.
 
 ```powershell
@@ -79,6 +81,13 @@ copied to a random test directory under `/data/local/tmp`. The host
 passes public tokenizer and prediction requests over ADB. It attempts
 to remove both files and the directory on every exit. Disconnecting the
 device can prevent cleanup.
+
+Progress on stderr includes each device batch duration in milliseconds.
+The probe times model evaluation, choice extraction and row output for
+each section. The sum excludes loading, tokenization and host checks.
+The whole check runs from device setup through cleanup and JVM verification.
+Timing does not enter the trace or the final JSON on stdout. Only a
+successful final report establishes a match for this run.
 
 Expect eight sections, 733 rows including seven explicit stops and a
 trace digest of `75502e1297874c1c5b100786d57cc991ee9ae4f5a04abd894599f5217a9fd39f`.

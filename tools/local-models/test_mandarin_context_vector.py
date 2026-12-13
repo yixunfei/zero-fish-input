@@ -1,5 +1,6 @@
 """Replay the public Qwen3-0.6B vector after tokenization and row conditioning."""
 
+from contextlib import redirect_stderr
 from hashlib import sha256
 import json
 import io
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import context_question_reference as context
 import context_trace as trace
 from context_trace import RecordedPath
-from reference.replay import Probe
+from reference.replay import Probe, collect, require_offline
 from test_context_question_reference import Replay, ROW, SOURCES
 import focused_question_reference as focused
 import interval_reference as codec
@@ -133,14 +134,50 @@ class MandarinContextVectorTest(unittest.TestCase):
         done = 'DONE 78\n'
         reader = pipe(line + done + 'OK e794b2\n')
         self.assertEqual(reader.replay_rows(1, (4, 7)), [list(ROW)])
+        self.assertEqual(reader.batch_ms, [78])
         self.assertEqual(reader.render((7,)), '甲')
         self.assertEqual(reader.process.stdin.getvalue(), b'B batch32 1 4 7\nR 7\n')
         with self.assertRaises(ValueError):
             reader.trusted('untrusted input')
         for invalid in (done, line, line + line + done, line.replace('ROW 1', 'ROW 0') + done,
-                        line + 'DONE -1\n', line + done.rstrip(), 'a' * 32774 + '\n'):
+                        line + 'DONE -1\n', line + 'DONE 1800001\n', line + 'DONE 00003\n',
+                        line + 'DONE 78 ms\n', line + done.rstrip(), 'a' * 32774 + '\n'):
+            reader = pipe(invalid)
             with self.assertRaises(ValueError):
-                pipe(invalid).replay_rows(1, (4, 7))
+                reader.replay_rows(1, (4, 7))
+            self.assertEqual(reader.batch_ms, [])
+
+    def test_batch_times_stay_out_of_the_frozen_trace(self):
+        reader = Replay()
+        reader.batch_ms = []
+        text = SOURCES[0] + codec.PARAGRAPH_BREAK + '甲。'
+        with self.assertRaisesRegex(ValueError, 'one prediction batch'):
+            collect(reader, [text])
+
+        replay = reader.replay_rows
+        times = iter([0, 42])
+
+        def measured(first, tokens):
+            reader.batch_ms.append(next(times))
+            return replay(first, tokens)
+
+        reader.replay_rows = measured
+        log = io.StringIO()
+        with redirect_stderr(log):
+            records = collect(reader, [text, text])
+        self.assertEqual(records, [trace.capture_section(Replay(), text)] * 2)
+        self.assertEqual(log.getvalue().splitlines(), [
+            'Completed section 1/2 (device batch 0 ms)',
+            'Completed section 2/2 (device batch 42 ms)',
+        ])
+
+    def test_offline_check_requires_an_unambiguous_current_status(self):
+        offline = 'Active default network: none'
+        require_offline('Other output\n  ' + offline + '  \n')
+        for status in ('', 'Active default network: 100', 'Previous ' + offline,
+                       offline + '0', offline + '\nActive default network: 100'):
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                require_offline(status)
 
 
 class DrawingReplayTest(unittest.TestCase):

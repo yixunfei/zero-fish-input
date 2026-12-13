@@ -2022,7 +2022,11 @@ On an offline API 29 x86_64 emulator the
 [Android reference probe](reference/README.md#one-paragraph-botanical-questions-on-android)
 matched all 457 predictions and four stops. The host JVM checked the
 recovered bytes and rejected the wrong credential, binding and tag.
-This result does not establish ARM64 interoperability.
+The static Android ARM64 reference executable under CPU emulation
+recomputed all eight sections from the visible document. Its trace,
+envelope and payload digests matched the x86_64 run. The four isolated
+workers used the same public model and replayed two sections each.
+Physical ARM64 interoperability remains unverified.
 
 The [two controls](fixtures/botanical-controls-v1.json) use the same
 openings, model, prompt and seed 1301 per question, without a payload.

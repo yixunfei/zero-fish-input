@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 from threading import Timer
+from time import monotonic_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import context_question_reference as context
@@ -18,6 +19,7 @@ import context_trace as trace
 
 MODEL = 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
 ARCH = {'arm64-v8a': 183, 'x86_64': 62}
+PROBE_TIMEOUT_SECONDS = 1800
 
 
 def digest(path):
@@ -49,6 +51,7 @@ class Probe:
         self.process = process
         self.tokens = {}
         self.pieces = {}
+        self.batch_ms = []
 
     def send(self, command):
         self.process.stdin.write(command.encode('ascii') + b'\n')
@@ -98,8 +101,10 @@ class Probe:
                 raise ValueError('Missing or reordered public prediction')
             rows.append(fields[3:])
         end = self.receive()
-        if len(end) != 2 or end[0] != 'DONE' or not end[1].isdigit():
-            raise ValueError('Unexpected public prediction count')
+        if (len(end) != 2 or end[0] != 'DONE' or not re.fullmatch(r'0|[1-9][0-9]{0,6}', end[1])
+                or int(end[1]) > PROBE_TIMEOUT_SECONDS * 1000):
+            raise ValueError('Invalid public batch duration')
+        self.batch_ms.append(int(end[1]))
         return rows
 
 
@@ -111,6 +116,12 @@ def checked_files(abi, probe, model):
     if (abi not in ARCH or len(elf) != 20 or elf[:6] != b'\x7fELF\x02\x01'
             or int.from_bytes(elf[18:20], 'little') != ARCH[abi]):
         raise ValueError('Build the public reference probe for this Android ABI')
+
+
+def require_offline(status):
+    networks = [line.strip() for line in status.splitlines() if line.strip().startswith('Active default network:')]
+    if networks != ['Active default network: none']:
+        raise ValueError('Confirm offline status on a supported dedicated test device')
 
 
 @contextmanager
@@ -127,8 +138,7 @@ def android_probe(serial, probe, model):
 
     abi = run('shell', 'getprop', 'ro.product.cpu.abi')
     checked_files(abi, probe, model)
-    if 'Active default network: none' not in run('shell', 'dumpsys', 'connectivity'):
-        raise ValueError('Confirm offline status on a supported dedicated test device')
+    require_offline(run('shell', 'dumpsys', 'connectivity'))
     directory = '/data/local/tmp/zi-context-' + secrets.token_hex(12)
     executable, weights = directory + '/probe', directory + '/public.gguf'
     run('shell', 'mkdir', '-m', '700', directory)
@@ -140,7 +150,7 @@ def android_probe(serial, probe, model):
         run('shell', 'chmod', '700', executable)
         with subprocess.Popen(adb + ['shell', '-T', executable, weights],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            deadline = Timer(1800, process.kill)
+            deadline = Timer(PROBE_TIMEOUT_SECONDS, process.kill)
             deadline.start()
             try:
                 reader = Probe(process)
@@ -152,9 +162,21 @@ def android_probe(serial, probe, model):
                 deadline.cancel()
                 if process.poll() is None:
                     process.kill()
+        require_offline(run('shell', 'dumpsys', 'connectivity'))
     finally:
         run('shell', 'rm', '-f', executable, weights)
         run('shell', 'rmdir', directory)
+
+
+def collect(reader, visible, *, botanical=False):
+    records = []
+    for index, section in enumerate(visible, 1):
+        records.append(trace.capture_section(reader, section, botanical=botanical))
+        if len(reader.batch_ms) != index:
+            raise ValueError('Expected one prediction batch per public section')
+        print(f'Completed section {index}/{len(visible)} (device batch {reader.batch_ms[-1]} ms)',
+              file=sys.stderr, flush=True)
+    return records
 
 
 def main():
@@ -170,12 +192,12 @@ def main():
     args = parser.parse_args()
     with args.carrier.open('rb') as source:
         visible = trace.public_sections(source.read(6612), drawing=args.drawing, botanical=args.botanical)
-    records = []
+    started = monotonic_ns()
     with android_probe(args.serial, args.probe, args.model) as (abi, reader):
-        for section in visible:
-            records.append(trace.capture_section(reader, section, botanical=args.botanical))
-            print(f'Completed section {len(records)}/{len(visible)}', file=sys.stderr, flush=True)
+        records = collect(reader, visible, botanical=args.botanical)
     report = verify(records, args.classpath, drawing=args.drawing, botanical=args.botanical)
+    total_ms = (monotonic_ns() - started) // 1_000_000
+    print(f'Device batches {sum(reader.batch_ms)} ms, whole check {total_ms} ms', file=sys.stderr, flush=True)
     print(json.dumps(dict(abi=abi, probe_sha256=digest(args.probe), **report)))
 
 
