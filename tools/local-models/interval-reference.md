@@ -1639,6 +1639,43 @@ introduced an unsupported marking procedure. The 6,182-byte matched
 ordinary control failed automatic review. This recipe fails the quality
 gate. Keep both samples out of the held-out set.
 
+### Sender review of selected alternatives
+
+For public comparisons, `check_candidate` accepts an optional entry per
+section. An entry is either absent (`None`) or a pair of distinct phrases
+selected from the final question. Each must include a Han character,
+occur exactly once and occupy a disjoint span. Both strings must occur
+in the corresponding reply. A mention in the opening or another reply
+does not count. This literal check is for explicitly selected wording.
+It can reject synonyms and cannot establish that an answer is true.
+It changes neither the prediction rows nor the profile. No selections or
+originals are needed by the reader.
+
+A separate host screen used ordinary llama.cpp CPU sampling on Qwen3
+Q4_K_M with seed 1301, top-k 24, top-p 1, min-p 0, temperature 1, no
+repetition penalty and a 512-token limit. All 60 answers stopped naturally.
+Each model saw the same eight questions with and without the situation.
+For four comparisons a third run kept the situation and added only Chinese
+quotation marks around each selected phrase in the public question.
+The pairs were 先参加 / 晚些参加, 按桌平分纸张 / 按实际需求分纸,
+看平面图 / 沿指示牌找路 and 集中归还 / 随用随还.
+
+Each cell gives the number of replies out of four that retained both
+phrases, followed by the number that also passed the source guard.
+
+| Qwen3 | Question alone | With situation | With situation and quotes |
+| --- | ---: | ---: | ---: |
+| 0.6B | 1 / 1 | 0 / 0 | 2 / 0 |
+| 1.7B | 1 / 1 | 2 / 2 | 2 / 1 |
+| 4B | 1 / 1 | 1 / 1 | 3 / 3 |
+
+The 4B response to the quoted paper question retained both phrases but
+suggested giving more paper to a table when dividing the supply equally.
+The smaller models also changed the return action or omitted a choice.
+The 6,611-byte arithmetic sample above lacks selected wording in sections
+1, 5 and 7. Withhold the sample. The screen measures exact wording only
+and provides no evidence of stronger model interoperability.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

@@ -115,6 +115,31 @@ class ContextQuestionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'repetition'):
             context.check_candidate(document(SOURCES, tuple('如果方便，' + r for r in REPLIES)), SOURCES)
 
+    def test_sender_compares_only_selected_phrases_in_the_corresponding_reply(self):
+        choices = ('集中归还', '分批归还')
+        plan = (None,) * 6 + (choices, None)
+        for question in (QUESTIONS[6], '“集中归还”和“分批归还”有哪些利弊？'):
+            sources = (*SOURCES[:6], OPENINGS[6] + SCENES[6] + question, SOURCES[7])
+            reply = '分批归还可少等一会儿，集中归还更方便清点。'
+            good = document(sources, (*REPLIES[:6], reply, REPLIES[7]))
+            context.check_candidate(good, sources, comparisons=plan)
+            missing = document(sources, (*REPLIES[:7], reply))
+            self.assertEqual(context.missing_choices(question, REPLIES[6], choices), (2,))
+            with self.assertRaisesRegex(ValueError, 'selected alternative'):
+                context.check_candidate(missing, sources, comparisons=plan)
+            self.assertEqual(context.receiver_cues(good), context.receiver_cues(missing))
+            for wrong in (plan[:-1], plan + (None,), (choices,) + plan[1:]):
+                with self.assertRaises(ValueError):
+                    context.check_candidate(good, sources, comparisons=wrong)
+
+    def test_missing_choice_review_rejects_ambiguous_and_unrelated_terms(self):
+        question = '集中归还和随用随还，哪种更适合共用工具？'
+        self.assertEqual(context.missing_choices(question, '随用随用。', ('集中归还', '随用随还')), (1, 2))
+        for pair in (('集中归还', ''), ('集中归还', '归还'), ('随用随还', '随用随还'),
+                     ('集中归还', '分批归还'), ('集中归还', '随'), ('集中归还', '？'), ('集中归还',)):
+            with self.assertRaises(ValueError):
+                context.missing_choices(question, question, pair)
+
     def test_cold_receiver_rejects_changes_to_either_source_region_or_the_profile(self):
         base = context.predictor_fingerprint(PROFILE)
         wire = frame(SOURCES, rolling.sized_profile_for(base, PARTS), part_bytes=PARTS)

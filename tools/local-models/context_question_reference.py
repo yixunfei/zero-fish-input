@@ -9,7 +9,9 @@ import rolling_section_reference as rolling
 from interval_reference import PARAGRAPH_BREAK
 from paired_question_reference import SENTENCES
 from sectioned_reference import SECTION_BREAK
-from topic_continuation_reference import PAIRED_PART_BYTES, PRIMARY_RAW_CHOICES, authored_carrier_openings, condition_row
+from topic_continuation_reference import (
+    HAN, PAIRED_PART_BYTES, PRIMARY_RAW_CHOICES, authored_carrier_openings, condition_row,
+)
 
 
 STYLE = (
@@ -57,13 +59,30 @@ def source_guard(opening):
     return lambda text: 'copied-situation' if scene in text else check(text)
 
 
-def check_candidate(carrier, originals):
+def missing_choices(question, reply, choices):
+    """Return one-based positions of missing literal alternatives chosen for sender review."""
+    if (not isinstance(choices, tuple) or len(choices) != 2
+            or any(not isinstance(value, str) or question.count(value) != 1 or not re.search(HAN, value)
+                   for value in choices)):
+        raise ValueError('Expected two unambiguous alternatives from this question')
+    left, right = sorted((question.index(value), len(value)) for value in choices)
+    if left[0] + left[1] > right[0]:
+        raise ValueError('Overlapping alternatives in the public question')
+    return tuple(index for index, value in enumerate(choices, 1) if value not in reply)
+
+
+def check_candidate(carrier, originals, *, comparisons=None):
     """Preserve all focused-question review rules in addition to the new visible source."""
     originals = tuple(originals)
     focused.check_candidate(carrier, originals)
-    for block, opening in zip(carrier.split(SECTION_BREAK), originals, strict=True):
-        if source_guard(opening)(block.partition(PARAGRAPH_BREAK)[2]):
+    if comparisons is None:
+        comparisons = (None,) * len(originals)
+    for block, opening, choices in zip(carrier.split(SECTION_BREAK), originals, comparisons, strict=True):
+        reply = block.partition(PARAGRAPH_BREAK)[2]
+        if source_guard(opening)(reply):
             raise ValueError('Invalid situation continuation')
+        if choices is not None and missing_choices(focused.question(opening), reply, choices):
+            raise ValueError('Missing a selected alternative in the corresponding reply')
 
 
 # The trusted chat boundaries belong to the frozen Qwen3 base, never to carrier text.
