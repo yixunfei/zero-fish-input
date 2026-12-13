@@ -2217,6 +2217,49 @@ also placed rain on the underside of the leaf. The literal check alone
 cannot distinguish a plausible paraphrase from a changed fact. This
 experiment contributes zero matched cases to the quality evaluation.
 
+### Landscape replies with a visible first sentence
+
+The [host study](landscape_lead_reference.py) reuses the eight fictional
+scenes and their questions. An author supplies a short first sentence for
+each reply that includes the quoted subject. The sender checks these
+sentences together before sealing the public sample. The model receives
+the visible scene, question and first sentence under a fixed instruction
+requesting another 150 to 200 characters of scenery. The new host profile
+is `86d478bf8b903f007581685f96cae45ad1230128642afc353a9e899c3f3d886b`.
+
+The first full stop in each reply separates the authored sentence from
+the generated text. Both sides require an exact token boundary there.
+The existing authenticated opening covers the sentence, including its
+punctuation. Only the continuation contributes capacity. The reader
+reconstructs all eight prompts from the document itself. It needs no
+separate list of first sentences, subjects or original questions.
+The sender also checks the complete replies for repetitions and changes
+to the subject. A literal match in a fixed sentence cannot establish that
+the continuation addresses the question.
+
+One Windows Qwen3-0.6B Q4_K_M attempt with a fresh salt completed
+840 bits in 456 interval tokens (864.68 bits of interval information).
+The eight replies contained 173 authored and 588 generated characters.
+The sender took 401.4 seconds. In a separate process the four-worker
+host probe and JVM checker recovered the 25 public bytes in 108.2
+seconds and rejected the wrong phrase, modified binding and modified
+tag. The timings include other concurrent work on the host.
+
+The [rejected sample](fixtures/landscape-lead-rejected-v1.txt) kept all
+eight literal subjects. It still described a submerged stone moving in
+the wind and introduced rice in the wheat scene. Sender review now flags
+an additional crop when a prompt mentioning wheat or rice names only
+one of them. This heuristic may flag legitimate comparisons and misses
+the implausible stone movement. It changes no receiver probabilities.
+
+Ordinary top-24 sampling with seed 1301 per prompt produced 814
+continuation characters after the same 173 authored characters. All
+eight replies ended naturally. The review rejected the document for
+an extra paragraph and flagged reeds from another prompt in the stream
+scene. Measure checks also flagged ordinary descriptive phrases.
+These reused prompts supply no independent evaluation cases. Neither
+document qualifies for product use or a new device acceptance vector.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
