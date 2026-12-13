@@ -265,6 +265,33 @@ class LocalModelStoreTest {
         assertFalse(abandoned.exists())
     }
 
+    @Test fun refreshDetectsIncompleteShardsAndRequiresVerificationAfterRepair() {
+        val files = (1..2).map { spec("Model-Q4_K_M-0000$it-of-00002.gguf", weights) }
+        val release = LocalModelRelease("text", LocalModelFormat.GGUF_Q4_K_M, 2L * weights.size, "a".repeat(64), files)
+        val root = temp.newFolder()
+        val store = LocalModelStore(root, listOf(release))
+        install(store, release, weights)
+        val last = checkNotNull(store.acquire(release.id) { false }).use { it.files.last() }
+        last.writeBytes(weights.copyOf(3))
+        val reopened = LocalModelStore(root, listOf(release))
+        val damaged = LocalModelStore.Status(release, true)
+        assertEquals(damaged, reopened.status(release.id))
+        assertEquals(3L, last.length())
+        last.writeBytes(weights)
+        assertEquals(damaged, reopened.status(release.id))
+        assertThrows(CancellationException::class.java) { reopened.acquire(release.id) { true } }
+        assertEquals(damaged, reopened.status(release.id))
+        checkNotNull(reopened.acquire(release.id) { false }).close()
+        assertFalse(reopened.status(release.id).failedCheck)
+        assertTrue(last.delete())
+        assertEquals(damaged, reopened.status(release.id))
+        assertTrue(last.mkdir())
+        assertEquals(damaged, LocalModelStore(root, listOf(release)).status(release.id))
+        install(reopened, release, weights)
+        assertFalse(reopened.status(release.id).failedCheck)
+        assertFalse(last.exists())
+    }
+
     @Test fun cancelledVerificationAndOldReadersCannotFlagAReplacement() {
         val release = gguf(weights)
         val store = LocalModelStore(temp.newFolder(), listOf(release))

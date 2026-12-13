@@ -418,8 +418,10 @@ handset network behavior to be tested separately.
 
 An explicit offline check verifies the length and SHA-256 of every installed
 file on the storage worker. Leaving settings cancels the scan. Ordinary
-refreshes only inspect the active pointers. A failed check on acquisition
-or during the scan excludes that installation from inference and leaves its
+refreshes inspect active pointers, file types and lengths on the same worker
+without reading model contents. Acquisition checks all files for missing or
+truncated shards before hashing any weights. A failed refresh check, scan
+or acquisition excludes that installation from inference and leaves its
 files available for rechecking, replacement or removal. The in-memory failure
 belongs to the exact installation directory. A stale reader cannot flag a
 replacement with the same fingerprint. After process restart, inference

@@ -152,7 +152,7 @@ internal class LocalModels(
         try { management.execute(::reload) } catch (_: RejectedExecutionException) { /* Refresh on the next foreground request. */ }
     }
 
-    /** Only an explicit settings check reads all installed files. Ordinary refresh reads pointers. */
+    /** Ordinary refresh reads pointers and file metadata. Only an explicit settings check hashes all models. */
     fun verifyInstalled(completed: () -> Unit): AutoCloseable? {
         val cancelled = AtomicBoolean()
         try {

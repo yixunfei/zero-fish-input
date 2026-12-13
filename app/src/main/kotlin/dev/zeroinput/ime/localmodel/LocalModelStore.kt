@@ -37,6 +37,8 @@ internal class LocalModelStore(
         recover(id)
         val current = readActive(id)
         if (current == null) return Status(null, Files.exists(activeFile(id).toPath(), NOFOLLOW_LINKS))
+        // Restoring the expected length alone cannot clear a previous verification failure.
+        if (!current.hasExpectedFiles()) failedChecks[id] = current.directory
         Status(current.release, failedChecks[id] == current.directory)
     }
 
@@ -189,6 +191,12 @@ internal class LocalModelStore(
         val current = synchronized(monitor) {
             recover(id)
             val selected = readActive(id) ?: return null
+            // Reject a missing table or later shard before hashing the first weights file.
+            if (!selected.hasExpectedFiles()) {
+                active(cancelled)
+                failedChecks[id] = selected.directory
+                return null
+            }
             val directory = selected.directory
             leases[directory] = (leases[directory] ?: 0) + 1
             selected
@@ -199,7 +207,7 @@ internal class LocalModelStore(
         try {
             for ((index, spec) in current.release.files.withIndex()) {
                 val file = files[index]
-                if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) || file.length() != spec.bytes) throw DamagedLocalModel()
+                if (!file.matchesSizeAndType(spec)) throw DamagedLocalModel()
                 file.inputStream().use { source -> verify(source, spec, { active(cancelled) }) }
             }
             synchronized(monitor) {
@@ -330,6 +338,11 @@ internal class LocalModelStore(
         if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) return null
         return Installed(release, directory)
     }
+
+    private fun Installed.hasExpectedFiles() = release.files.all { File(directory, it.name).matchesSizeAndType(it) }
+
+    private fun File.matchesSizeAndType(spec: LocalModelFile) =
+        Files.isRegularFile(toPath(), NOFOLLOW_LINKS) && length() == spec.bytes
 
     private fun modelRoot(id: String) = File(root, id)
     private fun activeFile(id: String) = File(modelRoot(id), "active")

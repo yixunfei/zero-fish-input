@@ -874,8 +874,10 @@ class LocalModelUiPlatformTest {
             val table = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
             check(table.delete())
             ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
-                click(R.string.local_model_check)
-                await(60_000) { !models.isInstalled(id) && models.status(id)?.failedCheck == true }
+                await(10_000) {
+                    !models.isInstalled(id) && models.status(id)?.failedCheck == true &&
+                        views().filterIsInstance<TextView>().any { it.text.endsWith(it.context.getString(R.string.local_model_damaged)) }
+                }
                 clickView("download the damaged model again") {
                     it.contentDescription == it.context.getString(R.string.local_model_download_named, entry.name)
                 }
