@@ -53,11 +53,11 @@ def validate_wire(wire):
         raise ValueError('Invalid public compact passphrase fixture')
 
 
-def _encode(openings, sender, profile, salt, root_for_salt, seal, *, observe=None):
+def _encode(openings, sender, profile, salt, root_for_salt, seal, *, observe=None, review_section=None):
     wire = seal(_binding(profile, salt, envelope_context(openings, part_bytes=PARTS)))
     validate_wire(wire)
     return rolling._encode(openings, wire, salt, profile, root_for_salt, sender, PARTS,
-                           partition(len(wire), PARTS), observe=observe)
+                           partition(len(wire), PARTS), observe=observe, review_section=review_section)
 
 
 def encode_fixture(sources, leads, model, salt, root_for_salt, seal, *, comparisons=None):

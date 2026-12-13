@@ -21,6 +21,58 @@ OPENING = '## 水珠\n之前试过浓墨。' + SCENE + QUESTION
 
 
 class DrawingStudyTest(unittest.TestCase):
+    def test_selected_terms_must_come_from_the_same_visible_prompt_before_sealing(self):
+        empty = ((),) * len(SOURCES)
+        for bad in ((), empty, (('家具',),), (('资料',),) + empty[1:], (('郑老师',),) + empty[1:],
+                    (('家具', '家具'),) + empty[1:], (('家具。',),) + empty[1:], ('家具',) + empty[1:],
+                    ((None,),) + empty[1:], (['家具'],) + empty[1:]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                study.encode(SOURCES, PublicRows(), SALT, self.fail, self.fail, required_terms=bad)
+
+    def test_source_and_other_replies_do_not_satisfy_a_selected_term(self):
+        sources = (SOURCES[0].replace('家具', '月季'), *SOURCES[1:])
+        selected = (('月季', '场地'),) + ((),) * 7
+        for reply in ('场地里的月色很美。', '场地里没有月季。', '场地里的花不是月季。', '月季开花了。'):
+            with self.subTest(reply=reply), patch.object(context, 'check_candidate'), self.assertRaises(ValueError):
+                text = sources[0] + '\n\n' + reply + '\n\n' + '\n\n'.join(
+                    source + '\n\n月季和场地。' for source in sources[1:])
+                study.check_candidate(text, sources, required_terms=selected)
+        sender = PublicRows()
+        with patch.object(sender, 'raw_prediction', wraps=sender.raw_prediction) as predict, self.assertRaisesRegex(
+                ValueError, 'drawing term'):
+            study.encode(sources, sender, SALT, public_root, lambda _: compact.HEADER + bytes(86),
+                         required_terms=selected)
+        prefix = study.header(sender, sources[0])
+        self.assertTrue(predict.call_count)
+        self.assertTrue(all(call.args[0][:len(prefix)] == prefix for call in predict.call_args_list))
+
+    def test_selected_terms_are_sender_only_and_do_not_change_the_wire_or_prompt(self):
+        sources = (SOURCES[0].replace('家具', '甲乙丙'), *SOURCES[1:])
+        wire = compact.HEADER + bytes(86)
+        plain = study.encode(sources, PublicRows(), SALT, public_root, lambda _: wire)
+        terms = (('甲乙', '乙丙'),) + ((),) * 7
+        checked = study.encode(sources, PublicRows(), SALT, public_root, lambda _: wire, required_terms=terms)
+        self.assertEqual(checked, plain)
+        reader = Replay()
+        with patch.object(study, 'term_findings', side_effect=AssertionError):
+            self.assertEqual(study.decode(checked, reader, public_root, lambda _, opened: opened), wire)
+        self.assertEqual(reader.prompts, [Replay.render(study.header(Replay(), opening)) for opening in sources])
+
+    def test_frozen_public_replies_omit_selected_subjects_despite_intact_openings(self):
+        samples = json.loads((FIXTURES / 'drawing-study-controls-v1.json').read_bytes())
+        terms = (('月季', '花苞', '花朵'), ('水珠', '高光', '投影'), ('竹竿', '竹叶'), ('树皮', '枝条'),
+                 ('紫葡萄', '反光'), ('花盘', '花瓣'), ('藤蔓', '木架'), ('银杏叶',))
+        expected = {'carrier': [(1, 1), (5, 1), (8, 1)], 'ordinary': [(1, 1), (5, 1)],
+                    'rewrite': [(1, 1), (1, 3), (5, 1)]}
+        for role, text in samples.items():
+            prompts = context.receiver_cues(text)
+            study._validate_terms(prompts.values(), terms)
+            pairs = zip(text.split(context.SECTION_BREAK), terms, strict=True)
+            findings = [(i, n) for i, (block, selected) in enumerate(pairs, 1)
+                        for n, reason in study.term_findings(block.partition('\n\n')[2], selected)
+                        if reason == 'missing-term']
+            self.assertEqual(findings, expected[role])
+
     def test_live_public_study_and_controls_are_withheld_despite_matching_lengths(self):
         raw = (FIXTURES / 'drawing-study-controls-v1.json').read_text(encoding='utf8').encode()
         self.assertEqual(sha256(raw).hexdigest(), '2b165570a33242cd9626e18d579d3098df0e711d845b7a43529856d5ac762493')
@@ -79,6 +131,18 @@ class DrawingStudyTest(unittest.TestCase):
                       OPENING.replace(QUESTION, '我在画水珠。' + QUESTION)):
             self.assertEqual(study.style(other), brief.STYLE)
             self.assertIsNone(study.source_guard(other)('高光集中在中心。'))
+
+    def test_preserving_the_direction_does_not_allow_moving_the_highlight_to_another_object(self):
+        for support, subject, other in (('荷叶', '水珠', '叶面'), ('盘子', '苹果', '盘子')):
+            opening = f'## 练习\n我画{support}上的{subject}，光从左上方照过来。高光和投影怎么画才能突出{subject}？'
+            changed = f'高光应留在{other}上的左上角，投影则落在{other}的右下角。'
+            with self.subTest(subject=subject), patch.object(context, 'check_candidate'):
+                self.assertIsNone(study.source_guard(opening)(changed))
+                with self.assertRaisesRegex(ValueError, 'highlight'):
+                    study.check_candidate(opening + '\n\n' + changed, (opening,))
+                for location in ('左上角', f'{subject}的左上角', f'{subject}表面的左上方'):
+                    valid = f'高光应留在{location}，投影则落在{other}的右下角。'
+                    study.check_candidate(opening + '\n\n' + valid, (opening,))
 
     def test_incomplete_and_negated_placements_never_pass_the_sender(self):
         with patch.object(context, 'check_candidate') as earlier:

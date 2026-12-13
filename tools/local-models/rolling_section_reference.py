@@ -74,7 +74,10 @@ class VisibleRows:
 class SectionPath:
     """Consume one forward-only token stream. Model calls see just the current visible section."""
 
-    def __init__(self, openings, parts, model, observed=None, replay=None):
+    def __init__(self, openings, parts, model, observed=None, replay=None, *, review_section=None):
+        if review_section is not None and (observed is not None or replay is not None):
+            raise ValueError('Only the sender may review finished sections')
+        self.review_section = review_section
         self.model = model
         self.openings = tuple(openings)
         self.context = sections.envelope_context(self.openings, part_bytes=parts)
@@ -114,6 +117,9 @@ class SectionPath:
             raise ValueError('Noncanonical rolling section')
         if opening.partition('\n')[2] in self.model.render(body):
             raise codec.CarrierCapacityError('Continuation copied its complete source paragraph')
+        if self.review_section is not None:
+            # Review the actual visible text, including any context-dependent rendering.
+            self.review_section(self.index, opening, text.partition(codec.PARAGRAPH_BREAK)[2])
         self.output[self.index] = text
 
     def predict(self, tape):
@@ -182,11 +188,12 @@ def _check_layout(size, parts, lengths):
         raise ValueError('Invalid rolling block layout')
 
 
-def _encode(openings, envelope, salt, profile, root_for_salt, model, parts, lengths, *, observe=None):
+def _encode(openings, envelope, salt, profile, root_for_salt, model, parts, lengths, *,
+            observe=None, review_section=None):
     if len(salt) != codec.SALT_BYTES:
         raise ValueError('Invalid rolling fixture frame')
     _check_layout(len(envelope), parts, lengths)
-    path = SectionPath(openings, parts, model)
+    path = SectionPath(openings, parts, model, review_section=review_section)
     key = codec.interval_key(root_for_salt(salt), salt, profile)
     # A prediction can move into a new section before the current block finishes.
     def selected(layer, choices, weight, complete):

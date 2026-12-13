@@ -2124,6 +2124,59 @@ The rewrite triggers the pencil check in its first reply. The ordinary
 control changes the medium in two replies. All three are withheld.
 This calibration adds zero independent cases to the quality evaluation.
 
+### Review of selected subjects before generating later replies
+
+For the drawing study, the sender can require literal terms from a visible
+situation or question in its own reply. The optional `required_terms`
+tuple has one tuple per section in document order. An empty inner tuple
+leaves that section without selected terms. Each selection must be a
+distinct sequence of at least two Han characters in that section's
+prompt. The sender checks the selections before sealing. Titles, earlier
+metadata and terms in other sections cannot supply a selection.
+
+After checking that a section has a canonical tokenization and a complete
+ending, the sender reviews the visible answer before predicting another
+section. A missing term or a direct negation such as 没有 followed by the
+term ends the attempt. The sender also checks the drawing tools and light
+directions. For a named object on a surface, a highlight explicitly placed
+on a different object requires review. Its shadow may fall on the surface.
+These checks can flag synonyms and miss indirect contradictions. Final
+document checks still cover the whole source and cross-section repetition.
+Selections never enter the prompt, interval mapping or receiver. They only
+reject candidates. There is no automatic retry or partial carrier.
+
+The [regression tests](test_drawing_study_reference.py) select 17 terms
+across the eight public exercises. The frozen drawing carrier omits 月季,
+紫葡萄 and 银杏叶 in replies 1, 5 and 8. On Windows the live reference
+Qwen3-0.6B sender reproduced the first reply and stopped after 61 predictions
+instead of continuing through all 460. It used the existing authenticated
+public sample. No new envelope or model profile was created.
+
+For comparison, the same eight situation and question pairs and drawing
+instructions ran on three Qwen3 Q4_K_M models with ordinary CPU sampling.
+Each prompt started with seed 1301 and was repeated with seed 1302. The
+llama.cpp sampler applied top-k 24 and temperature 1, with a 512-token
+limit. All 48 replies reached a natural stop. These runs used ordinary
+model inference, separate from the fixed reference probability rows.
+
+| Model | Seed | Reply characters | Replies missing a selected term | Replies flagged by any per-reply drawing check |
+| --- | ---: | ---: | ---: | ---: |
+| 0.6B | 1301 | 553 | 2 | 3 |
+| 1.7B | 1301 | 1,342 | 0 | 3 |
+| 4B | 1301 | 791 | 2 | 4 |
+| 0.6B | 1302 | 623 | 2 | 2 |
+| 1.7B | 1302 | 1,258 | 0 | 1 |
+| 4B | 1302 | 783 | 2 | 2 |
+
+These counts include false positives. For instance the frozen duration
+rule matched 四周 in a description of branches extending in all directions.
+The 1.7B replies kept the selected terms but one added ink and another
+placed a water drop's highlight on the leaf. Selections were made after
+seeing the first run. The second run reused the same questions and
+informed the highlight check. These are calibration observations only.
+No independent cases, human ratings or larger-model transport results
+can be inferred.
+
 ### Fictional landscape exercise
 
 The [host reference](landscape_reference.py) uses compact profile

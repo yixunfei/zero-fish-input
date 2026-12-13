@@ -85,36 +85,83 @@ def pencil_review(opening, reply):
     return tuple(findings)
 
 
-def check_candidate(text, sources):
+def _validate_terms(prompts, required_terms):
+    if required_terms is None:
+        return
+    if (not isinstance(required_terms, tuple) or len(required_terms) != len(prompts)
+            or not any(required_terms)):
+        raise ValueError('Expected selected drawing terms aligned with the visible prompts')
+    for prompt, terms in zip(prompts, required_terms, strict=True):
+        if (not isinstance(terms, tuple) or len(terms) > len(prompt)
+                or any(not isinstance(term, str) or not 2 <= len(term) <= len(prompt)
+                       or not re.fullmatch(HAN + '+', term) or term not in prompt for term in terms)
+                or len(set(terms)) != len(terms)):
+            raise ValueError('Expected distinct drawing terms from this situation or question')
+
+
+def term_findings(reply, terms):
+    """Return one-based positions only. Literal presence cannot establish factual accuracy."""
+    findings = []
+    for index, term in enumerate(terms, 1):
+        if term not in reply:
+            findings.append((index, 'missing-term'))
+        elif any(prefix + term in reply for prefix in ('没有', '不是', '并非', '不画', '不见')):
+            findings.append((index, 'possible-negation'))
+    return tuple(findings)
+
+
+# Sender review only. A cast shadow may fall on the support even when the highlight cannot.
+_OBJECT = re.compile(rf'上的({HAN}{{2,8}})(?=，光从)')
+_HIGHLIGHT = re.compile(rf'高光(?:应当|应该|应|可|则)?(?:留|落|画|放)?在({HAN}{{1,12}}?)的[左右][上下]')
+
+
+def _check_reply(index, opening, reply, required_terms):
+    if required_terms is not None and term_findings(reply, required_terms[index]):
+        raise ValueError('Review the selected drawing terms in this reply')
+    if source_guard(opening)(reply):
+        raise ValueError('Invalid drawing study reply')
+    if pencil_review(opening, reply):
+        raise ValueError('Review the drawing tools in this reply')
+    positions = placement(opening)
+    if not positions:
+        return
+    depicted = _OBJECT.search(context.situation(opening))
+    if depicted and depicted[1] in context.focused.question(opening):
+        if any(depicted[1] not in target for target in _HIGHLIGHT.findall(reply)):
+            raise ValueError('Review the object receiving the highlight')
+    stated = set()
+    for clause in re.split(r'[，。！？；：、]', reply):
+        for subject, description in CLAUSE.findall(clause):
+            if positions[subject] in description:
+                # The negative can precede the subject, as in "不要把高光画在…".
+                if NEGATION.search(clause):
+                    raise ValueError('Ambiguous drawing study placement')
+                stated.add(subject)
+    if stated != positions.keys():
+        raise ValueError('Missing a drawing study placement')
+
+
+def check_candidate(text, sources, *, required_terms=None):
     """Only the sender requires a complete, separately stated placement for each subject."""
-    context.check_candidate(text, sources)
-    for opening, block in zip(sources, text.split(context.SECTION_BREAK), strict=True):
-        reply = block.partition(context.PARAGRAPH_BREAK)[2]
-        if source_guard(opening)(reply):
-            raise ValueError('Invalid drawing study reply')
-        if pencil_review(opening, reply):
-            raise ValueError('Review the drawing tools in this reply')
-        positions = placement(opening)
-        if not positions:
-            continue
-        stated = set()
-        for clause in re.split(r'[，。！？；：、]', reply):
-            for subject, description in CLAUSE.findall(clause):
-                if positions[subject] in description:
-                    # The negative can precede the subject, as in "不要把高光画在…".
-                    if NEGATION.search(clause):
-                        raise ValueError('Ambiguous drawing study placement')
-                    stated.add(subject)
-        if stated != positions.keys():
-            raise ValueError('Missing a drawing study placement')
-
-
-def encode(sources, model, salt, root_for_salt, seal):
     sources = tuple(sources)
-    context.cues(sources)
+    context.check_candidate(text, sources)
+    if required_terms is not None:
+        _validate_terms(context.cues(sources).values(), required_terms)
+    for index, (opening, block) in enumerate(zip(sources, text.split(context.SECTION_BREAK), strict=True)):
+        reply = block.partition(context.PARAGRAPH_BREAK)[2]
+        _check_reply(index, opening, reply, required_terms)
+
+
+def encode(sources, model, salt, root_for_salt, seal, *, required_terms=None):
+    sources = tuple(sources)
+    _validate_terms(context.cues(sources).values(), required_terms)
     sender = context.PublicSender(model, header, source_guard)
-    text = compact._encode(sources, sender, PROFILE, salt, root_for_salt, seal)
-    check_candidate(text, sources)
+
+    def review(index, opening, reply):
+        _check_reply(index, opening, reply, required_terms)
+
+    text = compact._encode(sources, sender, PROFILE, salt, root_for_salt, seal, review_section=review)
+    context.check_candidate(text, sources)
     return text
 
 

@@ -64,6 +64,23 @@ def replay_rows(model, prefix, body):
 
 
 class TestRollingSections(unittest.TestCase):
+    def test_sender_reviews_only_complete_visible_replies_including_the_last_tail(self):
+        checked = []
+
+        def review(index, opening, reply):
+            self.assertEqual(opening, SOURCES[index])
+            checked.append((index, reply))
+
+        text = rolling._encode(SOURCES, ENVELOPE, SALT, SELECTED, public_root, ShortSections(),
+                               PARTS, PARTS, review_section=review)
+        self.assertEqual(text, send())
+        blocks = text.split(sections.SECTION_BREAK)
+        self.assertEqual(checked, [(i, blocks[i].partition('\n\n')[2]) for i, size in enumerate(PARTS) if size])
+        self.assertEqual(receive(text), PAYLOAD)
+        for kwargs in ({'observed': ()}, {'replay': self.fail}):
+            with self.assertRaisesRegex(ValueError, 'sender'):
+                rolling.SectionPath(SOURCES, PARTS, ShortSections(), review_section=review, **kwargs)
+
     def test_replay_stops_at_first_incompatible_token_without_reading_ahead(self):
         def replay(_prefix, _body):
             yield ((ord('z'), codec.TOTAL),), False
