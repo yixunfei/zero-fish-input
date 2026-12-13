@@ -1,8 +1,12 @@
 package dev.zeroinput.ime.localmodel
 
 import android.content.ContextWrapper
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -28,7 +32,47 @@ class LocalImeDictationPlatformTest {
 
     @Test fun publicMandarinCommitsOnceAndDiscardsRevokedResults() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
-        val fixtures = app.noBackupFilesDir.resolve("local-model-cpu-probe")
+        withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->
+            for (scenario in Scenario.entries) exercise(models, wave, scenario)
+            verifyPreparation(models, earlyRelease = true, invalidate = false)
+            verifyPreparation(models, earlyRelease = false, invalidate = true)
+            val table = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
+            RandomAccessFile(table, "rw").use {
+                val first = it.readUnsignedByte()
+                it.seek(0)
+                it.write(first xor 1)
+            }
+            verifyPreparation(models, earlyRelease = false, invalidate = false)
+            assertTrue(models.store.status(id).failedCheck)
+        }
+    }
+
+    @Test fun measurePublicMandarinTwice() {
+        val run = InstrumentationRegistry.getArguments().getString("publicDictationTiming")
+        assumeTrue(run != null)
+        check(checkNotNull(run).matches(Regex("[a-f0-9]{32}")))
+        requireOffline()
+        withPublicSpeech(app.noBackupFilesDir.resolve("speech-probe-$run")) { models, wave ->
+            for (label in listOf("speech_first", "speech_repeat")) {
+                requireOffline()
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val power = checkNotNull(app.getSystemService(PowerManager::class.java))
+                    check(power.currentThermalStatus in 0 until PowerManager.THERMAL_STATUS_SEVERE)
+                }
+                measureHold(models, wave, label)
+            }
+        }
+        requireOffline()
+    }
+
+    private fun requireOffline() {
+        val command = instrumentation.uiAutomation.executeShellCommand("dumpsys connectivity")
+        check(ParcelFileDescriptor.AutoCloseInputStream(command).bufferedReader().useLines { lines ->
+            lines.any { it.trim() == "Active default network: none" }
+        }) { "Disconnect the test device first" }
+    }
+
+    private fun withPublicSpeech(fixtures: File, run: (LocalModels, File) -> Unit) {
         val wave = fixtures.resolve("zh.wav")
         check(wave.length() == 178_988L)
         check(MessageDigest.getInstance("SHA-256").digest(wave.readBytes()).modelHex() ==
@@ -46,20 +90,66 @@ class LocalImeDictationPlatformTest {
                     models.refresh()
                     assertTrue(ready.await(10, TimeUnit.SECONDS))
                 }
-                for (scenario in Scenario.entries) exercise(models, wave, scenario)
-                verifyPreparation(models, earlyRelease = true, invalidate = false)
-                verifyPreparation(models, earlyRelease = false, invalidate = true)
-                val table = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
-                RandomAccessFile(table, "rw").use {
-                    val first = it.readUnsignedByte()
-                    it.seek(0)
-                    it.write(first xor 1)
-                }
-                verifyPreparation(models, earlyRelease = false, invalidate = false)
-                assertTrue(models.store.status(id).failedCheck)
+                run(models, wave)
             }
         } finally {
             assertTrue(root.deleteRecursively())
+        }
+    }
+
+    private fun measureHold(models: LocalModels, wave: File, name: String) {
+        val microphone = PublicRecording(readPublicLocalModelPcm(wave), paced = true)
+        val idle = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        var pressed = 0L
+        var started = 0L
+        var released = 0L
+        var transcribing = 0L
+        var committed = 0L
+        var commits = 0
+        var matched = false
+        var waiting = false
+        val dictation = LocalImeDictation(app, models, main, { state, _ ->
+            val now = SystemClock.elapsedRealtimeNanos()
+            when (state) {
+                LocalImeDictation.State.RECORDING -> if (started == 0L) started = now
+                LocalImeDictation.State.LOADING -> waiting = true
+                LocalImeDictation.State.TRANSCRIBING -> transcribing = now
+                LocalImeDictation.State.IDLE -> finished.countDown()
+                else -> Unit
+            }
+        }, openMicrophone = { microphone })
+        models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+            try {
+                samplePublicModel(name) { report ->
+                    instrumentation.runOnMainSync {
+                        pressed = SystemClock.elapsedRealtimeNanos()
+                        dictation.begin({ true }) { text ->
+                            committed = SystemClock.elapsedRealtimeNanos()
+                            commits++
+                            matched = text == "开放时间早上9点至下午5点。"
+                            true
+                        }
+                    }
+                    check(microphone.consumed.await(25, TimeUnit.SECONDS))
+                    instrumentation.runOnMainSync {
+                        released = SystemClock.elapsedRealtimeNanos()
+                        dictation.release()
+                    }
+                    check(idle.await(60, TimeUnit.SECONDS) && finished.await(5, TimeUnit.SECONDS))
+                    instrumentation.waitForIdleSync()
+                    check(commits == 1 && matched && microphone.captured?.all { it == 0.toShort() } == true)
+                    check(pressed <= started && started < released && released <= transcribing && transcribing <= committed)
+                    report.putLong("${name}_prepare_us", (started - pressed) / 1_000)
+                    report.putLong("${name}_hold_us", (released - started) / 1_000)
+                    report.putLong("${name}_release_to_commit_us", (committed - released) / 1_000)
+                    report.putLong("${name}_transcribing_us", (committed - transcribing) / 1_000)
+                    report.putInt("${name}_loading_after_release", if (waiting) 1 else 0)
+                }
+            } finally {
+                instrumentation.runOnMainSync(dictation::cancel)
+                microphone.close()
+            }
         }
     }
 
@@ -145,16 +235,21 @@ class LocalImeDictationPlatformTest {
 
     private enum class Scenario { RELEASED, EDITOR_CHANGED, CANCELLED, CANCEL_AFTER_RELEASE }
 
-    private class PublicRecording(private val pcm: ShortArray) : DictationMicrophone {
+    private class PublicRecording(private val pcm: ShortArray, private val paced: Boolean = false) : DictationMicrophone {
         val consumed = CountDownLatch(1)
         var captured: ShortArray? = null
             private set
 
-        override fun start() = Unit
+        private var start = 0L
+        override fun start() { start = SystemClock.elapsedRealtime() }
 
         override fun read(samples: ShortArray, offset: Int, maximum: Int): Int {
             captured = samples
             val count = minOf(maximum, pcm.size - offset)
+            if (paced && count > 0) {
+                val due = start + (offset + count) * 1_000L / DICTATION_SAMPLE_RATE
+                SystemClock.sleep((due - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            }
             if (count == 0) consumed.countDown()
             pcm.copyInto(samples, offset, offset, offset + count)
             return count
