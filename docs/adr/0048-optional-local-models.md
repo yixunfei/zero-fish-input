@@ -118,6 +118,43 @@ hold discards the recording. Transcription rechecks the editor and interaction
 sequence before a single direct commit without learning. See the local
 dictation capture section of the threat model for the editor restrictions.
 
+## Measuring an installed model
+
+Use a dedicated, unlocked device without personal data. Instrumentation
+restarts the app, so switch to another keyboard and close the assistant
+first. Build the matching Debug app and test APK together. The timing
+interface is opt-in and absent from ordinary builds.
+
+```powershell
+./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest -PpublicLocalTextBenchmark=true -PrequireRime=true --no-parallel
+```
+
+Install the matching ABI app and test APK with adb on the test device.
+Install one reviewed model through settings, enable AI and local text,
+disable AI networking and disconnect both Wi-Fi and mobile data. With
+`$serial` set to the test device serial, run the following command from
+the repository root.
+
+```powershell
+./tools/local-models/measure-installed.ps1 -Serial $serial -Model qwen3-0-6b
+```
+
+The probe uses fixed public prompts. It checks the installed fingerprint
+and both model choices before and after the run. Output includes the
+model ID, fingerprint, total RAM and numeric measurements. Native time
+to first token excludes file verification. End-to-end request time also
+includes verification and cleanup. Peak PSS is sampled every 200 ms and
+may miss shorter peaks. Interrupting the long request measures cancellation
+through worker release, excluding user interaction time.
+
+On Android 10 or newer, add `-RepeatPolish` to repeat the same polishing
+request five times in total. Each run opens a fresh session. The probe
+checks thermal status before each request in this mode and refuses to
+start another at severe or higher status. Compare all five output lengths,
+decode rates and thermal samples. Short runs and emulator data do not
+establish sustained performance on a handset. Remove the test APK and
+restore the normal Debug app after measurement.
+
 ## Download authority
 
 The user confirms each download after seeing the source, revision, exact sizes

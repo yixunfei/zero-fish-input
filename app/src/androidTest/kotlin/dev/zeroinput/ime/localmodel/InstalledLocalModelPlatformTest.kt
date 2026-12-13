@@ -1,8 +1,10 @@
 package dev.zeroinput.ime.localmodel
 
 import android.app.ActivityManager
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,19 +21,26 @@ import java.util.concurrent.TimeUnit
 /** Explicit, offline, fixed public inputs only. No fixture import or changes to settings and history. */
 @RunWith(AndroidJUnit4::class)
 class InstalledLocalModelPlatformTest {
-    private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val context get() = instrumentation.targetContext
-    private val graph get() = (context.applicationContext as ZeroInputApplication).graph
-    private val models get() = graph.localModels
-
     @Test fun measureInstalledTextModel() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("publicInstalledModelBenchmark") == "true")
         val entry = LocalModelCatalog.entries.single {
             it.chat != null && it.release.id == args.getString("localModelTextId")
         }
+        InstalledTextProbe().measure(entry, args.getString("publicRepeatPolish") == "true")
+    }
+}
+
+internal class InstalledTextProbe {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private val graph get() = (context.applicationContext as ZeroInputApplication).graph
+    private val models get() = graph.localModels
+
+    fun measure(entry: LocalModelEntry, repeatPolish: Boolean) {
         val id = entry.release.id
         requireOffline()
+        if (repeatPolish) checkThermalStatus()
         val settings = graph.settings
         val choices = settings.assistantModel.selection to settings.keyboardModel.selection
         check(models.worker.activeModelId() == null)
@@ -55,14 +64,29 @@ class InstalledLocalModelPlatformTest {
         })
         val question = LocalTextRequest(id, AiAction.ASK, "中国的首都是哪里？")
         runRequest("installed_first", question) { "北京" in it }
+        if (repeatPolish) checkThermalStatus()
         runRequest("installed_stop", LocalTextRequest(id, AiAction.ASK, "请详细介绍四季的变化。"), stop = true)
+        if (repeatPolish) checkThermalStatus()
         runRequest("installed_retry", question) { "北京" in it }
-        runRequest("installed_polish", LocalTextRequest(id, AiAction.POLISH, "我们定在星期五上午9点在河畔图书馆见面。")) {
-            "河畔图书馆" in it && ('9' in it || '九' in it)
+        val polish = LocalTextRequest(id, AiAction.POLISH, "我们定在星期五上午9点在河畔图书馆见面。")
+        repeat(if (repeatPolish) 5 else 1) { index ->
+            if (repeatPolish) checkThermalStatus()
+            val label = if (index == 0) "installed_polish" else "installed_polish${index + 1}"
+            runRequest(label, polish) {
+                "河畔图书馆" in it && ('9' in it || '九' in it)
+            }
         }
         requireOffline()
         check(models.store.installed(id)?.fingerprint == entry.release.fingerprint)
         check(choices == (settings.assistantModel.selection to settings.keyboardModel.selection))
+    }
+
+    private fun checkThermalStatus() {
+        check(Build.VERSION.SDK_INT >= 29) { "Repeated measurements require Android 10 or later" }
+        val power = checkNotNull(context.getSystemService(PowerManager::class.java))
+        check(power.currentThermalStatus in PowerManager.THERMAL_STATUS_NONE until PowerManager.THERMAL_STATUS_SEVERE) {
+            "Stop repeated measurements and let the device cool"
+        }
     }
 
     private fun requireOffline() {

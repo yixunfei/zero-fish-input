@@ -53,6 +53,18 @@ class LocalModelUiPlatformTest {
     private val context get() = instrumentation.targetContext
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
 
+    // Only for a disposable emulator after a real settings installation. The handset probe
+    // requires the tester's switches to be set already and never changes configuration.
+    @Test fun measureDownloadedTextModelOnCleanEmulator() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("publicInstalledModelBenchmark") == "true")
+        check(shell("getprop ro.kernel.qemu").trim() == "1")
+        check(args.getString("useDownloadedPublicModel") == "true")
+        withPublicModel(allowDownloaded = true) { entry ->
+            InstalledTextProbe().measure(entry, repeatPolish = true)
+        }
+    }
+
     @Test fun offlineAssistantOffersLocalModelWithNoRemoteSetup() = withPublicModel(allowDownloaded = true) { entry ->
         val assistant = launchAssistant()
         try {
