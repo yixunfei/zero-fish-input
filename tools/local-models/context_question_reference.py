@@ -124,19 +124,27 @@ def replay_section(model, prefix, body):
     prompt = situation(opening) + focused.question(opening)
     header = (model.trusted(SYSTEM) + model.tokenize(STYLE) + model.trusted(USER)
               + model.tokenize(prompt) + model.trusted(ASSISTANT))
+    yield from conditioned_replay(model, prefix, body, front, header, source_guard(opening))
+
+
+def conditioned_replay(model, prefix, body, front, header, guard):
+    """Replay a fixed chat prefix, filtering rows against the actual visible token pieces."""
     if not header or len(header) + len(body) >= 2048:
         raise ValueError('Outside the public prediction window')
-    guard = source_guard(opening)
     # Prediction at the last prompt token selects the first answer token.
     predictions = model.replay_rows(len(header) - 1, header + body)
     visible = b''
     for index, raw in zip(range(len(body) + 1), predictions, strict=True):
-        validate_row(raw)
         if index:
             visible += model.render_raw((body[index - 1],))
-        row = condition_row(prefix + body[:index], front.encode(), visible,
-                            raw, model.tokenize_raw, model.render_raw, guard=guard, allow_forced=True)
+        row = checked_prediction(model, prefix + body[:index], front, visible, raw, guard)
         yield row, raw[0] == 'end=1'
+
+
+def checked_prediction(model, prefix, front, visible, raw, guard):
+    validate_row(raw)
+    return condition_row(prefix, front.encode(), visible, raw, model.tokenize_raw, model.render_raw,
+                         guard=guard, allow_forced=True)
 
 
 def decode_fixture(carrier, model, root_for_salt, authenticate):

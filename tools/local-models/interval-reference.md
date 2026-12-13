@@ -1787,6 +1787,44 @@ example, they also flag a reasonable statement that equal shares give each
 table the same resources. The rules miss paraphrases and do not verify
 arithmetic or infer causality. These are calibration results only.
 
+### Authenticated first answer sentences
+
+`locked_answer_reference.py` fixes an author's first sentence in each of
+the eight replies. The carrier displays the public paragraph ending in
+a question, two LF characters, then the author's sentence followed directly
+by the continuation. The sentence contains Han text, optional Chinese
+commas and a final Chinese full stop, with at most 64 code points in all.
+Any selected alternatives must already occur in that sentence. Sender
+review compares the final answer with both the original and the approved
+lead. It withholds the candidate on a finding.
+
+For the rolling codec move the sentence before the two LFs without
+changing any other byte. The final question mark in that combined
+opening recovers the boundary. Authenticate all eight combined openings
+in order. Only continuation tokens carry bits. Both layouts must tokenize
+canonically, with exactly the same continuation tokens after splitting
+off the lead. The predictor sees the visible situation and question in
+the user turn and the lead as ordinary tokens in the assistant turn.
+It excludes another copy of the lead. The reader requires no author
+list or review decisions. The sized Qwen3-0.6B research fingerprint is
+`78afa074dbef6f636f17efd14c70bbafe09b79d9c39791bea737bc748846da3f`.
+
+Synthetic rows carried the full public test frame. Changing the name,
+time, URL, situation or lead failed authentication even with unchanged
+interval rows. On a separate Windows CPU run with Qwen3-0.6B, the public
+JVM credential produced a 162-byte envelope. The eighth section ended
+naturally after 389 predictions in total, before all bytes fit. The
+sender returned no carrier. Neither extending the text nor retrying with
+another salt was part of this run.
+
+On eight ordinary completions, all lead boundaries matched. Batched
+conditioning processed 366 rows including terminal decisions. A separate
+serial process matched all 24 sampled rows and stop decisions (first,
+middle and last in each section). Four observed tokens were unavailable
+in the conditioned rows. Ordinary generations cannot simply be supplied
+as encoded answers. The result does not demonstrate real-model message
+recovery for this profile or qualify it for the application.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
