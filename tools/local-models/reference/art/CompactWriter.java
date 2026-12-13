@@ -14,6 +14,44 @@ final class CompactWriter {
     int predictions;
     int budget = 8 * 513;
     boolean cancelAfterFirst;
+    private Evidence[] evidence;
+
+    // Sender-local only. Keep unpermuted rows and their exact public token path until verification.
+    private static final class Evidence {
+        final int[][][] rows = new int[512][][];
+        final int[] tokens = new int[512];
+        int length;
+        boolean stopped;
+    }
+
+    void retainRows() {
+        check(current < 0);
+        evidence = new Evidence[sections.length];
+        Arrays.setAll(evidence, i -> new Evidence());
+    }
+
+    byte[] verifyVisible(String carrier, byte[] profile, String phrase) throws Exception {
+        String[] text = carrier.split("\n\n(?=## )", -1);
+        check(evidence != null && text.length == sections.length);
+        PublicPredictor.Section[] parsed = new PublicPredictor.Section[text.length];
+        for (int i = 0; i < parsed.length; ++i) {
+            Evidence path = evidence[i];
+            PublicPredictor.Section part = model.parse(text[i]);
+            check(part.opening.equals(sections[i].opening) && Arrays.equals(part.prefix, sections[i].prefix));
+            check(part.body.length == path.length);
+            for (int step = 0; step < path.length; ++step) {
+                check(part.body[step] == path.tokens[step]);
+                part.rows[step] = path.rows[step];
+                part.tailTokens[step] = model.continuation(part.rows[step]);
+            }
+            // Only a real stop may advance early. A boundary without a prediction must
+            // follow from the completed block or token budget, never an assumed EOS.
+            if (!path.stopped) part.rows[path.length] = new int[0][];
+            parsed[i] = part;
+        }
+        evidence = null;
+        return new CompactIntervals(parsed).receive(profile, phrase);
+    }
 
     private static void check(boolean condition) { PublicPredictor.require(condition); }
 
@@ -46,7 +84,13 @@ final class CompactWriter {
     private int[][] predict() throws IOException {
         if (cancelAfterFirst && predictions > 0) throw new java.util.concurrent.CancellationException();
         if (count >= 512 || ++predictions > budget) throw new CompactIntervals.Capacity();
-        return model.predict(sections[current], botanical, context, reply, prefix);
+        int[][] row = model.predict(sections[current], botanical, context, reply, prefix);
+        if (evidence != null) {
+            if (row == null) evidence[current].stopped = true;
+            // reorder moves pairs without changing their values.
+            else evidence[current].rows[count] = row.clone();
+        }
+        return row;
     }
 
     private int[][] next() throws IOException {
@@ -69,6 +113,10 @@ final class CompactWriter {
         document.append(fragment);
         prefix += " " + token;
         context += " " + token;
+        if (evidence != null) {
+            evidence[current].tokens[count] = token;
+            evidence[current].length++;
+        }
         count++;
     }
 

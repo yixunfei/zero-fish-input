@@ -47,6 +47,16 @@ lowercase hexadecimal in both directions to avoid Windows adb translating
 control bytes. The host uses binary input and hex output. The judge checks
 the openings and compares the original bytes after receipt.
 
+For a separate timing comparison add `--reuse`. In this mode the sender
+retains up to 8 × 512 public candidate rows in memory for this request
+only. It retokenizes the completed document, compares every opening,
+prefix and answer token, then verifies interval completion, stop positions,
+canonical tail, authentication and payload with the retained rows. This
+saves a second model pass on the sender but cannot test single-step versus
+batch agreement there. The independent reader always regenerates its
+own predictions from visible text in a fresh process. Keep full replay
+as the default and report the two timings separately.
+
 Require a delivery record and successful exit. With `--negative`, also
 require four silent rejections (wrong credential, changed heading, body
 and tail), an injected one-step capacity limit and cancellation after the

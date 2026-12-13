@@ -51,6 +51,21 @@ class FreshReceiptTest(unittest.TestCase):
         self.assertEqual([0, 0, 4, 3, 2, 2, 2, 2], [call[-1] for call in calls])
         self.assertEqual(5, len({data for role, data, _ in calls if role == 'reader'}))
 
+    def test_row_reuse_cannot_change_any_reader_bytes(self):
+        key, payload, source = trials.trial(0, 1)
+        carrier = b'\n\n'.join(section + b'\n\n!' for section in source.split(b'\n\n'))
+        calls = []
+
+        def invoke(role, data):
+            calls.append(data)
+            return (carrier if role == 'sender' else payload), 1
+
+        with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
+            for reuse in (False, True):
+                fresh.judge(invoke, 0, 1, False, reuse)
+        self.assertEqual((calls[0][16], calls[2][16]), (0, 3))
+        self.assertEqual(calls[1], calls[3])
+
     def test_changed_opening_or_wrong_payload_cannot_count_as_delivery(self):
         key, payload, source = trials.trial(0, 1)
         carrier = b'\n\n'.join(section + b'\n\n!' for section in source.split(b'\n\n'))

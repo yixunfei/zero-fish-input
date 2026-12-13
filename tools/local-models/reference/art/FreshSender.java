@@ -9,7 +9,7 @@ public final class FreshSender extends FreshTrial {
     @Override byte[] execute(DataInputStream input, String probe, String weights) throws Exception {
         int mode = input.readUnsignedByte();
         int size = input.readUnsignedByte();
-        check(mode <= 2 && size >= 1 && size <= 156);
+        check(mode <= 3 && size >= 1 && size <= 156);
         byte[] payload = new byte[size];
         try {
             input.readFully(payload);
@@ -26,6 +26,7 @@ public final class FreshSender extends FreshTrial {
                      phrase.toCharArray(), null, null)) {
             CompactWriter writer = new CompactWriter(model, false, source);
             measure("prepare");
+            if (mode == 3) writer.retainRows();
             if (mode == 1) writer.budget = 1;
             writer.cancelAfterFirst = mode == 2;
             CompactIntervals intervals = new CompactIntervals(writer.sections);
@@ -37,8 +38,8 @@ public final class FreshSender extends FreshTrial {
                 measure("generate");
                 String document = text(output);
                 check(Arrays.equals(source, openings(document, true)));
-                // Replay the final visible bytes in batch mode. No writer rows or section state cross over.
-                byte[] decoded = receive(document, model);
+                byte[] decoded = mode == 3 ? writer.verifyVisible(document, profile, phrase)
+                        : receive(document, model);
                 try { check(java.security.MessageDigest.isEqual(decoded, payload)); }
                 finally { Arrays.fill(decoded, (byte)0); }
                 measure("selfcheck");

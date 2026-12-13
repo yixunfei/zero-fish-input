@@ -202,7 +202,7 @@ final class PublicPredictor implements AutoCloseable {
         return token;
     }
 
-    Section replay(String visible, boolean botanical) throws IOException {
+    Section parse(String visible) throws IOException {
         int split = visible.indexOf("\n\n");
         require(split > 0 && visible.startsWith("## ") && visible.indexOf('\n') < split);
         String front = visible.substring(0, split + 2);
@@ -227,6 +227,22 @@ final class PublicPredictor implements AutoCloseable {
             if (index == part.prefix.length) require(Arrays.equals(bytes(front), rendered.toByteArray()));
         }
         require(Arrays.equals(bytes(visible), rendered.toByteArray()));
+        return part;
+    }
+
+    private static String tokenList(int[] tokens) {
+        StringBuilder out = new StringBuilder();
+        for (int token : tokens) {
+            if (out.length() != 0) out.append(' ');
+            out.append(token);
+        }
+        return out.toString();
+    }
+
+    Section replay(String visible, boolean botanical) throws IOException {
+        Section part = parse(visible);
+        String front = part.opening + "\n\n";
+        String prefix = tokenList(part.prefix), suffix = tokenList(part.body);
         String header = header(part, botanical);
         int first = ids(header).length - 1;
         require(first + part.rows.length < 2048);

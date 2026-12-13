@@ -20,7 +20,7 @@ from reference.replay import check_android, check_model, digest, stage_android, 
 def request(key, text, payload=None, mode=0):
     if (len(key) != 16 or not 0 < len(text) <= 16384
             or (payload is None and mode != 0)
-            or (payload is not None and (not 1 <= len(payload) <= 156 or mode not in (0, 1, 2)))):
+            or (payload is not None and (not 1 <= len(payload) <= 156 or mode not in (0, 1, 2, 3)))):
         raise ValueError('Invalid trial request')
     fields = b'' if payload is None else bytes([mode, len(payload)]) + payload
     return key + fields + len(text).to_bytes(2, 'big') + text
@@ -84,14 +84,14 @@ def run(args):
         with tempfile.TemporaryDirectory(dir=root) as cwd:
             return execute(command, data, cwd, expected)
 
-    judge(invoke, args.scene, args.size, args.negative)
+    judge(invoke, args.scene, args.size, args.negative, args.reuse)
 
 
-def judge(invoke, scene, size, negative):
+def judge(invoke, scene, size, negative, reuse=False):
     from reference.art.trials import trial
     key, payload, source = trial(scene, size)
-    print(json.dumps(dict(attempt=1, scene=scene, size=size)), flush=True)
-    carrier, send_ms = invoke('sender', request(key, source, payload))
+    print(json.dumps(dict(attempt=1, scene=scene, size=size, reuse=reuse)), flush=True)
+    carrier, send_ms = invoke('sender', request(key, source, payload, 3 if reuse else 0))
     parts = carrier.decode().split('\n\n## ')
     if len(parts) != 8 or '\n\n## '.join(p.partition('\n\n')[0] for p in parts).encode() != source:
         raise ValueError('Opening changed')
@@ -126,5 +126,6 @@ if __name__ == '__main__':
     parser.add_argument('--reader')
     parser.add_argument('--scene', type=int, choices=range(12), default=0)
     parser.add_argument('--size', type=int, choices=range(1, 157), default=25, metavar='BYTES')
+    parser.add_argument('--reuse', action='store_true', help='Reuse current public prediction rows for sender self-check only')
     parser.add_argument('--negative', action='store_true')
     run(parser.parse_args())
