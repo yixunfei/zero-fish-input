@@ -79,6 +79,16 @@ amounts and complete URLs. The user must still review the preview. The
 larger models retain their prompts because a more literal copying instruction
 often caused Qwen3-1.7B to return the original message unchanged.
 
+For Qwen3-0.6B, Chinese polishing of a statement with two or more clock
+times uses the existing reminder to keep each clock in order. Questions
+skip this hint because a test question reversed the change. A non-Han
+rewrite with one HTTP or HTTPS link asks for the full URL once in plain
+text. A final question mark keeps the existing request to edit without
+answering. Only the current draft selects a hint. These are instructions
+to the model. A preview can still lose a fact, change a time or repeat a
+link. The [host comparison](../../tools/local-models/quality/README.md)
+uses the same prompt code on public examples. Outputs can vary across CPUs.
+
 For Chinese ASK on Qwen3-0.6B, a current draft containing `只输出`,
 `仅输出`, `只返回` or `仅返回` can request a bare result. A separate
 instruction emphasizes the requested format and the supplied facts.

@@ -254,6 +254,31 @@ class LocalModelUiPlatformTest {
         }
     }
 
+    @Test fun smallQwenPolishesTheAnnouncementWithoutShiftingItsStartTime() = withSmallQwen { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_polish)
+            val draft = "您好，原定于9月5日14:20开始的说明会，现调整至当日15:40，地点仍在东厅，敬请知悉。"
+            val edited = runAssistantPrompt(assistant, entry.name, "polish_clock_change", draft)
+            assertTrue("Keep both clocks in order", Regex("[0-9]+:[0-9]+").findAll(edited)
+                .map { it.value }.toList() == listOf("14:20", "15:40"))
+            assertTrue("Keep date and venue", "9月5日" in edited && "东厅" in edited)
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun smallQwenKeyboardRewritesTheMessageWithTheFullLinkOnce() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_rewrite)
+            val link = "https://example.org/r?x=1&y=8"
+            val edited = runKeyboardPrompt(entry.name, "rewrite_link_en", "Send this link to Jay please, thanks! $link")
+            assertTrue("Keep the recipient and URL once", "Jay" in edited && edited.split(link).size == 2)
+            assertTrue("Use plain text", '[' !in edited && ']' !in edited)
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
     @Test fun smallQwenPolishesTheEnglishQuestionWithoutChangingTheAmount() = withSmallQwen { entry ->
         val assistant = launchAssistant()
         try {

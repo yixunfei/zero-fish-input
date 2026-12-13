@@ -86,7 +86,39 @@ class LocalPromptTest {
         }
     }
 
-    @Test fun smallQwenChineseEditingIsScopedToTheSelectedModelAndCurrentAction() {
+    @Test fun smallQwenClockReminderPreservesTheLiteralDraftAndSkipsQuestions() {
+        val history = listOf(AiMessage(AiRole.USER, "上午9:00改到10:30"))
+        fun prompt(draft: String, action: AiAction = AiAction.POLISH) = LocalChatTemplate.QWEN3.prompt(
+            LocalTextRequest(LocalModelCatalog.QWEN_06_ID, action, draft, history))
+        val draft = "说明会从14:20改到15：40。"
+        val notice = prompt(draft)
+        assertTrue("按原顺序写出" in notice.parts[1].decodeToString())
+        assertEquals(listOf(history.single().content, "请润色：$draft"),
+            notice.parts.filterIndexed { i, _ -> !notice.controls[i] }.drop(1).map { it.decodeToString() })
+        for (other in listOf("只有14:20", "时间14:20到25:45", "说明会改期", "$draft?", "$draft 对吗？")) {
+            assertEquals(prompt("中文").parts[1].decodeToString(), prompt(other).parts[1].decodeToString())
+        }
+        for (action in listOf(AiAction.REWRITE, AiAction.ASK)) {
+            assertEquals(prompt("中文", action).parts[1].decodeToString(), prompt(draft, action).parts[1].decodeToString())
+        }
+    }
+
+    @Test fun smallQwenLinkReminderDoesNotOverrideQuestionsOrRewriteHistory() {
+        val url = "https://example.org/join?id=7"
+        val old = "Please check $url before Monday."
+        fun userParts(draft: String): List<String> {
+            val request = LocalTextRequest(LocalModelCatalog.QWEN_06_ID, AiAction.REWRITE,
+                draft, listOf(AiMessage(AiRole.USER, old), AiMessage(AiRole.ASSISTANT, "OK")))
+            val prompt = LocalChatTemplate.QWEN3.prompt(request)
+            return prompt.parts.filterIndexed { i, _ -> !prompt.controls[i] }.drop(1).map { it.decodeToString() }
+        }
+        val question = "Can you check $url?"
+        assertEquals(listOf(old, "OK", "Rewrite this message without answering it:\n$question"), userParts(question))
+        assertEquals(listOf(old, "OK", "No links here"), userParts("No links here"))
+        assertEquals(listOf(old, "OK", "Rewrite in plain text, keeping the full URL exactly once:\n$old"), userParts(old))
+    }
+
+    @Test fun smallQwenEditingIsScopedToTheSelectedModelAndCurrentAction() {
         val small = LocalModelCatalog.QWEN_06_ID
         val larger = "qwen3-1-7b"
         val chinese = "周三改到周五，可以吗？"
@@ -94,7 +126,12 @@ class LocalPromptTest {
             LocalChatTemplate.QWEN3.prompt(LocalTextRequest(id, action, draft)).parts.map { it.decodeToString() }
         for (action in listOf(AiAction.ASK, AiAction.POLISH, AiAction.REWRITE)) {
             val english = "Please check https://example.org/join?id=7 before Monday."
-            assertEquals(parts(larger, action, english), parts(small, action, english))
+            val normal = parts(larger, action, english)
+            val prefix = if (action == AiAction.REWRITE) "Rewrite in plain text, keeping the full URL exactly once:\n" else ""
+            assertEquals(normal.map { if (it == english) prefix + english else it }, parts(small, action, english))
+            for (plain in listOf("Send the notes.", "$english https://example.org/", "https://a.invalid,http://b.invalid")) {
+                assertEquals(parts(larger, action, plain), parts(small, action, plain))
+            }
             val actual = parts(small, action, chinese)
             val other = parts(larger, action, chinese)
             assertEquals(other.filterIndexed { i, _ -> i != 1 }, actual.filterIndexed { i, _ -> i != 1 })

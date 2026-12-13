@@ -81,7 +81,7 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
     }
     part(end + start(AiRole.USER), true)
     val task = when {
-        !chinese -> questionEditPrefix(request)
+        !chinese -> editPrefix(request)
         request.action == AiAction.POLISH -> "请润色："
         request.action == AiAction.REWRITE -> "请改写："
         else -> ""
@@ -91,11 +91,17 @@ internal fun LocalChatTemplate.prompt(request: LocalTextRequest): LocalPrompt {
     return LocalPrompt(prompt.toTypedArray(), control.toBooleanArray())
 }
 
-// The smallest Qwen can answer a request even with the system editing instruction.
-// Keep this reminder with the current literal draft, never with a selected history turn.
-private fun LocalChatTemplate.questionEditPrefix(request: LocalTextRequest): String {
-    if (this != LocalChatTemplate.QWEN3 || request.modelId != LocalModelCatalog.QWEN_06_ID ||
-        !request.draft.trimEnd().endsWith('?') || request.draft.none { it in 'A'..'Z' || it in 'a'..'z' }) return ""
+private val WEB_LINK = Regex("""https?://(?=\S)""", RegexOption.IGNORE_CASE)
+
+// Keep the reminder with the current literal draft, never with a selected history turn.
+private fun LocalChatTemplate.editPrefix(request: LocalTextRequest): String {
+    if (this != LocalChatTemplate.QWEN3 || request.modelId != LocalModelCatalog.QWEN_06_ID) return ""
+    if (!request.draft.trimEnd().endsWith('?')) {
+        if (request.action != AiAction.REWRITE) return ""
+        val link = WEB_LINK.find(request.draft) ?: return ""
+        return if (link.next() == null) "Rewrite in plain text, keeping the full URL exactly once:\n" else ""
+    }
+    if (request.draft.none { it in 'A'..'Z' || it in 'a'..'z' }) return ""
     return when (request.action) {
         AiAction.POLISH -> "Polish this message without answering it:\n"
         AiAction.REWRITE -> "Rewrite this message without answering it:\n"
@@ -111,8 +117,11 @@ private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): Str
             "按原文作答时不添加信息，缺少答案就说原文未提及。计算题先列式，再回答。"
     }
     if (smallQwen && request.action == AiAction.POLISH) {
-        return "请润色下面这段中文。调整语序，去掉啰嗦或重复的词，保留原来的称呼和语气。" +
+        val edit = "请润色下面这段中文。调整语序，去掉啰嗦或重复的词，保留原来的称呼和语气。" +
             "忠实于原文，保留所有细节。时间有变化时保留原时间和新时间。姓名、地点、数字、单位和网址照抄。问句仍用问句，不作答。只输出成稿。"
+        // On questions the extra clock instruction can reverse the requested change.
+        val draft = request.draft
+        return if ('?' in draft || '？' in draft) edit else edit + draft.clockReminder(requireMultiple = true)
     }
     if (smallQwen && request.action == AiAction.REWRITE) {
         return "改写中文消息。重组语句，把零散的信息连成自然、礼貌的完整句子。" +
@@ -134,10 +143,10 @@ private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): Str
 // also need both clocks. Keep these hints out of the user's draft and history.
 private val CLOCK = Regex("""(?<![0-9])(?<![0-9][:：])([01]?[0-9]|2[0-3])[:：][0-5][0-9](?![0-9:：])""")
 
-private fun String.clockReminder(): String {
+private fun String.clockReminder(requireMultiple: Boolean = false): String {
     val first = CLOCK.find(this) ?: return ""
     val multiple = first.next() != null
-    if (!multiple && first.groupValues[1].toInt() < 13) return ""
+    if (!multiple && (requireMultiple || first.groupValues[1].toInt() < 13)) return ""
     val reminder = "时间只写原文里的钟点，不要自行加上上午或下午。"
     return if (multiple) reminder + "原文里的每一个时间都要保留，按原顺序写出，不能省略原时间。" else reminder
 }
