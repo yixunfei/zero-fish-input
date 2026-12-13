@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.security.MessageDigest
 
 /** Public inputs shared with the host-only section transport. No model or codec is loaded here. */
 class PublicRollingEnvelopeTest {
@@ -40,6 +41,33 @@ class PublicRollingEnvelopeTest {
             MessageCredential(MessageCredentialMode.PASSPHRASE, "another public phrase".toCharArray()).use { wrong ->
                 assertThrows(MessageFailure::class.java) { crypto.open(cover, envelope, wrong) }
             }
+        }
+    }
+
+    @Test fun recordedMandarinCarrierOpensOnlyWithTheBoundContextAndPublicPassphrase() {
+        val fields = requireNotNull(javaClass.getResourceAsStream("/message/mandarin-context-v1.txt"))
+            .bufferedReader().use { it.readLines() }.single { !it.startsWith('#') }.split(',')
+        assertEquals(6, fields.size)
+        assertEquals("25", fields[0])
+        val salt = bytes(fields[1])
+        assertArrayEquals(bytes(fields[2]), MessageKeys.argon(phrase.encodeToByteArray(), salt, MessageKdf.STANDARD))
+        val cover = fields[3].toCharArray()
+        val envelope = bytes(fields[4])
+        assertEquals(162, envelope.size)
+        val crypto = MessageEnvelope()
+        MessageCredential(MessageCredentialMode.PASSPHRASE, phrase.toCharArray()).use { credential ->
+            val payload = crypto.openPayload(cover, envelope, credential) { it == MessageKdf.STANDARD }
+            try {
+                assertEquals(25, payload.size)
+                assertArrayEquals(bytes("54e37ee8d6b2006576595054a48b4b06596fca515a11d7d78be6740004404891"),
+                    MessageDigest.getInstance("SHA-256").digest(payload))
+            } finally { payload.fill(0) }
+            val edited = envelope.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+            assertThrows(MessageFailure::class.java) { crypto.open(cover, edited, credential) }
+            assertThrows(MessageFailure::class.java) { crypto.open(cover.reversedArray(), envelope, credential) }
+        }
+        MessageCredential(MessageCredentialMode.PASSPHRASE, "different public fixture passphrase".toCharArray()).use {
+            assertThrows(MessageFailure::class.java) { crypto.open(cover, envelope, it) }
         }
     }
 

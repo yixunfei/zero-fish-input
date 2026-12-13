@@ -30,8 +30,8 @@ class OrderedReader(ShortSections):
         return self.limit - len(body)
 
 
-def vectors():
-    for line in FIXTURE.read_text(encoding='ascii').splitlines():
+def vectors(path=FIXTURE):
+    for line in path.read_text(encoding='ascii').splitlines():
         if line.startswith('#'):
             continue
         length, salt, root, cover, envelope, digest = line.split(',')

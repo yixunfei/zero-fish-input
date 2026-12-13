@@ -1639,6 +1639,42 @@ introduced an unsupported marking procedure. The 6,182-byte matched
 ordinary control failed automatic review. This recipe fails the quality
 gate. Keep both samples out of the held-out set.
 
+### Frozen Mandarin context vector
+
+The [public trace](fixtures/mandarin-context-v1.json) records the eight
+sections of the rejected calibration sample above. It is a transport
+regression fixture. Rejoin the visible `text` fields with two LF characters.
+For each section, concatenate its `prefix` and `body` token IDs and split
+the UTF-8 bytes at the recorded token widths. A piece can end within a
+character. The prefix includes the paragraph break before the answer.
+Row zero predicts the first answer token. Each subsequent row follows
+one more answer token. An `end` marks an explicit model stop. The remaining
+rows are lists of token ID and integer frequency pairs after conditioning
+and before keyed ordering. Each list has total frequency 65,536.
+
+Windows x86_64 replay with Qwen3-0.6B Q4_K_M and batches of 32 supplied
+726 such lists and seven stops. The eight row counts were 89, 88, 108,
+90, 100, 89, 99 and 70. The independent Windows and Android x86_64
+recoveries agreed on the SHA-256 of the 162-byte envelope and the 25
+public payload bytes. This comparison does not establish equality of
+every logit or frequency on those platforms.
+
+The [public envelope vector](../../security/src/test/resources/message/mandarin-context-v1.txt)
+uses the same test passphrase and field order as `rolling-public-v1.txt`.
+The Python tests reproduce the exact surface from the recorded rows,
+recover the exact envelope and check its context binding. They also
+require sender review to reject this surface. The JVM tests independently
+derive the public root and authenticate the recovered envelope, including
+negative cases for a changed binding, damaged tag and wrong passphrase.
+Neither test requires the original sender workspace. Recorded predictions
+are test inputs only. A live receiver must reconstruct the rows with the
+selected profile and installed model.
+
+```powershell
+python -B -m unittest discover -s tools/local-models -p 'test_mandarin_context_vector.py'
+./gradlew.bat :security:testDebugUnitTest :security:testReleaseUnitTest
+```
+
 ### Sender review of selected alternatives
 
 For public comparisons, `check_candidate` accepts an optional entry per
