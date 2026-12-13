@@ -143,6 +143,14 @@ Hugging Face redirects remain specific to the requested range. Each range
 still requires independent length, encoding and offset checks. Publication
 still requires all file digests and the model metadata checks.
 
+Large project files start with two 1 MiB ranges on each open, including
+confirmed resumes. After that a completed range taking less than six
+seconds doubles the next size up to 8 MiB. A range taking over 24 seconds
+returns the next request to 1 MiB. These bounds leave room for variation
+within the 75-second call limit. The next range always starts at the exact
+offset reached. No failed request is retried automatically. Hugging Face
+keeps its original range size and separately authorized redirects.
+
 | Source | Revision | Bytes | License |
 | --- | --- | ---: | --- |
 | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `2365baeacb507f821a0c8120fcee3d484dba7a07` | 239,549,735 | FunASR Model Open Source License 1.1 |
@@ -259,6 +267,23 @@ The file grew to 2,573,294 bytes before explicit cancellation removed it.
 A second run with Qwen3-4B advanced from 1,018,727 to 1,634,934 bytes.
 The complete suffix, digest and installation checks used offline range
 replay with all three project-hosted models.
+
+For the split-file installation test, set `publicModelInterruptionId` to
+the reviewed split model ID and `publicFinishSplitDownload=true` on a
+disposable emulator. The host disables and restores the network on the
+`disconnect` and `reconnect` events. The test verifies a new confirmation,
+installation, release identity, file order, lengths and a fresh verified
+lease. Setting `publicSplitPrefixReplay=true` additionally requires the
+approved files in the private CPU test fixture directory. In this mode
+the test reports a `seeded` byte count before downloading the actual
+suffix from the project release. Only that suffix tests the live network.
+
+With prefix replay, the second file of Phi-4-mini resumed at a cumulative
+2,480,340,288 bytes and Qwen3-4B at 2,485,304,406 bytes on API 29 x86_64.
+Both installations passed offline desktop questions, polishing and
+keyboard insertion. An attempt to start Phi-4-mini without fixtures timed
+out before the planned interruption. Full network delivery of the split
+models remains unverified.
 
 An explicit offline check verifies the length and SHA-256 of every installed
 file on the storage worker. Leaving settings cancels the scan. Ordinary

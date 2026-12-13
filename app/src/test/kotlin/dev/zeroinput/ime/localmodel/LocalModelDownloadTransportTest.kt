@@ -41,8 +41,9 @@ class LocalModelDownloadTransportTest {
         "1358954728/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa?sig=public"
     private val epoch = Instant.parse("2026-12-13T12:00:00Z")
     private val asset = "$cdnFile&se=2026-12-13T12%3A03%3A30Z"
-    private val chunk = 8 * 1024 * 1024
-    private val large = LocalModelFile("test.gguf", 2L * chunk + 1, "0".repeat(64))
+    private val initial = 1024 * 1024
+    private val chunk = 8 * initial
+    private val large = LocalModelFile("test.gguf", 4L * chunk + 1, "0".repeat(64))
 
     private fun redirectTo(url: String) =
         LocalModelRangeReply(302, 0, byteArrayOf().inputStream(), locations = listOf(url))
@@ -51,6 +52,37 @@ class LocalModelDownloadTransportTest {
         206, until - from, ByteArray((until - from).toInt()).inputStream(),
         ranges = listOf("bytes $from-${until - 1}/${large.bytes}"),
     )
+
+    @Test fun projectRangesAdaptToCompletedReadsAndRestartSmallAtTheExactResumeOffset() {
+        val start = 19L
+        val sizes = listOf(1, 1, 2, 4, 8, 8, 1, 1, 2, 4)
+        val seconds = listOf(1, 1, 1, 1, 1, 25, 12, 1, 1, 1)
+        var now = 0L
+        var next = start
+        var count = 0
+        val transport = LocalModelDownloadTransport(nanoTime = { now }, utcNow = { epoch }) { address, from, until, _ ->
+            if (address != asset) return@LocalModelDownloadTransport redirectTo(asset)
+            assertEquals(next, from)
+            assertEquals(minOf(large.bytes, from + sizes[count] * initial), until)
+            next = until
+            now += TimeUnit.SECONDS.toNanos(seconds[count++].toLong())
+            range(from, until)
+        }
+        transport.open(project, large, LocalModelTransfer(), start).use { input ->
+            val buffer = ByteArray(47 * 1024)
+            var received = start
+            while (true) {
+                val bytes = input.read(buffer)
+                if (bytes == -1) break
+                received += bytes
+            }
+            assertEquals(large.bytes, received)
+            assertEquals(sizes.size, count)
+        }
+        next = large.bytes - 2 * initial
+        count = 0
+        transport.open(project, large, LocalModelTransfer(), next).use { assertEquals(initial, it.read(ByteArray(chunk))) }
+    }
 
     @Test fun projectAssetIsBoundToOneOpenFileAndExpiresFromTheInitialRequest() {
         val first = project.url(large).toString()
@@ -63,19 +95,22 @@ class LocalModelDownloadTransportTest {
         val transfer = LocalModelTransfer()
         val buffer = ByteArray(chunk)
         transport.open(project, large, transfer).use {
-            assertEquals(chunk, it.read(buffer))
+            assertEquals(initial, it.read(buffer))
             now = TimeUnit.SECONDS.toNanos(119)
-            assertEquals(chunk, it.read(buffer))
+            assertEquals(initial, it.read(buffer))
             now = TimeUnit.MINUTES.toNanos(2)
             assertEquals(0, it.read())
+            assertEquals(large.bytes - 2L * initial - 1, it.copyTo(java.io.OutputStream.nullOutputStream()))
             assertEquals(-1, it.read())
         }
         transport.open(project, large, transfer).use { assertEquals(0, it.read()) }
         val other = large.copy(name = "other.gguf")
         transport.open(project, other, transfer).use { assertEquals(0, it.read()) }
         assertEquals(listOf(
-            first to 0L, asset to 0L, asset to chunk.toLong(),
-            first to 2L * chunk, asset to 2L * chunk,
+            first to 0L, asset to 0L, asset to initial.toLong(),
+            first to 2L * initial, asset to 2L * initial,
+            asset to 4L * initial, asset to 8L * initial, asset to 16L * initial,
+            asset to 24L * initial, asset to 32L * initial,
             first to 0L, asset to 0L, project.url(other).toString() to 0L, asset to 0L,
         ), calls)
     }
@@ -93,9 +128,9 @@ class LocalModelDownloadTransportTest {
                 if (address == first) redirectTo(location) else range(from, until)
             }
             transport.open(project, large, LocalModelTransfer()).use {
-                assertEquals(chunk, it.read(buffer))
+                assertEquals(initial, it.read(buffer))
                 now = TimeUnit.MINUTES.toNanos(29)
-                assertEquals(chunk, it.read(buffer))
+                assertEquals(initial, it.read(buffer))
                 assertEquals(if (location == far) 1 else 2, calls.count { it == first })
                 now = TimeUnit.MINUTES.toNanos(30)
                 assertEquals(0, it.read())
@@ -117,7 +152,7 @@ class LocalModelDownloadTransportTest {
                 }
             }
             transport.open(project, large, LocalModelTransfer()).use {
-                assertEquals(chunk, it.read(ByteArray(chunk)))
+                assertEquals(initial, it.read(ByteArray(chunk)))
                 val error = if (bad.code == 403) ModelSourceUnavailable::class.java else UnverifiedModelResponse::class.java
                 assertThrows(error) { it.read() }
             }

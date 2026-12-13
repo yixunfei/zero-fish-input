@@ -94,6 +94,9 @@ internal class LocalModelDownloadTransport(
             // A validated GitHub asset is scoped to this open file. HF links can be range-specific.
             private var asset: HttpUrl? = null
             private var expires = 0L
+            private val adaptive = source.projectRelease && file.bytes > RANGE_BYTES
+            private var rangeBytes = if (adaptive) INITIAL_BYTES else RANGE_BYTES
+            private var rangeStart = 0L
 
             override fun read(): Int {
                 val single = ByteArray(1)
@@ -111,8 +114,9 @@ internal class LocalModelDownloadTransport(
                         asset = null
                         return -1
                     }
-                    until = minOf(offset + RANGE_BYTES, file.bytes)
+                    until = minOf(offset + rangeBytes, file.bytes)
                     val now = nanoTime()
+                    rangeStart = now
                     if (now - expires >= 0) asset = null
                     response = requestRange(source, file, offset, until, transfer, asset) { verified ->
                         val lifetime = assetLifetime(verified)
@@ -124,6 +128,15 @@ internal class LocalModelDownloadTransport(
                 val size = sourceIo { input.read(bytes, start, minOf(count.toLong(), until - offset).toInt()) }
                 if (size <= 0) throw ModelSourceUnavailable()
                 offset += size
+                if (adaptive && offset == until && offset < file.bytes) {
+                    // Adjust only the next request. Two small ranges sample a fresh connection and its reuse.
+                    val elapsed = nanoTime() - rangeStart
+                    rangeBytes = when {
+                        elapsed > SLOW_NANOS -> INITIAL_BYTES
+                        elapsed < FAST_NANOS && offset - from >= 2 * INITIAL_BYTES -> minOf(RANGE_BYTES, rangeBytes * 2)
+                        else -> rangeBytes
+                    }
+                }
                 return size
             }
 
@@ -205,6 +218,9 @@ internal class LocalModelDownloadTransport(
 
     private companion object {
         const val RANGE_BYTES = 8L * 1024 * 1024
+        const val INITIAL_BYTES = 1024L * 1024
+        val FAST_NANOS = TimeUnit.SECONDS.toNanos(6)
+        val SLOW_NANOS = TimeUnit.SECONDS.toNanos(24)
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }

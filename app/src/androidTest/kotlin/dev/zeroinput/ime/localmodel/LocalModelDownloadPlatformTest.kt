@@ -301,12 +301,19 @@ class LocalModelDownloadPlatformTest {
     @Test fun confirmedResumeContinuesFromTheRetainedProgressAfterAnActualDisconnect() {
         val id = InstrumentationRegistry.getArguments().getString("publicModelInterruptionId")
         assumeTrue(id != null)
+        val finishSplit = InstrumentationRegistry.getArguments().getString("publicFinishSplitDownload") == "true"
+        val seed = InstrumentationRegistry.getArguments().getString("publicSplitPrefixReplay") == "true"
+        check(!seed || finishSplit)
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand(command),
         ).bufferedReader().use { it.readText() }
         check(shell("getprop ro.kernel.qemu").trim() == "1")
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
         check(entry.openForDownloads && models.store.installed(entry.release.id) == null)
+        val firstFileBytes = if (finishSplit) {
+            check(entry.source?.projectRelease == true && entry.release.files.size == 2)
+            entry.release.files.first().bytes
+        } else 0L
         val directory = context.noBackupFilesDir.resolve("local-models/${entry.release.id}")
         fun staged() = directory.listFiles().orEmpty().filter { it.name.startsWith("staging-") }
         fun bytes(directory: java.io.File) = directory.listFiles().orEmpty().sumOf { it.length() }
@@ -327,19 +334,29 @@ class LocalModelDownloadPlatformTest {
             return reason
         }
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
-            press { it.contentDescription == download }
-            confirmScreenChoice(scenario, keepAwake = true)
-            await(120_000) {
+            val before = if (seed) {
+                val prefix = stageSplitPrefix(scenario, entry)
+                signal("seeded", prefix)
+                press { it.contentDescription == resume }
+                confirmScreenChoice(scenario, keepAwake = true, accept = R.string.local_model_accept_resume)
+                prefix
+            } else {
+                press { it.contentDescription == download }
+                confirmScreenChoice(scenario, keepAwake = true)
+                firstFileBytes
+            }
+            await(if (finishSplit) 46 * 60_000L else 120_000L) {
                 failure()?.let { error("Download reported $it before interruption") }
-                (staged().singleOrNull()?.let(::bytes) ?: 0L) >= 512 * 1024
+                (staged().singleOrNull()?.let(::bytes) ?: 0L) >= before + 512 * 1024
             }
             val partial = staged().single()
+            if (finishSplit) assertTrue(partial.resolve(entry.release.files.first().name).length() == firstFileBytes)
             signal("disconnect", bytes(partial))
             await(45_000) { "Active default network: none" in shell("dumpsys connectivity") }
             await(90_000) { visible(resume) }
             assertScreenChoice(scenario, false)
             val retained = bytes(partial)
-            assertTrue(retained in 1 until entry.release.downloadBytes)
+            assertTrue(retained > before && retained < entry.release.downloadBytes)
             signal("reconnect", retained)
             await(45_000) { Regex("Active default network: [0-9]+").containsMatchIn(shell("dumpsys connectivity")) }
             press { it.contentDescription == resume }
@@ -355,11 +372,43 @@ class LocalModelDownloadPlatformTest {
             }
             signal("continued", bytes(partial))
             assertScreenChoice(scenario, true)
+            if (finishSplit) {
+                await(46 * 60_000L) {
+                    failure()?.let { error("Installation reported $it after resuming the second file") }
+                    models.isInstalled(entry.release.id) && visible(context.getString(R.string.local_model_remove_named, entry.name))
+                }
+                assertTrue(staged().isEmpty())
+                assertScreenChoice(scenario, false)
+                verifyInstalledFiles(entry)
+                signal("installed", entry.release.downloadBytes)
+                if (InstrumentationRegistry.getArguments().getString("keepPublicModel") != "true") delete(entry)
+                return@use
+            }
             press { it.contentDescription == context.getString(R.string.local_model_cancel_named, entry.name) }
             await(20_000) { visible(download) && staged().isEmpty() }
             assertScreenChoice(scenario, false)
             assertFalse(models.isInstalled(entry.release.id))
         }
+    }
+
+    // Optional public fixture for weak links. Never count this as a complete online download.
+    private fun stageSplitPrefix(scenario: ActivityScenario<LocalModelSettingsActivity>, entry: LocalModelEntry): Long {
+        val release = entry.release
+        val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
+        val cutoff = release.downloadBytes - 12L * 1024 * 1024
+        lateinit var row: LocalModelStore.Retry
+        scenario.onActivity { row = it.downloadRow(release) }
+        org.junit.Assert.assertThrows(ModelSourceUnavailable::class.java) {
+            models.store.download(row, LocalModelTransfer(), { file, offset ->
+                check(offset == 0L)
+                fixtures.resolve(file.name).inputStream()
+            }, { error("Unfinished replay must not activate") }, { received ->
+                if (received >= cutoff) throw ModelSourceUnavailable()
+            })
+        }
+        check(row.bytes in cutoff until release.downloadBytes && !models.isInstalled(release.id))
+        press { it.text == context.getString(R.string.local_model_check) }
+        return row.bytes
     }
 
     @Test fun confirmCancelAndInstallReviewedModelFromSettings() {
