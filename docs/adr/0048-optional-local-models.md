@@ -130,6 +130,15 @@ when the recorder starts. A single background thread can then prepare the
 session under the existing exclusive reservation. The header shows recording
 time, pending model loading and local transcription without moving the keys.
 The keyboard records up to 30 seconds of mono 16 kHz PCM in memory.
+SenseVoice can transcribe a steady hum or hiss as a word. After the
+existing silence check, the worker looks at complete 20 ms windows
+between the first and last nonzero samples. For at least half a second
+of signal, it returns the no-speech status if the largest window energy
+is at most twice the smallest. This check uses the original samples,
+leaves short utterances alone and never sends rejected audio to the
+decoder. It can miss varying noise or reject an unusually steady
+sustained voice. The PCM buffer is wiped on either rejection path.
+
 The IME checks editor eligibility and microphone permission at release
 and again once the recognizer is ready. Only the worker waits for this
 check. A hold that lost authorization during loading returns to idle

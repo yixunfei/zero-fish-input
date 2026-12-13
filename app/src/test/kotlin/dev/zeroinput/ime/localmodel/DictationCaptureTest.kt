@@ -53,6 +53,27 @@ class DictationCaptureTest {
         assertTrue(microphone.closed)
     }
 
+    @Test fun `steady background at different levels clears every sample on normal release`() {
+        for (value in listOf(48, 800, -32768)) {
+            val hold = DictationHold { 0 }
+            val microphone = LabeledPcm(value.toShort()) { if (it == 26) hold.release() }
+            assertSame(DictationCaptureResult.NoSpeech, DictationCapture { microphone }.record(hold) { true })
+            assertTrue(microphone.closed)
+            assertTrue(microphone.buffer.all { it == 0.toShort() })
+        }
+    }
+
+    @Test fun `steady background check keeps quiet changes in level and short clips intact`() {
+        val short = ShortArray(DICTATION_SAMPLE_RATE / 2 - 1) { 60 }
+        val quiet = ShortArray(DICTATION_SAMPLE_RATE * 2) { if (it < 800) 90 else 60 }
+        for (source in listOf(short, quiet, quiet.reversedArray())) {
+            capture(source).use {
+                assertEquals(source.size, it.sampleCount)
+                assertArrayEquals(source, it.samples.copyOf(it.sampleCount))
+            }
+        }
+    }
+
     @Test fun `timeout and cancellation during capture clear every sample`() {
         var now = 0L
         val timed = DictationHold { now }

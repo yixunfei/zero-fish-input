@@ -75,8 +75,7 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
             if (!allowed()) return DictationCaptureResult.Cancelled
             if (size == samples.size) return DictationCaptureResult.TimedOut
             if (hold.stopped() != DictationHold.End.RELEASED) return resultWithoutAudio(hold)
-            if (!hasAudibleSignal(samples, size)) return DictationCaptureResult.NoSpeech
-            val retained = trimDigitalSilence(samples, size)
+            val retained = prepareClip(samples, size) ?: return DictationCaptureResult.NoSpeech
             transferred = true
             return DictationCaptureResult.Audio(samples, retained)
         } catch (_: InterruptedException) {
@@ -104,24 +103,47 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
         val window = FRAME_SHIFT
         var audibleWindows = 0
         for (start in 0..count - window step window) {
-            var energy = 0L
-            for (index in start until start + window) {
-                val value = samples[index].toInt()
-                energy += value * value
-            }
+            val energy = windowEnergy(samples, start, window)
             if (energy >= window * MIN_RMS * MIN_RMS && ++audibleWindows >= 6) return true
         }
         return false
     }
 
+    private fun windowEnergy(samples: ShortArray, start: Int, window: Int): Long {
+        var energy = 0L
+        for (index in start until start + window) {
+            val value = samples[index].toInt()
+            energy += value * value
+        }
+        return energy
+    }
+
+    // The model can label a continuous hum or hiss as speech and emit a word.
+    // Only suppress long clips whose full 20 ms windows stay within about 3 dB.
+    // Keep short utterances and changes in level, regardless of absolute volume.
+    private fun isSteadyBackground(samples: ShortArray, first: Int, end: Int): Boolean {
+        if (end - first < DICTATION_SAMPLE_RATE / 2) return false
+        val window = 2 * FRAME_SHIFT
+        var lowest = Long.MAX_VALUE
+        var highest = 0L
+        for (start in first..end - window step window) {
+            val energy = windowEnergy(samples, start, window)
+            lowest = minOf(lowest, energy)
+            highest = maxOf(highest, energy)
+            if (highest > 2 * lowest) return false
+        }
+        return true
+    }
+
     // Long zero tails distort SenseVoice output. Never remove quiet speech or an internal pause.
     // Preserve the 10 ms filterbank grid so trimming never shifts the analysis windows.
-    private fun trimDigitalSilence(samples: ShortArray, count: Int): Int {
-        if (count < DICTATION_SAMPLE_RATE) return count
+    private fun prepareClip(samples: ShortArray, count: Int): Int? {
+        if (!hasAudibleSignal(samples, count)) return null
         var first = 0
         while (first < count && samples[first] == 0.toShort()) first++
         var end = count
         while (end > first && samples[end - 1] == 0.toShort()) end--
+        if (isSteadyBackground(samples, first, end)) return null
         fun trim(zeros: Int, available: Int): Int {
             if (zeros < DICTATION_SAMPLE_RATE) return 0
             return minOf(zeros, available) / FRAME_SHIFT * FRAME_SHIFT

@@ -24,7 +24,7 @@ import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Exercise the production hold, model lease and commit path using only the reviewed public recording. */
+/** Exercise the production hold, model lease and commit path with public or synthetic PCM. */
 @RunWith(AndroidJUnit4::class)
 class LocalImeDictationPlatformTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -142,6 +142,49 @@ class LocalImeDictationPlatformTest {
                     putLong("public_load_wait_us", (transcribingAt - loadingAt) / 1_000)
                     putLong("public_transcribe_us", (completedAt - transcribingAt) / 1_000)
                 })
+            } finally {
+                instrumentation.runOnMainSync(dictation::cancel)
+                microphone.close()
+            }
+        }
+    }
+
+    @Test fun stationaryBackgroundNeverReachesTheEditorAndTheNextHoldWorks() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
+        withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->
+            var seed = 12345
+            val hiss = ShortArray(2 * DICTATION_SAMPLE_RATE) {
+                seed = 1664525 * seed + 1013904223
+                ((seed ushr 22) - 512).toShort()
+            }
+            val hum = ShortArray(hiss.size) { (500 * kotlin.math.sin(it * Math.PI / 160)).toInt().toShort() }
+            val padded = ShortArray(hiss.size + 20_000).also { hiss.copyInto(it, 9_003) }
+            val clips = listOf(hiss, hum, padded, ShortArray(hiss.size) { 500 },
+                ShortArray(hiss.size) { (hum[it] + (hiss[it].toInt() shr 3)).toShort() })
+            val results = clips.map { backgroundHold(models, PublicRecording(it)) }
+            assertEquals(0, results.sumOf { it.second })
+            assertTrue(results.all { it.first == LocalImeDictation.State.NO_SPEECH })
+            exercise(models, wave, Scenario.RELEASED)
+        }
+    }
+
+    private fun backgroundHold(models: LocalModels, microphone: PublicRecording): Pair<LocalImeDictation.State?, Int> {
+        val idle = CountDownLatch(1)
+        var state: LocalImeDictation.State? = null
+        var commits = 0
+        val dictation = LocalImeDictation(app, models, main, { next, _ -> state = next }, { microphone })
+        models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+            try {
+                instrumentation.runOnMainSync { dictation.begin({ true }) { commits++; true } }
+                assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
+                instrumentation.runOnMainSync {
+                    assertEquals(LocalImeDictation.State.RECORDING, state)
+                    dictation.release()
+                }
+                assertTrue(idle.await(60, TimeUnit.SECONDS))
+                instrumentation.waitForIdleSync()
+                assertTrue(microphone.captured?.all { it == 0.toShort() } == true)
+                return state to commits
             } finally {
                 instrumentation.runOnMainSync(dictation::cancel)
                 microphone.close()

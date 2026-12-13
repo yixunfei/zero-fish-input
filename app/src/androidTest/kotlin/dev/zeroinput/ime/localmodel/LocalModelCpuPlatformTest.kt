@@ -153,6 +153,23 @@ class LocalModelCpuPlatformTest {
         }
     }
 
+    @Test fun quietMandarinRetainsTheRawModelResultAndBothTimes() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("localModelSpeechProbe") == "true")
+        val files = listOf(
+            fixture("model.int8.onnx", 239_233_841L, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
+            fixture("tokens.txt", 315_894L, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+        )
+        val wave = fixture("zh.wav", 178_988L, "b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373")
+        val quiet = readPublicLocalModelPcm(wave)
+        for (i in quiet.indices) quiet[i] = (quiet[i] / 8).toShort()
+        // The graph itself can change a character at this volume. Compare with identical ungated PCM.
+        val baseline = DictationCaptureResult.Audio(quiet.copyOf(), quiet.size).use {
+            SenseVoiceRuntime().transcribe(files, it, LocalModelExecutor.Task(LocalModelCatalog.DICTATION_ID))
+        }
+        assertTrue(baseline?.endsWith("时间早上9点至下午5点。") == true)
+        checkTranscript(files, quiet, "sensevoice_quiet_mandarin", checkNotNull(baseline))
+    }
+
     private fun paddedRecording(wave: File, before: Int, after: Int): ShortArray {
         val pcm = readPublicLocalModelPcm(wave)
         return ShortArray(before + pcm.size + after).also {
