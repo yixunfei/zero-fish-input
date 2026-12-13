@@ -2316,6 +2316,61 @@ These are ordinary calibration replies to related prompts. They supply no
 matched carrier pairs, independent ratings or evidence of channel capacity.
 Do not use term presence or the first quoted phrase to certify a choice.
 
+### Separating drawing details from a fixed lighting exercise
+
+The [drawing screen](drawing_detail_probe.py) uses eight public questions,
+four light directions and four drawing media. The first arm asks where
+to put the highlight and shadow as well as how to draw a detail. The
+other arms keep the same final question about the detail. Their identical
+visible setup states the author's chosen medium, light, object, highlight
+and cast shadow. Opposite quadrants are a convention for these exercises.
+
+Run each string from `prompts()` in a fresh Qwen3 chat context using
+the delimiters already included. For each model, call `assess()` on
+all 40 ordered records. Include the returned mode and section number as
+a two-element JSON array in `key`, the UTF-8 prompt digest in `sha256`,
+the unedited `answer` and `stop` set to `eos` or `limit`. Missing records,
+changed prompts and reordered replies invalidate the comparison.
+
+The first four arms used ordinary Windows CPU sampling with Q4_K_M,
+four threads, flash attention off, a 2,048-token context, seed 1301,
+top 24, temperature 1 and a limit of 512 generated tokens. The final
+arm used the same settings after inspection of the earlier 0.6B results.
+All 120 replies ended naturally. Each table cell reports the number of
+replies mentioning the selected subject, a lighting term and a possible
+medium change, in that order. There are eight replies per cell. Lighting
+terms include 高光, 投影, 光源, 光照 and the four diagonal directions.
+The medium checks were refined using these samples.
+
+| Prompt | 0.6B | 1.7B | 4B |
+| --- | --- | --- | --- |
+| Open question with placement hint | 8 / 8 / 0 | 8 / 8 / 2 | 8 / 8 / 0 |
+| Fixed setup and detail question | 8 / 8 / 1 | 8 / 8 / 1 | 6 / 6 / 1 |
+| Same setup with detail instruction | 8 / 8 / 0 | 8 / 8 / 0 | 8 / 6 / 0 |
+| Detail instruction and question only | 8 / 3 / 1 | 8 / 2 / 0 | 8 / 0 / 1 |
+| Follow-up adding just the medium | 8 / 2 / 0 | 8 / 0 / 2 | 8 / 0 / 0 |
+
+The [drawing study sender](drawing_study_reference.py) checks the explicit
+setup in the final situation sentence before sealing or inference. It
+requires the subject to occur in both the description and question and
+checks both directions. After each reply it flags possible repositioning
+and new pens, paint or brushes in dry-media exercises. A bare restatement
+of the assigned direction is allowed. These are sender reviews only.
+The existing predictor and receiver remain unchanged. The alternative
+prompts above are confined to ordinary generation.
+
+Before the changes seven of the fifteen documents passed the sender's
+text checks. Three passed after review. The 0.6B pen substitution in the
+charcoal scene and thick paint in the pencil scene now fail. The checks
+can also flag legitimate wording such as 水彩笔触 when using watercolour.
+In the follow-up the 0.6B model stopped suggesting thick paint but still
+replaced the kettle's reflection with ripples on water. Its document passed
+the text checks. The 4B open-question document also passed but assigned
+red skin to grapes whose colour was unspecified. These observations do
+not establish semantic accuracy or independent naturalness ratings.
+No new interval profile, encrypted sample or qualifying corpus pair was
+produced.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

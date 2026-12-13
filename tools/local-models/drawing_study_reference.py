@@ -65,11 +65,17 @@ def source_guard(opening):
     return check
 
 
+_DRY_TOOLS = frozenset(('铅笔', '彩铅', '炭笔'))
+_BRUSHES = ('笔刷', '毛笔', '排刷', '画刷', '刷子', '干刷', '湿刷')
+_PENS = ('圆珠笔', '钢笔', '签字笔', '中性笔', '马克笔')
+_PAINT = ('厚涂', '颜料', '调色板', '调色刀', '刮刀')
+
+
 def pencil_review(opening, reply):
     """Sender only. Unexpected compounds and brush comparisons need a person to review them."""
     prompt = context.situation(opening) + context.focused.question(opening)
     media = mandarin.media(prompt)
-    if not media or not media <= {'铅笔', '彩铅'}:
+    if not media or not media <= _DRY_TOOLS:
         return ()
 
     def compounds(text):
@@ -80,8 +86,12 @@ def pencil_review(opening, reply):
     findings = []
     if compounds(reply) - compounds(prompt):
         findings.append('unrecognized-pencil-term')
-    if any(tool in reply and tool not in prompt for tool in ('笔刷', '毛笔', '排刷', '画刷', '刷子')):
+    if any(tool in reply and tool not in prompt for tool in _BRUSHES):
         findings.append('possible-brush-switch')
+    if any(tool in reply and tool not in prompt for tool in _PENS):
+        findings.append('possible-pen-switch')
+    if any(tool in reply and tool not in prompt for tool in _PAINT):
+        findings.append('possible-paint-switch')
     return tuple(findings)
 
 
@@ -114,6 +124,45 @@ def term_findings(reply, terms):
 _OBJECT = re.compile(rf'上的({HAN}{{2,8}})(?=，光从)')
 _HIGHLIGHT = re.compile(rf'高光(?:应当|应该|应|可|则)?(?:留|落|画|放)?在({HAN}{{1,12}}?)的[左右][上下]')
 
+# Only the author fixes placement in this narrow exercise format. Keep these checks
+# out of the probability rules so an existing public carrier remains decodable.
+_SETUP = re.compile(rf'(.+)，光从([左右][上下])方照过来，({HAN}{{2,8}})的高光偏([左右][上下])，投影偏([左右][上下])。')
+_RELIGHT = re.compile(r'光(?:线)?从|(?:选择|改用|调整|改变|移动|设置).{0,12}(?:光线|光照|光源)')
+_MOVE = re.compile(r'左|右|中心|中央|正中|两侧|位置|移|挪|放|落|到|偏|朝|向|反转|(?:高光|投影).{0,5}在')
+
+
+def fixed_light(opening):
+    """Validate only an explicit setup, without inferring real-world lighting from the subject."""
+    scene = context.situation(opening)
+    if '光从' not in scene or not ('高光偏' in scene or '投影偏' in scene):
+        return None
+    match = _SETUP.fullmatch(scene)
+    if not match:
+        raise ValueError('Incomplete drawing setup')
+    description, light, subject, highlight, shadow = match.groups()
+    if (highlight != light or shadow != OPPOSITE[light] or subject not in description
+            or subject not in context.focused.question(opening)):
+        raise ValueError('Inconsistent drawing setup')
+    return subject, highlight, shadow
+
+
+def placement_review(opening, reply):
+    layout = fixed_light(opening)
+    if layout is None:
+        return False
+    subject, highlight, shadow = layout
+    # Allow an exact restatement on its own. A matching substring inside a negation
+    # or a clause naming another object is insufficient.
+    restatements = {prefix + term + verb + direction + suffix
+                    for term, direction in zip(SUBJECTS, (highlight, shadow), strict=True)
+                    for prefix in ('', subject + '的') for verb in ('在', '偏', '') for suffix in ('', '方')}
+    for clause in re.split('[，。！？；：、]', reply):
+        if clause in restatements:
+            continue
+        if _RELIGHT.search(clause) or (_MOVE.search(clause) and any(term in clause for term in SUBJECTS)):
+            return True
+    return False
+
 
 def _check_reply(index, opening, reply, required_terms):
     if required_terms is not None and term_findings(reply, required_terms[index]):
@@ -122,6 +171,8 @@ def _check_reply(index, opening, reply, required_terms):
         raise ValueError('Invalid drawing study reply')
     if pencil_review(opening, reply):
         raise ValueError('Review the drawing tools in this reply')
+    if placement_review(opening, reply):
+        raise ValueError('Review changes to the fixed drawing setup')
     positions = placement(opening)
     if not positions:
         return
@@ -155,6 +206,8 @@ def check_candidate(text, sources, *, required_terms=None):
 def encode(sources, model, salt, root_for_salt, seal, *, required_terms=None):
     sources = tuple(sources)
     _validate_terms(context.cues(sources).values(), required_terms)
+    for opening in sources:
+        fixed_light(opening)
     sender = context.PublicSender(model, header, source_guard)
 
     def review(index, opening, reply):
