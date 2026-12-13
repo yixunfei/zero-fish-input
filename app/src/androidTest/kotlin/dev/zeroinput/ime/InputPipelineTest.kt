@@ -18,6 +18,7 @@ import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
 import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.engine.api.InputLanguage
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -154,6 +155,74 @@ class InputPipelineTest {
                 settings.chineseInputOptions = originalOptions
                 settings.lastLanguagePackKey = originalPack
             }
+        }
+    }
+
+    /** The tester selects the Debug IME. Only the disposable emulator can start in English. */
+    internal fun compareLocalTyping(emulatorFixture: Boolean, withGeneration: (() -> Unit) -> Unit) {
+        val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
+        check(shell("settings get secure default_input_method").trim() == method)
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
+            .putExtra("ordinary_fixture", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
+        try {
+            val panel = awaitPanel()
+            val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
+            // Wait for Android to bind the editor and restore its initial language subtype.
+            val manager = activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            val deadline = SystemClock.uptimeMillis() + 10_000
+            var bound = false
+            while (!bound) {
+                check(SystemClock.uptimeMillis() < deadline)
+                onMain { bound = activity.hasWindowFocus() && manager.isActive(activity.editor) }
+                if (!bound) SystemClock.sleep(50)
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                if (settings.lastLanguage != InputLanguage.CHINESE) {
+                    check(emulatorFixture) { "Select Chinese full Pinyin first" }
+                    panel.onKeyboardAction(KeyboardAction.SwitchLanguage)
+                }
+            }
+            awaitReady(panel)
+            val keys = "nihaozhongguoshijie"
+            val results = linkedMapOf<String, List<Long>>()
+            fun sample(stage: String, rounds: Int) {
+                val dispatch = mutableListOf<Long>()
+                val editor = mutableListOf<Long>()
+                val frame = mutableListOf<Long>()
+                val cpu = mutableListOf<Long>()
+                repeat(rounds) {
+                    onMain {
+                        check(activity.hasWindowFocus() && panel.isShown && !panel.isAiOpen)
+                        check(activity.editor.text.isEmpty())
+                    }
+                    for (key in keys) {
+                        measureKey(panel, activity, key.toString(), dispatch, editor, frame, cpu)
+                    }
+                    instrumentation.waitForIdleSync()
+                    onMain {
+                        val text = activity.editor.text
+                        check(android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) == 0)
+                        check(text.toString().filterNot { it == ' ' || it == '\'' } == keys)
+                        panel.onClearCompositionRequested()
+                    }
+                    instrumentation.waitForIdleSync()
+                    onMain { check(activity.editor.text.isEmpty() && panel.isShown && activity.hasWindowFocus()) }
+                }
+                check(listOf(dispatch, editor, frame, cpu).all { it.size == keys.length * rounds })
+                results["${stage}_dispatch"] = dispatch
+                results["${stage}_editor"] = editor
+                results["${stage}_frame"] = frame
+                results["${stage}_cpu"] = cpu
+            }
+            sample("warmup", 1)
+            results.clear()
+            sample("before", 3)
+            withGeneration { sample("active", 3) }
+            sample("after", 3)
+            results.forEach { (name, values) -> report("typing_$name", values) }
+        } finally {
+            onMain { activity.finish() }
         }
     }
 

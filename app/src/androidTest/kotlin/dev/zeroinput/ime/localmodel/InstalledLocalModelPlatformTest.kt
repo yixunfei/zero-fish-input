@@ -7,10 +7,12 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ai.api.AiAction
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ai.api.LocalTextRequest
+import dev.zeroinput.ime.InputPipelineTest
 import dev.zeroinput.ime.ZeroInputApplication
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -21,6 +23,17 @@ import java.util.concurrent.TimeUnit
 /** Explicit, offline, fixed public inputs only. No fixture import or changes to settings and history. */
 @RunWith(AndroidJUnit4::class)
 class InstalledLocalModelPlatformTest {
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun compareTypingDuringGeneration() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("publicLocalTyping") == "true")
+        val entry = LocalModelCatalog.entries.single {
+            it.chat != null && it.release.id == args.getString("localModelTextId")
+        }
+        InstalledTextProbe().compareTyping(entry)
+    }
+
     @Test fun measureInstalledTextModel() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("publicInstalledModelBenchmark") == "true")
@@ -37,12 +50,8 @@ internal class InstalledTextProbe {
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
     private val models get() = graph.localModels
 
-    fun measure(entry: LocalModelEntry, repeatPolish: Boolean) {
+    private fun requireInstalled(entry: LocalModelEntry) {
         val id = entry.release.id
-        requireOffline()
-        if (repeatPolish) checkThermalStatus()
-        val settings = graph.settings
-        val choices = settings.assistantModel.selection to settings.keyboardModel.selection
         check(models.worker.activeModelId() == null)
         check(models.store.installed(id)?.fingerprint == entry.release.fingerprint) { "Install the current model first" }
         val refreshed = CountDownLatch(1)
@@ -51,6 +60,63 @@ internal class InstalledTextProbe {
             if (!models.isInstalled(id)) check(refreshed.await(15, TimeUnit.SECONDS))
             check(models.isInstalled(id))
         }
+    }
+
+    fun compareTyping(entry: LocalModelEntry, emulatorFixture: Boolean = false) {
+        requireOffline()
+        checkThermalStatus()
+        val settings = graph.settings
+        check(settings.learningEnabled && !settings.incognitoMode && settings.lastLanguagePackKey == null)
+        val choices = settings.assistantModel.selection to settings.keyboardModel.selection
+        requireInstalled(entry)
+        val id = entry.release.id
+        InputPipelineTest().compareLocalTyping(emulatorFixture) { measureKeys ->
+            requireOffline()
+            checkThermalStatus()
+            val request = LocalTextRequest(id, AiAction.ASK, "请详细介绍四季的变化，每个季节写一段。")
+            val firstEvent = CountDownLatch(1)
+            var generating = false
+            val released = CountDownLatch(1)
+            val worker = models.worker
+            var cancelled = false
+            check(worker.activeModelId() == null)
+            worker.observeUsage { if (worker.activeModelId() == null) released.countDown() }.use {
+                val handle = models.generate(request) { event ->
+                    when (event) {
+                        AiStreamEvent.LocalGenerating -> generating = true
+                        AiStreamEvent.Cancelled -> cancelled = true
+                        else -> Unit
+                    }
+                    firstEvent.countDown()
+                }
+                try {
+                    check(firstEvent.await(120, TimeUnit.SECONDS) && generating)
+                    check(worker.activeModelId() == id)
+                    measureKeys()
+                    check(worker.activeModelId() == id)
+                } finally {
+                    handle.cancel()
+                    check(released.await(10, TimeUnit.SECONDS))
+                }
+                check(cancelled && worker.activeModelId() == null)
+            }
+        }
+        requireOffline()
+        check(choices == (settings.assistantModel.selection to settings.keyboardModel.selection))
+        check(models.store.installed(id)?.fingerprint == entry.release.fingerprint)
+        instrumentation.sendStatus(0, Bundle().apply {
+            putString("typing_model_id", id)
+            putString("typing_fingerprint", entry.release.fingerprint)
+        })
+    }
+
+    fun measure(entry: LocalModelEntry, repeatPolish: Boolean) {
+        val id = entry.release.id
+        requireOffline()
+        if (repeatPolish) checkThermalStatus()
+        val settings = graph.settings
+        val choices = settings.assistantModel.selection to settings.keyboardModel.selection
+        requireInstalled(entry)
         System.loadLibrary("zeroinput_local_inference")
         // Reject an ordinary Debug APK before entering the worker's notification callback.
         check(PublicLocalTextTiming.start())

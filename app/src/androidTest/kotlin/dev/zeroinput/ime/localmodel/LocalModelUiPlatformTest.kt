@@ -53,6 +53,12 @@ class LocalModelUiPlatformTest {
     private val context get() = instrumentation.targetContext
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
 
+    @Test fun compareTypingOnCleanEmulator() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalTyping") == "true")
+        check(shell("getprop ro.kernel.qemu").trim() == "1")
+        withPublicModel { entry -> InstalledTextProbe().compareTyping(entry, emulatorFixture = true) }
+    }
+
     // Only for a disposable emulator after a real settings installation. The handset probe
     // requires the tester's switches to be set already and never changes configuration.
     @Test fun measureDownloadedTextModelOnCleanEmulator() {

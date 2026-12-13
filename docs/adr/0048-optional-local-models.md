@@ -155,6 +155,37 @@ decode rates and thermal samples. Short runs and emulator data do not
 establish sustained performance on a handset. Remove the test APK and
 restore the normal Debug app after measurement.
 
+### Typing during a local request
+
+On a dedicated offline Android 10+ device use the matching Debug app
+and instrumentation APK. The native timing hook is optional for this
+check. Follow the installed-model setup above. Enable learning, leave
+incognito mode and select the Debug IME with built-in Chinese full Pinyin.
+Keep the screen unlocked, close the assistant and use the following
+command from the repository root.
+
+```powershell
+./tools/local-models/measure-typing.ps1 -Serial $serial -Model qwen3-0-6b
+```
+
+This restarts the app. The test opens its own empty editor, warms up
+the keyboard, then compares ordinary keys before a request, during
+generation and after cancellation and worker release. Each phase
+uses the same visible keyboard for three 19-key sequences, checks
+the composing span and letters, then clears composition without
+selecting a candidate. The model receives a separate fixed public
+question. It never receives editor data. The handset path does not
+switch IMEs or enable settings. Restore the original keyboard afterwards.
+
+The report gives median, p95 and maximum times in microseconds for
+touch dispatch, dispatch thread CPU time, the editor callback and the
+next frame callback. Dispatch includes finding a visible key. Frame
+callbacks do not measure display presentation. The active phase starts
+after the loading callback and includes any remaining prompt processing.
+A short generation that ends before cancellation invalidates the run.
+This is a contention test, separate from checking whether an application
+restarts the input connection or the system kills the IME.
+
 ## Download authority
 
 The user confirms each download after seeing the source, revision, exact sizes
