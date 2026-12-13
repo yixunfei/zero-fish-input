@@ -24,8 +24,7 @@ internal class LocalImeDictation(
         if (!active() || !models.isInstalled(LocalModelCatalog.DICTATION_ID)) return
         val token = ++nextToken
         val hold = DictationHold(SystemClock::elapsedRealtime)
-        val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000) { task ->
-            val result = recognize(token, hold, task)
+        fun deliver(task: LocalModelExecutor.Task, result: Outcome) {
             main.post {
                 complete(token, when (task.stopReason) {
                     LocalModelExecutor.Task.Stop.LOW_MEMORY -> Outcome.Failed(State.LOW_MEMORY)
@@ -33,6 +32,9 @@ internal class LocalImeDictation(
                     else -> Outcome.Failed(State.UNAVAILABLE)
                 })
             }
+        }
+        val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000, ::deliver) { task ->
+            recognize(token, hold, task)
         }
         if (handle == null) {
             render(State.BUSY, 0)

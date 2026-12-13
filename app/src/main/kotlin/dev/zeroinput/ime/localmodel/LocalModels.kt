@@ -261,8 +261,16 @@ internal class LocalModels(
     override fun generate(request: LocalTextRequest, listener: (AiStreamEvent) -> Unit): AiRequestHandle {
         val entry = catalog[request.modelId]?.takeIf { isInstalled(request.modelId) }
         val style = entry?.chat ?: throw AiProviderError.Configuration("Local AI model is unavailable")
-        return worker.submitText(request.modelId, 120_000) { task ->
-            val event = try {
+        fun deliver(task: LocalModelExecutor.Task, event: AiStreamEvent) {
+            listener(when (task.stopReason) {
+                LocalModelExecutor.Task.Stop.LOW_MEMORY -> AiStreamEvent.Failed(AiProviderError.LowMemory())
+                LocalModelExecutor.Task.Stop.TIMEOUT -> AiStreamEvent.Failed(AiProviderError.LocalTimeout())
+                LocalModelExecutor.Task.Stop.CANCELLED -> AiStreamEvent.Cancelled
+                null -> event
+            })
+        }
+        return worker.submitText(request.modelId, 120_000, ::deliver) { task ->
+            try {
                 checkActive(task)
                 if (!hasRuntimeMemory()) throw AiProviderError.LowMemory()
                 val lease = acquireForInference(request.modelId, task)
@@ -288,12 +296,6 @@ internal class LocalModels(
             } catch (_: LinkageError) {
                 AiStreamEvent.Failed(AiProviderError.Configuration("Local AI runtime is unavailable"))
             }
-            listener(when (task.stopReason) {
-                LocalModelExecutor.Task.Stop.LOW_MEMORY -> AiStreamEvent.Failed(AiProviderError.LowMemory())
-                LocalModelExecutor.Task.Stop.TIMEOUT -> AiStreamEvent.Failed(AiProviderError.LocalTimeout())
-                LocalModelExecutor.Task.Stop.CANCELLED -> AiStreamEvent.Cancelled
-                null -> event
-            })
         } ?: throw AiProviderError.Policy("Another local model task is running")
     }
 

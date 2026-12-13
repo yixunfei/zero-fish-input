@@ -46,13 +46,17 @@ internal class LocalModelExecutor : AutoCloseable {
         }
     }
 
-    fun submit(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? =
-        reserve(modelId, timeoutMillis, text = false, work = work)
+    fun <T> submit(
+        modelId: String, timeoutMillis: Long, afterRelease: (Task, T) -> Unit = { _, _ -> }, work: (Task) -> T,
+    ): AiRequestHandle? = reserve(modelId, timeoutMillis, text = false, afterRelease, work)
 
-    fun submitText(modelId: String, timeoutMillis: Long, work: (Task) -> Unit): AiRequestHandle? =
-        reserve(modelId, timeoutMillis, text = true, work = work)
+    fun <T> submitText(
+        modelId: String, timeoutMillis: Long, afterRelease: (Task, T) -> Unit = { _, _ -> }, work: (Task) -> T,
+    ): AiRequestHandle? = reserve(modelId, timeoutMillis, text = true, afterRelease, work)
 
-    private fun reserve(modelId: String, timeoutMillis: Long, text: Boolean, work: (Task) -> Unit): AiRequestHandle? = synchronized(monitor) {
+    private fun <T> reserve(
+        modelId: String, timeoutMillis: Long, text: Boolean, afterRelease: (Task, T) -> Unit, work: (Task) -> T,
+    ): AiRequestHandle? = synchronized(monitor) {
         require(timeoutMillis in 1..120_000)
         val current = active
         // An explicit text request can wait for a cancelled text task to release its native reader.
@@ -68,12 +72,16 @@ internal class LocalModelExecutor : AutoCloseable {
         try {
             worker.execute {
                 try {
-                    usageListeners.forEach { it() }
-                    work(task)
-                }
-                finally {
-                    deadline.cancel(false)
-                    synchronized(monitor) { release(task) }
+                    val result = try {
+                        usageListeners.forEach { it() }
+                        work(task)
+                    } finally {
+                        deadline.cancel(false)
+                        synchronized(monitor) { release(task) }
+                    }
+                    // A terminal listener may immediately submit another job. Never call it under the lock.
+                    afterRelease(task, result)
+                } finally {
                     usageListeners.forEach { it() }
                 }
             }

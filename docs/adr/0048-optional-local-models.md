@@ -22,6 +22,14 @@ panel use this port for on-device responses. An app-wide worker admits one local
 model task at a time, shared with dictation. One newly submitted text request
 can wait for a cancelled text request to release its native reader. The waiting
 request uses the same owner cancellation and deadline as other text requests.
+After the native reader and file lease close, the worker cancels the deadline
+and releases the reservation before delivering a terminal result. A request
+already waiting for cancellation cleanup takes priority. Delivery runs outside
+the reservation lock on the same serial worker, so a listener can submit a new
+request without running two readers at once. Progress remains inside the
+reservation. Dictation still posts completion to the IME thread and rechecks
+the recording token and editor before insertion. Neither path retries by itself.
+
 Model loads and inference have input, output
 and time bounds. The local model has no editor, clipboard, user dictionary,
 device-agent, tool or network interface. Conversation saving continues to

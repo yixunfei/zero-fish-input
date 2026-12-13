@@ -10,6 +10,62 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class LocalModelExecutorTest {
+    @Test fun terminalDeliveryReleasesTheSlotButTheNextReaderStillWaitsForDeliveryToReturn() {
+        val delivering = CountDownLatch(1)
+        val finishDelivery = CountDownLatch(1)
+        val next = CountDownLatch(1)
+        var outcome: String? = null
+        LocalModelExecutor().use { executor ->
+            fun deliver(task: LocalModelExecutor.Task, value: String) {
+                if (!task.cancelled) outcome = value
+                delivering.countDown()
+                finishDelivery.await(5, TimeUnit.SECONDS)
+            }
+            val previous = checkNotNull(executor.submit("speech", 5_000, ::deliver) { "done" })
+            try {
+                assertTrue(delivering.await(2, TimeUnit.SECONDS))
+                assertEquals("done", outcome)
+                assertNull(executor.activeModelId())
+                assertNotNull(executor.submitText("text", 5_000) { if (!it.cancelled) next.countDown() })
+                previous.cancel()
+                assertEquals("text", executor.activeModelId())
+                assertNull(executor.submitText("third", 5_000) {})
+                assertFalse(next.await(30, TimeUnit.MILLISECONDS))
+            } finally {
+                finishDelivery.countDown()
+            }
+            assertTrue(next.await(2, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun terminalDeliveryCannotDisplaceTheExplicitRequestAlreadyWaitingForCleanup() {
+        val running = CountDownLatch(1)
+        val finishCleanup = CountDownLatch(1)
+        val replaced = CountDownLatch(1)
+        var reserved: String? = null
+        var extraAccepted = false
+        LocalModelExecutor().use { executor ->
+            fun deliver(task: LocalModelExecutor.Task, result: Boolean) {
+                if (task.cancelled && result) reserved = executor.activeModelId()
+                extraAccepted = executor.submitText("extra", 5_000) {} != null
+            }
+            val first = checkNotNull(executor.submitText("first", 5_000, ::deliver) {
+                running.countDown()
+                finishCleanup.await(5, TimeUnit.SECONDS)
+            })
+            try {
+                assertTrue(running.await(2, TimeUnit.SECONDS))
+                first.cancel()
+                assertNotNull(executor.submitText("reserved", 5_000) { replaced.countDown() })
+            } finally {
+                finishCleanup.countDown()
+            }
+            assertTrue(replaced.await(2, TimeUnit.SECONDS))
+            assertEquals("reserved", reserved)
+            assertFalse(extraAccepted)
+        }
+    }
+
     @Test fun speechPressureStopsCaptureWithoutAReaderAndFollowsOnlyTheCurrentCancellationHook() {
         val capture = LocalModelExecutor.Task("speech")
         capture.checkMemory { error("Not recording yet") }

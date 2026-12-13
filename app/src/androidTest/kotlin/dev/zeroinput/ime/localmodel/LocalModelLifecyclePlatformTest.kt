@@ -9,6 +9,7 @@ import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ai.api.AiAction
+import dev.zeroinput.ai.api.AiProviderError
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ai.api.LocalTextRequest
 import org.junit.Assert.assertFalse
@@ -18,14 +19,54 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Opt-in repeated inference with two public weights in an isolated store. */
 @RunWith(AndroidJUnit4::class)
 class LocalModelLifecyclePlatformTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
+
+    @Test fun terminalCallbacksCanSwitchModelsAndRetryAfterLowMemory() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalLifecycleProbe") == "true")
+        val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "local-retry-").toFile()
+        val isolated = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir(): File = root
+        }
+        val pressure = AtomicBoolean()
+        try {
+            LocalModels(isolated, isLowMemory = { pressure.getAndSet(false) }).use { models ->
+                val installed = install(models)
+                val ids = installed.keys.toList()
+                val completed = CompletableFuture<Unit>()
+                fun request(index: Int) {
+                    val input = LocalTextRequest(ids[index % 2], AiAction.ASK, "What is the capital of France?")
+                    models.generate(input) { event ->
+                        if (event == AiStreamEvent.LocalGenerating) return@generate
+                        try {
+                            if (index == 2) {
+                                assertTrue((event as? AiStreamEvent.Failed)?.error is AiProviderError.LowMemory)
+                            } else {
+                                assertTrue((event as? AiStreamEvent.Completed)?.text?.contains("Paris", ignoreCase = true) == true)
+                            }
+                            assertReadersClosed(installed.values)
+                            if (index == 1) pressure.set(true)
+                            if (index == 3) completed.complete(Unit) else request(index + 1)
+                        } catch (error: AiProviderError.Policy) {
+                            completed.completeExceptionally(AssertionError("Model still busy after terminal event $index"))
+                        } catch (error: AssertionError) {
+                            completed.completeExceptionally(error)
+                        }
+                    }
+                }
+                request(0)
+                completed.get(240, TimeUnit.SECONDS)
+            }
+        } finally { assertTrue(root.deleteRecursively()) }
+    }
 
     @Test fun switchingModelsClosesNativeReadersAndDropsCancelledAnswers() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalLifecycleProbe") == "true")
