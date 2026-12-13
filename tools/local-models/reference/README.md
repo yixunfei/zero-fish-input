@@ -258,20 +258,27 @@ foreach ($name in 'drawing', 'botanical') {
 ```
 
 The preparation script exports the two visible documents separately
-from the DEX. The DEX includes fixed profile rules, the public calibration
-passphrase and expected digests. It contains no recorded predictions,
-opening paragraphs, salts or sender output. The runner copies just the
-selected document, model, probe, DEX and Debug APK to an isolated directory.
+from the receiver DEX. That DEX includes the public calibration passphrase,
+the model and profile identifiers, the two allowed document hashes and
+the fixed prediction rules. It contains no recorded predictions, opening
+paragraphs, salts or sender output. Preparation and the runner reject a
+receiver DEX containing any of the expected prediction trace, envelope
+or payload digests as literal hex or raw bytes. Rebuild older DEX files
+before running this check. It guards against accidental inclusion and
+assumes trusted local builds. The runner copies just the selected document,
+model, probe, DEX and Debug APK to an isolated directory.
 It attempts cleanup even on failure. A disconnected device may need
 manual cleanup under `/data/local/tmp/zi-context-*`.
 
 Both sides require an exact public carrier digest before inference.
-The receiver derives the visible questions, verifies the full prediction
-trace, recovers the salt, length and envelope, and checks the authenticated
-payload digest. It also requires rejection of the wrong public passphrase,
-the other interval profile, changed binding and a modified tag. Only a
-successful report contains the three expected digests. The elapsed time
-includes file transfers, inference, negative checks and cleanup.
+The receiver derives the questions from the visible document, regenerates
+the prediction trace, recovers the salt, length and envelope, and authenticates
+the payload. It also requires rejection of the wrong public passphrase,
+the other interval profile, changed binding and a modified tag. Only then
+does it report the three digests it computed. The host compares them with
+the frozen answers and checks both the row and stop counts. Require a
+successful host exit and the final JSON report. The elapsed time includes
+file transfers, inference, negative checks and cleanup.
 These two calibration samples failed factual review and contribute no
 independent cases to the language evaluation. This tool cannot process
 private messages or certify a handset from an emulator run.

@@ -160,13 +160,12 @@ final class PublicIntervals {
     }
 
     // Only the fixed authenticated public envelope may drive the separate generation test.
-    Mac publicMapping(boolean botanical, byte[] salt, byte[] wire) throws Exception {
+    Mac publicMapping(boolean botanical, byte[] salt, byte[] wire, String envelope, String payload) throws Exception {
         check(salt.length == 16 && wire.length == 88);
-        check(PublicPredictor.hex(PublicReceiver.sha(wire)).equals(
-                botanical ? Rules.BOTANICAL_ENVELOPE : Rules.DRAWING_ENVELOPE));
+        check(PublicPredictor.hex(PublicReceiver.sha(wire)).equals(envelope));
         byte[] profile = PublicPredictor.unhex(botanical ? Rules.BOTANICAL_PROFILE : Rules.DRAWING_PROFILE);
         byte[] digest = authenticate(binding(profile, salt), wire, PUBLIC);
-        check(MessageDigest.isEqual(digest, PublicPredictor.unhex(Rules.PAYLOAD)));
+        check(MessageDigest.isEqual(digest, PublicPredictor.unhex(payload)));
         byte[] key = mappingKey(salt, profile, PUBLIC);
         try { return mac(key); }
         finally { Arrays.fill(key, (byte)0); }
@@ -219,9 +218,7 @@ final class PublicIntervals {
         byte[] wire = restore(salt, profile, PUBLIC);
         byte[] binding = binding(profile, salt);
         byte[] digest = authenticate(binding, wire, PUBLIC);
-        check(MessageDigest.isEqual(digest, PublicPredictor.unhex(Rules.PAYLOAD)));
         String envelope = PublicPredictor.hex(PublicReceiver.sha(wire));
-        check(envelope.equals(botanical ? Rules.BOTANICAL_ENVELOPE : Rules.DRAWING_ENVELOPE));
         new PublicIntervals(sections).rejectMapping(profile, WRONG);
         new PublicIntervals(sections).rejectMapping(
                 PublicPredictor.unhex(botanical ? Rules.DRAWING_PROFILE : Rules.BOTANICAL_PROFILE), PUBLIC);
@@ -231,6 +228,6 @@ final class PublicIntervals {
         binding[0] ^= 1;
         wire[wire.length-1] ^= 1;
         reject(binding, wire, PUBLIC);
-        return envelope;
+        return envelope + " " + PublicPredictor.hex(digest);
     }
 }

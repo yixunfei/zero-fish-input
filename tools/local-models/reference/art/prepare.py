@@ -23,10 +23,9 @@ def rules():
     # No sender paths, probability rows, model outputs, salts, or lengths from the sample.
     entries = dict(MODEL=MODEL, SYSTEM=context.SYSTEM, USER=context.USER, ASSISTANT=context.ASSISTANT,
                    DRAWING=context.STYLE, BOTANICAL=brief.STYLE, PROSE=mandarin.PROSE.pattern,
-                   MEDIA=mandarin.MEDIA.pattern, SENTENCES=context.SENTENCES.pattern,
-                   PAYLOAD=trace.PAYLOAD)
+                   MEDIA=mandarin.MEDIA.pattern, SENTENCES=context.SENTENCES.pattern)
     for name in ('DRAWING', 'BOTANICAL'):
-        for kind in ('CARRIER', 'PROFILE', 'TRACE', 'ENVELOPE'):
+        for kind in ('CARRIER', 'PROFILE'):
             key = name + '_' + kind
             entries[key] = getattr(trace, key)
     yield 'final class Rules {'
@@ -46,12 +45,15 @@ def rules():
 def inputs(classpath):
     from reference.send_public import fixture
     yield 'final class Inputs {'
+    yield f'static final String PAYLOAD = "{trace.PAYLOAD}";'
     for name in ('DRAWING', 'BOTANICAL'):
         openings, salt, _, wire = fixture(classpath, name == 'BOTANICAL')
         values = ','.join(json.dumps(s, ensure_ascii=False) for s in openings)
         yield 'static final String[] ' + name + ' = {' + values + '};'
         yield f'static final String {name}_SALT = "{salt.hex()}";'
         yield f'static final String {name}_WIRE = "{wire.hex()}";'
+        envelope = getattr(trace, name + '_ENVELOPE')
+        yield f'static final String {name}_ENVELOPE = "{envelope}";'
     yield '}'
 
 
@@ -61,6 +63,14 @@ def verify_layout(dex, sections, sender):
     if (len(dex) > 1024 * 1024 or not dex.startswith(b'dex\n') or b'LPublicReceiver;' not in dex
             or any((marker in dex) != sender for marker in (b'LInputs;', b'LPublicSender;'))):
         raise ValueError('Unexpected public DEX role')
+    # The receiver knows the public carrier allowlist and profile, but never the answers
+    # against which the host will check its independent computation.
+    if not sender:
+        folded = dex.lower()
+        for expected in (trace.DRAWING_TRACE, trace.BOTANICAL_TRACE, trace.DRAWING_ENVELOPE,
+                         trace.BOTANICAL_ENVELOPE, trace.PAYLOAD):
+            if expected.encode('ascii') in folded or bytes.fromhex(expected) in dex:
+                raise ValueError('Receiver contains an expected digest')
     for section in sections:
         opening, reply = section.split('\n\n', 1)
         if (opening.encode() in dex) != sender or reply.encode() in dex:

@@ -68,9 +68,8 @@ public final class PublicReceiver {
             }
         }
         String fingerprint = PublicPredictor.hex(sha(PublicPredictor.bytes(trace.append(']').toString())));
-        require(fingerprint.equals(botanical ? Rules.BOTANICAL_TRACE : Rules.DRAWING_TRACE));
-        String envelope = new PublicIntervals(sections).verify(botanical);
-        System.out.println("Verified " + fingerprint + " " + total + " " + stops + " " + envelope + " " + Rules.PAYLOAD);
+        String digests = new PublicIntervals(sections).verify(botanical);
+        System.out.println("Verified " + fingerprint + " " + total + " " + stops + " " + digests);
     }
 
     public static void main(String[] args) {

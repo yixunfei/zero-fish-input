@@ -48,6 +48,19 @@ class PublicArtTest(unittest.TestCase):
                     run.replay('test', None, None, reader_path, None, sample, profile, writer_path)
             stage.assert_not_called()
 
+    def test_reader_has_no_expected_prediction_envelope_or_plaintext_digests(self):
+        rules = '\n'.join(prepare.rules())
+        for allowed in (trace.DRAWING_CARRIER, trace.BOTANICAL_CARRIER, trace.DRAWING_PROFILE,
+                        trace.BOTANICAL_PROFILE, prepare.MODEL):
+            self.assertIn(allowed, rules)
+        for value in (trace.DRAWING_TRACE, trace.BOTANICAL_TRACE, trace.DRAWING_ENVELOPE,
+                      trace.BOTANICAL_ENVELOPE, trace.PAYLOAD):
+            self.assertNotIn(value, rules)
+            for leaked in (value.encode(), value.upper().encode(), bytes.fromhex(value)):
+                self.reader.write_bytes(b'dex\nLPublicReceiver;' + leaked)
+                with self.assertRaisesRegex(ValueError, 'expected digest'):
+                    run.check_role(self.reader, False)
+
     def test_generated_bytes_are_the_only_artifact_passed_to_a_fresh_receiver(self):
         raw = self.drawing()
         phases = []
@@ -223,6 +236,8 @@ class PublicArtTest(unittest.TestCase):
         for code, output in ((1, expected), (0, b''), (0, expected + b'\n'), (0, expected[:-2]),
                              (0, expected[:-1]), (0, expected[:-1] + b'\r\r\n'),
                              (0, expected.replace(b'410 0', b'410 4')),
+                             (0, expected.replace(trace.DRAWING_TRACE.encode(), trace.BOTANICAL_TRACE.encode())),
+                             (0, expected.replace(trace.PAYLOAD.encode(), trace.DRAWING_TRACE.encode())),
                              (0, expected.replace(trace.DRAWING_ENVELOPE.encode(), trace.BOTANICAL_ENVELOPE.encode()))):
             with self.assertRaises(ValueError):
                 run.validate('drawing', subprocess.CompletedProcess([], code, output))

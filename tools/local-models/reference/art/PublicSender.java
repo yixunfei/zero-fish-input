@@ -119,7 +119,8 @@ public final class PublicSender {
     }
 
     private byte[] generate(byte[] salt, byte[] wire) throws Exception {
-        Mac mapping = new PublicIntervals(sections).publicMapping(botanical, salt, wire);
+        Mac mapping = new PublicIntervals(sections).publicMapping(botanical, salt, wire,
+                botanical ? Inputs.BOTANICAL_ENVELOPE : Inputs.DRAWING_ENVELOPE, Inputs.PAYLOAD);
         advance();
         block(salt, null, 0);
         block(new byte[]{(byte)wire.length}, mapping, 1);
