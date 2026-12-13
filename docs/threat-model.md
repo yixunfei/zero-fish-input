@@ -91,8 +91,11 @@ before native cleanup wipes the storage, including after a Java exception.
 The recorder stops at release, interruption
 or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal
 release transfers a single closeable buffer to the caller. Digital silence is
-rejected before decoding. The consuming IME must revalidate the original editor
-binding and interaction before committing one transcript without learning.
+rejected before decoding. Shortening silent edges never extends recording or
+allocates another PCM buffer. Compaction clears the old tail immediately,
+and closing the buffer still wipes the entire array. The consuming IME must
+revalidate the original editor binding and interaction before committing
+one transcript without learning.
 The capture component has no network, workspace, provider attachment or storage
 port.
 

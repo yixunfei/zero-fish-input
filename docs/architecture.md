@@ -1099,7 +1099,11 @@ controllers authorize the route and send a bounded draft plus explicitly
 selected conversation turns. `LocalModels` owns the verified model store and
 the shared text and speech task reservation. It passes leased data files to
 the CPU runtime on a worker. The keyboard recorder produces one bounded PCM
-buffer for its SenseVoice frontend and recognizer. A synchronous JNI callback
+buffer for its SenseVoice frontend and recognizer. After a normal release,
+the worker shortens runs of digital zeros lasting at least one second at
+either end. It moves samples within that buffer in 10 ms filterbank steps
+and retains at least 100 ms. Quiet nonzero samples and internal pauses stay
+intact. The capture deadline applies before this step. A synchronous JNI callback
 binds the graph output to a bounded native buffer for one recognition call.
 Decoding reads that buffer directly, avoiding a full score copy into the IME
 heap. IME rendering and editor binding checks stay on the main thread.

@@ -76,8 +76,9 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
             if (size == samples.size) return DictationCaptureResult.TimedOut
             if (hold.stopped() != DictationHold.End.RELEASED) return resultWithoutAudio(hold)
             if (!hasAudibleSignal(samples, size)) return DictationCaptureResult.NoSpeech
+            val retained = trimDigitalSilence(samples, size)
             transferred = true
-            return DictationCaptureResult.Audio(samples, size)
+            return DictationCaptureResult.Audio(samples, retained)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return DictationCaptureResult.Cancelled
@@ -97,10 +98,10 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
     }
 
     private fun hasAudibleSignal(samples: ShortArray, count: Int): Boolean {
-        if (count < DICTATION_SAMPLE_RATE / 10) return false
+        if (count < MIN_CLIP) return false
         // SenseVoice produces tokens on digital silence. Require sustained nonzero energy
         // before offering the clip to the recognizer. This is a silence gate.
-        val window = DICTATION_SAMPLE_RATE / 100
+        val window = FRAME_SHIFT
         var audibleWindows = 0
         for (start in 0..count - window step window) {
             var energy = 0L
@@ -113,9 +114,33 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
         return false
     }
 
+    // Long zero tails distort SenseVoice output. Never remove quiet speech or an internal pause.
+    // Preserve the 10 ms filterbank grid so trimming never shifts the analysis windows.
+    private fun trimDigitalSilence(samples: ShortArray, count: Int): Int {
+        if (count < DICTATION_SAMPLE_RATE) return count
+        var first = 0
+        while (first < count && samples[first] == 0.toShort()) first++
+        var end = count
+        while (end > first && samples[end - 1] == 0.toShort()) end--
+        fun trim(zeros: Int, available: Int): Int {
+            if (zeros < DICTATION_SAMPLE_RATE) return 0
+            return minOf(zeros, available) / FRAME_SHIFT * FRAME_SHIFT
+        }
+        val start = trim(first, count - MIN_CLIP)
+        val limit = count - trim(count - end, count - start - MIN_CLIP)
+        val retained = limit - start
+        if (start > 0) {
+            samples.copyInto(samples, 0, start, limit)
+            samples.fill(0, retained, count)
+        }
+        return retained
+    }
+
     private companion object {
         const val SAMPLES_PER_READ = 320
         const val MIN_RMS = 48L
+        const val MIN_CLIP = DICTATION_SAMPLE_RATE / 10
+        const val FRAME_SHIFT = DICTATION_SAMPLE_RATE / 100
     }
 }
 

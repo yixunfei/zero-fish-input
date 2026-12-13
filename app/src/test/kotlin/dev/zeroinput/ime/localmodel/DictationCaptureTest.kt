@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -74,6 +75,57 @@ class DictationCaptureTest {
         assertSame(DictationCaptureResult.NoSpeech, result)
         assertTrue(microphone.closed)
         assertFalse(microphone.started)
+    }
+
+    @Test fun `digital padding is trimmed in place without changing faint samples or pauses`() {
+        val second = DICTATION_SAMPLE_RATE
+        val source = ShortArray(second * 6 + 131)
+        source[second + 1] = 1
+        source.fill(800, 2 * second, 2 * second + 1_600)
+        source[5 * second] = -1
+        val expected = source.copyOfRange(second, source.size - second)
+        val audio = capture(source)
+        audio.use {
+            assertEquals(expected.size, it.sampleCount)
+            assertArrayEquals(expected, it.samples.copyOf(it.sampleCount))
+            assertTrue(it.samples.copyOfRange(it.sampleCount, source.size).all { sample -> sample == 0.toShort() })
+        }
+        assertTrue(audio.samples.all { it == 0.toShort() })
+    }
+
+    @Test fun `subsecond zero edges and the rest of the clip remain intact`() {
+        val source = ShortArray(DICTATION_SAMPLE_RATE * 2 + 1_598)
+        source.fill(800, DICTATION_SAMPLE_RATE - 1, DICTATION_SAMPLE_RATE + 1_599)
+        capture(source).use {
+            assertEquals(source.size, it.sampleCount)
+            assertArrayEquals(source, it.samples.copyOf(it.sampleCount))
+        }
+    }
+
+    @Test fun `the shortest audible burst keeps a valid clip at either boundary`() {
+        for (start in listOf(0, 48_000)) {
+            val source = ShortArray(48_960)
+            source.fill(800, start, start + 960)
+            capture(source).use {
+                assertEquals(1_600, it.sampleCount)
+                assertEquals(960, it.samples.count { sample -> sample == 800.toShort() })
+            }
+        }
+    }
+
+    private fun capture(source: ShortArray): DictationCaptureResult.Audio {
+        val hold = DictationHold { 0L }
+        val microphone = object : DictationMicrophone {
+            override fun start() = Unit
+            override fun read(samples: ShortArray, offset: Int, maximum: Int): Int {
+                val size = minOf(source.size - offset, maximum)
+                if (size == 0) hold.release()
+                source.copyInto(samples, offset, offset, offset + size)
+                return size
+            }
+            override fun close() = Unit
+        }
+        return DictationCapture { microphone }.record(hold) { true } as DictationCaptureResult.Audio
     }
 
     @Test fun `losing the microphone after audible input closes it and discards the entire clip`() {

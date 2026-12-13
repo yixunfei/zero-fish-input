@@ -969,12 +969,14 @@ class LocalModelUiPlatformTest {
         fun idle() = !recording() && graph.localModels.worker.activeModelId() == null
         assertTrue("Granting microphone permission must leave the recorder idle", idle())
         val expected = "开放时间早上9点至下午5点。"
+        val longHold = InstrumentationRegistry.getArguments().getString("publicLocalSpeechLongHold") == "true"
         repeat(2) { attempt ->
             await(10_000) { editor.hasWindowFocus() && microphone() != null && idle() }
             withHeldMicrophone(microphone, ::recording) {
                 // The host streams the 5.6 s Mandarin fixture at 44.1 kHz in blocking mode.
                 instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_recording_ready", 1) })
-                SystemClock.sleep(6_200)
+                // Keep the first capture near the 30 s limit, then check a normal follow-up.
+                SystemClock.sleep(if (longHold && attempt == 0) 27_000 else 6_200)
                 assertTrue(recording())
                 onMain { assertTrue(editor.editor.text.toString() == expected.repeat(attempt)) }
             }

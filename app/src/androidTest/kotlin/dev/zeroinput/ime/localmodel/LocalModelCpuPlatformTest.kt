@@ -140,6 +140,27 @@ class LocalModelCpuPlatformTest {
         assertTrue(samples.all { it == 0.toShort() })
     }
 
+    @Test fun longSilentEdgesKeepThePublicMandarinTranscript() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("localModelSpeechProbe") == "true")
+        val model = fixture("model.int8.onnx", 239_233_841L,
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
+        val tokens = fixture("tokens.txt", 315_894L, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
+        val wave = fixture("zh.wav", 178_988L, "b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373")
+        val files = listOf(model, tokens)
+        for (before in listOf(0, 12, 24)) {
+            val pcm = paddedRecording(wave, before * DICTATION_SAMPLE_RATE, (24 - before) * DICTATION_SAMPLE_RATE)
+            checkTranscript(files, pcm, "sensevoice_silent_edges_$before", "开放时间早上9点至下午5点。")
+        }
+    }
+
+    private fun paddedRecording(wave: File, before: Int, after: Int): ShortArray {
+        val pcm = readPublicLocalModelPcm(wave)
+        return ShortArray(before + pcm.size + after).also {
+            pcm.copyInto(it, before)
+            pcm.fill(0)
+        }
+    }
+
     @Test fun reviewedSpeechSamplesPassThroughTheAndroidCaptureGate() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("localModelSpeechVariants") == "true")
         val model = fixture("model.int8.onnx", 239_233_841L,
@@ -148,23 +169,27 @@ class LocalModelCpuPlatformTest {
         val mandarin = fixture("zh-noise.wav", 178_988L, "9eef1dfce21cd34bd16e7c6b25b87282efba691ac7f1b52474d4c3470de72c0f")
         val cantonese = fixture("2024-07-17-yue.wav", 164_780L, "0960b2db54ae202071d250e6462fbf74a3c863f0e3e7f01273e4939c996875a0")
         val silence = fixture("silence.wav", 64_044L, "20eaebffe1816e0ffa6f7f854f5ef4ea80d5349faaf0ce1fec1b713e7fde58fa")
-        assertSame(DictationCaptureResult.NoSpeech, capturePcm(silence))
-        checkTranscript(listOf(model, tokens), mandarin, "sensevoice_mandarin_noise", "开放时间早上9点至下午5点。")
-        checkTranscript(listOf(model, tokens), cantonese, "sensevoice_cantonese", "呢几个字都表达唔到我想讲嘅意思。")
+        assertSame(DictationCaptureResult.NoSpeech, capturePcm(readPublicLocalModelPcm(silence)))
+        val files = listOf(model, tokens)
+        val zh = "开放时间早上9点至下午5点。"
+        val yue = "呢几个字都表达唔到我想讲嘅意思。"
+        checkTranscript(files, readPublicLocalModelPcm(mandarin), "sensevoice_mandarin_noise", zh)
+        checkTranscript(files, readPublicLocalModelPcm(cantonese), "sensevoice_cantonese", yue)
+        checkTranscript(files, paddedRecording(mandarin, 21_327, 321_081), "sensevoice_noise_edges", zh)
+        checkTranscript(files, paddedRecording(cantonese, 297_411, 16_357), "sensevoice_cantonese_edges", yue)
     }
 
-    private fun checkTranscript(files: List<File>, wave: File, caseId: String, expected: String) {
-        val capture = capturePcm(wave) as DictationCaptureResult.Audio
+    private fun checkTranscript(files: List<File>, pcm: ShortArray, caseId: String, expected: String) {
+        val capture = capturePcm(pcm) as DictationCaptureResult.Audio
         val text = capture.use {
             sample(caseId) { SenseVoiceRuntime().transcribe(files, it, LocalModelExecutor.Task(LocalModelCatalog.DICTATION_ID)) }
         }
-        assertEquals(expected, text)
+        assertTrue(caseId, expected == text)
         assertTrue(capture.samples.all { it == 0.toShort() })
     }
 
-    private fun capturePcm(wave: File): DictationCaptureResult {
+    private fun capturePcm(pcm: ShortArray): DictationCaptureResult {
         val hold = DictationHold { 0L }
-        val pcm = readPublicLocalModelPcm(wave)
         val source = object : DictationMicrophone {
             private var position = 0
             override fun start() = Unit
