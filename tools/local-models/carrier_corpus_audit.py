@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import unicodedata
 
+import brief_drawing_reference as drawing
 import compact_answer_reference as compact
 import context_question_reference as context
 import sectioned_reference as sections
@@ -30,6 +31,7 @@ IDENTIFIER = re.compile(r'[A-Za-z0-9\u0370-\u052f\uff10-\uff19\uff21-\uff3a\uff4
 HOMOGLYPHS = frozenset('ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοϲАВЕКМНОРСТУХаеорсухіј')
 IDENTIFIER_ASCII = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
 SHA256_HEX = re.compile('[0-9a-f]{64}')
+COMPACT_CONTEXTS = (compact.CONTEXT_PROFILE.hex(), drawing.PROFILE.hex())
 
 
 def audit_partition(layout, part_bytes=None):
@@ -118,7 +120,7 @@ def corpus(manifest):
     if 'part_bytes' in data and not isinstance(data['part_bytes'], list):
         raise ValueError('Expected an array for the authored byte partition')
     partition = audit_partition(layout, data.get('part_bytes'))
-    compact_context = data['profile'] == compact.CONTEXT_PROFILE.hex()
+    compact_context = data['profile'] in COMPACT_CONTEXTS
     if compact_context and (layout != AUTHORED_LAYOUT or partition != compact.PARTS):
         raise ValueError('The compact context profile requires its exact authored layout')
     if data['profile'] == compact.PROFILE.hex():
@@ -204,7 +206,7 @@ def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None, p
             sources_used.add(source)
             row['source_sha256'] = source
             row['echoed_sections'] = {role: echoed_sections(*blocks[role]) for role in ROLES}
-        if profile == compact.CONTEXT_PROFILE.hex():
+        if profile in COMPACT_CONTEXTS:
             # The model sees only each final situation and question, without titles or earlier facts.
             prompts = unordered_digest(context.cues(openings).values())
             if prompts in prompts_used:
@@ -244,7 +246,7 @@ def calibration_plan(data, digest, corpus_directory):
     if layout == AUTHORED_LAYOUT:
         result['calibration_sources'] = sorted(row['source_sha256'] for row in cases)
         result['calibration_echo_rates'] = echo_rates(cases)
-    if data['profile'] == compact.CONTEXT_PROFILE.hex():
+    if data['profile'] in COMPACT_CONTEXTS:
         result['calibration_prompts'] = sorted(row['prompt_sha256'] for row in cases)
     return result
 

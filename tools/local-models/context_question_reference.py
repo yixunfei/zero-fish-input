@@ -113,9 +113,9 @@ def validate_row(raw):
         seen.add(token)
 
 
-def header(model, opening):
+def header(model, opening, *, style=STYLE):
     prompt = situation(opening) + focused.question(opening)
-    return (model.trusted(SYSTEM) + model.tokenize(STYLE) + model.trusted(USER)
+    return (model.trusted(SYSTEM) + model.tokenize(style) + model.trusted(USER)
             + model.tokenize(prompt) + model.trusted(ASSISTANT))
 
 
@@ -157,7 +157,7 @@ class PublicSender:
         return self.last_stop == prefix
 
 
-def replay_section(model, prefix, body):
+def replay_section(model, prefix, body, *, make_header=header, guard_for=source_guard):
     """Recompute one visible section on an independent public reference session."""
     if model.plain_profile != QWEN_BASE:
         raise ValueError('Expected the matching public Qwen3 profile')
@@ -165,7 +165,7 @@ def replay_section(model, prefix, body):
     opening = front.removesuffix(PARAGRAPH_BREAK)
     if opening == front:
         raise ValueError('Unrecognized public opening')
-    yield from conditioned_replay(model, prefix, body, front, header(model, opening), source_guard(opening))
+    yield from conditioned_replay(model, prefix, body, front, make_header(model, opening), guard_for(opening))
 
 
 def conditioned_replay(model, prefix, body, front, header, guard):

@@ -108,6 +108,14 @@ class TestMandarinSource(unittest.TestCase):
         self.assertFalse(tuple(review_claims('## 素描\n我用彩色铅笔。', '可以试试彩铅。')))
         self.assertFalse(tuple(review_claims('## 素描\n用什么画好？', '可以试试铅笔。')))
 
+    def test_ink_reference_in_a_pencil_reply_is_flagged_only_for_review(self):
+        pencil = '## 雨后的路面\n怎样用铅笔画出路面湿润的感觉？'
+        reply = '在地面边缘用较浅的墨迹加深。'
+        self.assertIsNone(source_guard(pencil)(reply))
+        self.assertEqual(tuple(review_claims(pencil, reply)), ('possible-ink-switch',))
+        self.assertFalse(tuple(review_claims(pencil + '也可以用墨水。', reply)))
+        self.assertFalse(tuple(review_claims('## 书法\n纸上的字怎么处理？', reply)))
+
     def test_introduced_marking_procedure_requires_review_only_in_the_affected_section(self):
         opening = '## 归还工具\n把工具放回盒子。'
         self.assertFalse(list(review_claims(opening, '可以将路线标记在手机地图上。')))

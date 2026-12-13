@@ -492,8 +492,9 @@ template group labels that cross calibration and holdout. For `authored-eight`,
 it also checks the title syntax and rejects reused sets of exact source
 paragraphs even when titles or section order change.
 
-For the compact Mandarin situation-and-question profile, use the exact
-`compact_answer_reference.CONTEXT_PROFILE.hex()` and `authored-eight`.
+For compact Mandarin situations and questions, use `authored-eight` with
+the exact `compact_answer_reference.CONTEXT_PROFILE.hex()` or the separate
+`brief_drawing_reference.PROFILE.hex()` for the drawing experiment.
 Keep the original eight `part_bytes` values for the source binding or omit
 them to use the default. Payloads of 1–28, 29–92 and 93–156 bytes require
 88, 152 and 216 envelope bytes respectively. The report includes the
@@ -1913,6 +1914,56 @@ second answer suggested watercolour for a pencil exercise. The ordinary
 answers totalled 1,352 code points, versus 571 in the carrier. The pair
 fails the 20% length constraint. Neither document counts toward holdout
 evidence. This profile has no independent security or handset approval.
+
+### One-paragraph drawing replies
+
+The [drawing reference](brief_drawing_reference.py) is a host experiment
+using only public calibration inputs. It uses the same compact frame and
+eight source bindings. Its profile is
+`3b17a88677e00af455b1f3a03595758a9ffb46cf81c727bbdcdfcc02d2d948ec`.
+The model sees the final situation and question with a request to start
+with a drawing technique, explain it with an example and keep the reply
+to one paragraph of about 100 to 120 Chinese characters. This is a prompt
+target. Short answers are never padded.
+
+Both directions apply the original context filters before admitting a
+candidate. If the situation and question mention a recognized drawing
+medium, any recognized medium in the growing reply must belong to that
+set. The check uses the visible text including the proposed token, so
+word boundaries can cross tokens. A trailing 水彩 is allowed to continue
+as 水彩笔 when the latter is the only declared medium. A stop after 水彩
+alone cannot complete a sentence. The vocabulary includes aliases for
+colour pencils and oil paints. The filter also excludes line breaks,
+fullwidth parentheses and two explicit count expressions. The prompt,
+terms, aliases and exclusions are bound to the new profile. The receiver
+never guesses which predictor was used.
+
+Replaying the original sixth question on Windows Qwen3-0.6B with the
+original prompt reproduced the recorded path through the eighth decision.
+The token 粉 (99742) would complete 水粉 after 水. The new guard alone
+removed it from that row and retained 24 alternatives. This comparison
+isolates the guard. It does not recover the old carrier with new rules.
+Unrecognized terms and indirect contradictions still require human
+review. The earlier samples remain rejected.
+
+Two preliminary runs explain the length and paragraph choices. A request
+for 70 to 90 characters exhausted all eight sections in 305 predictions
+without carrying the full 25-byte public message. The ordinary control
+had 438 reply characters and substituted oil paint for watercolour.
+The longer prompt without the paragraph filter stopped after 67 predictions.
+A replay with the same public fixture confirmed a model stop after an
+extra parenthesized word count. The incomplete ending was rejected.
+
+With the one-paragraph filter and fresh public test randomness, the
+Qwen3-0.6B sender exhausted eight sections in 388 predictions (233.2 s).
+There was no carrier to authenticate. At the same prompt, all eight
+ordinary top-24 controls stopped naturally with seed 1301 per question.
+The 416 answer tokens produced 589 characters. A pencil answer mentioned
+ink marks. The sender now flags possible ink substitutions for review
+without changing the prediction rows. The reference tests with synthetic
+predictions cover the three envelope sizes and wrong-profile rejection.
+They do not establish real-model capacity. None of these calibration
+attempts counts towards the paired corpus.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

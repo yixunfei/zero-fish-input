@@ -75,13 +75,17 @@ def source_guard(opening):
     return guard
 
 
-# Sender review only. These signals do not filter token rows or change a frozen profile.
-_MEDIA = re.compile(r'水彩笔|水彩|水粉|油彩|油画颜料|丙烯颜料|彩色铅笔|彩铅|铅笔|炭笔|粉彩|油画棒')
-_MEDIUM_NAMES = {'油画颜料': '油彩', '彩色铅笔': '彩铅'}
+# The brief drawing experiment also binds this vocabulary to its own predictor.
+MEDIA = re.compile(r'水彩笔|水彩|水粉|油彩|油画颜料|丙烯颜料|彩色铅笔|彩铅|铅笔|炭笔|粉彩|油画棒')
+MEDIUM_NAMES = {'油画颜料': '油彩', '彩色铅笔': '彩铅'}
 
 
-def _media(text):
-    return {_MEDIUM_NAMES.get(term, term) for term in _MEDIA.findall(text)}
+def media(text):
+    return {MEDIUM_NAMES.get(term, term) for term in MEDIA.findall(text)}
+
+
+# Ink may describe a visual resemblance. Keep it in sender review only.
+_INK = re.compile(r'墨迹|墨水|墨汁|水墨|墨色|用墨')
 
 
 _REVIEW_TERMS = (
@@ -117,9 +121,11 @@ _SCHEDULE_CHANGE = re.compile(
 def review_claims(opening, body):
     """Flag possible new premises for human review, including conditional statements."""
     paragraph = opening.partition('\n')[2]
-    declared = _media(paragraph)
-    if declared and _media(body) - declared:
+    declared = media(paragraph)
+    if declared and media(body) - declared:
         yield 'new-art-medium'
+    if declared and _INK.search(body) and not _INK.search(paragraph):
+        yield 'possible-ink-switch'
     for category, terms in _REVIEW_TERMS:
         if any(term in body and term not in paragraph for term in terms):
             yield category
