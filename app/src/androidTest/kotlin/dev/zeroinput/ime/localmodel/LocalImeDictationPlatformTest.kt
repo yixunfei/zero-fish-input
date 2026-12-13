@@ -192,6 +192,31 @@ class LocalImeDictationPlatformTest {
         }
     }
 
+    @Test fun pendingDeletionPreventsASecondHoldFromOpeningTheMicrophone() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
+        withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, _ ->
+            val blocked = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val removed = CountDownLatch(1)
+            checkNotNull(models.verifyInstalled {
+                blocked.countDown()
+                resume.await(30, TimeUnit.SECONDS)
+            })
+            try {
+                assertTrue(blocked.await(15, TimeUnit.SECONDS))
+                val dictation = LocalImeDictation(app, models, main, { _, _ -> error("Unexpected capture state") },
+                    openMicrophone = { error("Unexpected microphone") })
+                instrumentation.runOnMainSync {
+                    models.remove(id) { if (it) removed.countDown() }
+                    dictation.begin({ true }) { error("Unexpected delivery") }
+                    assertNull(models.worker.activeModelId())
+                }
+            } finally { resume.countDown() }
+            assertTrue(removed.await(15, TimeUnit.SECONDS))
+            assertNull(models.store.installed(id))
+        }
+    }
+
     @Test fun publicMandarinCommitsOnceAndDiscardsRevokedResults() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
         withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->

@@ -14,6 +14,7 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -130,6 +131,8 @@ internal class LocalModels(
         LocalModelStore(File(context.noBackupFilesDir, "local-models"), catalog.values.flatMap { listOf(it.release) + it.previousReleases })
     }
     private val installations = AtomicReference<Map<String, LocalModelStore.Status>>(emptyMap())
+    // Storage can be busy hashing another model. Revoke inference before queuing deletion.
+    private val removing = ConcurrentHashMap.newKeySet<String>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val management = BoundedExecutors.singleThread("zeroinput-model-storage", 4, idleTimeoutMillis = 15_000)
     private val transfer = AtomicReference<LocalModelTransfer>()
@@ -142,7 +145,8 @@ internal class LocalModels(
 
     fun installedRelease(id: String): LocalModelRelease? = status(id)?.release
 
-    fun isInstalled(id: String): Boolean = status(id)?.let { it.release != null && !it.failedCheck } == true
+    fun isInstalled(id: String): Boolean =
+        id !in removing && status(id)?.let { it.release != null && !it.failedCheck } == true
 
     fun refresh() {
         try { management.execute(::reload) } catch (_: RejectedExecutionException) { /* Refresh on the next foreground request. */ }
@@ -170,21 +174,30 @@ internal class LocalModels(
     }
 
     fun acquireForInference(id: String, task: LocalModelExecutor.Task): LocalModelStore.Lease? {
-        val lease = store.acquire(id) { task.cancelled }
+        // A request may have passed its initial eligibility check before remove() cancelled the worker.
+        if (id in removing) return null
+        val lease = store.acquire(id) { task.cancelled || id in removing }
         if (lease == null) refresh()
         return lease
     }
 
     fun remove(id: String, completed: (Boolean) -> Unit) {
         require(id in catalog)
+        if (!removing.add(id)) return completed(false)
         worker.cancel(id)
+        listeners.forEach { it() }
+        fun finish(removed: Boolean) {
+            removing.remove(id)
+            if (!removed) listeners.forEach { it() }
+            completed(removed)
+        }
         try {
             management.execute {
                 val removed = runCatching { store.remove(id) }.isSuccess
                 reload()
-                completed(removed)
+                finish(removed)
             }
-        } catch (_: RejectedExecutionException) { completed(false) }
+        } catch (_: RejectedExecutionException) { finish(false) }
     }
 
     fun observe(listener: () -> Unit): AutoCloseable {

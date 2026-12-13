@@ -30,6 +30,63 @@ class LocalModelLifecyclePlatformTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
 
+    @Test fun deletionBlocksNewReadersBeforeStorageCanRun() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalLifecycleProbe") == "true")
+        val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "local-removal-").toFile()
+        val isolated = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir(): File = root
+        }
+        try {
+            LocalModels(isolated).use { models ->
+                val installed = install(models)
+                val id = LocalModelCatalog.QWEN_06_ID
+                val other = LocalModelCatalog.QWEN_17_ID
+                val blocked = CountDownLatch(1)
+                val resume = CountDownLatch(1)
+                val result = CompletableFuture<Boolean>()
+                val pinned = checkNotNull(models.store.acquire(id) { false })
+                pinned.use {
+                    checkNotNull(models.verifyInstalled {
+                        blocked.countDown()
+                        resume.await(60, TimeUnit.SECONDS)
+                    })
+                    try {
+                        assertTrue(blocked.await(60, TimeUnit.SECONDS))
+                        models.remove(id) { result.complete(it) }
+                        assertFalse(result.isDone)
+                        assertFalse("Pending deletion still permits inference", models.isInstalled(id))
+                        assertTrue(models.installedChatModels().single().release.id == other)
+                        val request = LocalTextRequest(id, AiAction.ASK, "What is the capital of France?")
+                        try {
+                            models.generate(request) {}.cancel()
+                            throw AssertionError("Accepted a new request during deletion")
+                        } catch (_: AiProviderError.Configuration) { /* No model available. */ }
+                        val stale = LocalModelExecutor.Task(id)
+                        models.acquireForInference(id, stale)?.use { throw AssertionError("Late lease") }
+                        val duplicate = CompletableFuture<Boolean>()
+                        models.remove(id) { duplicate.complete(it) }
+                        assertFalse(duplicate.get(2, TimeUnit.SECONDS))
+                        // Saturate the storage queue. A rejected removal must restore the other model.
+                        repeat(4) { models.refresh() }
+                        val rejected = CompletableFuture<Boolean>()
+                        models.remove(other) { rejected.complete(it) }
+                        assertFalse(rejected.get(2, TimeUnit.SECONDS))
+                        assertTrue(models.isInstalled(other))
+                        assertFalse(models.isInstalled(id))
+                    } finally {
+                        resume.countDown()
+                    }
+                    assertTrue(result.get(20, TimeUnit.SECONDS))
+                    assertFalse(models.isInstalled(id))
+                    assertTrue(pinned.files.single().exists())
+                }
+                assertFalse(installed.getValue(id).exists())
+                answer(models, other, null, installed)
+                assertReadersClosed(installed.values)
+            }
+        } finally { assertTrue(root.deleteRecursively()) }
+    }
+
     @Test fun terminalCallbacksCanSwitchModelsAndRetryAfterLowMemory() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalLifecycleProbe") == "true")
         val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "local-retry-").toFile()
