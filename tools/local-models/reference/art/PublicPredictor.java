@@ -1,6 +1,7 @@
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.security.MessageDigest;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.*;
 
@@ -44,8 +45,23 @@ final class PublicPredictor implements AutoCloseable {
         return out;
     }
 
+    static void checkModel(File model) throws Exception {
+        if (!model.isFile() || model.length() != 396705472L) throw new IOException("Missing public model");
+        MessageDigest hash = MessageDigest.getInstance("SHA-256");
+        byte[] block = new byte[65536];
+        try (InputStream stream = new FileInputStream(model)) {
+            int length;
+            while ((length = stream.read(block)) != -1) hash.update(block, 0, length);
+        }
+        if (!hex(hash.digest()).equals(Rules.MODEL)) throw new IOException("Unexpected public model");
+    }
+
     PublicPredictor() throws IOException {
-        child = new ProcessBuilder("./probe", "public.gguf").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        this("./probe", "public.gguf");
+    }
+
+    PublicPredictor(String probe, String weights) throws IOException {
+        child = new ProcessBuilder(probe, weights).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         replies = new BufferedReader(new InputStreamReader(child.getInputStream(), StandardCharsets.US_ASCII));
         requests = new BufferedWriter(new OutputStreamWriter(child.getOutputStream(), StandardCharsets.US_ASCII));
     }
@@ -93,6 +109,12 @@ final class PublicPredictor implements AutoCloseable {
             result.add(index < 0 ? m.group() : Rules.NAMES[index]);
         }
         return result;
+    }
+
+    static boolean validCue(String text) {
+        if (!PROSE.matcher(text).matches() || Section.REPEATED.matcher(text).find()) return false;
+        for (Pattern blocked : BLOCKED) if (blocked.matcher(text).find()) return false;
+        return true;
     }
 
     static final class Section {

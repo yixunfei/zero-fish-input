@@ -7,6 +7,49 @@ All three public samples failed factual review. A successful run shows agreement
 for the selected sample only. The probe,
 credential fixture and reference kernels stay out of the application.
 
+## Previously unseen public messages
+
+The [independent receipt contract](public-receipt.md) reuses the compact
+Mandarin context profile. Build the current probe below with both incremental
+prediction and batch replay. Use the existing Debug security and IME classes
+and a matching ordinary Debug APK. Keep these experiments on dedicated
+offline test devices. No personal data or user credentials are accepted by
+the Python commands.
+
+Set `$model` to the pinned public model, `$hostProbe` to the host executable,
+`$probe` to the matching Android executable, `$apk` to the Debug APK and
+`$writerSerial` and `$readerSerial` to distinct offline devices of that ABI.
+Use fresh directories and stop on any nonzero exit.
+
+```powershell
+$ref = 'tools/local-models/reference'
+$out = 'build/public-fresh'
+python -I -S -B "$ref/art/build_fresh.py" "$out/host"
+python -I -S -B "$ref/art/check_fresh.py" "$out/host"
+python -I -S -B "$ref/art/fresh.py" --build "$out/host" --model $model --probe $hostProbe
+python -I -S -B "$ref/art/build_fresh.py" "$out/android" --android
+python -I -S -B "$ref/art/fresh.py" --build "$out/android" --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --scene 3 --negative
+python -I -S -B "$ref/art/fresh.py" --build "$out/android" --model $model --probe $probe --apk $apk --sender $readerSerial --reader $writerSerial --scene 9
+```
+
+Build the reader first. Its digest covers the DEX or concatenated JVM
+classes in filename order. The judge chooses a public issue number, a
+random 16-byte credential identifier and 1–156 random bytes (default 25)
+after checking the reader. Scenes 0–11 cover everyday descriptions,
+times, objects and notices. They share drawing questions and do not count
+as independent quality evidence. The sender generates its own salts and
+nonce. The receiver reads only the credential identifier and a big-endian
+u16 length followed by exact visible UTF-8. Both roles run in fresh
+directories. Binary input and hex output stay in pipes. The judge checks
+the openings and compares the original bytes after receipt.
+
+Require a delivery record and successful exit. With `--negative`, also
+require four silent rejections (wrong credential, changed heading, body
+and tail), an injected one-step capacity limit and cancellation after the
+first prediction. No extra attempts are made. Elapsed process times
+exclude file staging. This is a reference tool with a research timeout,
+outside the IME and its operation deadlines.
+
 ## Build
 
 Use a trusted local checkout and a dedicated offline Android test device

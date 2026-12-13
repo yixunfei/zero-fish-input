@@ -19,15 +19,18 @@ import mandarin_source_reference as mandarin
 from model_interval_rows import exponential_masses
 
 
-def rules():
+def rules(*, fresh=False):
     # No sender paths, probability rows, model outputs, salts, or lengths from the sample.
     entries = dict(MODEL=MODEL, SYSTEM=context.SYSTEM, USER=context.USER, ASSISTANT=context.ASSISTANT,
                    DRAWING=context.STYLE, BOTANICAL=brief.STYLE, PROSE=mandarin.PROSE.pattern,
                    MEDIA=mandarin.MEDIA.pattern, SENTENCES=context.SENTENCES.pattern)
-    for name in ('DRAWING', 'BOTANICAL'):
-        for kind in ('CARRIER', 'PROFILE'):
-            key = name + '_' + kind
-            entries[key] = getattr(trace, key)
+    if fresh:
+        entries.update(DRAWING_PROFILE=trace.DRAWING_PROFILE, TITLE=topic.AUTHORED_TITLE_PATTERN.pattern)
+    else:
+        for name in ('DRAWING', 'BOTANICAL'):
+            for kind in ('CARRIER', 'PROFILE'):
+                key = name + '_' + kind
+                entries[key] = getattr(trace, key)
     yield 'final class Rules {'
     for name, value in entries.items():
         yield f'static final String {name} = {json.dumps(value, ensure_ascii=False)};'
@@ -92,7 +95,7 @@ def prepare(output, home, sdk, *, sender_classpath=None, boundary_hashes=None):
         if sender_classpath is not None:
             source = build / 'Inputs.java'
             source.write_text('\n'.join(inputs(sender_classpath)), encoding='utf-8')
-            extra.extend((source, HERE / 'PublicSender.java'))
+            extra.extend((source, HERE / 'PublicSender.java', HERE / 'CompactWriter.java'))
         if boundary_hashes is not None:
             boundary = build / 'BoundaryRules.java'
             values = ','.join(map(json.dumps, sorted(boundary_hashes)))
@@ -102,7 +105,7 @@ def prepare(output, home, sdk, *, sender_classpath=None, boundary_hashes=None):
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', cp, '-d', build, ROOT / 'tools/themed-verse/CompactSevenReview.java',
                         generated, HERE / 'PublicReceiver.java', HERE / 'PublicPredictor.java',
-                        HERE / 'PublicIntervals.java', *extra], check=True, timeout=60)
+                        HERE / 'CompactIntervals.java', HERE / 'PublicIntervals.java', *extra], check=True, timeout=60)
         subprocess.run([d8, '--min-api', '26', '--lib', sdk / 'platforms/android-36/android.jar',
                         '--output', output, *sorted(build.glob('*.class'))], check=True, timeout=120)
     dex = (output / 'classes.dex').read_bytes()

@@ -16,15 +16,7 @@ public final class PublicReceiver {
     }
 
     static void checkModel() throws Exception {
-        File model = new File("public.gguf");
-        require(model.length() == 396705472L);
-        MessageDigest hash = MessageDigest.getInstance("SHA-256");
-        byte[] block = new byte[65536];
-        try (InputStream stream = new FileInputStream(model)) {
-            int length;
-            while ((length = stream.read(block)) != -1) hash.update(block, 0, length);
-        }
-        require(PublicPredictor.hex(hash.digest()).equals(Rules.MODEL));
+        PublicPredictor.checkModel(new File("public.gguf"));
     }
 
     private static String numbers(int[] row) {
