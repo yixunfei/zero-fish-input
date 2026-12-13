@@ -129,6 +129,20 @@ drafts or device content. The transport validates each redirect and requires
 unambiguous range and encoding headers. Each HTTP call is bounded by the time
 remaining in the 45-minute transfer window and the normal per-call limit.
 
+For a project release the first range starts from the pinned GitHub URL.
+Only a permitted redirect followed by valid range headers allows further
+ranges of that open file to use the same asset URL. The URL remains in
+memory only. Reuse requires a single parseable UTC expiry (`se`) more
+than 90 seconds away. The monotonic window ends 90 seconds before that
+expiry or after 30 minutes, whichever comes first. Reads do not extend
+the window. Every GET still requires the server to authorize it. The next
+range after local expiry starts at the pinned release again. File changes, closure and a new
+confirmation always start fresh. The asset cannot redirect again. This
+does not authorize retry on failure or resumption after leaving the page.
+Hugging Face redirects remain specific to the requested range. Each range
+still requires independent length, encoding and offset checks. Publication
+still requires all file digests and the model metadata checks.
+
 | Source | Revision | Bytes | License |
 | --- | --- | ---: | --- |
 | `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | `2365baeacb507f821a0c8120fcee3d484dba7a07` | 239,549,735 | FunASR Model Open Source License 1.1 |

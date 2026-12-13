@@ -208,26 +208,30 @@ class LocalModelDownloadPlatformTest {
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
             val download = context.getString(R.string.local_model_download_named, entry.name)
             val cancel = context.getString(R.string.local_model_cancel_named, entry.name)
+            var percent = 0
             fun checkStillDownloading() {
-                if (onMain { views().any { it.isEnabled && it.contentDescription == download } } &&
-                    !models.isInstalled(entry.release.id)) {
-                    val timeout = context.getString(R.string.local_model_download_timed_out)
-                    check(!onMain { views().filterIsInstance<TextView>().any { it.text.toString() == timeout } }) {
-                        "Settings reported a download timeout"
+                var failure: String? = null
+                instrumentation.runOnMainSync {
+                    percent = maxOf(percent, views().filterIsInstance<LinearProgressIndicator>()
+                        .maxOfOrNull { it.progress } ?: 0)
+                    if (views().any { it.isEnabled && it.contentDescription == download } &&
+                        !models.isInstalled(entry.release.id)) {
+                        failure = downloadFailure()
                     }
-                    error("The download stopped before installation")
                 }
+                check(failure == null) { "Settings reported $failure at $percent%" }
             }
             press { button -> button.contentDescription == download }
             assertFalse(models.isInstalled(entry.release.id))
             press { button -> button.text == context.getString(R.string.local_model_accept_download) }
             await(120_000) {
                 checkStillDownloading()
-                onMain { views().filterIsInstance<LinearProgressIndicator>().any { it.progress in 1..99 } }
+                percent in 1..99
             }
             press { button -> button.contentDescription == cancel }
             await(20_000) { onMain { views().filterIsInstance<Button>().any { it.isEnabled && it.contentDescription == download } } }
             assertFalse(models.isInstalled(entry.release.id))
+            percent = 0
             press { button -> button.contentDescription == download }
             press { button -> button.text == context.getString(R.string.local_model_accept_download) }
             await(46 * 60_000L) {
@@ -240,6 +244,21 @@ class LocalModelDownloadPlatformTest {
             val keep = InstrumentationRegistry.getArguments().getString("keepPublicModel") == "true"
             if (!keep) delete(entry)
         }
+    }
+
+    private fun downloadFailure(): String {
+        val reasons = mapOf(
+            R.string.local_model_download_timed_out to "a download timeout",
+            R.string.local_model_source_unavailable to "an unavailable source",
+            R.string.local_model_verification_failed to "a verification failure",
+            R.string.local_model_no_space to "insufficient storage",
+            R.string.local_model_download_failed to "an installation failure",
+            R.string.local_model_download_cancelled to "cancellation",
+        )
+        return reasons.entries.firstOrNull { (id, _) ->
+            val expected = context.getString(id)
+            views().filterIsInstance<TextView>().any { it.text.toString() == expected }
+        }?.value ?: "an unexpected stop"
     }
 
     private fun delete(entry: LocalModelEntry) {

@@ -11,6 +11,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.Proxy
+import java.time.Duration
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -75,6 +78,8 @@ internal class LocalModelRangeReply(
 
 /** Explicit requests for the approved public model files. */
 internal class LocalModelDownloadTransport(
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val utcNow: () -> Instant = Instant::now,
     private val request: (address: String, from: Long, until: Long, transfer: LocalModelTransfer) -> LocalModelRangeReply =
         PublicModelRequests()::get,
 ) {
@@ -84,6 +89,9 @@ internal class LocalModelDownloadTransport(
             private var until = 0L
             private var response: LocalModelRangeReply? = null
             private var closed = false
+            // A validated GitHub asset is scoped to this open file. HF links can be range-specific.
+            private var asset: HttpUrl? = null
+            private var expires = 0L
 
             override fun read(): Int {
                 val single = ByteArray(1)
@@ -97,9 +105,18 @@ internal class LocalModelDownloadTransport(
                 transfer.checkActive()
                 if (offset == until) {
                     finishChunk()
-                    if (offset == file.bytes) return -1
+                    if (offset == file.bytes) {
+                        asset = null
+                        return -1
+                    }
                     until = minOf(offset + RANGE_BYTES, file.bytes)
-                    response = requestRange(source, file, offset, until, transfer)
+                    val now = nanoTime()
+                    if (now - expires >= 0) asset = null
+                    response = requestRange(source, file, offset, until, transfer, asset) { verified ->
+                        val lifetime = assetLifetime(verified)
+                        asset = verified.takeIf { lifetime > 0 }
+                        expires = now + lifetime
+                    }
                 }
                 val input = checkNotNull(response).input
                 val size = sourceIo { input.read(bytes, start, minOf(count.toLong(), until - offset).toInt()) }
@@ -123,12 +140,24 @@ internal class LocalModelDownloadTransport(
                 }
             }
 
-            override fun close() { closed = true; closeResponse() }
+            override fun close() {
+                closed = true
+                asset = null
+                closeResponse()
+            }
         }
 
+    // The server still authorizes each GET. Expiry only shortens local reuse, never grants access.
+    private fun assetLifetime(address: HttpUrl): Long {
+        val value = address.queryParameterValues("se").singleOrNull() ?: return 0
+        val expiry = try { Instant.parse(value) } catch (_: DateTimeParseException) { return 0 }
+        val seconds = Duration.between(utcNow(), expiry).seconds - 90
+        return TimeUnit.SECONDS.toNanos(seconds.coerceIn(0, 30 * 60L))
+    }
+
     private fun requestRange(source: LocalModelSource, file: LocalModelFile, from: Long, until: Long,
-        transfer: LocalModelTransfer): LocalModelRangeReply {
-        var address = source.url(file)
+        transfer: LocalModelTransfer, asset: HttpUrl?, remember: (HttpUrl) -> Unit): LocalModelRangeReply {
+        var address = asset ?: source.url(file)
         repeat(4) { hop ->
             transfer.checkActive()
             val response = sourceIo { request(address.toString(), from, until, transfer) }
@@ -144,7 +173,11 @@ internal class LocalModelDownloadTransport(
                 val entireSmallFile = response.code == 200 && from == 0L && until == file.bytes &&
                     file.bytes <= RANGE_BYTES && response.ranges.isEmpty()
                 val identity = response.encodings.isEmpty() || response.encodings.singleOrNull()?.equals("identity", ignoreCase = true) == true
-                if ((expectedRange || entireSmallFile) && (response.length < 0 || response.length == length) && identity) return response
+                if ((expectedRange || entireSmallFile) && (response.length < 0 || response.length == length) && identity) {
+                    // Only the approved single hop can issue a new asset. Reads never extend its life.
+                    if (source.projectRelease && hop == 1) remember(address)
+                    return response
+                }
                 response.close()
                 transfer.disconnect()
                 if (response.code !in 200..299) throw ModelSourceUnavailable()

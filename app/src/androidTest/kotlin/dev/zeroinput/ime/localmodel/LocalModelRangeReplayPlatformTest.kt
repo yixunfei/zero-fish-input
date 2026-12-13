@@ -168,8 +168,21 @@ class LocalModelRangeReplayPlatformTest {
     private fun replay(store: LocalModelStore, entry: LocalModelEntry, transfer: LocalModelTransfer,
         damaged: LocalModelFile? = null, progress: (Long) -> Unit) {
         val source = checkNotNull(entry.source)
-        val reader = LocalModelDownloadTransport { address, start, until, _ ->
-            val spec = entry.release.files.single { source.url(it).toString() == address }
+        // Keep the public fixture inside one reuse window, independent of emulator speed.
+        val origins = entry.release.files.associateBy { source.url(it).toString() }
+        val assets = mutableMapOf<String, LocalModelFile>()
+        val reader = LocalModelDownloadTransport(nanoTime = { 0L }, utcNow = { java.time.Instant.EPOCH }) { address, start, until, _ ->
+            val origin = origins[address]
+            if (source.projectRelease && origin != null) {
+                assertEquals(0L, start)
+                val asset = "https://release-assets.githubusercontent.com/github-production-release-asset/" +
+                    "1358954728/${java.util.UUID.nameUUIDFromBytes(origin.name.toByteArray())}?se=1970-01-01T00:45:00Z"
+                assertNull(assets.put(asset, origin))
+                return@LocalModelDownloadTransport LocalModelRangeReply(
+                    302, 0, byteArrayOf().inputStream(), locations = listOf(asset),
+                )
+            }
+            val spec = if (source.projectRelease) assets.getValue(address) else checkNotNull(origin)
             val fixture = fixtureRoot.resolve(spec.name)
             assertEquals(spec.bytes, fixture.length())
             val size = until - start
@@ -186,6 +199,7 @@ class LocalModelRangeReplayPlatformTest {
                 null -> Unit
             }
         }, transfer::isStopped, progress)
+        if (source.projectRelease) assertEquals(entry.release.files.toSet(), assets.values.toSet())
     }
 
     private fun exerciseText(entry: LocalModelEntry, template: LocalChatTemplate, files: List<File>) {

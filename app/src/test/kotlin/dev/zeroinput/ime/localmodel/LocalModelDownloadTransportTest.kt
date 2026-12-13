@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 
@@ -12,6 +13,113 @@ class LocalModelDownloadTransportTest {
     private val source = checkNotNull(LocalModelCatalog.entries.first().source)
     private val file = LocalModelFile("tokens.txt", 4, "0".repeat(64))
     private val bytes = byteArrayOf(1, 2, 3, 4)
+    private val project = checkNotNull(LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }.source)
+    private val cdnFile = "https://release-assets.githubusercontent.com/github-production-release-asset/" +
+        "1358954728/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa?sig=public"
+    private val epoch = Instant.parse("2026-12-13T12:00:00Z")
+    private val asset = "$cdnFile&se=2026-12-13T12%3A03%3A30Z"
+    private val chunk = 8 * 1024 * 1024
+    private val large = LocalModelFile("test.gguf", 2L * chunk + 1, "0".repeat(64))
+
+    private fun redirectTo(url: String) =
+        LocalModelRangeReply(302, 0, byteArrayOf().inputStream(), locations = listOf(url))
+
+    private fun range(from: Long, until: Long) = LocalModelRangeReply(
+        206, until - from, ByteArray((until - from).toInt()).inputStream(),
+        ranges = listOf("bytes $from-${until - 1}/${large.bytes}"),
+    )
+
+    @Test fun projectAssetIsBoundToOneOpenFileAndExpiresFromTheInitialRequest() {
+        val first = project.url(large).toString()
+        var now = 0L
+        val calls = mutableListOf<Pair<String, Long>>()
+        val transport = LocalModelDownloadTransport(nanoTime = { now }, utcNow = { epoch }) { address, from, until, _ ->
+            calls += address to from
+            if (address == asset) range(from, until) else redirectTo(asset)
+        }
+        val transfer = LocalModelTransfer()
+        val buffer = ByteArray(chunk)
+        transport.open(project, large, transfer).use {
+            assertEquals(chunk, it.read(buffer))
+            now = TimeUnit.SECONDS.toNanos(119)
+            assertEquals(chunk, it.read(buffer))
+            now = TimeUnit.MINUTES.toNanos(2)
+            assertEquals(0, it.read())
+            assertEquals(-1, it.read())
+        }
+        transport.open(project, large, transfer).use { assertEquals(0, it.read()) }
+        val other = large.copy(name = "other.gguf")
+        transport.open(project, other, transfer).use { assertEquals(0, it.read()) }
+        assertEquals(listOf(
+            first to 0L, asset to 0L, asset to chunk.toLong(),
+            first to 2L * chunk, asset to 2L * chunk,
+            first to 0L, asset to 0L, project.url(other).toString() to 0L, asset to 0L,
+        ), calls)
+    }
+
+    @Test fun onlyAnUnambiguousFutureExpiryAllowsReuseAndNeverBeyondThirtyMinutes() {
+        val first = project.url(large).toString()
+        val far = "$cdnFile&se=2026-12-13T18:00:00Z"
+        val buffer = ByteArray(chunk)
+        for (location in listOf(cdnFile, "$cdnFile&se=invalid", "$asset&se=2026-12-13T12:10:00Z",
+            "$cdnFile&se=2026-12-13T11:59:59Z", "$cdnFile&se=2026-12-13T12:01:30Z", far)) {
+            val calls = mutableListOf<String>()
+            var now = 0L
+            val transport = LocalModelDownloadTransport(nanoTime = { now }, utcNow = { epoch }) { address, from, until, _ ->
+                calls += address
+                if (address == first) redirectTo(location) else range(from, until)
+            }
+            transport.open(project, large, LocalModelTransfer()).use {
+                assertEquals(chunk, it.read(buffer))
+                now = TimeUnit.MINUTES.toNanos(29)
+                assertEquals(chunk, it.read(buffer))
+                assertEquals(if (location == far) 1 else 2, calls.count { it == first })
+                now = TimeUnit.MINUTES.toNanos(30)
+                assertEquals(0, it.read())
+                assertEquals(first, calls[calls.size - 2])
+            }
+        }
+    }
+
+    @Test fun subsequentAssetRangeCannotRedirectChangeBoundsOrRetryOnFailure() {
+        val first = project.url(large).toString()
+        for (bad in listOf(redirectTo(asset), range(0, chunk.toLong()), reply(403))) {
+            val addresses = mutableListOf<String>()
+            val transport = LocalModelDownloadTransport(utcNow = { epoch }) { address, from, until, _ ->
+                addresses += address
+                when {
+                    address == first -> redirectTo(asset)
+                    from == 0L -> range(from, until)
+                    else -> bad
+                }
+            }
+            transport.open(project, large, LocalModelTransfer()).use {
+                assertEquals(chunk, it.read(ByteArray(chunk)))
+                val error = if (bad.code == 403) ModelSourceUnavailable::class.java else UnverifiedModelResponse::class.java
+                assertThrows(error) { it.read() }
+            }
+            assertEquals(listOf(first, asset, asset), addresses)
+        }
+    }
+
+    @Test fun huggingFaceRequestsANewLocationPerRange() {
+        val first = source.url(large).toString()
+        val cdn = "https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture"
+        val addresses = mutableListOf<String>()
+        val transport = LocalModelDownloadTransport { address, from, until, _ ->
+            addresses += address
+            if (address == first) redirectTo("$cdn?start=$from") else range(from, until)
+        }
+        val transfer = LocalModelTransfer()
+        transport.open(source, large, transfer).use {
+            val buffer = ByteArray(chunk)
+            assertEquals(chunk, it.read(buffer))
+            assertEquals(chunk, it.read(buffer))
+            transfer.cancel()
+            assertThrows(CancellationException::class.java) { it.read() }
+        }
+        assertEquals(listOf(first, "$cdn?start=0", first, "$cdn?start=$chunk"), addresses)
+    }
 
     @Test fun pinnedCacheRedirectPreservesTheExactPublicRange() {
         val first = source.url(file).toString()
