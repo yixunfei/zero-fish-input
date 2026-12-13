@@ -1965,6 +1965,46 @@ predictions cover the three envelope sizes and wrong-profile rejection.
 They do not establish real-model capacity. None of these calibration
 attempts counts towards the paired corpus.
 
+### Measuring capacity on a public path
+
+The [host counter](rolling_capacity.py) receives the visible section,
+block index, candidate count, selected frequency and completion decision
+after each interval update. It keeps only aggregate counters. At a section
+transition, the next token belongs to the new section even if it continues
+the previous block. An explicit model stop contributes no token. A forced
+token narrows no interval. Completing the final sentence after the last
+block carries no bits and is excluded.
+
+For a selected frequency `w`, the interval shrinks by a factor of
+`w / 65536`. The counter sums `log2(65536 / w)` for the realized path.
+Only the exact integer boundary check completes a block. For each
+completed block, any shrinkage beyond its target is spent at the boundary
+and does not transfer to the next block. For unresolved blocks the report
+sums the remaining positive difference between target and shrinkage.
+This is a lower bound on further shrinkage along that path. A narrow
+interval can still straddle a boundary. It is neither a count of recoverable
+secret bits nor a prediction for a new message. Floating point values
+in this report never influence prediction, token choice or authentication.
+
+Both compact public experiments required 840 bits (16 salt bytes, one
+length byte and 88 authenticated bytes). The earlier frozen drawing
+vector used 401 interval tokens and one final sentence token. It spent
+13.56 of its 853.56 bits at block boundaries. The instrumented sender
+reconstructed exactly the same bytes after independent Rust and JVM
+authentication.
+
+Replaying the unsuccessful one-paragraph fixture with its original
+public salt and authenticated test frame produced the same 388 model
+decisions, including eight natural stops. None of the 380 selected
+tokens was forced. The sections supplied 73.95, 62.80, 72.87, 115.28,
+98.67, 95.88, 154.13 and 106.78 bits respectively. Completed blocks
+accounted for 744 bits plus 17.69 bits of boundary overhead. Only six
+tokens were available for the final 96-bit block. They supplied 18.66
+bits, leaving at least 77.34 bits of shrinkage. Even all 780.35 bits
+of this path would fall short of 840. The partial text preserved the
+watercolour medium but recommended the pasted-on reflections and paper
+texture the questions sought to avoid. It is ineligible on both grounds.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

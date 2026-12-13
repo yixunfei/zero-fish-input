@@ -60,7 +60,7 @@ def identified(low, high, scale):
     return lower if lower == upper else None
 
 
-def encode_block(data, predict, prefix=(), key=None, layer=0):
+def encode_block(data, predict, prefix=(), key=None, layer=0, *, observe=None):
     if not 1 <= len(data) <= MAX_WIRE_BYTES:
         raise ValueError('Invalid fixture block size')
     scale = 1 << (8 * len(data))
@@ -78,7 +78,10 @@ def encode_block(data, predict, prefix=(), key=None, layer=0):
                 low, high = refine(low, high, start, weight)
                 break
             start += weight
-        if identified(low, high, scale) == value:
+        complete = identified(low, high, scale) == value
+        if observe is not None:
+            observe(layer, len(row), weight, complete)
+        if complete:
             return tuple(emitted)
     raise CarrierCapacityError('Fixture exceeds token budget')
 

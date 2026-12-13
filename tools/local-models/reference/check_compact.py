@@ -12,6 +12,7 @@ from prepare_host import HERE, ROOT, classpath
 import compact_answer_reference as compact
 import context_question_reference as context
 from context_trace import RecordedPath, verify as verify_trace
+from rolling_capacity import Capacity
 from test_locked_answer_reference import PublicRows, Replay, SOURCES, REPLIES
 
 
@@ -45,9 +46,15 @@ def verify_recorded_context(derive, authenticate, open_rust):
             raise ValueError('Changed public source binding')
         return recovered['wire']
 
-    rebuilt = compact._encode(openings, RecordedPath(records), compact.CONTEXT_PROFILE, recovered['salt'], derive, seal)
+    capacity = Capacity(compact.partition(len(recovered['wire']), compact.PARTS))
+    rebuilt = compact._encode(openings, RecordedPath(records), compact.CONTEXT_PROFILE, recovered['salt'], derive, seal,
+                              observe=capacity.observe)
     if rebuilt != text:
         raise ValueError('Noncanonical public compact carrier')
+    result = capacity.report()
+    if result['completed_bits'] != result['required_bits']:
+        raise ValueError('Incomplete public block accounting')
+    print('Public drawing capacity:', json.dumps(result), flush=True)
     print('Replayed the public drawing questions, authenticated in Rust and JVM and rebuilt the exact carrier',
           flush=True)
 

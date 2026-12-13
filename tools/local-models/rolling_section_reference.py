@@ -182,18 +182,24 @@ def _check_layout(size, parts, lengths):
         raise ValueError('Invalid rolling block layout')
 
 
-def _encode(openings, envelope, salt, profile, root_for_salt, model, parts, lengths):
+def _encode(openings, envelope, salt, profile, root_for_salt, model, parts, lengths, *, observe=None):
     if len(salt) != codec.SALT_BYTES:
         raise ValueError('Invalid rolling fixture frame')
     _check_layout(len(envelope), parts, lengths)
     path = SectionPath(openings, parts, model)
     key = codec.interval_key(root_for_salt(salt), salt, profile)
-    tape = codec.encode_block(salt, path.predict)
-    tape += codec.encode_block(bytes([len(envelope)]), path.predict, tape, key, layer=1)
+    # A prediction can move into a new section before the current block finishes.
+    def selected(layer, choices, weight, complete):
+        observe(path.index, layer, choices, weight, complete)
+
+    report = selected if observe is not None else None
+    tape = codec.encode_block(salt, path.predict, observe=report)
+    tape += codec.encode_block(bytes([len(envelope)]), path.predict, tape, key, layer=1, observe=report)
     offset = 0
     for index, length in enumerate(lengths):
         if length:
-            tape += codec.encode_block(envelope[offset:offset + length], path.predict, tape, key, layer=index + 2)
+            tape += codec.encode_block(envelope[offset:offset + length], path.predict, tape, key,
+                                       layer=index + 2, observe=report)
             path.completed_block = index
             offset += length
     return path.finish(tape)

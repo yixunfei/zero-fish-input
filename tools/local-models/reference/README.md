@@ -131,8 +131,10 @@ checks its SHA-256 and replays it on a new reader with no source argument.
 For the [drawing questions](../interval-reference.md#compact-public-answers-from-the-visible-question)
 it checks the frozen digest, decodes the recorded Qwen3-0.6B rows, opens the
 recovered envelope with both implementations and reconstructs the exact
-carrier. The recorded test runs without inference. It checks a different
-profile from the Android replay above.
+carrier. The `Public drawing capacity` line reports the
+[per-section and per-block measurements](../interval-reference.md#measuring-capacity-on-a-public-path)
+for this fixed path. The recorded test runs without inference and uses
+the same compact profile as the Android replay with `--drawing`.
 The JVM checks the recovered public sample and rejects changes to the
 password, binding and tag. Rust and the JVM also exchange fresh envelopes
 for 1, 25, 28, 29, 92, 93 and 156 bytes independently of the carrier.
