@@ -28,12 +28,11 @@ internal data class LocalModelEntry(
     val parameterCount: Long,
     val modelCard: String,
     val recommendedRamGb: Int?,
-    val upstreamWeights: LocalModelWeightOrigin? = null,
+    val upstreamWeights: LocalModelWeightOrigin,
     val previousReleases: List<LocalModelRelease> = emptyList(),
 ) {
     init {
         require(if (chat == null) recommendedRamGb == null else recommendedRamGb != null && recommendedRamGb > 0)
-        require((source?.projectRelease == true) == (upstreamWeights != null))
         require(previousReleases.all { it.id == release.id && it.format == release.format &&
             it.inferenceContractSha256 == release.inferenceContractSha256 })
     }
@@ -60,14 +59,16 @@ internal object LocalModelCatalog {
                 LocalModelFile("model.int8.onnx", 239_233_841, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
                 LocalModelFile("tokens.txt", 315_894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
             ),
-        ), null, LocalModelSource("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
-            "2365baeacb507f821a0c8120fcee3d484dba7a07", LocalModelLicense.FUN_ASR_1_1), openForDownloads = BuildConfig.DEBUG,
+        ), null, LocalModelSource(LocalModelSource.SMALL_MODELS, LocalModelLicense.FUN_ASR_1_1),
+            openForDownloads = BuildConfig.DEBUG,
+            upstreamWeights = LocalModelWeightOrigin("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+                "2365baeacb507f821a0c8120fcee3d484dba7a07"),
             parameterCount = 234_000_000, modelCard = "https://huggingface.co/FunAudioLLM/SenseVoiceSmall",
             recommendedRamGb = null),
         qwen("0.6B", QWEN_06_ID, 600_000_000, 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
-            "50968a4468ef4233ed78cd7c3de230dd1d61a56b", recommendedRamGb = 4),
+            "50968a4468ef4233ed78cd7c3de230dd1d61a56b", recommendedRamGb = 4, projectTag = LocalModelSource.SMALL_MODELS),
         qwen("1.7B", QWEN_17_ID, 1_700_000_000, 1_107_409_472, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-            "d7f544eead698dbd1f15126ef60b45a1e1933222", recommendedRamGb = 6, projectTag = "resources-local-gguf-20261213-v1"),
+            "d7f544eead698dbd1f15126ef60b45a1e1933222", recommendedRamGb = 6, projectTag = LocalModelSource.QWEN_17),
         LocalModelEntry("Phi-4-mini-instruct", LocalModelRelease(
             "phi-4-mini-instruct", LocalModelFormat.GGUF_Q4_K_M, 2_491_874_464,
             digest("llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/phi4-mini-chat-v3/2048/1536/256/greedy"),
@@ -77,7 +78,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("Phi-4-mini-instruct-Q4_K_M-00002-of-00002.gguf", 684_851_040,
                     "1c4a039e28a78081450eda6974d3e9af827bab82f7b8b9be0cf1e5171747973c"),
             ),
-        ), LocalChatTemplate.PHI_4_MINI, source = projectSource(LocalModelLicense.MIT), openForDownloads = BuildConfig.DEBUG,
+        ), LocalChatTemplate.PHI_4_MINI, source = LocalModelSource(LocalModelSource.SPLIT_MODELS, LocalModelLicense.MIT), openForDownloads = BuildConfig.DEBUG,
             parameterCount = 3_800_000_000, modelCard = "https://huggingface.co/microsoft/Phi-4-mini-instruct",
             recommendedRamGb = 8,
             upstreamWeights = LocalModelWeightOrigin("unsloth/Phi-4-mini-instruct-GGUF", "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80")),
@@ -90,7 +91,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("Qwen3-4B-Q4_K_M-00002-of-00002.gguf", 702_421_280,
                     "897ed51c3fda8b719bd2601da7b76bdf28cf4cf883538e11539d8f5b65d0db91"),
             ),
-        ), LocalChatTemplate.QWEN3, source = projectSource(LocalModelLicense.APACHE_2), openForDownloads = BuildConfig.DEBUG,
+        ), LocalChatTemplate.QWEN3, source = LocalModelSource(LocalModelSource.SPLIT_MODELS, LocalModelLicense.APACHE_2), openForDownloads = BuildConfig.DEBUG,
             parameterCount = 4_000_000_000, modelCard = "https://huggingface.co/Qwen/Qwen3-4B",
             recommendedRamGb = 8,
             upstreamWeights = LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b")),
@@ -98,12 +99,11 @@ internal object LocalModelCatalog {
 
     private fun qwen(
         size: String, id: String, parameterCount: Long, bytes: Long, hash: String, revision: String,
-        recommendedRamGb: Int, projectTag: String? = null,
+        recommendedRamGb: Int, projectTag: String,
     ): LocalModelEntry {
         val name = "Qwen3-$size"
         val repository = "unsloth/$name-GGUF"
-        val source = projectTag?.let { projectSource(LocalModelLicense.APACHE_2, it) }
-            ?: LocalModelSource(repository, revision, LocalModelLicense.APACHE_2)
+        val source = LocalModelSource(projectTag, LocalModelLicense.APACHE_2)
         return LocalModelEntry(name, LocalModelRelease(id, LocalModelFormat.GGUF_Q4_K_M, bytes,
             digest(QWEN_CHAT_CONTRACT),
             listOf(LocalModelFile("$name-Q4_K_M.gguf", bytes, hash)),
@@ -111,14 +111,10 @@ internal object LocalModelCatalog {
             openForDownloads = BuildConfig.DEBUG && id in setOf(QWEN_06_ID, QWEN_17_ID),
             parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name",
             recommendedRamGb = recommendedRamGb,
-            upstreamWeights = projectTag?.let { LocalModelWeightOrigin(repository, revision) })
+            upstreamWeights = LocalModelWeightOrigin(repository, revision))
     }
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()
-
-    private fun projectSource(license: LocalModelLicense, tag: String = "resources-local-gguf-20261210-v1") = LocalModelSource(
-        "yixunfei/zero-fish-input", tag, license, projectRelease = true,
-    )
 
     private const val QWEN_CHAT_CONTRACT = "llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/qwen3-chatml-v3/2048/1536/256/greedy"
 }

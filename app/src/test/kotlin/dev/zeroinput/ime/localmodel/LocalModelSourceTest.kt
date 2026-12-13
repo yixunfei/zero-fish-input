@@ -2,6 +2,7 @@ package dev.zeroinput.ime.localmodel
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,18 @@ class LocalModelSourceTest {
             listOf(LocalModelCatalog.DICTATION_ID, "qwen3-0-6b", "qwen3-1-7b", "phi-4-mini-instruct", "qwen3-4b")
         } else emptyList()
         assertEquals(expected, enabled)
+    }
+
+    @Test fun rejectsUnreviewedTagsAndRedirectsFromOtherFiles() {
+        for (tag in listOf("latest", "resources-local-models-20261214-v2", "resources-local-gguf-20261214-v1")) {
+            assertThrows(IllegalArgumentException::class.java) { LocalModelSource(tag, LocalModelLicense.APACHE_2) }
+        }
+        val speech = LocalModelCatalog.entries.first()
+        val source = checkNotNull(speech.source)
+        val url = source.url(speech.release.files.first())
+        val asset = checkNotNull(url.resolve("https://release-assets.githubusercontent.com/" +
+            "github-production-release-asset/1358954728/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))
+        assertFalse(source.allowsRedirect(url, asset, speech.release.files.last(), 0))
     }
 
     @Test fun projectReleaseRedirectIsBoundToItsRepositoryAndAssetPath() {
@@ -45,13 +58,13 @@ class LocalModelSourceTest {
         // Fingerprints independently computed over the physical files and the frozen inference
         // contracts. They bind names, order, exact lengths and hashes, but not distribution terms.
         val mirror = "https://github.com/yixunfei/zero-fish-input/releases/download/resources-local-gguf-20261210-v1/"
+        val small = "https://github.com/yixunfei/zero-fish-input/releases/download/resources-local-models-20261214-v1/"
         val reviewed = listOf(
             Reviewed("sensevoice-small-2024", 239_549_735, LocalModelLicense.FUN_ASR_1_1,
-                "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +
-                    "resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/",
+                small,
                 "071eb31a4ca917d565f68c8893ea9904f4d7da7a81b08fc61f40f492a2cfee55"),
             Reviewed("qwen3-0-6b", 396_705_472, LocalModelLicense.APACHE_2,
-                "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/",
+                small,
                 "2ac50aa718b5a3bf60f758a7e8c99c1a11352534d2f879c2dfaff7b5c3acbea1"),
             Reviewed("qwen3-1-7b", 1_107_409_472, LocalModelLicense.APACHE_2,
                 "https://github.com/yixunfei/zero-fish-input/releases/download/resources-local-gguf-20261213-v1/",
@@ -80,8 +93,11 @@ class LocalModelSourceTest {
         val directory: String, val fingerprint: String)
 
     @Test fun mirroredWeightsRetainTheirUpstreamQuantizationAndProjectDownloadTag() {
-        val mirrored = LocalModelCatalog.entries.filter { it.upstreamWeights != null }
+        val mirrored = LocalModelCatalog.entries
         assertEquals(listOf(
+            LocalModelWeightOrigin("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+                "2365baeacb507f821a0c8120fcee3d484dba7a07"),
+            LocalModelWeightOrigin("unsloth/Qwen3-0.6B-GGUF", "50968a4468ef4233ed78cd7c3de230dd1d61a56b"),
             LocalModelWeightOrigin("unsloth/Qwen3-1.7B-GGUF", "d7f544eead698dbd1f15126ef60b45a1e1933222"),
             LocalModelWeightOrigin("unsloth/Phi-4-mini-instruct-GGUF", "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80"),
             LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b"),
@@ -89,8 +105,6 @@ class LocalModelSourceTest {
         for (entry in mirrored) {
             val source = checkNotNull(entry.source)
             assertEquals("yixunfei/zero-fish-input", source.repository)
-            val tag = if (entry.release.id == "qwen3-1-7b") "resources-local-gguf-20261213-v1" else "resources-local-gguf-20261210-v1"
-            assertEquals(tag, source.revision)
             val file = entry.release.files.first()
             val address = source.url(file)
             val otherOrigin = checkNotNull(address.resolve("https://huggingface.co/api/resolve-cache/models/other/file"))

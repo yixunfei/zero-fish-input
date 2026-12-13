@@ -929,20 +929,23 @@ class LocalModelUiPlatformTest {
 
     @Test fun firstMicrophonePermissionRequiresANewHold() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalSpeechUiProbe") == "true")
-        if (InstrumentationRegistry.getArguments().getString("publicLocalSpeechInjection") == "true") {
+        val args = InstrumentationRegistry.getArguments()
+        val downloaded = args.getString("useDownloadedPublicModel") == "true"
+        if (downloaded || args.getString("publicLocalSpeechInjection") == "true") {
             check(shell("getprop ro.kernel.qemu").trim() == "1")
             check("Active default network: none" in shell("dumpsys connectivity"))
         }
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_DENIED)
         val release = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }.release
-        check(graph.localModels.store.installed(release.id) == null)
+        check(graph.localModels.store.installed(release.id) == if (downloaded) release else null)
         val previous = graph.settings.localDictationEnabled
         val originalIme = shell("settings get secure default_input_method").trim()
         val ime = "${context.packageName}/dev.zeroinput.ime.ZeroInputService"
         val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
         try {
-            graph.localModels.store.install(release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
+            if (!downloaded) graph.localModels.store.install(release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
             graph.localModels.refresh()
+            await(15_000) { graph.localModels.isInstalled(release.id) }
             onMain { graph.settings.localDictationEnabled = true }
             shell("ime enable $ime")
             check("selected" in shell("ime set $ime"))
@@ -950,7 +953,7 @@ class LocalModelUiPlatformTest {
             try { verifyPermissionAndRecording(editor) } finally { onMain { editor.finish() } }
         } finally {
             onMain { graph.settings.localDictationEnabled = previous }
-            graph.localModels.store.remove(release.id)
+            if (!downloaded) graph.localModels.store.remove(release.id)
             graph.localModels.refresh()
             if (originalIme.matches(Regex("[A-Za-z0-9._]+/[A-Za-z0-9._]+"))) shell("ime set $originalIme")
         }

@@ -399,7 +399,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         val host = source.url(entry.release.files.first()).host
         append(getString(R.string.local_model_catalog_source, source.license.displayName, "$host/${source.repository}",
             source.revision))
-        entry.upstreamWeights?.let { weights ->
+        entry.upstreamWeights.let { weights ->
             append('\n')
             append(getString(R.string.local_model_catalog_upstream_weights, weights.repository, weights.revision))
         }

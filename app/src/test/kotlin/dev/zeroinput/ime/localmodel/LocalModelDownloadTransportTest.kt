@@ -160,49 +160,41 @@ class LocalModelDownloadTransportTest {
         }
     }
 
-    @Test fun huggingFaceRequestsANewLocationPerRange() {
-        val first = source.url(large).toString()
-        val cdn = "https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture"
-        val addresses = mutableListOf<String>()
+    @Test fun cancelledSpeechTransferMakesNoFurtherRequests() {
+        val calls = mutableListOf<String>()
         val transport = LocalModelDownloadTransport { address, from, until, _ ->
-            addresses += address
-            if (address == first) redirectTo("$cdn?start=$from") else range(from, until)
+            calls += address
+            if (address == source.url(large).toString()) redirectTo(cdnFile) else range(from, until)
         }
         val transfer = LocalModelTransfer()
         transport.open(source, large, transfer).use {
-            val buffer = ByteArray(chunk)
-            assertEquals(chunk, it.read(buffer))
-            assertEquals(chunk, it.read(buffer))
+            assertEquals(initial, it.read(ByteArray(chunk)))
             transfer.cancel()
             assertThrows(CancellationException::class.java) { it.read() }
         }
-        assertEquals(listOf(first, "$cdn?start=0", first, "$cdn?start=$chunk"), addresses)
+        assertEquals(listOf(source.url(large).toString(), cdnFile), calls)
     }
 
-    @Test fun pinnedCacheRedirectPreservesTheExactPublicRange() {
+    @Test fun speechTokenRedirectPreservesTheExactPublicRange() {
         val first = source.url(file).toString()
-        val cache = "/api/resolve-cache/models/${source.repository}/${source.revision}/${file.name}"
         val addresses = mutableListOf<String>()
         val transport = LocalModelDownloadTransport { address, from, until, _ ->
             addresses += address
             assertEquals(0L, from)
             assertEquals(4L, until)
-            if (address == first) LocalModelRangeReply(307, 0, ByteArray(0).inputStream(), locations = listOf(cache))
+            if (address == first) LocalModelRangeReply(307, 0, ByteArray(0).inputStream(), locations = listOf(cdnFile))
             else reply(206, "bytes 0-3/4")
         }
         assertArrayEquals(bytes, transport.open(source, file, LocalModelTransfer()).use { it.readBytes() })
-        assertEquals(listOf(first, "https://huggingface.co$cache"), addresses)
+        assertEquals(listOf(first, cdnFile), addresses)
     }
 
     @Test fun unexpectedRedirectsCannotTriggerAnotherRequest() {
-        val cache = "/api/resolve-cache/models/${source.repository}/${source.revision}/${file.name}"
-        val cdn = "https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture"
         for (locations in listOf(
-            emptyList(), listOf(cache, cache), listOf(cache.replace(source.revision, "0".repeat(40))),
-            listOf(cache.replace(file.name, "model.int8.onnx")), listOf(cache.replace(source.repository, "other/model")),
-            listOf("http://huggingface.co$cache"), listOf("https://huggingface.co.example.org$cache"),
-            listOf(cdn.replace("https://", "https://name@")), listOf(cdn.replace(".co/", ".co:8443/")),
-            listOf(cdn.replace("xet-bridge-us", "other")), listOf("$cdn#fragment"),
+            emptyList(), listOf(cdnFile, cdnFile), listOf("https://huggingface.co/api/resolve-cache/models/public"),
+            listOf("https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture"), listOf("$cdnFile#fragment"),
+            listOf(cdnFile.replace("https://", "https://name@")), listOf(cdnFile.replace(".com/", ".com:8443/")),
+            listOf(cdnFile.replace("1358954728", "1358954729")), listOf(cdnFile.replace("https:", "http:")),
         )) {
             var requests = 0
             val transport = LocalModelDownloadTransport { _, _, _, _ ->
@@ -216,19 +208,16 @@ class LocalModelDownloadTransportTest {
         }
     }
 
-    @Test fun approvedCacheCanReachTheCdnButTheCdnCannotRedirectAgain() {
-        val cache = "https://huggingface.co/api/resolve-cache/models/${source.repository}/${source.revision}/${file.name}"
-        val cdn = "https://us.aws.cdn.hf.co/xet-bridge-us/public-fixture?range=0-3"
+    @Test fun speechAssetCannotRedirectAgain() {
         val addresses = mutableListOf<String>()
         val transport = LocalModelDownloadTransport { address, _, _, _ ->
             addresses += address
-            val next = if (addresses.size == 1) cache else cdn
-            LocalModelRangeReply(302, 0, ByteArray(0).inputStream(), locations = listOf(next))
+            redirectTo(cdnFile)
         }
         assertThrows(UnverifiedModelResponse::class.java) {
             transport.open(source, file, LocalModelTransfer()).use { it.read() }
         }
-        assertEquals(listOf(source.url(file).toString(), cache, cdn), addresses)
+        assertEquals(listOf(source.url(file).toString(), cdnFile), addresses)
     }
 
     @Test fun conflictingOrIncorrectRangeMetadataNeverExposesBytes() {

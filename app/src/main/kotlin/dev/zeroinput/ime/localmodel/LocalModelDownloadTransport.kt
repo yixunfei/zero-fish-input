@@ -27,42 +27,30 @@ internal enum class LocalModelLicense(val displayName: String, val assetFile: St
 }
 
 internal data class LocalModelSource(
-    val repository: String,
     val revision: String,
     val license: LocalModelLicense,
-    val projectRelease: Boolean = false,
 ) {
+    val repository: String get() = "yixunfei/zero-fish-input"
+
     init {
-        if (projectRelease) {
-            require(repository == PROJECT && revision.matches(Regex("resources-local-gguf-[0-9]{8}-v[1-9][0-9]*")))
-        } else {
-            require(repository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")) && revision.matches(Regex("[a-f0-9]{40}")))
-        }
+        require(revision in setOf(SPLIT_MODELS, QWEN_17, SMALL_MODELS))
     }
 
-    fun url(file: LocalModelFile) = if (projectRelease) {
+    fun url(file: LocalModelFile) =
         "https://github.com/$repository/releases/download/$revision/${file.name}".toHttpUrl()
-    } else {
-        "https://huggingface.co/$repository/resolve/$revision/${file.name}".toHttpUrl()
-    }
 
     fun allowsRedirect(current: HttpUrl, target: HttpUrl, file: LocalModelFile, hop: Int): Boolean {
         if (!target.isHttps || target.port != 443 || target.username.isNotEmpty() ||
             target.password.isNotEmpty() || target.fragment != null) return false
-        if (projectRelease) {
-            return current.host == "github.com" && hop == 0 && target.host == "release-assets.githubusercontent.com" &&
-                RELEASE_ASSET.matches(target.encodedPath)
-        }
-        return current.host == "huggingface.co" && when (target.host) {
-            "huggingface.co" -> hop == 0 && target.encodedPath == "/api/resolve-cache/models/$repository/$revision/${file.name}"
-            "us.aws.cdn.hf.co" -> target.encodedPath.startsWith("/xet-bridge-us/")
-            else -> false
-        }
+        return hop == 0 && current == url(file) && target.host == "release-assets.githubusercontent.com" &&
+            RELEASE_ASSET.matches(target.encodedPath)
     }
 
-    private companion object {
-        const val PROJECT = "yixunfei/zero-fish-input"
-        val RELEASE_ASSET = Regex("/github-production-release-asset/1358954728/[a-f0-9-]{36}")
+    companion object {
+        const val SPLIT_MODELS = "resources-local-gguf-20261210-v1"
+        const val QWEN_17 = "resources-local-gguf-20261213-v1"
+        const val SMALL_MODELS = "resources-local-models-20261214-v1"
+        private val RELEASE_ASSET = Regex("/github-production-release-asset/1358954728/[a-f0-9-]{36}")
     }
 }
 
@@ -94,7 +82,7 @@ internal class LocalModelDownloadTransport(
             // A validated GitHub asset is scoped to this open file. HF links can be range-specific.
             private var asset: HttpUrl? = null
             private var expires = 0L
-            private val adaptive = source.projectRelease && file.bytes > RANGE_BYTES
+            private val adaptive = file.bytes > RANGE_BYTES
             private var rangeBytes = if (adaptive) INITIAL_BYTES else RANGE_BYTES
             private var rangeStart = 0L
 
@@ -173,7 +161,7 @@ internal class LocalModelDownloadTransport(
     private fun requestRange(source: LocalModelSource, file: LocalModelFile, from: Long, until: Long,
         transfer: LocalModelTransfer, asset: HttpUrl?, remember: (HttpUrl) -> Unit): LocalModelRangeReply {
         var address = asset ?: source.url(file)
-        repeat(4) { hop ->
+        repeat(2) { hop ->
             transfer.checkActive()
             val response = sourceIo { request(address.toString(), from, until, transfer) }
             if (response.code in REDIRECTS) {
@@ -190,7 +178,7 @@ internal class LocalModelDownloadTransport(
                 val identity = response.encodings.isEmpty() || response.encodings.singleOrNull()?.equals("identity", ignoreCase = true) == true
                 if ((expectedRange || entireSmallFile) && (response.length < 0 || response.length == length) && identity) {
                     // Only the approved single hop can issue a new asset. Reads never extend its life.
-                    if (source.projectRelease && hop == 1) remember(address)
+                    if (hop == 1) remember(address)
                     return response
                 }
                 response.close()

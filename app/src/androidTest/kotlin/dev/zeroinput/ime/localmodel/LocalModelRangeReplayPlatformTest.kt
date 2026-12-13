@@ -8,6 +8,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ai.api.AiAction
 import dev.zeroinput.ai.api.LocalTextRequest
+import dev.zeroinput.ime.ZeroInputApplication
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,6 +111,18 @@ class LocalModelRangeReplayPlatformTest {
         return context.noBackupFilesDir.resolve("local-model-interruption-$session")
     }
 
+    @Test fun settingsDownloadTranscribesMandarinWithoutFixtureWeights() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("publicSpeechFromSettings") == "true")
+        check(!fixtureRoot.resolve("model.int8.onnx").exists() && !fixtureRoot.resolve("tokens.txt").exists())
+        val models = (context.applicationContext as ZeroInputApplication).graph.localModels
+        val release = speechEntry().release
+        checkNotNull(models.store.acquire(release.id) { false }).use {
+            assertEquals(release, it.release)
+            assertRestoredSpeech(it.files)
+        }
+    }
+
     private fun speechEntry(): LocalModelEntry =
         LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
 
@@ -147,13 +160,11 @@ class LocalModelRangeReplayPlatformTest {
             assertEquals(0L, retry.bytes)
             assertNull(store.installed(release.id))
             assertTrue(directory.resolve(release.id).listFiles().orEmpty().isEmpty())
-            if (entry.source?.projectRelease == true) {
-                assertThrows(ModelSourceUnavailable::class.java) {
-                    replay(store, entry, LocalModelTransfer(), retry = retry, onDisconnect = {}) {}
-                }
-                assertNull(store.installed(release.id))
-                assertEquals(INTERRUPTION_BYTES, retry.bytes)
+            assertThrows(ModelSourceUnavailable::class.java) {
+                replay(store, entry, LocalModelTransfer(), retry = retry, onDisconnect = {}) {}
             }
+            assertNull(store.installed(release.id))
+            assertEquals(INTERRUPTION_BYTES, retry.bytes)
             replay(store, entry, LocalModelTransfer(), retry = retry) { received = it }
             assertEquals(0L, retry.bytes)
             assertEquals(release.downloadBytes, received)
@@ -191,7 +202,7 @@ class LocalModelRangeReplayPlatformTest {
         val assets = mutableMapOf<String, LocalModelFile>()
         val reader = LocalModelDownloadTransport(nanoTime = { 0L }, utcNow = { java.time.Instant.EPOCH }) { address, start, until, _ ->
             val origin = origins[address]
-            if (source.projectRelease && origin != null) {
+            if (origin != null) {
                 assertEquals(if (origin == entry.release.files.first()) retained else 0L, start)
                 val asset = "https://release-assets.githubusercontent.com/github-production-release-asset/" +
                     "1358954728/${java.util.UUID.nameUUIDFromBytes(origin.name.toByteArray())}?se=1970-01-01T00:45:00Z"
@@ -200,7 +211,7 @@ class LocalModelRangeReplayPlatformTest {
                     302, 0, byteArrayOf().inputStream(), locations = listOf(asset),
                 )
             }
-            val spec = if (source.projectRelease) assets.getValue(address) else checkNotNull(origin)
+            val spec = assets.getValue(address)
             if (onDisconnect != null && start == INTERRUPTION_BYTES) {
                 onDisconnect()
                 throw java.io.IOException("Interrupted fixture connection")
@@ -221,7 +232,7 @@ class LocalModelRangeReplayPlatformTest {
                 null -> Unit
             }
         }, progress)
-        if (source.projectRelease) assertEquals(entry.release.files.toSet(), assets.values.toSet())
+        assertEquals(entry.release.files.toSet(), assets.values.toSet())
     }
 
     private fun exerciseText(entry: LocalModelEntry, template: LocalChatTemplate, files: List<File>) {

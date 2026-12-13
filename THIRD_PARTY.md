@@ -247,6 +247,11 @@ ZeroInput split Phi-4-mini-instruct and Qwen3-4B into two GGUF files each
 without requantizing the tensors. The [model resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261210-v1)
 includes the ordered shards, licenses, upstream notices and checksums.
 
+The [SenseVoiceSmall and Qwen3-0.6B resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-models-20261214-v1)
+contains the original INT8 export and token table by csukuangfj and the
+original Unsloth Q4_K_M file. The two licenses, attribution and SHA-256
+manifest accompany the files. Each download requires separate confirmation.
+
 The separate [Qwen3-1.7B resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261213-v1)
 redistributes the original Unsloth Q4_K_M file unchanged, together with
 its Apache-2.0 license, attribution and SHA-256 manifest.

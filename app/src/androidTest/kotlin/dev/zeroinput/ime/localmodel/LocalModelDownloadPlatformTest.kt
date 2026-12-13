@@ -55,7 +55,7 @@ class LocalModelDownloadPlatformTest {
             "qwen3-1-7b" -> "50d6d84cf6da3c5e1fd6de9912743d4858c9ed339d02f51c1ad2931094b076cf"
             else -> error("Select a reviewed single-file text model")
         }
-        verifyPrefixes(checkNotNull(id), listOf(hash), projectRelease = id == "qwen3-1-7b")
+        verifyPrefixes(checkNotNull(id), listOf(hash))
     }
 
     @Test fun reviewedProjectShardsHaveVerifiablePrefixesOverDeviceHttps() {
@@ -72,13 +72,13 @@ class LocalModelDownloadPlatformTest {
             )
             else -> error("Select a reviewed project release")
         }
-        verifyPrefixes(checkNotNull(id), hashes, projectRelease = true)
+        verifyPrefixes(checkNotNull(id), hashes)
     }
 
-    private fun verifyPrefixes(id: String, hashes: List<String>, projectRelease: Boolean) {
+    private fun verifyPrefixes(id: String, hashes: List<String>) {
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
         val source = checkNotNull(entry.source)
-        check(entry.openForDownloads && entry.chat != null && source.projectRelease == projectRelease)
+        check(entry.openForDownloads && entry.chat != null)
         val files = entry.release.files
         check(files.size == hashes.size)
         val transport = LocalModelDownloadTransport()
@@ -162,7 +162,7 @@ class LocalModelDownloadPlatformTest {
         assertTrue(parameters.format(entry.parameterCount) in text)
         assertTrue(sizes.format(release.downloadBytes) in text && sizes.format(release.installedBytes) in text)
         assertTrue(source.repository in text && source.revision in text && source.license.displayName in text)
-        entry.upstreamWeights?.let { weights ->
+        entry.upstreamWeights.let { weights ->
             assertTrue(message.context.getString(R.string.local_model_catalog_upstream_weights, weights.repository,
                 weights.revision) in text)
         }
@@ -376,7 +376,7 @@ class LocalModelDownloadPlatformTest {
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
         check(entry.openForDownloads && models.store.installed(entry.release.id) == null)
         val firstFileBytes = if (finishSplit) {
-            check(entry.source?.projectRelease == true && entry.release.files.size == 2)
+            check(entry.chat != null && entry.release.files.size == 2)
             entry.release.files.first().bytes
         } else 0L
         val directory = context.noBackupFilesDir.resolve("local-models/${entry.release.id}")
@@ -477,9 +477,9 @@ class LocalModelDownloadPlatformTest {
     }
 
     /** Opt-in only. Every byte comes through the settings transport on an empty test emulator. */
-    @Test fun installBothShardsFromAnEmptyPageWithExplicitNetworkRetries() {
+    @Test fun installFromAnEmptyPageWithExplicitNetworkRetries() {
         val args = InstrumentationRegistry.getArguments()
-        val id = args.getString("publicSplitFromZeroId")
+        val id = args.getString("publicModelFromZeroId")
         assumeTrue(id != null)
         val emulator = ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand("getprop ro.kernel.qemu"),
@@ -487,7 +487,7 @@ class LocalModelDownloadPlatformTest {
         check(emulator == "1" && !args.containsKey("publicSplitPrefixReplay"))
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
         val release = entry.release
-        check(entry.openForDownloads && entry.source?.projectRelease == true && release.files.size == 2)
+        check(entry.openForDownloads)
         check(models.store.installed(release.id) == null)
         val directory = context.noBackupFilesDir.resolve("local-models/${release.id}")
         fun staged() = directory.listFiles().orEmpty().filter { it.name.startsWith("staging-") }.singleOrNull()

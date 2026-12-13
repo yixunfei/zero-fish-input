@@ -1,11 +1,11 @@
 # ADR 0048 — Optional on-device models
 
-Approved in the local-model work session on 2026-12-10. SenseVoiceSmall
-and Qwen3-0.6B use pinned Hugging Face sources. The two largest GGUF models
-use split files on a dedicated release of `yixunfei/zero-fish-input`.
-On 2026-12-13 the user approved distributing the unchanged Qwen3-1.7B
-file in a separate project release after repeated direct connection
-timeouts. Each model still has its own availability gate.
+Approved in the local-model work session on 2026-12-10. The two largest
+GGUF models use split files on a dedicated release of `yixunfei/zero-fish-input`.
+The user approved redistributing the unchanged Qwen3-1.7B on 2026-12-13
+and SenseVoiceSmall and Qwen3-0.6B on 2026-12-14 after repeated direct
+connection timeouts. Each model retains its own download confirmation,
+license, availability gate and upstream revision.
 
 ## Runtime and data
 
@@ -227,9 +227,10 @@ restarts the input connection or the system kills the IME.
 
 The user confirms each download after seeing the source, revision, exact sizes
 and applicable license. `LocalModelDownloadTransport` issues bounded public GET
-requests from the fixed catalog. `huggingface.co` may serve a pinned `resolve`
-path or its exact resolve-cache path. The reviewed large-file redirect is to
-`us.aws.cdn.hf.co` on HTTPS port 443. Requests carry no credentials, cookies,
+requests from exactly three reviewed project release tags on GitHub.
+Only the exact file URL can redirect, once, to a repository-bound release
+asset over HTTPS on port 443. Upstream links are attribution only.
+Requests carry no credentials, cookies,
 drafts or device content. The transport validates each redirect and requires
 unambiguous range and encoding headers. Each HTTP call is bounded by the time
 remaining in the 45-minute transfer window and the normal per-call limit.
@@ -244,17 +245,15 @@ the window. Every GET still requires the server to authorize it. The next
 range after local expiry starts at the pinned release again. File changes, closure and a new
 confirmation always start fresh. The asset cannot redirect again. This
 does not authorize retry on failure or resumption after leaving the page.
-Hugging Face redirects remain specific to the requested range. Each range
-still requires independent length, encoding and offset checks. Publication
-still requires all file digests and the model metadata checks.
+Each range requires independent length, encoding and offset checks.
+Publication requires all file digests and the model metadata checks.
 
 Large project files start with two 1 MiB ranges on each open, including
 confirmed resumes. After that a completed range taking less than six
 seconds doubles the next size up to 8 MiB. A range taking over 24 seconds
 returns the next request to 1 MiB. These bounds leave room for variation
 within the 75-second call limit. The next range always starts at the exact
-offset reached. No failed request is retried automatically. Hugging Face
-keeps its original range size and separately authorized redirects.
+offset reached. No failed request is retried automatically.
 
 | Source | Revision | Bytes | License |
 | --- | --- | ---: | --- |
@@ -271,9 +270,10 @@ license and attribution accompany the four assets and their SHA-256 manifest.
 The source file pages publish the matching input SHA-256 values.
 [Phi-4-mini Q4_K_M](https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/blob/78eb92a46fc37e6b524df991ed9aca9bc6aa7b80/Phi-4-mini-instruct-Q4_K_M.gguf) · [Qwen3-4B Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf)
 
-The adapter pins `resources-local-gguf-20261210-v1` for both split models
-and `resources-local-gguf-20261213-v1` for Qwen3-1.7B. It accepts
-a direct HTTPS hop from that repository's `github.com` download entry to the
+The adapter pins `resources-local-gguf-20261210-v1` for both split models,
+`resources-local-gguf-20261213-v1` for Qwen3-1.7B and
+`resources-local-models-20261214-v1` for SenseVoiceSmall and Qwen3-0.6B.
+It accepts a direct HTTPS hop from that repository's `github.com` download entry to the
 observed `release-assets.githubusercontent.com` object path for repository
 ID `1358954728`. Anonymous 64 KiB range requests matched all four local shards.
 [GGUF resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261210-v1)
@@ -295,7 +295,25 @@ same installation passed desktop chat, Chinese editing, stop and retry,
 consecutive keyboard replies and explicit insertion. Availability on other
 networks and devices can vary.
 
-The pinned SenseVoice export passed a complete Windows source verification.
+The [SenseVoiceSmall and Qwen3-0.6B release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-models-20261214-v1)
+contains the unchanged ONNX model, token table and GGUF file, both licenses,
+upstream attribution and checksums. GitHub reported the expected sizes and
+digests for all seven assets. Anonymous requests matched the first and last
+64 KiB of each model file and the token table. Installed fingerprints stay
+unchanged. Existing installations require no further download.
+
+Both downloads passed through settings on an API 29 x86_64 emulator.
+The first SenseVoice request failed before receiving data. On the next
+attempt, four interruptions retained the complete 239,233,841-byte ONNX
+file while waiting for the token table. Each retry required confirmation.
+Offline transcription with that installation reproduced the public Mandarin
+sample including punctuation. A separate silent microphone test covered
+denial, grant, a new hold, cancellation, timeout and removal during recording.
+The Qwen3-0.6B test cancelled a transfer and confirmed a new download. That
+installation passed offline assistant chat, English polishing, Chinese
+rewriting, stop and retry, consecutive keyboard replies and explicit insertion.
+
+Before this change, the pinned SenseVoice export passed a complete Windows source verification.
 All 29 model ranges reached the approved CDN through the Hugging Face origin
 and combined to the declared ONNX length and SHA-256. The token table matched
 its own length and SHA-256. This host evidence and direct Android source
@@ -398,8 +416,8 @@ Both installations passed offline desktop questions, polishing and
 keyboard insertion. A separate attempt to start Phi-4-mini without fixtures
 timed out before the planned interruption.
 
-The opt-in `installBothShardsFromAnEmptyPageWithExplicitNetworkRetries`
-test takes `publicSplitFromZeroId` on an isolated emulator. It rejects
+The opt-in `installFromAnEmptyPageWithExplicitNetworkRetries`
+test takes `publicModelFromZeroId` on an isolated emulator. It rejects
 installed or staged files for that model and the CPU fixture directory.
 The test can press the download or resume button and accept the terms up
 to seven times in one hour. Only a displayed timeout or unavailable source
