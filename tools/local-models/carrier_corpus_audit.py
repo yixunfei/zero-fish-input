@@ -11,6 +11,7 @@ import unicodedata
 import brief_drawing_reference as drawing
 import compact_answer_reference as compact
 import drawing_study_reference as study
+import landscape_reference as landscape
 import context_question_reference as context
 import sectioned_reference as sections
 from audit_window_surfaces import CLAUSE_END, COMMA_AND_STOP, EXACT_MARKERS, has_invisible_formatting, surface_metrics
@@ -32,7 +33,7 @@ IDENTIFIER = re.compile(r'[A-Za-z0-9\u0370-\u052f\uff10-\uff19\uff21-\uff3a\uff4
 HOMOGLYPHS = frozenset('ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοϲАВЕКМНОРСТУХаеорсухіј')
 IDENTIFIER_ASCII = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
 SHA256_HEX = re.compile('[0-9a-f]{64}')
-COMPACT_CONTEXTS = (compact.CONTEXT_PROFILE.hex(), drawing.PROFILE.hex(), study.PROFILE.hex())
+COMPACT_CONTEXTS = (compact.CONTEXT_PROFILE.hex(), drawing.PROFILE.hex(), study.PROFILE.hex(), landscape.PROFILE.hex())
 
 
 def audit_partition(layout, part_bytes=None):
@@ -213,6 +214,8 @@ def _measure_split(corpus_directory, cases, layout, *, part_bytes, profile):
             row['source_sha256'] = source
             row['echoed_sections'] = {role: echoed_sections(*blocks[role]) for role in ROLES}
         if profile in COMPACT_CONTEXTS:
+            if profile == landscape.PROFILE.hex():
+                landscape.cues(openings)
             # The model sees only each final situation and question, without titles or earlier facts.
             prompts = context.cues(openings).values()
             # One repeated scene/question is leakage even if the seven other sections differ.

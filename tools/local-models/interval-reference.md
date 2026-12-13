@@ -2124,6 +2124,46 @@ The rewrite triggers the pencil check in its first reply. The ordinary
 control changes the medium in two replies. All three are withheld.
 This calibration adds zero independent cases to the quality evaluation.
 
+### Fictional landscape exercise
+
+The [host reference](landscape_reference.py) uses compact profile
+`99feddd71e13effcbce2a22d5d6f32fcfd6b25014d851a7ec17f3b776da4b347`.
+It asks for fictional scenery to reduce the risk of inventing practical
+advice. The last scene sentence of each of the eight visible openings
+names a single subject in Chinese double quotes. The subject has two to
+eight Han characters and must be absent from the other seven prompt
+pairs. Both sides validate these constraints before model inference.
+The prompt contains only that scene and its question under the fixed
+writing instruction. The complete source, including titles, earlier
+facts and links, remains bound to the authenticated envelope.
+
+The predictor excludes paragraph breaks, Chinese parentheses and double
+quotes, word count notes and two common introductions to writing advice.
+The sender also checks for a missing subject, possible negation,
+another section's subject and repeated clauses of at least six contiguous
+Han characters. These literal checks can miss paraphrases and can flag
+legitimate repetitions. Only the sender applies editorial review.
+The receiver needs no external subject list or sender review state.
+The corpus audit compares the actual prompt pairs across splits, so
+renaming a title or changing the publication date cannot create a new
+independent example.
+
+One Windows CPU Qwen3-0.6B run exhausted all eight sections after
+322 interval tokens. Only 352 of the required 840 bits were in complete
+blocks. The sum of interval information was 442.82 bits, which includes
+boundary overhead and an incomplete block. No carrier was returned for
+the 25-byte public payload and 88-byte envelope. There was no receiver
+run, padding or second salt for this attempt.
+
+The [public controls](fixtures/landscape-controls-v1.json) used the
+same openings, style and seed 1301 per prompt. Ordinary top-24 sampling
+and sampling from the conditioned rows both reached eight natural stops,
+with 387 and 380 reply characters respectively. Both omitted the exact
+sixth subject 竹林 while mentioning bamboo shadows. The ordinary control
+also placed rain on the underside of the leaf. The literal check alone
+cannot distinguish a plausible paraphrase from a changed fact. This
+experiment contributes zero matched cases to the quality evaluation.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

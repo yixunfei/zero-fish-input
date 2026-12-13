@@ -6,7 +6,9 @@ import unittest
 
 import compact_answer_reference as compact
 import drawing_study_reference as study
+import landscape_reference as landscape
 from test_context_question_reference import SOURCES
+from test_landscape_reference import SOURCES as LANDSCAPES
 from carrier_corpus_audit import (AUTHORED_LAYOUT, WINDOW_LAYOUT, corpus, echoed_sections, evaluate, plan, proportion,
                                   surface_scores)
 
@@ -51,9 +53,9 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         for name, raw in payloads.items():
             (self.root / name).write_bytes(raw)
 
-    def compact_manifest(self, held, **overrides):
+    def compact_manifest(self, held, *, calibration=SOURCES, **overrides):
         cases = []
-        for split, openings in (('calibration', SOURCES), ('holdout', held)):
+        for split, openings in (('calibration', calibration), ('holdout', held)):
             case, _ = self.pair(split, split, split, '')
             case['envelope_bytes'] = 88
             for role, text in (('carrier', CARRIER), ('ordinary', ORDINARY), ('rewrite', REWRITE)):
@@ -65,6 +67,21 @@ class TestCarrierCorpusAudit(unittest.TestCase):
                 'layout': AUTHORED_LAYOUT, 'cases': cases} | overrides
         self.manifest.write_text(json.dumps(data), encoding='utf-8')
         return data
+
+    def test_landscape_requires_quoted_subjects_and_independent_prompts(self):
+        profile = landscape.PROFILE.hex()
+        held = tuple(s.replace('呢？', '？') for s in LANDSCAPES)
+        self.compact_manifest(held, profile=profile)
+        with self.assertRaisesRegex(ValueError, 'quoted landscape subject'):
+            plan(self.manifest, self.root)
+        self.compact_manifest(held, profile=profile, calibration=LANDSCAPES)
+        frozen = plan(self.manifest, self.root)
+        report = evaluate(self.manifest, self.root, frozen)
+        self.assertNotIn(report['holdout'][0]['prompt_sha256'], frozen['calibration_prompts'])
+        shared = LANDSCAPES[0].replace('14:20', '13:00')
+        self.compact_manifest((shared, *held[1:]), profile=profile, calibration=LANDSCAPES)
+        with self.assertRaisesRegex(ValueError, 'prompts are reused across'):
+            evaluate(self.manifest, self.root, plan(self.manifest, self.root))
 
     def test_compact_sizes_match_payload_buckets_and_only_the_bound_layout(self):
         held = tuple(s.replace('？', '呢？') for s in SOURCES)
