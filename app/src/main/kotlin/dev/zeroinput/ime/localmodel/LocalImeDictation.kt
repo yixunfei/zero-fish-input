@@ -44,7 +44,7 @@ internal class LocalImeDictation(
 
     fun release() {
         val recording = current ?: return
-        if (recording.started == null) return cancel()
+        if (recording.started == null || !recording.active()) return cancel()
         if (recording.hold.stopped() != null) return
         recording.hold.release()
         main.removeCallbacks(timer)
@@ -70,7 +70,7 @@ internal class LocalImeDictation(
             lease.use {
                 if (task.cancelled || hold.stopped() != null) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
-                if (!stillHeld(token)) return Outcome.Failed(State.IDLE)
+                if (!checkRecording(token, task, released = false)) return Outcome.Failed(State.IDLE)
                 SenseVoiceWarmup().use { warmup ->
                     models.watchRuntimeMemory(task).use { captureAndTranscribe(token, hold, task, lease, warmup) }
                 }
@@ -87,11 +87,15 @@ internal class LocalImeDictation(
         }
     }
 
-    // Only the worker waits. An overdue editor check cannot authorize a later recording.
-    private fun stillHeld(token: Long): Boolean {
+    // Only the worker waits. Loading can outlive the permission or editor that authorized capture.
+    private fun checkRecording(token: Long, task: LocalModelExecutor.Task, released: Boolean): Boolean {
+        val expectedEnd = if (released) DictationHold.End.RELEASED else null
         val check = FutureTask {
             val recording = current
-            recording?.token == token && recording.hold.stopped() == null && recording.active()
+            if (recording?.token != token || recording.hold.stopped() != expectedEnd ||
+                task.cancelled || !recording.active()) return@FutureTask false
+            if (released && recording.waitingForModel) render(State.TRANSCRIBING, 0)
+            true
         }
         if (!main.post(check)) return false
         return try { check.get(1, TimeUnit.SECONDS) } finally {
@@ -120,15 +124,15 @@ internal class LocalImeDictation(
             is DictationCaptureResult.Audio -> capture.use { audio ->
                 if (task.cancelled) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
-                // While waiting on native initialization no decoder is reading this buffer yet.
-                val recognizer = task.registerCancellation { audio.close() }.use { warmup.awaitReady() }
-                    ?: return Outcome.Failed(State.UNAVAILABLE)
-                if (task.cancelled) return Outcome.Failed(State.IDLE)
-                if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
-                main.post {
-                    val recording = current
-                    if (recording?.token == token && recording.waitingForModel) render(State.TRANSCRIBING, 0)
+                // Keep cancellation able to wipe PCM during both waits, until the decoder takes over.
+                val recognizer = task.registerCancellation { audio.close() }.use {
+                    val prepared = warmup.awaitReady() ?: return Outcome.Failed(State.UNAVAILABLE)
+                    if (task.cancelled) return Outcome.Failed(State.IDLE)
+                    if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
+                    if (!checkRecording(token, task, released = true)) return Outcome.Failed(State.IDLE)
+                    prepared
                 }
+                if (task.cancelled) return Outcome.Failed(State.IDLE)
                 val text = recognizer.transcribe(audio)
                 if (text == null) Outcome.Failed(State.UNAVAILABLE) else Outcome.Transcript(text)
             }

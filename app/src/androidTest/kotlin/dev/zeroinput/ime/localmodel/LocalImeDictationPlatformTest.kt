@@ -30,6 +30,85 @@ class LocalImeDictationPlatformTest {
     private val main = Handler(Looper.getMainLooper())
     private val id = LocalModelCatalog.DICTATION_ID
 
+    @Test fun releaseWhileThePublicGraphIsStillLoading() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationLoading") == "true")
+        requireOffline()
+        withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->
+            for (end in LoadingEnd.entries) {
+                requireOffline()
+                checkLoadingRelease(models, wave, end)
+            }
+        }
+    }
+
+    private enum class LoadingEnd { DELIVER, CANCEL, REVOKE_BEFORE_RELEASE, REVOKE_WHILE_LOADING }
+
+    // Accelerate only the public audio source. Require actual overlap with native loading.
+    private fun checkLoadingRelease(models: LocalModels, wave: File, end: LoadingEnd) {
+        val microphone = PublicRecording(readPublicLocalModelPcm(wave))
+        val idle = CountDownLatch(1)
+        val states = mutableListOf<LocalImeDictation.State>()
+        var valid = true
+        var commits = 0
+        var matched = false
+        var loadingAt = 0L
+        var transcribingAt = 0L
+        var completedAt = 0L
+        val dictation = LocalImeDictation(app, models, main, { state, _ ->
+            if (state != states.lastOrNull()) states.add(state)
+            when (state) {
+                LocalImeDictation.State.LOADING -> loadingAt = SystemClock.elapsedRealtimeNanos()
+                LocalImeDictation.State.TRANSCRIBING -> transcribingAt = SystemClock.elapsedRealtimeNanos()
+                LocalImeDictation.State.IDLE -> completedAt = SystemClock.elapsedRealtimeNanos()
+                else -> Unit
+            }
+        }, openMicrophone = { microphone })
+        models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+            try {
+                instrumentation.runOnMainSync {
+                    dictation.begin({ valid }) { text ->
+                        commits++
+                        matched = text == "开放时间早上9点至下午5点。"
+                        true
+                    }
+                }
+                assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
+                val revokedEarly = end == LoadingEnd.REVOKE_BEFORE_RELEASE
+                instrumentation.runOnMainSync {
+                    if (revokedEarly) valid = false
+                    dictation.release()
+                    dictation.release()
+                    assertEquals(if (revokedEarly) LocalImeDictation.State.IDLE else LocalImeDictation.State.LOADING,
+                        states.last())
+                    assertEquals(0, commits)
+                    when (end) {
+                        LoadingEnd.CANCEL -> dictation.cancel()
+                        LoadingEnd.REVOKE_WHILE_LOADING -> valid = false
+                        LoadingEnd.DELIVER, LoadingEnd.REVOKE_BEFORE_RELEASE -> Unit
+                    }
+                }
+                assertTrue(idle.await(60, TimeUnit.SECONDS))
+                instrumentation.waitForIdleSync()
+                val deliver = end == LoadingEnd.DELIVER
+                val expected = mutableListOf(LocalImeDictation.State.PREPARING, LocalImeDictation.State.RECORDING)
+                if (!revokedEarly) expected.add(LocalImeDictation.State.LOADING)
+                if (deliver) expected.add(LocalImeDictation.State.TRANSCRIBING)
+                expected.add(LocalImeDictation.State.IDLE)
+                assertEquals(expected, states)
+                assertEquals(if (deliver) 1 else 0, commits)
+                assertEquals(deliver, matched)
+                assertTrue(microphone.captured?.all { it == 0.toShort() } == true)
+                if (deliver) instrumentation.sendStatus(2, android.os.Bundle().apply {
+                    putLong("public_load_wait_us", (transcribingAt - loadingAt) / 1_000)
+                    putLong("public_transcribe_us", (completedAt - transcribingAt) / 1_000)
+                })
+            } finally {
+                instrumentation.runOnMainSync(dictation::cancel)
+                microphone.close()
+            }
+        }
+    }
+
     @Test fun publicMandarinCommitsOnceAndDiscardsRevokedResults() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
         withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->

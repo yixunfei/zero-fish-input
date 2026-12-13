@@ -71,6 +71,12 @@ no audio or editor reference. Cancellation invalidates delivery immediately.
 The reservation and lease remain held through native cleanup, including when
 a cancelled load is still returning from session creation.
 
+Release checks the editor and microphone authorization again. A release
+can precede the end of model loading, so the worker requests another IME
+check before decoding. Only the same released hold can proceed. While
+the worker waits for the model and this check, cancellation can still
+clear the captured PCM. The final commit has its own session check.
+
 An independent worker checks Android memory pressure during capture,
 loading and recognition. It receives no audio or editor data. A positive
 check on the same active hold cancels recording or inference and prevents

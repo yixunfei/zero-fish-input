@@ -111,9 +111,11 @@ Releasing the key during preparation cancels the request. The timer starts
 when the recorder starts. A single background thread can then prepare the
 session under the existing exclusive reservation. The header shows recording
 time, pending model loading and local transcription without moving the keys.
-The keyboard holds mono 16 kHz PCM in memory for
-at most 30 seconds. A regular release permits
-transcription. Cancellation, an ineligible editor, a lost binding or an expired
+The keyboard records up to 30 seconds of mono 16 kHz PCM in memory.
+The IME checks editor eligibility and microphone permission at release
+and again once the recognizer is ready. Only the worker waits for this
+check. A hold that lost authorization during loading returns to idle
+without starting transcription. Cancellation, an ineligible editor, a lost binding or an expired
 hold discards the recording. Transcription rechecks the editor and interaction
 sequence before a single direct commit without learning. See the local
 dictation capture section of the threat model for the editor restrictions.
