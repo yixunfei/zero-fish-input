@@ -1,5 +1,6 @@
 """Build the receiver DEX or a separate generation DEX for the two fixed public vectors."""
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -19,13 +20,29 @@ import mandarin_source_reference as mandarin
 from model_interval_rows import exponential_masses
 
 
-def rules(*, fresh=False):
+SHORT_STYLE = '用一段中文给出具体建议和理由，不加标题。'
+
+
+def short_profile():
+    # Extend the exact compact reference. Runtime identity is logical and shared across ABIs.
+    base = bytes.fromhex(trace.DRAWING_PROFILE) + bytes.fromhex(MODEL)
+    fields = (context.SYSTEM, SHORT_STYLE, context.USER, context.ASSISTANT,
+              json.loads((HERE.parents[1] / 'native-sources.lock.json').read_bytes())['llama']['directory'],
+              'cpu-fixed-f32-ctx2048-batch32-thread1')
+    return sha256(b'ZeroInput compact public short prompt v1\0' + base + '\0'.join(fields).encode()).hexdigest()
+
+
+def rules(*, fresh=False, short=False):
+    if short and not fresh:
+        raise ValueError('Short prompts are exclusive to fresh public trials')
     # No sender paths, probability rows, model outputs, salts, or lengths from the sample.
     entries = dict(MODEL=MODEL, SYSTEM=context.SYSTEM, USER=context.USER, ASSISTANT=context.ASSISTANT,
                    DRAWING=context.STYLE, BOTANICAL=brief.STYLE, PROSE=mandarin.PROSE.pattern,
                    MEDIA=mandarin.MEDIA.pattern, SENTENCES=context.SENTENCES.pattern)
     if fresh:
         entries.update(DRAWING_PROFILE=trace.DRAWING_PROFILE, TITLE=topic.AUTHORED_TITLE_PATTERN.pattern)
+        if short:
+            entries.update(DRAWING=SHORT_STYLE, DRAWING_PROFILE=short_profile())
     else:
         for name in ('DRAWING', 'BOTANICAL'):
             for kind in ('CARRIER', 'PROFILE'):

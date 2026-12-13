@@ -16,6 +16,10 @@ public final class FreshSender extends FreshTrial {
         try {
             input.readFully(payload);
             return generate(mode, payload, openings(document(input), false), probe, weights);
+        } catch (PublicPredictor.NoChoices filtered) {
+            throw new GenerationFailure(6);
+        } catch (CompactWriter.EarlyStop stopped) {
+            throw new GenerationFailure(7);
         } finally { Arrays.fill(payload, (byte)0); }
     }
 

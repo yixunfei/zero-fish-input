@@ -76,6 +76,43 @@ generation, full self-check and receiver recovery. The per-run 100-second
 screen is a pilot measurement. P95 requires a separate series.
 Without `--workspace` only the outer reference timeout applies.
 
+### Short public prompt comparison
+
+The [short profile](public-receipt.md#short-prompt-variant) uses a separate
+build directory. Both roles must select it explicitly. Keep the baseline
+reader from the previous steps for the mismatch test.
+
+```powershell
+python -I -S -B "$ref/art/build_fresh.py" "$out/short" --android --short
+python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --scene 3 --workspace --reuse
+python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model --probe $probe --apk $apk --sender $readerSerial --reader $writerSerial --scene 9 --workspace --reuse --mismatch "$out/android"
+```
+
+`--mismatch` runs one explicitly selected negative check **after**
+successful receipt. Require `profile_rejected` and process success.
+The test fails if the other reader times out, exits abnormally or
+returns any bytes. The judge never uses another profile to recover
+from a failed delivery.
+
+To measure a first pass over all twelve public scenarios, run the following
+after a successful single case. Each document has its own credential,
+payload and salts. The two dedicated devices can work on different
+documents concurrently. The reader has at most one pending document.
+
+```powershell
+python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --size 1 --workspace --reuse --pilot
+```
+
+The final JSON counts attempts, complete carriers and exact deliveries.
+No completion means a null recovery rate. The report lists per-scene
+outcomes including early model stops, empty candidate rows, capacity
+limits, other invalid results and expiry. Failed receipt stops the run
+with a nonzero exit. A send already in flight can finish but no further
+receipt is scheduled. The median and nearest-rank P95 cover delivered
+cases only. For this small sample P95 equals the maximum. Report every
+failure separately and retain the denominator. These timings do not
+establish handset performance.
+
 ## Build
 
 Use a trusted local checkout and a dedicated offline Android test device

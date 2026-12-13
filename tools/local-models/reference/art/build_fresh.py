@@ -9,12 +9,22 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
-from reference.art.prepare import ROOT, classpath, rules, trace
+from reference.art.prepare import ROOT, classpath, rules, short_profile, trace
 import compact_answer_reference as compact
 
 
-def check_reader(data):
-    if not 0 < len(data) <= 1024 * 1024 or b'FreshReader' not in data or trace.DRAWING_PROFILE.encode() not in data:
+SHORT_PROFILE = '1007913659c526fda92d10fecfae2b222da7a2fd1173bf554f9843007f9b2d72'
+
+
+def check_profile(data, short):
+    selected, other = (SHORT_PROFILE, trace.DRAWING_PROFILE) if short else (trace.DRAWING_PROFILE, SHORT_PROFILE)
+    if selected.encode() not in data or other.encode() in data:
+        raise ValueError('Public trial build does not match the selected profile')
+
+
+def check_reader(data, short=False):
+    check_profile(data, short)
+    if not 0 < len(data) <= 1024 * 1024 or b'FreshReader' not in data:
         raise ValueError('Expected a bounded public reader with the selected profile')
     for marker in (trace.DRAWING_CARRIER, trace.BOTANICAL_CARRIER, trace.DRAWING_TRACE,
                    trace.BOTANICAL_TRACE, trace.PAYLOAD, trace.DRAWING_ENVELOPE, trace.BOTANICAL_ENVELOPE):
@@ -30,15 +40,15 @@ def dependencies():
     return classpath(home.resolve()) + os.pathsep + str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug')
 
 
-def build(output, sender, android):
-    if compact.CONTEXT_PROFILE.hex() != trace.DRAWING_PROFILE:
+def build(output, sender, android, short=False):
+    if compact.CONTEXT_PROFILE.hex() != trace.DRAWING_PROFILE or (short and short_profile() != SHORT_PROFILE):
         raise ValueError('Unexpected context profile')
     output.mkdir(parents=True, exist_ok=False)
     sources = ['PublicPredictor', 'CompactIntervals', 'FreshTrial']
     sources += ['CompactWriter', 'FreshSender'] if sender else ['FreshReader']
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         config = Path(tmp) / 'Rules.java'
-        config.write_text('\n'.join(rules(fresh=True)), encoding='utf-8')
+        config.write_text('\n'.join(rules(fresh=True, short=short)), encoding='utf-8')
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', dependencies(), '-d', tmp, ROOT / 'tools/themed-verse/CompactSevenReview.java',
                         config, *(HERE / (s + '.java') for s in sources)], check=True, timeout=60)
@@ -53,15 +63,18 @@ def build(output, sender, android):
             data = b''.join(f.read_bytes() for f in files)
             for f in files:
                 f.rename(output / f.name)
-        if not sender:
-            check_reader(data)
+        if sender:
+            check_profile(data, short)
+        else:
+            check_reader(data, short)
         return hashlib.sha256(data).hexdigest()
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--short', action='store_true')
     parser.add_argument('--android', action='store_true')
     args = parser.parse_args()
     for role in ('reader', 'sender'):
-        print(role, build(args.output.resolve() / role, role == 'sender', args.android), flush=True)
+        print(role, build(args.output.resolve() / role, role == 'sender', args.android, args.short), flush=True)

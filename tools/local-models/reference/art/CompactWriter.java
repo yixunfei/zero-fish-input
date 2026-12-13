@@ -5,6 +5,7 @@ import javax.crypto.Mac;
 
 /** Interval generation shared by frozen vectors and fresh public trials. */
 final class CompactWriter {
+    static final class EarlyStop extends IllegalArgumentException {}
     private final PublicPredictor model;
     private final boolean botanical;
     final PublicPredictor.Section[] sections = new PublicPredictor.Section[8];
@@ -97,11 +98,11 @@ final class CompactWriter {
         if ((current <= completed || count >= 448) && sentenceEnd()) advance();
         int[][] row = predict();
         if (row == null) {
-            check(sentenceEnd());
+            if (!sentenceEnd()) throw new EarlyStop();
             advance();
             row = predict();
         }
-        check(row != null);
+        if (row == null) throw new EarlyStop();
         return row;
     }
 
@@ -186,7 +187,7 @@ final class CompactWriter {
         while (!sentenceEnd()) {
             if (count - start >= 64) throw new CompactIntervals.Capacity();
             int[][] row = predict();
-            check(row != null);
+            if (row == null) throw new EarlyStop();
             append(model.continuation(row));
         }
         return PublicPredictor.bytes(document.toString());

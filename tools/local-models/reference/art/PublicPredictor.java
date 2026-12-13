@@ -7,6 +7,7 @@ import java.util.regex.*;
 
 /** Command pipe to the standalone one-thread reference model. Only public text enters this pipe. */
 final class PublicPredictor implements AutoCloseable {
+    static final class NoChoices extends IllegalArgumentException {}
     private final Process child;
     private final Runnable checkpoint;
     private final BufferedReader replies;
@@ -299,7 +300,7 @@ final class PublicPredictor implements AutoCloseable {
             }
         }
         if (stop) return null;
-        require(n > 0);
+        if (n == 0) throw new NoChoices();
         return weights(Arrays.copyOf(options, n));
     }
 

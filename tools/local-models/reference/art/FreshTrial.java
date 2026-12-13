@@ -11,6 +11,10 @@ abstract class FreshTrial {
     final byte[] profile = PublicPredictor.unhex(Rules.DRAWING_PROFILE);
     String phrase;
     private static final class Expired extends RuntimeException {}
+    static final class GenerationFailure extends RuntimeException {
+        final int code;
+        GenerationFailure(int code) { this.code = code; }
+    }
     private StegoOperationGate gate;
     private long token;
 
@@ -131,6 +135,8 @@ abstract class FreshTrial {
                 }
                 System.out.println(PublicPredictor.hex(output));
             } finally { Arrays.fill(output, (byte)0); }
+        } catch (GenerationFailure failure) {
+            System.exit(failure.code);
         } catch (Expired limit) {
             System.exit(5);
         } catch (CompactIntervals.Capacity limit) {

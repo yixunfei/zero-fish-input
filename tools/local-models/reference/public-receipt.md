@@ -94,6 +94,30 @@ may reuse this operation's unpermuted prediction rows after matching the
 entire retokenized path. It cannot validate a second inference path locally.
 This option never affects the receiver or the wire.
 
+## Short prompt variant
+
+The isolated short profile is
+`1007913659c526fda92d10fecfae2b222da7a2fd1173bf554f9843007f9b2d72`.
+It replaces only the system style with `用一段中文给出具体建议和理由，不加标题。`.
+The eight situations and questions, model, integer row rules, termination
+and size limits are unchanged. The reference tokenizer takes 13 tokens
+for this style and 68 for the original, saving 440 prompt tokens in
+each full pass over the eight sections.
+
+Compute SHA-256 over the ASCII label `ZeroInput compact public short prompt v1`,
+NUL, the original 32-byte context profile, the 32-byte model digest and
+the following six UTF-8 fields joined by NUL with no trailing delimiter.
+Use the trusted system delimiter, exact short style, trusted user and
+assistant delimiters from [context](../context_question_reference.py),
+the llama directory from the [source lock](../native-sources.lock.json)
+and `cpu-fixed-f32-ctx2048-batch32-thread1`. The build checks the
+result against the pinned ID. Mapping and authenticated binding both
+use this new ID. Only one ID is compiled into each test role. Selection
+is out of band. The old vectors retain their original ID and prompt.
+
+The shorter instruction omits advice about preserving details. Evaluate
+invented facts and other wording defects separately from transport cost.
+
 ## Failure and review boundaries
 
 A cancelled, late, invalid or incomplete send has no output. A damaged

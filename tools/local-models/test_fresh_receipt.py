@@ -28,6 +28,35 @@ class FreshReceiptTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_fresh.check_reader(invalid)
 
+    def test_short_profile_binds_prompt_and_has_no_frozen_fallback(self):
+        self.assertEqual(build_fresh.SHORT_PROFILE, prepare.short_profile())
+        short = '\n'.join(prepare.rules(fresh=True, short=True)).encode() + b'FreshReader'
+        build_fresh.check_reader(short, short=True)
+        self.assertIn(prepare.SHORT_STYLE.encode(), short)
+        self.assertNotIn(context.STYLE.encode(), short)
+        with self.assertRaises(ValueError):
+            build_fresh.check_reader(short)
+        with self.assertRaises(ValueError):
+            build_fresh.check_reader(short + trace.DRAWING_PROFILE.encode(), short=True)
+        with self.assertRaises(ValueError):
+            list(prepare.rules(short=True))
+        with patch.object(prepare, 'SHORT_STYLE', prepare.SHORT_STYLE + ' '):
+            self.assertNotEqual(build_fresh.SHORT_PROFILE, prepare.short_profile())
+
+    def test_other_profile_receives_the_same_document_only_after_verified_delivery(self):
+        key, payload, source = trials.trial(9, 25)
+        carrier = b'\n\n'.join(section + b'\n\n!' for section in source.split(b'\n\n'))
+        calls = []
+
+        def invoke(role, data, expected=0):
+            calls.append((role, data, expected))
+            return (carrier if role == 'sender' else payload), 1
+
+        with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
+            fresh.judge(invoke, 9, 25, False, reuse=True, mismatch=True)
+        self.assertEqual(['sender', 'reader', 'mismatch'], [item[0] for item in calls])
+        self.assertEqual(('mismatch', calls[1][1], 2), calls[2])
+
     def test_all_public_openings_follow_the_existing_visible_prompt_rules(self):
         for i in range(12):
             key, payload, source = trials.trial(i, 25)
@@ -74,6 +103,38 @@ class FreshReceiptTest(unittest.TestCase):
             with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
                 with self.assertRaises(ValueError):
                     fresh.judge(lambda *_: next(results), 0, 1, False)
+
+    def test_pilot_counts_failed_attempts_and_preserves_no_sample(self):
+        for code in (2, 4, 6, 7):
+            with patch.object(fresh, 'generate', side_effect=fresh.TrialRejected(code, 5)) as send, \
+                    redirect_stdout(io.StringIO()):
+                report = fresh.run_pilot(None, 1, True)
+            self.assertEqual(send.call_count, 12)
+            self.assertEqual([c.args[1] for c in send.call_args_list], list(range(12)))
+            self.assertIsNone(report['recovery'])
+            self.assertEqual(report['delivered'], 0)
+
+    def test_pilot_uses_each_new_sender_result_once_and_stops_on_failed_receipt(self):
+        def generate(_, scene, size, reuse):
+            if scene == 2:
+                raise fresh.WorkspaceExpired()
+            return bytes([scene]), b'payload', b'source', b'carrier', 200 + scene
+
+        def receive(_, key, payload, carrier, elapsed):
+            self.assertEqual((key, payload, carrier), (bytes([elapsed - 200]), b'payload', b'carrier'))
+            return elapsed + 1
+
+        with patch.object(fresh, 'generate', generate), patch.object(fresh, 'receive', receive), \
+                redirect_stdout(io.StringIO()):
+            report = fresh.run_pilot(None, 1, True)
+        self.assertEqual((report['attempted'], report['generated'], report['delivered']), (12, 11, 11))
+        self.assertEqual(report['read_ms']['p95'], 212)
+        self.assertEqual(report['cases'][2]['status'], 'expired')
+        with patch.object(fresh, 'generate', side_effect=generate) as send, \
+                patch.object(fresh, 'receive', side_effect=ValueError('mismatch')), \
+                redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            fresh.run_pilot(None, 1, True)
+        self.assertLessEqual(send.call_count, 2)
 
     def test_expired_workspace_never_delivers_or_counts_as_invalid_input(self):
         for output, error in ((b'', TimeoutError), (b'00\n', ValueError)):
