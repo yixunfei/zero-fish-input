@@ -35,9 +35,11 @@ def oracle(classpath, operation, data, *, drawing=False):
     return result.stdout
 
 
-def verify(records, classpath, *, drawing=False):
-    return trace.verify(records, lambda salt: oracle(classpath, 'derive', salt, drawing=drawing),
-                        lambda envelope: oracle(classpath, 'check', envelope, drawing=drawing), drawing=drawing)
+def verify(records, classpath, *, drawing=False, botanical=False):
+    compact = drawing or botanical
+    return trace.verify(records, lambda salt: oracle(classpath, 'derive', salt, drawing=compact),
+                        lambda envelope: oracle(classpath, 'check', envelope, drawing=compact),
+                        drawing=drawing, botanical=botanical)
 
 
 class Probe:
@@ -162,16 +164,18 @@ def main():
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--carrier', type=Path, required=True)
     parser.add_argument('--classpath', required=True)
-    parser.add_argument('--drawing', action='store_true', help='Select only the compact public drawing questions')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--drawing', action='store_true', help='Select only the compact public drawing questions')
+    group.add_argument('--botanical', action='store_true', help='Select only the one-paragraph botanical questions')
     args = parser.parse_args()
     with args.carrier.open('rb') as source:
-        visible = trace.public_sections(source.read(6612), drawing=args.drawing)
+        visible = trace.public_sections(source.read(6612), drawing=args.drawing, botanical=args.botanical)
     records = []
     with android_probe(args.serial, args.probe, args.model) as (abi, reader):
         for section in visible:
-            records.append(trace.capture_section(reader, section))
+            records.append(trace.capture_section(reader, section, botanical=args.botanical))
             print(f'Completed section {len(records)}/{len(visible)}', file=sys.stderr, flush=True)
-    report = verify(records, args.classpath, drawing=args.drawing)
+    report = verify(records, args.classpath, drawing=args.drawing, botanical=args.botanical)
     print(json.dumps(dict(abi=abi, probe_sha256=digest(args.probe), **report)))
 
 

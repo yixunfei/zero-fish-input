@@ -1,8 +1,9 @@
 # Android replay of public Mandarin vectors
 
-This standalone experiment checks either the [frozen Mandarin context vector](../interval-reference.md#frozen-mandarin-context-vector)
-or the [compact drawing questions](../interval-reference.md#compact-public-answers-from-the-visible-question).
-Both public samples failed factual review. A successful run shows agreement
+This standalone experiment checks the [frozen Mandarin context vector](../interval-reference.md#frozen-mandarin-context-vector),
+the [compact drawing questions](../interval-reference.md#compact-public-answers-from-the-visible-question)
+or the [botanical drawing vector](../interval-reference.md#botanical-drawing-vector-and-two-controls).
+All three public samples failed factual review. A successful run shows agreement
 for the selected sample only. The probe,
 credential fixture and reference kernels stay out of the application.
 
@@ -112,6 +113,24 @@ no bits. After the trace matches, the compact reader must recover the
 88-byte envelope and pass the public JVM checks for 25 bytes, including
 rejection of changed binding, wrong passphrase and damaged tag. The
 runner prints a JSON report only after all checks succeed.
+
+### One-paragraph botanical questions on Android
+
+Use the same executable and public model. Select only `--botanical` in
+both commands. This uses the compact JVM checker with a different prompt,
+filter and exact profile. No other profile is tried.
+
+```powershell
+$plantCp = python -I -S -B "$ref/prepare_host.py" "$out/botanical" --botanical
+python -I -S -B "$ref/replay.py" --botanical --serial $serial --probe "$out/probe" `
+    --model $model --carrier "$out/botanical/carrier.txt" --classpath $plantCp
+```
+
+The 3,331-byte document requires 457 predictions, including four explicit
+stops. The expected trace digest is
+`8e39b6a445d6ceea5f6c972f8e648bcc6cfa72d8b5b7dc1685fabd7177e9f1c8`.
+The host checker below also verifies this second compact transport
+vector. Neither control document is an input to the recipient.
 
 ## Compact envelope calibration on the host
 

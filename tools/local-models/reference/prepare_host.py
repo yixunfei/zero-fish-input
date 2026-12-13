@@ -32,18 +32,18 @@ def classpath(home):
     return os.pathsep.join(map(str, entries))
 
 
-def prepare(output, home, *, drawing=False):
+def prepare(output, home, *, drawing=False, botanical=False):
     dependencies = classpath(home.resolve())
-    if drawing:
+    if drawing or botanical:
         dependencies += os.pathsep + str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug')
         sources = [ROOT / 'tools/themed-verse/CompactSevenReview.java', HERE / 'PublicCompact.java']
-        fixture = 'compact-mandarin-context-v1.json'
+        fixture = 'compact-botanical-v1.json' if botanical else 'compact-mandarin-context-v1.json'
     else:
         sources = [HERE / 'PublicContext.java']
         fixture = 'mandarin-context-v1.json'
     records = json.loads((HERE.parent / 'fixtures' / fixture).read_bytes())
     raw = '\n\n'.join(item['text'] for item in records).encode()
-    public_sections(raw, drawing=drawing)
+    public_sections(raw, drawing=drawing, botanical=botanical)
     output.mkdir(parents=True, exist_ok=False)
     classes = output / 'classes'
     classes.mkdir()
@@ -56,7 +56,9 @@ def prepare(output, home, *, drawing=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--drawing', action='store_true', help='Select only the compact public drawing questions')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--drawing', action='store_true', help='Select only the compact public drawing questions')
+    group.add_argument('--botanical', action='store_true', help='Select only the one-paragraph botanical questions')
     parser.add_argument('--gradle-home', type=Path, default=Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle')))
     args = parser.parse_args()
-    prepare(args.output, args.gradle_home, drawing=args.drawing)
+    prepare(args.output, args.gradle_home, drawing=args.drawing, botanical=args.botanical)

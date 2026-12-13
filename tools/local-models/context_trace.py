@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 
+import brief_drawing_reference as brief
 import compact_answer_reference as compact
 import context_question_reference as context
 import interval_reference as codec
@@ -21,13 +22,26 @@ DRAWING_CARRIER = '25d47589a0a28971b02d1b9d1d9d223752d9558dda9acfe8de99ceb3f16a6
 DRAWING_TRACE = '35fe44bb25717283f08a3ae3bfd5fe700ddec5137c9ba0b12169f8badbe8d6ad'
 DRAWING_PROFILE = '675015319060bc24ba257b155e4178218bd8f1f5a0954ebed1eab750a6eefc8c'
 DRAWING_ENVELOPE = '9ffb7b0f19967334227fcf0b6b316c0941939324bb6567d35c443223a9a1181b'
+BOTANICAL_CARRIER = '24304f1bfadd42b1a717266e4cbcbd61a41400f0321000fd3759aed5684c19ad'
+BOTANICAL_TRACE = '8e39b6a445d6ceea5f6c972f8e648bcc6cfa72d8b5b7dc1685fabd7177e9f1c8'
+BOTANICAL_PROFILE = '3b17a88677e00af455b1f3a03595758a9ffb46cf81c727bbdcdfcc02d2d948ec'
+BOTANICAL_ENVELOPE = '23e955488a4d70da38890ccbdf187ae7f483efc249fe8c5f9b7b216493808a05'
 
 
-def public_sections(raw, *, drawing=False):
+def vector(drawing, botanical):
+    if drawing and botanical:
+        raise ValueError('Select one explicit public vector')
+    if botanical:
+        return brief.PROFILE, BOTANICAL_PROFILE, BOTANICAL_CARRIER, BOTANICAL_TRACE, BOTANICAL_ENVELOPE
+    if drawing:
+        return compact.CONTEXT_PROFILE, DRAWING_PROFILE, DRAWING_CARRIER, DRAWING_TRACE, DRAWING_ENVELOPE
+    return rolling.sized_profile_for(BASE, PARTS), PROFILE, CARRIER, TRACE, ENVELOPE
+
+
+def public_sections(raw, *, drawing=False, botanical=False):
     """No sender-owned material, alternative carriers or user credentials are accepted."""
-    profile = compact.CONTEXT_PROFILE if drawing else rolling.sized_profile_for(BASE, PARTS)
-    if (sha256(raw).hexdigest() != (DRAWING_CARRIER if drawing else CARRIER)
-            or profile.hex() != (DRAWING_PROFILE if drawing else PROFILE)):
+    profile, expected, carrier, _, _ = vector(drawing, botanical)
+    if sha256(raw).hexdigest() != carrier or profile.hex() != expected:
         raise ValueError('Expected the public Mandarin carrier and its matching profile')
     text = raw.decode('utf8')
     context.receiver_cues(text)
@@ -35,7 +49,7 @@ def public_sections(raw, *, drawing=False):
     return (first, *(sections.HEADING + block for block in rest))
 
 
-def capture_section(model, visible):
+def capture_section(model, visible, *, botanical=False):
     if model.plain_profile != context.QWEN_BASE:
         raise ValueError('Unexpected model profile')
     _, prefix, body = sections.parse_section(visible, model, strict_tail=True)
@@ -45,7 +59,9 @@ def capture_section(model, visible):
     if not all(pieces) or b''.join(pieces) != visible.encode():
         raise ValueError('Inconsistent public token rendering')
     rows = []
-    for row, ended in context.replay_section(model, prefix, body):
+    predictions = (context.replay_section(model, prefix, body, make_header=brief.header, guard_for=brief.source_guard)
+                   if botanical else context.replay_section(model, prefix, body))
+    for row, ended in predictions:
         if row is None and not ended:
             raise ValueError('No legal public reply token')
         rows.append('end' if ended else row)
@@ -56,14 +72,13 @@ def trace_digest(records):
     return sha256(json.dumps(records, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
 
 
-def verify(records, derive, authenticate, *, drawing=False):
+def verify(records, derive, authenticate, *, drawing=False, botanical=False):
     """Compare live model output before invoking the public JVM credential oracle."""
-    expected_trace = DRAWING_TRACE if drawing else TRACE
-    expected_envelope = DRAWING_ENVELOPE if drawing else ENVELOPE
+    selected, expected, _, expected_trace, expected_envelope = vector(drawing, botanical)
     if trace_digest(records) != expected_trace:
         raise ValueError('The public replay differs from the frozen trace')
     carrier = '\n\n'.join(item['text'] for item in records)
-    public_sections(carrier.encode(), drawing=drawing)
+    public_sections(carrier.encode(), drawing=drawing, botanical=botanical)
     reader = RecordedPath(records)
 
     def check(binding, wire):
@@ -80,11 +95,11 @@ def verify(records, derive, authenticate, *, drawing=False):
         cover = sha256(b'ZeroInput public password envelope fixture v1\0' + profile + salt + source).hexdigest()
         return check(cover.encode('ascii'), wire)
 
-    if drawing:
-        restored = compact._decode(carrier, reader, compact.CONTEXT_PROFILE, reader.replay, derive, check)
+    if drawing or botanical:
+        restored = compact._decode(carrier, reader, selected, reader.replay, derive, check)
     else:
         restored = rolling.decode_sized(carrier, BASE, derive, reader, check_sized, parts=PARTS, replay=reader.replay)
-    return dict(profile=DRAWING_PROFILE if drawing else PROFILE, carrier_sha256=sha256(carrier.encode()).hexdigest(),
+    return dict(profile=expected, carrier_sha256=sha256(carrier.encode()).hexdigest(),
                 trace_sha256=expected_trace,
                 rows=sum(len(item['rows']) for item in records),
                 stops=sum(item['rows'].count('end') for item in records),

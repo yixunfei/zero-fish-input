@@ -2005,6 +2005,40 @@ of this path would fall short of 840. The partial text preserved the
 watercolour medium but recommended the pasted-on reflections and paper
 texture the questions sought to avoid. It is ineligible on both grounds.
 
+### Botanical drawing vector and two controls
+
+The [public botanical trace](fixtures/compact-botanical-v1.json) exercises
+the same one-paragraph profile on eight new questions about plants.
+The openings include a name, issue number, date and URL. No facts from
+the failed drawing sample were edited to create a pass. A Windows CPU
+run with the pinned Qwen3-0.6B model made 451 predictions in 277.5 s.
+The 433 interval tokens supplied 859.40 bits, including 19.40 bits at
+block boundaries. The resulting public transport vector is 3,331 UTF-8
+bytes. A fresh reader with only the visible document, reviewed model,
+profile and public test credential regenerated 457 rows including four
+natural stops. It recovered all 25 public bytes. Rust and JVM independently
+opened the 88-byte frame and the recorded rows rebuilt the exact text.
+On an offline API 29 x86_64 emulator the
+[Android reference probe](reference/README.md#one-paragraph-botanical-questions-on-android)
+matched all 457 predictions and four stops. The host JVM checked the
+recovered bytes and rejected the wrong credential, binding and tag.
+This result does not establish ARM64 interoperability.
+
+The [two controls](fixtures/botanical-controls-v1.json) use the same
+openings, model, prompt and seed 1301 per question, without a payload.
+The ordinary control samples from the top 24 ranked entries. The rewrite
+samples after the profile's token filters. Both stop naturally. The
+carrier, ordinary control and rewrite have 577, 630 and 635 answer
+characters respectively. Both controls meet the 20% length tolerance.
+
+This is a negative calibration case. In section four the reply suggests
+dark ink for a pencil sketch. Section two also gives questionable shadow
+directions for light from the upper left. The sender review now includes
+references to dark and pale ink, which can also describe an appearance.
+It flags the fourth reply. The ordinary control has potential medium
+changes in sections one, two and six. The rewrite passes the lexical
+check only. This triple provides no holdout or independent human evidence.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

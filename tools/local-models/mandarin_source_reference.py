@@ -85,7 +85,7 @@ def media(text):
 
 
 # Ink may describe a visual resemblance. Keep it in sender review only.
-_INK = re.compile(r'墨迹|墨水|墨汁|水墨|墨色|用墨')
+_INK = re.compile(r'墨迹|墨水|墨汁|墨色|[水浓淡焦泼蘸用]墨')
 
 
 _REVIEW_TERMS = (

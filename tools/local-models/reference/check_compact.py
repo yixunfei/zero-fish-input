@@ -9,6 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from prepare_host import HERE, ROOT, classpath
+import brief_drawing_reference as brief
 import compact_answer_reference as compact
 import context_question_reference as context
 from context_trace import RecordedPath, verify as verify_trace
@@ -20,9 +21,11 @@ PHRASE = b'public calibration passphrase v1'
 SAMPLE = b'public sectioned password'
 
 
-def verify_recorded_context(derive, authenticate, open_rust):
+def verify_recorded_context(derive, authenticate, open_rust, *, botanical=False):
     """Check the same public trace as the device runner, then independently rebuild its text."""
-    records = json.loads((HERE.parent / 'fixtures/compact-mandarin-context-v1.json').read_bytes())
+    name = 'compact-botanical-v1.json' if botanical else 'compact-mandarin-context-v1.json'
+    profile = brief.PROFILE if botanical else compact.CONTEXT_PROFILE
+    records = json.loads((HERE.parent / 'fixtures' / name).read_bytes())
     text = '\n\n'.join(item['text'] for item in records)
     openings = tuple(context.receiver_cues(text))
     recovered = {}
@@ -39,7 +42,7 @@ def verify_recorded_context(derive, authenticate, open_rust):
         recovered['salt'] = salt
         return derive(salt)
 
-    verify_trace(records, root, check, drawing=True)
+    verify_trace(records, root, check, drawing=not botanical, botanical=botanical)
 
     def seal(binding):
         if binding != recovered['binding']:
@@ -47,16 +50,15 @@ def verify_recorded_context(derive, authenticate, open_rust):
         return recovered['wire']
 
     capacity = Capacity(compact.partition(len(recovered['wire']), compact.PARTS))
-    rebuilt = compact._encode(openings, RecordedPath(records), compact.CONTEXT_PROFILE, recovered['salt'], derive, seal,
+    rebuilt = compact._encode(openings, RecordedPath(records), profile, recovered['salt'], derive, seal,
                               observe=capacity.observe)
     if rebuilt != text:
         raise ValueError('Noncanonical public compact carrier')
     result = capacity.report()
     if result['completed_bits'] != result['required_bits']:
         raise ValueError('Incomplete public block accounting')
-    print('Public drawing capacity:', json.dumps(result), flush=True)
-    print('Replayed the public drawing questions, authenticated in Rust and JVM and rebuilt the exact carrier',
-          flush=True)
+    print('Public botanical capacity:' if botanical else 'Public drawing capacity:', json.dumps(result), flush=True)
+    print(f'Authenticated {name} in Rust and JVM and rebuilt the exact carrier', flush=True)
 
 
 def verify(cp, rust):
@@ -90,7 +92,9 @@ def verify(cp, rust):
     require(sha256(text.encode()).hexdigest() == fixture['carrier_sha256'])
     require(compact.decode_fixture(text, Replay(), derive, authenticate) == sha256(SAMPLE).digest())
     print('Recovered the frozen public sample using synthetic rows', flush=True)
-    verify_recorded_context(derive, authenticate, lambda source, wire: pipe('open', source, wire))
+    for botanical in (False, True):
+        verify_recorded_context(derive, authenticate, lambda source, wire: pipe('open', source, wire),
+                                botanical=botanical)
     for length in (1, 25, 28, 29, 92, 93, 156):
         message = (SAMPLE * 7)[:length]
         rust_wire = pipe('seal', binding, message)
