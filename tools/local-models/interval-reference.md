@@ -1524,7 +1524,7 @@ reusing rows across decodes stopped before authentication because its
 local adapter remembered only the last end-of-generation reason. A
 cached terminal row needs the reason for that exact prefix.
 
-The short sample passed the automatic checks but failed reading. It
+The short sample passed the original automatic checks but failed reading. It
 suggested that sharing paper equally would leave unequal amounts at
 different tables. It also changed a question about choosing between
 signs and a floor plan into one about whether to sign in first. Seven
@@ -1550,6 +1550,41 @@ section stopped at one and 55 positions respectively. These results
 cover a single public vector and one emulated ABI. The reader still
 uses the host codec and JVM credentials. The carrier remains unsuitable
 for the naturalness cohort.
+
+### Sender review and ordinary answer comparison
+
+The sender now vetoes a candidate if a strict majority of replies start
+with the same two Han characters, ignoring opening quotes, parentheses
+and whitespace. Only generated replies count. Two narrow Mandarin checks
+also flag an equal split followed by unequal amounts of the same item in
+one sentence, and a switch from choosing between alternatives to a yes/no
+choice. These are reasons to withhold a sample. They cannot establish its
+meaning. None affects the frozen prompt, prediction rows, fingerprint or
+reader. The 6,045-byte carrier now fails on replies three and five and
+seven repeated starts. The ordinary control fails on eight repeated starts.
+
+An exploratory CPU run compared the eight public questions alone with
+the same questions and a prefilled first sentence per answer. Both arms
+asked for about 200 Chinese characters of practical advice with reasons
+and limitations, without prescribing a conditional opening. Each used
+ordinary llama.cpp sampling with seed 1301, temperature 1, top-k 24,
+top-p 1, min-p 0, no repetition penalty and a 256-token limit. The
+table counts reported generation tokens and replies flagged by the
+existing complete-reply source guard, excluding the prefilled sentence.
+
+| Qwen3 Q4_K_M | Tokens without lead | Flagged of 8 | Tokens with lead | Flagged of 8 |
+| --- | ---: | ---: | ---: | ---: |
+| 0.6B | 957 | 2 | 748 | 1 |
+| 1.7B | 906 | 3 | 570 | 2 |
+| 4B | 1,098 | 4 | 936 | 2 |
+
+The new sender checks raised no findings on these six sets. Reading
+still found a shift from session choice to arrival time, and a 4B
+continuation switched from a paper workshop to sewing fabric. The
+reader question alone did not convey all the protected background.
+False alarms also occurred, including the measure pattern matching
+the middle of “统一分配”. Keep that prediction filter frozen. These
+ordinary outputs provide no new profile, capacity or acceptance evidence.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

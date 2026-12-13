@@ -16,6 +16,14 @@ QUESTIONS = (
     '集中归还和分批归还有哪些利弊？', '怎样核对归还的物品？',
 )
 SOURCES = tuple(item + q for item, q in zip(OPENINGS, QUESTIONS, strict=True))
+REPLIES = (
+    '不妨先问问大家。', '交接前翻看目录。', '让作品朝向观众。', '通道尽量留宽些。',
+    '先看看用纸需求。', '余料可以分类。', '集中归还便于清点。', '核对物品是否完好。',
+)
+
+
+def document(sources, replies):
+    return '\n\n'.join(item for pair in zip(sources, replies, strict=True) for item in pair)
 
 
 class FocusedQuestionTest(unittest.TestCase):
@@ -56,7 +64,7 @@ class FocusedQuestionTest(unittest.TestCase):
         sources = (first, *SOURCES[1:])
 
         def surface(answer):
-            return '\n\n'.join([first, answer, *(item + '\n\n可以先了解需求。' for item in sources[1:])])
+            return document(sources, (answer, *REPLIES[1:]))
 
         focused.check_candidate(surface('不妨先问问大家。'), sources)
         invented = '可以在三个不同时间段参与活动。'
@@ -67,6 +75,39 @@ class FocusedQuestionTest(unittest.TestCase):
             focused.check_candidate(surface(QUESTIONS[0]), sources)
         with self.assertRaisesRegex(ValueError, 'protected'):
             focused.check_candidate(surface('先了解情况。').replace('两场', '三场'), sources)
+
+    def test_equal_allocation_is_distinct_from_unequal_demand(self):
+        question = '按桌平分纸张和按实际需求分纸各有什么利弊？'
+        sources = (OPENINGS[0] + question, *SOURCES[1:])
+        def review(answer):
+            focused.check_candidate(document(sources, (answer, *REPLIES[1:])), sources)
+
+        for reply in ('按桌平分纸张，可能导致纸张量不一。', '平均分配纸张，结果纸张数量不同。'):
+            self.assertIsNone(focused.source_guard(sources[0])(reply))
+            with self.assertRaisesRegex(ValueError, 'consistency'):
+                review(reply)
+        for reply in ('按桌均分纸张，但各桌用量不同。', '按桌平分纸张，可以避免纸张数量不一。',
+                      '平分纸张，按需分配时纸张数量不同。', '平分纸张，纸张数量不一定够用。'):
+            review(reply)
+
+    def test_comparison_changed_to_yes_no_is_a_sender_finding_only(self):
+        sources = (OPENINGS[0] + '怎样在看平面图和沿指示牌找路之间做选择？', *SOURCES[1:])
+        reply = '可以选择是否先去签到。'
+        carrier = document(sources, (reply, *REPLIES[1:]))
+        self.assertEqual(focused.receiver_cues(carrier), focused.cues(sources))
+        with self.assertRaisesRegex(ValueError, 'consistency'):
+            focused.check_candidate(carrier, sources)
+        focused.check_candidate(document(SOURCES, (reply, *REPLIES[1:])), SOURCES)
+        focused.check_candidate(document(sources, ('平面图能帮助辨认方向。', *REPLIES[1:])), sources)
+
+    def test_repeated_leads_count_only_replies_and_require_a_strict_majority(self):
+        replies = tuple('如果方便，' + item for item in REPLIES)
+        focused.check_candidate(document(SOURCES, replies[:4] + REPLIES[4:]), SOURCES)
+        repeated = replies[:4] + ('“如果方便”，' + REPLIES[4],) + REPLIES[5:]
+        self.assertEqual(focused.review_replies(QUESTIONS, repeated),
+                         tuple((i, 'repeated-lead') for i in range(1, 6)))
+        with self.assertRaisesRegex(ValueError, 'repetition'):
+            focused.check_candidate(document(SOURCES, repeated), SOURCES)
 
     def test_cold_receiver_authenticates_the_protected_background_and_question(self):
         base = focused.predictor_fingerprint(PROFILE)

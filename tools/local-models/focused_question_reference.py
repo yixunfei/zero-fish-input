@@ -1,5 +1,6 @@
 """Host experiment with one self-contained discussion question per public opening."""
 
+from collections import Counter
 from hashlib import sha256
 import re
 
@@ -7,7 +8,7 @@ import mandarin_source_reference as mandarin
 import paired_question_reference as paired
 from interval_reference import PARAGRAPH_BREAK
 from sectioned_reference import SECTION_BREAK
-from topic_continuation_reference import NUMERALS, PAIRED_PART_BYTES, authored_carrier_openings, validate_authored_openings
+from topic_continuation_reference import HAN, NUMERALS, PAIRED_PART_BYTES, authored_carrier_openings, validate_authored_openings
 
 
 STYLE = (
@@ -68,12 +69,48 @@ def receiver_cues(carrier):
     return cues(authored_carrier_openings(carrier, part_bytes=PAIRED_PART_BYTES))
 
 
+# Sender review only. Never change the prediction rows or the receiver based
+# on these signals. Comparisons must stay within a single question and reply.
+_EITHER_OR = re.compile(r'在[^。！？]{1,40}[和与或][^。！？]{1,40}之间(?:做出?|作出?)?选择')
+_YES_NO = re.compile(r'选择(?:是否|要不要|能否)')
+_EQUAL = re.compile(rf'(?:平分|均分|平均分配)({HAN}{{1,6}})(?=[，：、]|$)')
+_LEAD = re.compile(rf'^[“‘（\s]*({HAN}{{2}})')
+
+
+def review_replies(questions, replies):
+    """Return section numbers and reason codes, without including any source text."""
+    starts = []
+    findings = []
+    for index, (prompt, body) in enumerate(zip(questions, replies, strict=True), 1):
+        lead = _LEAD.match(body)
+        starts.append(lead[1] if lead else None)
+        if _EITHER_OR.search(prompt) and not _YES_NO.search(prompt) and _YES_NO.search(body):
+            findings.append((index, 'changed-choice'))
+        for clause in re.split('[。！？；\n]', body):
+            equal = _EQUAL.search(clause)
+            if not equal or equal[1] not in prompt:
+                continue
+            # Match the stated allocation itself, not a difference in demand or usage.
+            rest = clause[equal.end():]
+            unequal = re.search(equal[1] + r'(?:数?量|份额)(?:不一(?!定)|不同|不均|有差异)', rest)
+            if unequal and not re.search('避免|防止|不会|并非|并不|按需|按实际', rest[:unequal.start()]):
+                findings.append((index, 'unequal-share'))
+                break
+    frequencies = Counter(starts)
+    findings.extend((i, 'repeated-lead') for i, lead in enumerate(starts, 1)
+                    if lead and frequencies[lead] * 2 > len(starts))
+    return tuple(findings)
+
+
 def check_candidate(carrier, originals):
     """Reject known problems before human review. This check cannot certify meaning."""
     prompts = cues(originals)
     findings = mandarin.review_surface(carrier, originals)
     if findings:
         raise ValueError('Flagged public continuation')
-    for block, opening in zip(carrier.split(SECTION_BREAK), prompts, strict=True):
-        if source_guard(opening)(block.partition(PARAGRAPH_BREAK)[2]):
+    replies = tuple(block.partition(PARAGRAPH_BREAK)[2] for block in carrier.split(SECTION_BREAK))
+    for opening, reply in zip(prompts, replies, strict=True):
+        if source_guard(opening)(reply):
             raise ValueError('Invalid focused question continuation')
+    if review_replies(prompts.values(), replies):
+        raise ValueError('Flagged reply consistency or repetition')
