@@ -1751,6 +1751,8 @@ class ZeroInputService : InputMethodService() {
         deviceAgentDraft.close()
         if (keepLocalPanel && aiAllowed()) {
             aiDraft.start(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
+            // clearAiSession reset the rows after invalidate published the new local revision.
+            inputView?.renderAiContext(aiWorkbench.contextState)
             aiWorkbench.refreshModels()
         }
     }

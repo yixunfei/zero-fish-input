@@ -361,7 +361,22 @@ class LocalModelUiPlatformTest {
                 assertTrue(panel.findViewById<TextView>(UiR.id.ai_result_text).text.isEmpty())
                 assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).text.isEmpty())
                 assertTrue(editor.editor.text.toString() == "AB")
+                val empty = context.getString(UiR.string.ai_context_short_count, 0)
+                assertTrue(walk(panel).filterIsInstance<TextView>().single { it.text.toString() == empty }.performClick())
+                val labels = walk(panel).filterIsInstance<TextView>().map { it.text.toString() }.toSet()
+                assertTrue("A cleared local workspace must show local history",
+                    context.getString(UiR.string.ai_local_context_empty) in labels)
+                assertTrue(context.getString(UiR.string.ai_context_transient) !in labels)
+                assertTrue(walk(panel).none { it is android.widget.CheckBox })
+                assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick())
             }
+            val answer = runKeyboardPrompt(entry.name, "after_cursor_move", "法国的首都是哪里？")
+            assertTrue("巴黎" in answer)
+            onMain {
+                assertTrue(panel === keyboard() && panel.isAiOpen && editor.editor.text.toString() == "AB")
+                assertTrue(panel.findViewById<View>(UiR.id.ai_insert_result).performClick())
+            }
+            await(15_000) { editor.editor.text.toString() == "A${answer}B" }
         }
     }
 
