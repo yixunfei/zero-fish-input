@@ -441,8 +441,10 @@ class LocalModelUiPlatformTest {
             onMain { assertTrue(submit.performClick() && !submit.isEnabled) }
             await(90_000) { showsStatus(UiR.string.ai_generating) && graph.localModels.worker.activeModelId() == entry.release.id }
             // Deliver the Android memory signal to this disposable test process without exhausting the device.
+            val signalled = SystemClock.elapsedRealtime()
             check(shell("am send-trim-memory ${context.packageName} RUNNING_CRITICAL").isBlank())
             await(15_000) { submit.isEnabled && graph.localModels.worker.activeModelId() == null }
+            recordResponseTime(entry.name, "pressure_to_retry_enabled", signalled)
             onMain {
                 assertTrue(keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
                 assertTrue("Expected low-memory feedback", showsStatus(UiR.string.ai_local_low_memory))

@@ -1,5 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
+import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.ContextWrapper
 import android.os.Build
 import android.os.Handler
@@ -41,9 +43,12 @@ class LocalImeDictationPlatformTest {
         }
     }
 
-    private enum class LoadingEnd { DELIVER, CANCEL, REVOKE_BEFORE_RELEASE, REVOKE_WHILE_LOADING }
+    private enum class LoadingEnd {
+        PRESSURE_WHILE_HELD, PRESSURE_WHILE_LOADING, DELIVER, CANCEL, REVOKE_BEFORE_RELEASE, REVOKE_WHILE_LOADING
+    }
 
     // Accelerate only the public audio source. Require actual overlap with native loading.
+    @Suppress("DEPRECATION")
     private fun checkLoadingRelease(models: LocalModels, wave: File, end: LoadingEnd) {
         val microphone = PublicRecording(readPublicLocalModelPcm(wave))
         val idle = CountDownLatch(1)
@@ -74,26 +79,40 @@ class LocalImeDictationPlatformTest {
                 }
                 assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
                 val revokedEarly = end == LoadingEnd.REVOKE_BEFORE_RELEASE
+                val held = end == LoadingEnd.PRESSURE_WHILE_HELD
+                val pressure = held || end == LoadingEnd.PRESSURE_WHILE_LOADING
                 instrumentation.runOnMainSync {
+                    val application = app.applicationContext as Application
+                    if (held) {
+                        assertEquals(LocalImeDictation.State.RECORDING, states.last())
+                        application.onLowMemory()
+                        return@runOnMainSync
+                    }
                     if (revokedEarly) valid = false
                     dictation.release()
                     dictation.release()
                     assertEquals(if (revokedEarly) LocalImeDictation.State.IDLE else LocalImeDictation.State.LOADING,
                         states.last())
                     assertEquals(0, commits)
-                    when (end) {
-                        LoadingEnd.CANCEL -> dictation.cancel()
-                        LoadingEnd.REVOKE_WHILE_LOADING -> valid = false
-                        LoadingEnd.DELIVER, LoadingEnd.REVOKE_BEFORE_RELEASE -> Unit
+                    when {
+                        end == LoadingEnd.CANCEL -> dictation.cancel()
+                        end == LoadingEnd.REVOKE_WHILE_LOADING -> valid = false
+                        end == LoadingEnd.PRESSURE_WHILE_LOADING ->
+                            application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
                     }
                 }
                 assertTrue(idle.await(60, TimeUnit.SECONDS))
                 instrumentation.waitForIdleSync()
                 val deliver = end == LoadingEnd.DELIVER
                 val expected = mutableListOf(LocalImeDictation.State.PREPARING, LocalImeDictation.State.RECORDING)
-                if (!revokedEarly) expected.add(LocalImeDictation.State.LOADING)
+                if (!revokedEarly && !held) expected.add(LocalImeDictation.State.LOADING)
                 if (deliver) expected.add(LocalImeDictation.State.TRANSCRIBING)
-                expected.add(LocalImeDictation.State.IDLE)
+                if (pressure) {
+                    // Releasing after a forced stop must not dispatch recognition or clear the error.
+                    instrumentation.runOnMainSync(dictation::release)
+                    assertTrue(models.isInstalled(id))
+                }
+                expected.add(if (pressure) LocalImeDictation.State.LOW_MEMORY else LocalImeDictation.State.IDLE)
                 assertEquals(expected, states)
                 assertEquals(if (deliver) 1 else 0, commits)
                 assertEquals(deliver, matched)
