@@ -141,7 +141,8 @@ internal class LocalModelStore(
             throw error
         } finally {
             synchronized(monitor) {
-                if (pause && retry != null && !retry.revoked && !installation.removed &&
+                // Cancelling a live call can surface as a socket failure instead of CancellationException.
+                if (pause && transfer?.isCancelled() == false && retry != null && !retry.revoked && !installation.removed &&
                     received in 1 until release.installedBytes) {
                     interrupted[id] = Partial(retry, staging, received)
                     retry.record(received)

@@ -101,6 +101,11 @@ port.
 
 ## Optional local model data and generation
 
+Stopping a transfer can make a blocked socket report a timeout or connection
+failure. The store checks for explicit cancellation before retaining any
+partial file, even when the socket reports a retryable error. A deadline
+alone still allows the user to confirm a retry on the same page.
+
 An incorrect, oversized or interrupted HTTP response cannot publish weights.
 The independent download transport only requests reviewed public paths and
 validates range responses and every permitted HTTPS hop. Private files, drafts

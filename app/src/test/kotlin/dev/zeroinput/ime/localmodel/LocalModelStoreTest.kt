@@ -104,6 +104,56 @@ class LocalModelStoreTest {
         }
     }
 
+    @Test fun cancelledReadCannotLeaveResumableBytesWhenTheSocketReportsFailure() {
+        for (error in listOf(ModelSourceUnavailable(), ModelSourceTimeout())) {
+            val current = gguf(altered)
+            val release = gguf(weights)
+            val root = temp.newFolder()
+            val store = LocalModelStore(root, listOf(current, release))
+            install(store, current, altered)
+            val retry = LocalModelStore.Retry(release)
+            pause(store, retry)
+            val task = LocalModelTransfer()
+            assertThrows(error.javaClass) {
+                store.download(retry, task, { _, offset ->
+                    assertEquals(5L, offset)
+                    object : java.io.ByteArrayInputStream(weights, offset.toInt(), 3) {
+                        override fun read(bytes: ByteArray, start: Int, length: Int): Int {
+                            if (available() > 0) return super.read(bytes, start, length)
+                            // A cancelled OkHttp call can wake the reader with an I/O failure.
+                            task.cancel()
+                            throw error
+                        }
+                    }
+                }, { error("Unexpected verification") }, {})
+            }
+            assertEquals(0L, retry.bytes)
+            assertFalse(root.resolve(release.id).listFiles().orEmpty().any { it.name.startsWith("staging-") })
+            store.acquire(current.id) { false }.use { assertEquals(current, it?.release) }
+        }
+    }
+
+    @Test fun deadlineWithoutManualCancellationStillAllowsConfirmedResume() {
+        val release = gguf(weights)
+        val store = LocalModelStore(temp.newFolder(), listOf(release))
+        val retry = LocalModelStore.Retry(release)
+        var now = 0L
+        val task = LocalModelTransfer { now }
+        assertThrows(CancellationException::class.java) {
+            store.download(retry, task, { _, _ -> weights.inputStream(0, 5) }, {}, {
+                now = java.util.concurrent.TimeUnit.MINUTES.toNanos(45)
+            })
+        }
+        assertTrue(task.hasTimedOut())
+        assertEquals(5L, retry.bytes)
+        store.download(retry, LocalModelTransfer(), { _, offset ->
+            assertEquals(5L, offset)
+            weights.inputStream(5, weights.size - 5)
+        }, {}, {})
+        assertEquals(0L, retry.bytes)
+        store.acquire(release.id) { false }.use { assertEquals(release, it?.release) }
+    }
+
     @Test fun onlyTheOriginalRowCanResumeAndAbandonedStagingCannotSurviveRecovery() {
         val release = gguf(weights)
         val root = temp.newFolder()

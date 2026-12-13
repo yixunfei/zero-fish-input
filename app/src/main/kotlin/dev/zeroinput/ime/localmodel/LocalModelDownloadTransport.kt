@@ -262,6 +262,8 @@ internal class LocalModelTransfer(private val nanoTime: () -> Long = System::nan
 
     fun hasTimedOut() = deadlineReached() && !cancelled.get()
 
+    fun isCancelled() = cancelled.get()
+
     fun isStopped() = cancelled.get() || deadlineReached()
 
     fun checkActive() { if (isStopped() || Thread.currentThread().isInterrupted) throw CancellationException() }

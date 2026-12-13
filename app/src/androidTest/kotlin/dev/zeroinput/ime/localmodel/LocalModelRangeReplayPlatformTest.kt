@@ -140,9 +140,16 @@ class LocalModelRangeReplayPlatformTest {
 
             var received = 0L
             val retry = LocalModelStore.Retry(release)
+            val socket = LocalModelTransfer()
+            assertThrows(ModelSourceUnavailable::class.java) {
+                replay(store, entry, socket, retry = retry, onDisconnect = socket::cancel) {}
+            }
+            assertEquals(0L, retry.bytes)
+            assertNull(store.installed(release.id))
+            assertTrue(directory.resolve(release.id).listFiles().orEmpty().isEmpty())
             if (entry.source?.projectRelease == true) {
                 assertThrows(ModelSourceUnavailable::class.java) {
-                    replay(store, entry, LocalModelTransfer(), retry = retry, disconnect = true) {}
+                    replay(store, entry, LocalModelTransfer(), retry = retry, onDisconnect = {}) {}
                 }
                 assertNull(store.installed(release.id))
                 assertEquals(INTERRUPTION_BYTES, retry.bytes)
@@ -176,7 +183,7 @@ class LocalModelRangeReplayPlatformTest {
 
     private fun replay(store: LocalModelStore, entry: LocalModelEntry, transfer: LocalModelTransfer,
         damaged: LocalModelFile? = null, retry: LocalModelStore.Retry = LocalModelStore.Retry(entry.release),
-        disconnect: Boolean = false, progress: (Long) -> Unit) {
+        onDisconnect: (() -> Unit)? = null, progress: (Long) -> Unit) {
         val source = checkNotNull(entry.source)
         val retained = retry.bytes
         // Keep the public fixture inside one reuse window, independent of emulator speed.
@@ -194,7 +201,10 @@ class LocalModelRangeReplayPlatformTest {
                 )
             }
             val spec = if (source.projectRelease) assets.getValue(address) else checkNotNull(origin)
-            if (disconnect && start == INTERRUPTION_BYTES) throw ModelSourceUnavailable()
+            if (onDisconnect != null && start == INTERRUPTION_BYTES) {
+                onDisconnect()
+                throw java.io.IOException("Interrupted fixture connection")
+            }
             val fixture = fixtureRoot.resolve(spec.name)
             assertEquals(spec.bytes, fixture.length())
             val size = until - start
