@@ -206,7 +206,7 @@ class LocalModelDownloadPlatformTest {
             .bufferedReader().use { it.readText() }
         check(read("getprop ro.kernel.qemu").trim() == "1")
         check("Active default network: none" in read("dumpsys connectivity"))
-        val entry = LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }
+        val entry = LocalModelCatalog.entries.single { it.release.id == "phi-4-mini-instruct" }
         val id = entry.release.id
         check(models.store.installed(id) == null)
         val resume = context.getString(R.string.local_model_resume_named, entry.name)
@@ -231,7 +231,8 @@ class LocalModelDownloadPlatformTest {
                     }, {}, {})
                 }
                 press { it.text == context.getString(R.string.local_model_check) }
-                await(10_000) { visible(resume) && visible(discard) }
+                // A previous live install may require hashing several gigabytes on this emulator.
+                await(120_000) { visible(resume) && visible(discard) }
                 assertTrue(staged() && row.bytes == 4096L && !models.isInstalled(id))
                 press { it.contentDescription == resume }
                 await(10_000) { onMain { views().filterIsInstance<Button>().any {
@@ -242,11 +243,79 @@ class LocalModelDownloadPlatformTest {
                     press { it.contentDescription == null && it.text == context.getString(R.string.local_model_discard) }
                     await(10_000) { visible(download) && !staged() }
                 } else {
+                    press { it.text == context.getString(R.string.local_model_accept_resume) }
+                    val unavailable = context.getString(R.string.local_model_source_unavailable)
+                    await(25_000) { visible(resume) && onMain {
+                        views().filterIsInstance<TextView>().any { it.text == unavailable }
+                    } }
+                    assertTrue(staged() && row.bytes == 4096L && !models.isInstalled(id))
                     scenario.recreate()
                     await(10_000) { visible(download) && !visible(resume) && !staged() }
                 }
                 assertTrue(row.revoked && row.bytes == 0L && !models.isInstalled(id))
             }
+        }
+    }
+
+    /** On a disposable emulator, the host disconnects and reconnects at the two status events. */
+    @Test fun confirmedResumeContinuesFromTheRetainedProgressAfterAnActualDisconnect() {
+        val id = InstrumentationRegistry.getArguments().getString("publicModelInterruptionId")
+        assumeTrue(id != null)
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command),
+        ).bufferedReader().use { it.readText() }
+        check(shell("getprop ro.kernel.qemu").trim() == "1")
+        val entry = LocalModelCatalog.entries.single { it.release.id == id }
+        check(entry.openForDownloads && models.store.installed(entry.release.id) == null)
+        val directory = context.noBackupFilesDir.resolve("local-models/${entry.release.id}")
+        fun staged() = directory.listFiles().orEmpty().filter { it.name.startsWith("staging-") }
+        fun bytes(directory: java.io.File) = directory.listFiles().orEmpty().sumOf { it.length() }
+        fun signal(event: String, bytes: Long) = instrumentation.sendStatus(2, android.os.Bundle().apply {
+            putString("model_network_event", event)
+            putLong("model_progress_bytes", bytes)
+        })
+        val download = context.getString(R.string.local_model_download_named, entry.name)
+        val resume = context.getString(R.string.local_model_resume_named, entry.name)
+        fun visible(label: String) = onMain { views().any { it.isEnabled && it.contentDescription == label } }
+        fun failure(): String? {
+            var reason: String? = null
+            instrumentation.runOnMainSync {
+                if (views().any { it.isEnabled && (it.contentDescription == resume || it.contentDescription == download) }) {
+                    reason = downloadFailure()
+                }
+            }
+            return reason
+        }
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            press { it.contentDescription == download }
+            press { it.text == context.getString(R.string.local_model_accept_download) }
+            await(120_000) {
+                failure()?.let { error("Download reported $it before interruption") }
+                (staged().singleOrNull()?.let(::bytes) ?: 0L) >= 512 * 1024
+            }
+            val partial = staged().single()
+            signal("disconnect", bytes(partial))
+            await(45_000) { "Active default network: none" in shell("dumpsys connectivity") }
+            await(90_000) { visible(resume) }
+            val retained = bytes(partial)
+            assertTrue(retained in 1 until entry.release.downloadBytes)
+            signal("reconnect", retained)
+            await(45_000) { Regex("Active default network: [0-9]+").containsMatchIn(shell("dumpsys connectivity")) }
+            press { it.contentDescription == resume }
+            assertTrue(bytes(partial) == retained && !models.isInstalled(entry.release.id))
+            press { it.text == context.getString(R.string.local_model_accept_resume) }
+            await(120_000) {
+                failure()?.let { error("Resume reported $it. Retained ${bytes(partial)} of $retained bytes") }
+                val current = bytes(partial)
+                check(current >= retained) { "The resumed file lost its prefix" }
+                current >= retained + 512 * 1024 && onMain { views().filterIsInstance<LinearProgressIndicator>().any {
+                    it.progress >= (retained * 100 / entry.release.downloadBytes).toInt()
+                } }
+            }
+            signal("continued", bytes(partial))
+            press { it.contentDescription == context.getString(R.string.local_model_cancel_named, entry.name) }
+            await(20_000) { visible(download) && staged().isEmpty() }
+            assertFalse(models.isInstalled(entry.release.id))
         }
     }
 

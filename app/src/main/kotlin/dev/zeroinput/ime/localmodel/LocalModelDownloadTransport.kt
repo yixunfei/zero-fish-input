@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.localmodel
 
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -225,7 +226,7 @@ private class PublicModelRequests {
         val request = Request.Builder().url(address).get().header("Range", "bytes=$from-${until - 1}")
             .header("Accept-Encoding", "identity").build()
         val call = client.newCall(request)
-        transfer.connect(call)
+        transfer.connect(call, client.connectionPool)
         val response = call.execute()
         val body = checkNotNull(response.body)
         return LocalModelRangeReply(response.code, body.contentLength(), body.byteStream(),
@@ -241,6 +242,7 @@ internal class LocalModelTransfer(private val nanoTime: () -> Long = System::nan
     private val cancelled = AtomicBoolean()
     private val active = AtomicReference<Call>()
     private val deadline = nanoTime() + TimeUnit.MINUTES.toNanos(45)
+    private var firstRequest = true
 
     fun hasTimedOut() = deadlineReached() && !cancelled.get()
 
@@ -248,7 +250,13 @@ internal class LocalModelTransfer(private val nanoTime: () -> Long = System::nan
 
     fun checkActive() { if (isStopped() || Thread.currentThread().isInterrupted) throw CancellationException() }
 
-    fun connect(call: Call) {
+    fun connect(call: Call, pool: ConnectionPool) {
+        // Only the download worker starts calls. A confirmed retry can follow a route change.
+        // Drop idle sockets from the previous transfer, then reuse this transfer's own connections.
+        if (firstRequest) {
+            firstRequest = false
+            pool.evictAll()
+        }
         val timeout = call.timeout()
         timeout.timeout(remainingCallTime(timeout.timeoutNanos()), TimeUnit.NANOSECONDS)
         active.set(call)

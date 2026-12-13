@@ -174,10 +174,13 @@ download through a second origin.
 
 GitHub's upload digests matched the weight and all three companion files.
 Anonymous HTTPS requests verified the first and last 64 KiB and the first
-three full 8 MiB ranges against the local file. An API 29 x86_64 emulator
-verified the prefix, but full settings downloads timed out or stopped before
-installation. Offline UI tests used the verified local copy. These results
-do not establish full download availability on Android.
+three full 8 MiB ranges against the local file. Several settings downloads
+timed out. An API 29 x86_64 emulator subsequently cancelled a live transfer,
+confirmed a fresh download and installed all 1,107,409,472 bytes through
+settings. A fresh lease passed verification. With networking disabled, the
+same installation passed desktop chat, Chinese editing, stop and retry,
+consecutive keyboard replies and explicit insertion. Availability on other
+networks and devices can vary.
 
 The pinned SenseVoice export passed a complete Windows source verification.
 All 29 model ranges reached the approved CDN through the Hugging Face origin
@@ -228,6 +231,9 @@ page. An interrupted connection or timeout can leave one incomplete staging
 directory per model. The row displays retained and remaining bytes. Only the
 same live row for the exact release can reclaim that directory. Continuing
 requires another confirmation and a fresh request to the pinned origin.
+The worker evicts idle sockets from its dedicated client before the first
+request of each transfer. A socket from a lost network can otherwise still
+be available in the pool. Ranges within that transfer can reuse connections.
 There is no background retry, saved download URL or persistent resume index.
 The worker checks remaining space, verifies completed files again, hashes
 the partial file from byte zero and requests only its missing suffix. All
@@ -238,6 +244,14 @@ Cleanup runs on the storage worker. A new page cannot reuse those files,
 even during cleanup. A process restart removes abandoned staging directories
 on the next store recovery. Verification or storage failure discards staging
 and leaves the active installation intact.
+
+On a disposable API 29 x86_64 emulator, the host disconnected the data
+network during a live Phi-4-mini download. After the connection returned,
+the settings confirmation resumed the same file from 2,016,256 bytes.
+The file grew to 2,573,294 bytes before explicit cancellation removed it.
+A second run with Qwen3-4B advanced from 1,018,727 to 1,634,934 bytes.
+The complete suffix, digest and installation checks used offline range
+replay with all three project-hosted models.
 
 An explicit offline check verifies the length and SHA-256 of every installed
 file on the storage worker. Leaving settings cancels the scan. Ordinary
