@@ -493,14 +493,19 @@ it also checks the title syntax and rejects reused sets of exact source
 paragraphs even when titles or section order change.
 
 For compact Mandarin situations and questions, use `authored-eight` with
-the exact `compact_answer_reference.CONTEXT_PROFILE.hex()` or the separate
-`brief_drawing_reference.PROFILE.hex()` for the drawing experiment.
+the exact `compact_answer_reference.CONTEXT_PROFILE.hex()`,
+`brief_drawing_reference.PROFILE.hex()` or
+`drawing_study_reference.PROFILE.hex()` for the selected experiment.
 Keep the original eight `part_bytes` values for the source binding or omit
 them to use the default. Payloads of 1–28, 29–92 and 93–156 bytes require
 88, 152 and 216 envelope bytes respectively. The report includes the
 actual `wire_partition` for each held-out case. The audit also checks the
-visible situation and final question in each section and rejects duplicate
-sets of eight model prompts, even when the introductory facts change.
+visible situation and final question in each section. Reusing even one
+such pair within a split or across splits invalidates the comparison.
+Individual prompt hashes are recomputed from the verified files in memory.
+The plan still records the digest of each full set of eight prompts.
+This catches exact reuse after reordering or editing introductory facts.
+It cannot detect paraphrases or establish independence of the topics.
 The separate compact experiment with author-supplied leads is unsupported.
 These checks validate metadata and matching only. Recovery, authentication
 and factual review still need independent evidence.
@@ -2042,6 +2047,60 @@ references to dark and pale ink, which can also describe an appearance.
 It flags the fourth reply. The ordinary control has potential medium
 changes in sections one, two and six. The rewrite passes the lexical
 check only. This triple provides no holdout or independent human evidence.
+
+### Drawing study with an explicit light placement
+
+The [public drawing study](drawing_study_reference.py) keeps the compact
+frame and the original sources. It uses a separate experimental profile
+`f85960f81141cae5dc1c5119eefcba5a71fcaf20a3cf8f93f25c5c80ffaeba03`.
+The final visible situation and question determine the model prompt.
+When the last clause states a light source at one of four corners and
+the question names both highlight and cast shadow, the prompt specifies
+a drawing exercise with the highlight toward that corner and the shadow
+toward the opposite corner. This is a composition convention for these
+exercises. It does not model light transport.
+
+Both sides apply the prior drawing filter and check the growing reply
+before assigning intervals. They exclude adjacent repetitions of two to
+six Han characters and the character 墨 when the prompt names a recognized
+medium without that character. For the placement exercise, the filter
+also excludes conflicting corner names, central positions and symmetric
+placements after the relevant subject. The sender separately checks
+that the reply states both placements and flags possible negations.
+These lexical restrictions can withhold valid comparisons and miss
+indirect contradictions. They do not change the older profiles.
+
+With the original prompts and frozen Windows Qwen3-0.6B weights, replay
+of the old second and fourth answers reproduced the original rows at
+decisions 23 and 22 respectively. Applying just the new filter removed
+tokens 99488 and 101241, leaving 24 alternatives in each row. This
+isolates the effect of the filter from the changed prompt and binding.
+
+The [frozen public documents](fixtures/drawing-study-controls-v1.json)
+reuse the botanical questions for calibration. The Windows Qwen3-0.6B
+sender made 460 predictions in 306.4 s. It used 441 interval tokens
+for 840 bits with 32.60 bits of boundary overhead. The 3,361-byte
+document and its two controls contain 587, 613 and 636 reply characters.
+Both controls used the same per-question prompt and seed 1301. The
+ordinary control sampled the top 24 ranked entries and the rewrite
+sampled the conditioned distribution. Both reached eight natural stops.
+
+A fresh Windows reader reconstructed 468 rows including five stops from
+the visible text and matching public profile. The trace SHA-256 was
+`d1a535b9a4291ad5eac5d765ef7fbba6448271db1b649bf33587a3306fdb9153`.
+Rust and JVM recovered the 25 public bytes from the same 88-byte envelope.
+The recorded rows reconstructed the exact carrier. A wrong root and
+the prior profile failed before authentication. This run has no Android
+or physical device result.
+
+The second reply states the intended corners. The initial automatic
+checks missed 铅油 in the first reply, 铅坠笔法 in the third and a
+brush in the fourth pencil drawing. The sender now flags unfamiliar
+compounds containing 铅 and possible changes to a brush in pencil-only
+exercises. This can also flag legitimate terms such as a colour name.
+The rewrite triggers the pencil check in its first reply. The ordinary
+control changes the medium in two replies. All three are withheld.
+This calibration adds zero independent cases to the quality evaluation.
 
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import compact_answer_reference as compact
+import drawing_study_reference as study
 from test_context_question_reference import SOURCES
 from carrier_corpus_audit import (AUTHORED_LAYOUT, WINDOW_LAYOUT, corpus, echoed_sections, evaluate, plan, proportion,
                                   surface_scores)
@@ -93,6 +94,21 @@ class TestCarrierCorpusAudit(unittest.TestCase):
         data = self.compact_manifest(held)
         with self.assertRaisesRegex(ValueError, 'prompts are reused across'):
             evaluate(self.manifest, self.root, plan(self.manifest, self.root))
+        data['cases'][1]['split'] = 'calibration'
+        other = self.pair('holdout', '乙', '插图', '空气清新')[0]
+        other.update(id='third', envelope_bytes=88)
+        data['cases'].append(other)
+        self.manifest.write_text(json.dumps(data), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'prompts are reused within'):
+            plan(self.manifest, self.root)
+
+    def test_changed_document_with_one_shared_prompt_is_not_independent(self):
+        held = [s.replace('？', '呢？') for s in SOURCES]
+        held[3] = SOURCES[3].replace('\n', '篇\n上午有雨。')
+        data = self.compact_manifest(tuple(reversed(held)), profile=study.PROFILE.hex())
+        frozen = plan(self.manifest, self.root)
+        with self.assertRaisesRegex(ValueError, 'prompts are reused across'):
+            evaluate(self.manifest, self.root, frozen)
         data['cases'][1]['split'] = 'calibration'
         other = self.pair('holdout', '乙', '插图', '空气清新')[0]
         other.update(id='third', envelope_bytes=88)

@@ -10,6 +10,7 @@ import unicodedata
 
 import brief_drawing_reference as drawing
 import compact_answer_reference as compact
+import drawing_study_reference as study
 import context_question_reference as context
 import sectioned_reference as sections
 from audit_window_surfaces import CLAUSE_END, COMMA_AND_STOP, EXACT_MARKERS, has_invisible_formatting, surface_metrics
@@ -31,7 +32,7 @@ IDENTIFIER = re.compile(r'[A-Za-z0-9\u0370-\u052f\uff10-\uff19\uff21-\uff3a\uff4
 HOMOGLYPHS = frozenset('ΑΒΕΖΗΙΚΜΝΟΡΤΥΧοϲАВЕКМНОРСТУХаеорсухіј')
 IDENTIFIER_ASCII = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
 SHA256_HEX = re.compile('[0-9a-f]{64}')
-COMPACT_CONTEXTS = (compact.CONTEXT_PROFILE.hex(), drawing.PROFILE.hex())
+COMPACT_CONTEXTS = (compact.CONTEXT_PROFILE.hex(), drawing.PROFILE.hex(), study.PROFILE.hex())
 
 
 def audit_partition(layout, part_bytes=None):
@@ -177,6 +178,11 @@ def echo_rates(cases):
 
 
 def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None, profile=None):
+    rows, _ = _measure_split(corpus_directory, cases, layout, part_bytes=part_bytes, profile=profile)
+    return rows
+
+
+def _measure_split(corpus_directory, cases, layout, *, part_bytes, profile):
     partition = audit_partition(layout, part_bytes)
     measured, openings_used, sources_used = [], set(), set()
     prompts_used = set()
@@ -208,14 +214,16 @@ def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None, p
             row['echoed_sections'] = {role: echoed_sections(*blocks[role]) for role in ROLES}
         if profile in COMPACT_CONTEXTS:
             # The model sees only each final situation and question, without titles or earlier facts.
-            prompts = unordered_digest(context.cues(openings).values())
-            if prompts in prompts_used:
+            prompts = context.cues(openings).values()
+            # One repeated scene/question is leakage even if the seven other sections differ.
+            sections_seen = {sha256(prompt.encode()).digest() for prompt in prompts}
+            if len(sections_seen) != len(openings) or not prompts_used.isdisjoint(sections_seen):
                 raise ValueError('The same model prompts are reused within this split')
-            prompts_used.add(prompts)
-            row['prompt_sha256'] = prompts
+            prompts_used.update(sections_seen)
+            row['prompt_sha256'] = unordered_digest(prompts)
             row['wire_partition'] = list(compact.partition(case['envelope_bytes'], partition))
         measured.append(row)
-    return measured
+    return measured, prompts_used
 
 
 def hits(data, role, feature, threshold):
@@ -224,13 +232,15 @@ def hits(data, role, feature, threshold):
 
 def plan(manifest, corpus_directory):
     data, digest = corpus(manifest)
-    return calibration_plan(data, digest, corpus_directory)
+    result, _ = _calibrate(data, digest, corpus_directory)
+    return result
 
 
-def calibration_plan(data, digest, corpus_directory):
+def _calibrate(data, digest, corpus_directory):
     layout = data.get('layout', WINDOW_LAYOUT)
-    cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'], layout,
-                    part_bytes=data.get('part_bytes'), profile=data['profile'])
+    calibration = [case for case in data['cases'] if case['split'] == 'calibration']
+    cases, prompts = _measure_split(corpus_directory, calibration, layout, part_bytes=data.get('part_bytes'),
+                                    profile=data['profile'])
     threshold = dict.fromkeys(FIXED, 1)
     for feature in SCORED:
         ordinary = sorted((row['scores']['ordinary'][feature] for row in cases), reverse=True)
@@ -248,7 +258,7 @@ def calibration_plan(data, digest, corpus_directory):
         result['calibration_echo_rates'] = echo_rates(cases)
     if data['profile'] in COMPACT_CONTEXTS:
         result['calibration_prompts'] = sorted(row['prompt_sha256'] for row in cases)
-    return result
+    return result, prompts
 
 
 def proportion(count, total):
@@ -288,20 +298,20 @@ def evaluate(manifest, corpus_directory, calibrated, *, calibration_directory=No
                 or len(set(source_digests)) != count):
             raise ValueError('Threshold plan is missing distinct calibration sources')
     raw_plan = plan_bytes(calibrated)
-    actual = calibration_plan(data, digest, calibration_directory or corpus_directory)
+    actual, calibration_prompts = _calibrate(data, digest, calibration_directory or corpus_directory)
     # The original four-window plans omitted the default layout.
     if layout == WINDOW_LAYOUT and 'layout' not in calibrated:
         del actual['layout']
     if plan_bytes(actual) != raw_plan:
         raise ValueError('Calibration does not match the frozen plan')
     held_cases = [case for case in data['cases'] if case['split'] == 'holdout']
-    cases = measure(corpus_directory, held_cases, layout, part_bytes=data.get('part_bytes'), profile=data['profile'])
+    cases, held_prompts = _measure_split(corpus_directory, held_cases, layout, part_bytes=data.get('part_bytes'),
+                                        profile=data['profile'])
     if set(calibrated['calibration_openings']).intersection(row['opening_sha256'] for row in cases):
         raise ValueError('The authored document is reused across splits')
     if layout == AUTHORED_LAYOUT and set(source_digests).intersection(row['source_sha256'] for row in cases):
         raise ValueError('The source paragraphs are reused across splits')
-    if 'calibration_prompts' in actual and set(actual['calibration_prompts']).intersection(
-            row['prompt_sha256'] for row in cases):
+    if not calibration_prompts.isdisjoint(held_prompts):
         raise ValueError('The same model prompts are reused across splits')
     held_rates = rates(cases, threshold)
     operating_point = held_rates[selected]
