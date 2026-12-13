@@ -50,7 +50,7 @@ class LocalModelDownloadPlatformTest {
             "qwen3-1-7b" -> "50d6d84cf6da3c5e1fd6de9912743d4858c9ed339d02f51c1ad2931094b076cf"
             else -> error("Select a reviewed single-file text model")
         }
-        verifyPrefixes(checkNotNull(id), listOf(hash), projectRelease = false)
+        verifyPrefixes(checkNotNull(id), listOf(hash), projectRelease = id == "qwen3-1-7b")
     }
 
     @Test fun reviewedProjectShardsHaveVerifiablePrefixesOverDeviceHttps() {

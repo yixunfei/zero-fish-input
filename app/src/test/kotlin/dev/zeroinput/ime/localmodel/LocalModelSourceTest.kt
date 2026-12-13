@@ -46,7 +46,7 @@ class LocalModelSourceTest {
                 "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/",
                 "2ac50aa718b5a3bf60f758a7e8c99c1a11352534d2f879c2dfaff7b5c3acbea1"),
             Reviewed("qwen3-1-7b", 1_107_409_472, LocalModelLicense.APACHE_2,
-                "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/",
+                "https://github.com/yixunfei/zero-fish-input/releases/download/resources-local-gguf-20261213-v1/",
                 "bef84725d175086cfa300606caf67eef7c4d421558bf286ab4a5de0133de0e16"),
             Reviewed("phi-4-mini-instruct", 2_491_874_464, LocalModelLicense.MIT, mirror,
                 "56f1499dcb63309d13b63e8ebaef90e5c8bf1f13e86a21bb2ee9777111ed493d"),
@@ -71,16 +71,22 @@ class LocalModelSourceTest {
     private data class Reviewed(val id: String, val bytes: Long, val license: LocalModelLicense,
         val directory: String, val fingerprint: String)
 
-    @Test fun splitWeightsRetainTheirUpstreamQuantizationAndProjectDownloadTag() {
+    @Test fun mirroredWeightsRetainTheirUpstreamQuantizationAndProjectDownloadTag() {
         val mirrored = LocalModelCatalog.entries.filter { it.upstreamWeights != null }
         assertEquals(listOf(
+            LocalModelWeightOrigin("unsloth/Qwen3-1.7B-GGUF", "d7f544eead698dbd1f15126ef60b45a1e1933222"),
             LocalModelWeightOrigin("unsloth/Phi-4-mini-instruct-GGUF", "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80"),
             LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b"),
         ), mirrored.map { it.upstreamWeights })
         for (entry in mirrored) {
             val source = checkNotNull(entry.source)
             assertEquals("yixunfei/zero-fish-input", source.repository)
-            assertEquals("resources-local-gguf-20261210-v1", source.revision)
+            val tag = if (entry.release.id == "qwen3-1-7b") "resources-local-gguf-20261213-v1" else "resources-local-gguf-20261210-v1"
+            assertEquals(tag, source.revision)
+            val file = entry.release.files.first()
+            val address = source.url(file)
+            val otherOrigin = checkNotNull(address.resolve("https://huggingface.co/api/resolve-cache/models/other/file"))
+            assertFalse(source.allowsRedirect(address, otherOrigin, file, 0))
         }
     }
 }

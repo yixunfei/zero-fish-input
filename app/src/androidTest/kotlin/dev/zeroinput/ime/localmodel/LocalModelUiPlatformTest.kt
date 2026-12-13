@@ -53,7 +53,7 @@ class LocalModelUiPlatformTest {
     private val context get() = instrumentation.targetContext
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
 
-    @Test fun offlineAssistantOffersLocalModelWithNoRemoteSetup() = withPublicModel { entry ->
+    @Test fun offlineAssistantOffersLocalModelWithNoRemoteSetup() = withPublicModel(allowDownloaded = true) { entry ->
         val assistant = launchAssistant()
         try {
             selectLocalModel(entry.name)
@@ -82,7 +82,7 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
-    @Test fun stoppingAnActiveLocalAnswerAllowsAnImmediateFollowUp() = withPublicModel { entry ->
+    @Test fun stoppingAnActiveLocalAnswerAllowsAnImmediateFollowUp() = withPublicModel(allowDownloaded = true) { entry ->
         val model = checkNotNull(graph.localModels.store.acquire(entry.release.id) { false }).use {
             it.files.last()
         }
@@ -113,7 +113,7 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
-    @Test fun offlineAssistantRewritesTheChineseDraftAndKeepsItsFacts() = withPublicModel { entry ->
+    @Test fun offlineAssistantRewritesTheChineseDraftAndKeepsItsFacts() = withPublicModel(allowDownloaded = true) { entry ->
         val assistant = launchAssistant()
         try {
             selectLocalModel(entry.name)
@@ -211,7 +211,7 @@ class LocalModelUiPlatformTest {
         } finally { onMain { second.finish() } }
     }
 
-    @Test fun keyboardReopensOnModelAndContinuesWithoutReturningToHost() = withPublicModel { entry ->
+    @Test fun keyboardReopensOnModelAndContinuesWithoutReturningToHost() = withPublicModel(allowDownloaded = true) { entry ->
         withOfflineKeyboard(entry) { editor ->
             val panel = onMain {
                 assertTrue(graph.settings.assistantModel.selection == null)
@@ -493,7 +493,7 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    @Test fun offlineKeyboardInsertsOnlyAfterExplicitConfirmation() = withPublicModel { entry ->
+    @Test fun offlineKeyboardInsertsOnlyAfterExplicitConfirmation() = withPublicModel(allowDownloaded = true) { entry ->
         withOfflineKeyboard(entry) { editor ->
             val preview = runKeyboardPrompt(entry.name, "question", "What is the capital of France?")
             assertTrue(preview.contains("Paris", ignoreCase = true))
@@ -1045,10 +1045,10 @@ class LocalModelUiPlatformTest {
     private fun withSmallQwen(work: (LocalModelEntry) -> Unit) {
         val arguments = InstrumentationRegistry.getArguments()
         assumeTrue((arguments.getString("publicLocalModelUiId") ?: LocalModelCatalog.QWEN_06_ID) == LocalModelCatalog.QWEN_06_ID)
-        withPublicModel(work)
+        withPublicModel(work = work)
     }
 
-    private fun withPublicModel(work: (LocalModelEntry) -> Unit) {
+    private fun withPublicModel(allowDownloaded: Boolean = false, work: (LocalModelEntry) -> Unit) {
         val arguments = InstrumentationRegistry.getArguments()
         assumeTrue(arguments.getString("publicLocalModelUiProbe") == "true")
         val modelId = arguments.getString("publicLocalModelUiId") ?: "qwen3-0-6b"
@@ -1062,9 +1062,15 @@ class LocalModelUiPlatformTest {
         val priorIncognito = graph.settings.incognitoMode
         val priorLearning = graph.settings.learningEnabled
         val release = entry.release
-        check(graph.localModels.store.installed(release.id) == null)
+        // Only read-only scenarios can reuse a settings download after going offline.
+        val downloaded = arguments.getString("useDownloadedPublicModel") == "true"
+        val installed = graph.localModels.store.installed(release.id)
+        if (downloaded) {
+            check(allowDownloaded && arguments.getString("publicLocalModelUiId") == release.id)
+            check(installed?.fingerprint == release.fingerprint)
+        } else check(installed == null)
         try {
-            installPublicModel(entry)
+            if (!downloaded) installPublicModel(entry)
             graph.localModels.refresh()
             onMain {
                 graph.settings.clearLocalModelChoices()
@@ -1084,7 +1090,7 @@ class LocalModelUiPlatformTest {
                 graph.settings.incognitoMode = priorIncognito
                 graph.settings.learningEnabled = priorLearning
             }
-            graph.localModels.store.remove(release.id)
+            if (!downloaded) graph.localModels.store.remove(release.id)
             graph.localModels.refresh()
         }
     }

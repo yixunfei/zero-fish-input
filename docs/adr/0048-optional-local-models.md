@@ -1,10 +1,11 @@
 # ADR 0048 — Optional on-device models
 
-Approved in the local-model work session on 2026-12-10. The three smaller
-models have pinned Hugging Face sources. The user also approved distributing
-both large GGUF models as split files through an independent release on
-`yixunfei/zero-fish-input`. The release has passed anonymous range and digest
-checks. Each model still has its own availability gate.
+Approved in the local-model work session on 2026-12-10. SenseVoiceSmall
+and Qwen3-0.6B use pinned Hugging Face sources. The two largest GGUF models
+use split files on a dedicated release of `yixunfei/zero-fish-input`.
+On 2026-12-13 the user approved distributing the unchanged Qwen3-1.7B
+file in a separate project release after repeated direct connection
+timeouts. Each model still has its own availability gate.
 
 ## Runtime and data
 
@@ -143,11 +144,26 @@ license and attribution accompany the four assets and their SHA-256 manifest.
 The source file pages publish the matching input SHA-256 values.
 [Phi-4-mini Q4_K_M](https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/blob/78eb92a46fc37e6b524df991ed9aca9bc6aa7b80/Phi-4-mini-instruct-Q4_K_M.gguf) · [Qwen3-4B Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf)
 
-The adapter pins the release tag `resources-local-gguf-20261210-v1`. It accepts
+The adapter pins `resources-local-gguf-20261210-v1` for both split models
+and `resources-local-gguf-20261213-v1` for Qwen3-1.7B. It accepts
 a direct HTTPS hop from that repository's `github.com` download entry to the
 observed `release-assets.githubusercontent.com` object path for repository
 ID `1358954728`. Anonymous 64 KiB range requests matched all four local shards.
 [GGUF resource release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261210-v1)
+
+The [Qwen3-1.7B release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-local-gguf-20261213-v1)
+uses the original Unsloth filename and SHA-256
+`b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897`.
+The upstream revision remains visible alongside the distribution tag.
+This change preserves the installed profile and never retries a failed
+download through a second origin.
+
+GitHub's upload digests matched the weight and all three companion files.
+Anonymous HTTPS requests verified the first and last 64 KiB and the first
+three full 8 MiB ranges against the local file. An API 29 x86_64 emulator
+verified the prefix, but full settings downloads timed out or stopped before
+installation. Offline UI tests used the verified local copy. These results
+do not establish full download availability on Android.
 
 The pinned SenseVoice export passed a complete Windows source verification.
 All 29 model ranges reached the approved CDN through the Hugging Face origin

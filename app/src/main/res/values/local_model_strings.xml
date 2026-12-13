@@ -39,7 +39,7 @@
     <string name="local_model_current_storage">当前已安装版本占用 %1$s 字节。</string>
     <string name="local_model_upgrade_storage">更新时需额外预留 %1$s 字节，原版本会保留至验证通过。</string>
     <string name="local_model_catalog_source">许可 %1$s\n下载来源 %2$s\n下载版本 %3$s</string>
-    <string name="local_model_catalog_upstream_weights">分片所用的上游量化权重 %1$s\n上游版本 %2$s</string>
+    <string name="local_model_catalog_upstream_weights">上游量化权重 %1$s\n上游版本 %2$s</string>
     <string name="local_model_card">模型说明 %1$s</string>
     <string name="local_model_release_fingerprint">安装版本指纹\n%1$s</string>
     <string name="local_model_catalog_files">文件顺序与校验</string>

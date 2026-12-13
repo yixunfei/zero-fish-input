@@ -35,7 +35,7 @@ internal data class LocalModelEntry(
     }
 }
 
-/** Identifies the upstream quantization used to make the project shards. */
+/** Identifies the upstream quantization for files distributed by the project. */
 internal data class LocalModelWeightOrigin(val repository: String, val revision: String) {
     init {
         require(repository.matches(Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")))
@@ -61,7 +61,7 @@ internal object LocalModelCatalog {
         qwen("0.6B", QWEN_06_ID, 600_000_000, 396_705_472, "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
             "50968a4468ef4233ed78cd7c3de230dd1d61a56b"),
         qwen("1.7B", "qwen3-1-7b", 1_700_000_000, 1_107_409_472, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-            "d7f544eead698dbd1f15126ef60b45a1e1933222"),
+            "d7f544eead698dbd1f15126ef60b45a1e1933222", projectTag = "resources-local-gguf-20261213-v1"),
         LocalModelEntry("Phi-4-mini-instruct", LocalModelRelease(
             "phi-4-mini-instruct", LocalModelFormat.GGUF_Q4_K_M, 2_491_874_464,
             digest("llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/phi4-mini-chat-v3/2048/1536/256/greedy"),
@@ -88,19 +88,27 @@ internal object LocalModelCatalog {
             upstreamWeights = LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b")),
     )
 
-    private fun qwen(size: String, id: String, parameterCount: Long, bytes: Long, hash: String, revision: String): LocalModelEntry {
+    private fun qwen(
+        size: String, id: String, parameterCount: Long, bytes: Long, hash: String, revision: String,
+        projectTag: String? = null,
+    ): LocalModelEntry {
         val name = "Qwen3-$size"
+        val repository = "unsloth/$name-GGUF"
+        val source = projectTag?.let { projectSource(LocalModelLicense.APACHE_2, it) }
+            ?: LocalModelSource(repository, revision, LocalModelLicense.APACHE_2)
         return LocalModelEntry(name, LocalModelRelease(id, LocalModelFormat.GGUF_Q4_K_M, bytes,
             digest(QWEN_CHAT_CONTRACT),
             listOf(LocalModelFile("$name-Q4_K_M.gguf", bytes, hash)),
-        ), LocalChatTemplate.QWEN3, LocalModelSource("unsloth/$name-GGUF", revision, LocalModelLicense.APACHE_2),
-            openForDownloads = BuildConfig.DEBUG && id in setOf(QWEN_06_ID, "qwen3-1-7b"), parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name")
+        ), LocalChatTemplate.QWEN3, source,
+            openForDownloads = BuildConfig.DEBUG && id in setOf(QWEN_06_ID, "qwen3-1-7b"),
+            parameterCount = parameterCount, modelCard = "https://huggingface.co/Qwen/$name",
+            upstreamWeights = projectTag?.let { LocalModelWeightOrigin(repository, revision) })
     }
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)).modelHex()
 
-    private fun projectSource(license: LocalModelLicense) = LocalModelSource(
-        "yixunfei/zero-fish-input", "resources-local-gguf-20261210-v1", license, projectRelease = true,
+    private fun projectSource(license: LocalModelLicense, tag: String = "resources-local-gguf-20261210-v1") = LocalModelSource(
+        "yixunfei/zero-fish-input", tag, license, projectRelease = true,
     )
 
     private const val QWEN_CHAT_CONTRACT = "llama.cpp-c45f89d5516221e51eef93e467e3bec6eb811994/qwen3-chatml-v3/2048/1536/256/greedy"
