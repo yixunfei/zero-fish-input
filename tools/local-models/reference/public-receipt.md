@@ -1,0 +1,101 @@
+# Independent receipt of public compact answers
+
+This is the test contract for the existing Mandarin context profile of
+[compact answers](../compact_answer_reference.py). It is a restricted
+experiment using public synthetic bytes and disposable public credentials.
+It does not allocate a new wire version or enable a keyboard format.
+
+## Inputs and reconstruction
+
+Select profile `675015319060bc24ba257b155e4178218bd8f1f5a0954ebed1eab750a6eefc8c`
+explicitly on both ends. Recompute it with `compact.CONTEXT_PROFILE` at build
+time. Use the single Qwen3-0.6B Q4_K_M file, embedded vocabulary, pinned
+llama.cpp source, fixed CPU kernels and single-worker path in the
+[build instructions](README.md#build). The [probe](context-probe.cpp)
+uses a 2048-token context, F32 caches and no flash attention. Verify the
+model length and SHA-256 on each side. Check the trusted executable
+separately per ABI. The legacy profile hash alone cannot attest the
+runtime, build flags or Java port. Reject any mismatch. No automatic
+profile search, normalization, terminal marker or correction.
+
+The receiver needs only the exact UTF-8 document and the test passphrase
+with this installation. Reject malformed UTF-8, CR, NUL, more than 16384
+bytes or 8192 UTF-16 units. Split before each following `## ` on two LF.
+Require eight sections, each with a nonempty heading beginning with
+`## `, one LF, a single opening paragraph, two LF and a nonempty answer.
+Bind all eight ordered openings including the heading. The paragraph
+ends in a situation ending in 。 and a distinct question ending in ？
+(at most 64 and 96 characters respectively). Earlier visible facts can
+include times or links. Only these final two sentences enter the prompt.
+The test author supplies all openings. There are no private cut positions.
+
+Reconstruct the [prompt](../context_question_reference.py) with trusted
+role delimiters, ordinary tokenization of the fixed style and visible
+situation plus question, and no conversation history. Reset per section.
+For each step predict from this context and prior visible answer tokens.
+The model never takes the payload, mapping state, credential or frame.
+Round finite logits of magnitude at most 1024 to sixteenths with lround.
+Stop when the best end score ties or beats the best non-control candidate.
+Rank the first 64 ordinary choices by descending rounded score then ID.
+Keep at most 24 complete UTF-8 pieces passing the existing Mandarin
+filters and exact incremental retokenization of opening, two LF and
+answer. Fail on an empty row. Use the pinned exponential table on
+differences from the best survivor, reserve one unit per token and divide
+the remaining 65536 minus row size proportionally, largest remainder
+first with lower ID first on ties. A singleton consumes no information.
+
+## State and budgets
+
+1. Generate a fresh 16-byte public salt. Encode it in ID order. Recover
+   it first, then derive the mapping root with Argon2id STANDARD (65536
+   KiB, three iterations) on the exact ASCII test passphrase and salt.
+   Extract with HMAC-SHA-256 keyed by that salt. Expand one block over
+   `ZeroInput model intervals v1`, NUL, profile bytes and byte 1.
+2. In subsequent blocks order by unsigned HMAC-SHA-256 of
+   `ZeroInput token interval v1`, NUL, layer byte, zero-based step and
+   token ID (both big-endian u32), then ID. Layer 1 carries one unsigned
+   length byte. Layers 2 through 9 carry the complete compact envelope.
+   For 1–28, 29–92 and 93–156 payload bytes require respectively 88,
+   152 and 216 envelope bytes (840, 1352 and 1864 total bits).
+   Partition as 1,13,13,13,12,12,12,12 plus 0, 8 or 16 per part.
+3. Use [CompactSevenReview](../../themed-verse/CompactSevenReview.java)
+   suite 2 unchanged. Its binding is SHA-256 over
+   `ZeroInput compact public answer binding v1`, NUL, profile, outer salt,
+   `ZeroInput public section openings v2`, NUL, byte 8, the **binding**
+   bytes 7,23,22,22,22,22,22,22 and each opening prefixed by its big-endian
+   u32 byte length. Header 1,2 precedes an independent random 16-byte
+   Argon2id salt and 24-byte nonce. The existing root, HKDF, XChaCha20
+   authenticated encryption and random padded length frame apply.
+   No inner field is needed to decode the outer mapping.
+4. Start each block at [0,1). Select the child containing the midpoint
+   of the fixed-width big-endian value. Stop at the first interval
+   contained in one value bin. Check midpoint membership on receipt.
+   Limit each block to 2048 steps. At a sentence end advance when the
+   corresponding part has finished, at 448 tokens or on model stop.
+   Reject a premature stop, exhausted sections or over 512 tokens per
+   answer. Finish the last sentence with up to 64 highest-mass non-LF-ending
+   choices, lower ID first. Require the exact tail and end of input.
+5. Independently render and retokenize the complete visible sections,
+   replay rows in batches of 32, check all transitions and authenticate
+   before returning a single result. The nested midpoint check, exact
+   rendering, earliest stop and deterministic tail jointly validate
+   generated bytes without a circular dependency on future ciphertext.
+
+## Failure and review boundaries
+
+A cancelled, late, invalid or incomplete send has no output. A damaged
+document, wrong credential, missing resource, invalid frame, extra text
+or failed authentication must never return any partial payload. Record
+resource failures separately from correctness failures in the harness.
+Keep the external expected bytes out of the reader process. The frozen
+[regression digests](../context_trace.py) apply only to the older fixture
+tests. They cannot authorize or identify an unseen document.
+
+This harness assumes trusted binaries and isolated test devices. Public
+data in process memory, pipes and test directories is unsuitable for
+secrets. Length buckets, headings and wording can be recognizable.
+Visible prose can introduce false claims. Model drift, channel edits,
+resource exhaustion and offline password guessing remain risks. Neither
+this profile nor successful test receipt establishes product security,
+naturalness, device eligibility or compliance with the 120-second
+workspace deadline. Independent review and approval remain required.
