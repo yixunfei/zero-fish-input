@@ -30,7 +30,7 @@ def predictor_fingerprint(plain_profile):
     return sha256(plain_profile + bytes.fromhex(RULES_SHA256)).digest()
 
 
-def _final_sentence(opening):
+def final_sentence(opening):
     # Apply the existing byte, title, control and role delimiter checks to the entire opening.
     mandarin.source_cue(opening)
     paragraph = opening.partition('\n')[2]
@@ -42,7 +42,7 @@ def _final_sentence(opening):
 
 def source_guard(opening):
     """Exclude the token that completes a copy, even inside a longer continuation."""
-    _final_sentence(opening)
+    final_sentence(opening)
     paragraph = opening.partition('\n')[2]
     check = mandarin.source_guard(opening)
 
@@ -60,9 +60,9 @@ def cues(openings):
     result = {}
     for main, follow_up in zip(openings[::2], openings[1::2], strict=True):
         subject = authored_title(main)
-        question = _final_sentence(main)
+        question = final_sentence(main)
         result[main] = PRIMARY.format(subject, question)
-        result[follow_up] = FOLLOW_UP.format(subject, question, authored_title(follow_up), _final_sentence(follow_up))
+        result[follow_up] = FOLLOW_UP.format(subject, question, authored_title(follow_up), final_sentence(follow_up))
     return result
 
 

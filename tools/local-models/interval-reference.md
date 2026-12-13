@@ -1438,6 +1438,79 @@ checks flagged sections 1 and 2. They added no findings to the matched
 control or the earlier 7,214-byte carrier. The checks have no effect on
 the frozen profile. They cannot establish who is choosing a route.
 
+### Independent Mandarin reader questions
+
+The preliminary Windows screen used eight public openings and no payload.
+For each opening, Qwen3-0.6B and Qwen3-1.7B each ran once with the paired
+cue and once with the full main paragraph and an optional follow-up.
+Both full-paragraph trials gave incorrect library advice. The smaller
+model recommended an earlier event to someone arriving after closing.
+The larger one admitted readers before the library opened. The 32 samples
+used ordinary llama.cpp CPU generation, top 24, temperature 1, seed 1301
+and a limit of 350 tokens. The two styles differed, so the screen does
+not isolate the effect of the paragraph. These are diagnostic samples
+outside the fixed arithmetic profile.
+
+`focused_question_reference.py` uses a new set of public openings.
+The author writes a complete, standalone question at the end of each
+opening. The visible text already includes this question before encoding.
+Only that final sentence is the user turn of the model prompt. A reader
+does not need the author's draft or a table of prompts. Both sides recover
+the sentence using the paired paragraph parser. Require a final `？`,
+at most 96 code points including punctuation, the Mandarin prose alphabet
+and the measure and procedure checks in `question`. Reject duplicate
+questions. These syntactic checks cannot decide whether a question is
+self-contained or contains a name. Only public synthetic inputs are used.
+
+Use the same plain Qwen3-0.6B base as for paired questions. Apply the
+focused `predictor_fingerprint`, then `sized_profile_for` with
+`PAIRED_PART_BYTES`. The expected profile is
+`1935bfdd61c2ec5f4096d28a6fe9f7cb1b83a12711c9540858f8b8071499f00c`.
+Use `source_guard` with forced rows allowed. It rejects copies of the
+question, additional measures and incomplete durations even when split
+across tokens. All eight exact headings and paragraphs remain authenticated.
+A change to background text may affect the candidate filter even when
+the question stays identical.
+
+After encoding, run `check_candidate` with the sender's original openings
+before submitting a sample for human review. It rejects any findings from
+the Mandarin document check and rechecks each complete reply. For example,
+a qualifier between a count and its unit can pass the incremental filter
+but change a fixed schedule. This veto does not resample a carrier, change
+the decoder or establish semantic fidelity. Rejected samples can still
+be studied for transport failures.
+
+With the same eight public questions and one fresh credential fixture
+per size, the Windows Qwen3-0.6B sender exhausted all sections after
+888 predictions on the 226-byte envelope (92-byte public message).
+It emitted no carrier. The 162-byte envelope (25-byte public message)
+produced a 6,045-byte carrier in 743 predictions. The ordinary control
+uses the same eight prompts, fixed CPU arithmetic and seed 1301 per
+section without filtering the model rows. Its length-matched version
+is 5,795 bytes. The generated bodies have 1,212 and 1,154 code points
+respectively. These two trials cannot predict capacity for another
+message or salt.
+
+The isolated reader used offline Android API 29 x86_64 for prediction,
+host arithmetic and the JVM credential oracle. With only the visible
+carrier as fixture input, it matched the 743 predictions by count and
+recovered the identical envelope and public message. The wrong passphrase
+and the previous title-only profile stopped after 55 predictions and one
+prediction respectively. Changing Friday to Saturday left the question
+and recovered ciphertext unchanged but failed authentication in a fresh
+process. No negative case returned plaintext. An earlier diagnostic
+reusing rows across decodes stopped before authentication because its
+local adapter remembered only the last end-of-generation reason. A
+cached terminal row needs the reason for that exact prefix.
+
+The short sample passed the automatic checks but failed reading. It
+suggested that sharing paper equally would leave unequal amounts at
+different tables. It also changed a question about choosing between
+signs and a floor plan into one about whether to sign in first. Seven
+of eight replies opened with the same conditional word, as did all
+eight ordinary replies. A single calibration pair cannot support a
+detection rate. This experiment does not qualify for product use.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
