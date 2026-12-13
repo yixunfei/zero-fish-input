@@ -88,6 +88,7 @@ def verify(cp, rust):
         message = (SAMPLE * 7)[:length]
         rust_wire = pipe('seal', binding, message)
         jvm_wire = java(binding, 'seal', str(length))
+        require(len(rust_wire) == len(jvm_wire) == compact.envelope_size(length))
         compact.validate_wire(rust_wire)
         compact.validate_wire(jvm_wire)
         require(java(binding + rust_wire, 'check', str(length)) == sha256(message).digest())

@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import unicodedata
 
+import compact_answer_reference as compact
+import context_question_reference as context
 import sectioned_reference as sections
 from audit_window_surfaces import CLAUSE_END, COMMA_AND_STOP, EXACT_MARKERS, has_invisible_formatting, surface_metrics
 from interval_reference import MAX_CARRIER_UTF8, PARAGRAPH_BREAK
@@ -116,6 +118,11 @@ def corpus(manifest):
     if 'part_bytes' in data and not isinstance(data['part_bytes'], list):
         raise ValueError('Expected an array for the authored byte partition')
     partition = audit_partition(layout, data.get('part_bytes'))
+    compact_context = data['profile'] == compact.CONTEXT_PROFILE.hex()
+    if compact_context and (layout != AUTHORED_LAYOUT or partition != compact.PARTS):
+        raise ValueError('The compact context profile requires its exact authored layout')
+    if data['profile'] == compact.PROFILE.hex():
+        raise ValueError('Compact replies with author-supplied leads are outside this audit')
     identifiers, digests, groups = set(), set(), {}
     for case in data['cases']:
         split = case['split']
@@ -125,7 +132,8 @@ def corpus(manifest):
         envelope_size, payload_size = case['envelope_bytes'], case['payload_bytes']
         if type(envelope_size) is not int or type(payload_size) is not int or not 0 <= payload_size < envelope_size:
             raise ValueError('Expected payload and authenticated envelope sizes')
-        if layout == AUTHORED_LAYOUT and envelope_size != sum(partition):
+        expected_size = compact.envelope_size(payload_size) if compact_context else sum(partition)
+        if layout == AUTHORED_LAYOUT and envelope_size != expected_size:
             raise ValueError('The authored layout requires the complete authenticated envelope')
         for kind in ('source_group', 'template_group'):
             group = case[kind]
@@ -141,11 +149,14 @@ def corpus(manifest):
     return data, sha256(raw).hexdigest()
 
 
+def unordered_digest(values):
+    source = json.dumps(sorted(values), ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return sha256(source).hexdigest()
+
+
 def source_digest(openings):
     """Identify the same set of source paragraphs after a title or order change."""
-    paragraphs = sorted(opening.partition('\n')[2] for opening in openings)
-    source = json.dumps(paragraphs, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    return sha256(source).hexdigest()
+    return unordered_digest(opening.partition('\n')[2] for opening in openings)
 
 
 def echoed_sections(openings, bodies):
@@ -163,9 +174,10 @@ def echo_rates(cases):
             for role in ROLES}
 
 
-def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None):
+def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None, profile=None):
     partition = audit_partition(layout, part_bytes)
     measured, openings_used, sources_used = [], set(), set()
+    prompts_used = set()
     for case in cases:
         surfaces = {role: read_surface(corpus_directory, case[role]) for role in ROLES}
         blocks = {role: document_parts(text, layout, part_bytes=part_bytes) for role, text in surfaces.items()}
@@ -192,6 +204,14 @@ def measure(corpus_directory, cases, layout=WINDOW_LAYOUT, *, part_bytes=None):
             sources_used.add(source)
             row['source_sha256'] = source
             row['echoed_sections'] = {role: echoed_sections(*blocks[role]) for role in ROLES}
+        if profile == compact.CONTEXT_PROFILE.hex():
+            # The model sees only each final situation and question, without titles or earlier facts.
+            prompts = unordered_digest(context.cues(openings).values())
+            if prompts in prompts_used:
+                raise ValueError('The same model prompts are reused within this split')
+            prompts_used.add(prompts)
+            row['prompt_sha256'] = prompts
+            row['wire_partition'] = list(compact.partition(case['envelope_bytes'], partition))
         measured.append(row)
     return measured
 
@@ -202,9 +222,13 @@ def hits(data, role, feature, threshold):
 
 def plan(manifest, corpus_directory):
     data, digest = corpus(manifest)
+    return calibration_plan(data, digest, corpus_directory)
+
+
+def calibration_plan(data, digest, corpus_directory):
     layout = data.get('layout', WINDOW_LAYOUT)
     cases = measure(corpus_directory, [case for case in data['cases'] if case['split'] == 'calibration'], layout,
-                    part_bytes=data.get('part_bytes'))
+                    part_bytes=data.get('part_bytes'), profile=data['profile'])
     threshold = dict.fromkeys(FIXED, 1)
     for feature in SCORED:
         ordinary = sorted((row['scores']['ordinary'][feature] for row in cases), reverse=True)
@@ -220,6 +244,8 @@ def plan(manifest, corpus_directory):
     if layout == AUTHORED_LAYOUT:
         result['calibration_sources'] = sorted(row['source_sha256'] for row in cases)
         result['calibration_echo_rates'] = echo_rates(cases)
+    if data['profile'] == compact.CONTEXT_PROFILE.hex():
+        result['calibration_prompts'] = sorted(row['prompt_sha256'] for row in cases)
     return result
 
 
@@ -238,7 +264,11 @@ def rates(cases, threshold):
             for feature, value in threshold.items()}
 
 
-def evaluate(manifest, corpus_directory, calibrated):
+def plan_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+
+def evaluate(manifest, corpus_directory, calibrated, *, calibration_directory=None):
     data, digest = corpus(manifest)
     layout = data.get('layout', WINDOW_LAYOUT)
     selected = calibrated['selected_detector']
@@ -255,15 +285,24 @@ def evaluate(manifest, corpus_directory, calibrated):
                 or any(not isinstance(value, str) or not SHA256_HEX.fullmatch(value) for value in source_digests)
                 or len(set(source_digests)) != count):
             raise ValueError('Threshold plan is missing distinct calibration sources')
+    raw_plan = plan_bytes(calibrated)
+    actual = calibration_plan(data, digest, calibration_directory or corpus_directory)
+    # The original four-window plans omitted the default layout.
+    if layout == WINDOW_LAYOUT and 'layout' not in calibrated:
+        del actual['layout']
+    if plan_bytes(actual) != raw_plan:
+        raise ValueError('Calibration does not match the frozen plan')
     held_cases = [case for case in data['cases'] if case['split'] == 'holdout']
-    cases = measure(corpus_directory, held_cases, layout, part_bytes=data.get('part_bytes'))
+    cases = measure(corpus_directory, held_cases, layout, part_bytes=data.get('part_bytes'), profile=data['profile'])
     if set(calibrated['calibration_openings']).intersection(row['opening_sha256'] for row in cases):
         raise ValueError('The authored document is reused across splits')
     if layout == AUTHORED_LAYOUT and set(source_digests).intersection(row['source_sha256'] for row in cases):
         raise ValueError('The source paragraphs are reused across splits')
+    if 'calibration_prompts' in actual and set(actual['calibration_prompts']).intersection(
+            row['prompt_sha256'] for row in cases):
+        raise ValueError('The same model prompts are reused across splits')
     held_rates = rates(cases, threshold)
     operating_point = held_rates[selected]
-    raw_plan = json.dumps(calibrated, sort_keys=True, separators=(',', ':')).encode('utf-8')
     result = {'profile': data['profile'], 'language': data['language'], 'layout': layout, 'manifest_sha256': digest,
             'threshold_plan_sha256': sha256(raw_plan).hexdigest(),
             'corpus_pairs': len(data['cases']), 'minimum_pairs': MIN_PAIRS,
@@ -285,13 +324,17 @@ def main():
     for name in ('manifest', 'corpus_directory', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--threshold-plan', type=Path)
+    parser.add_argument('--calibration-directory', type=Path, help='Calibration files if separate from holdout')
     args = parser.parse_args()
     if (args.phase == 'evaluate') != (args.threshold_plan is not None):
         parser.error('Provide --threshold-plan only for evaluation')
     if args.phase == 'calibrate':
+        if args.calibration_directory is not None:
+            parser.error('Provide --calibration-directory only for evaluation')
         result = plan(args.manifest, args.corpus_directory)
     else:
-        result = evaluate(args.manifest, args.corpus_directory, json.loads(args.threshold_plan.read_bytes()))
+        result = evaluate(args.manifest, args.corpus_directory, json.loads(args.threshold_plan.read_bytes()),
+                          calibration_directory=args.calibration_directory)
     args.output.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
 
 

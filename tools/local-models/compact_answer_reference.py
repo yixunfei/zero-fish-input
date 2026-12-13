@@ -25,6 +25,13 @@ PROFILE = _profile(BASE)
 CONTEXT_PROFILE = _profile(context.predictor_fingerprint(context.QWEN_BASE))
 
 
+def envelope_size(payload_bytes):
+    """Match the compact frame's 28-byte first bucket and 64-byte increments."""
+    if type(payload_bytes) is not int or not 1 <= payload_bytes <= 156:
+        raise ValueError('Invalid compact payload size')
+    return SIZES[0 if payload_bytes <= 28 else 1 + (payload_bytes - 29) // 64]
+
+
 def partition(size, parts):
     if parts != PARTS or type(size) is not int or size not in SIZES:
         raise ValueError('Invalid public compact envelope length or layout')

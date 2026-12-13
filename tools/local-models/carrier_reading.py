@@ -31,13 +31,8 @@ def checked_cohort(folder):
     manifest = folder / 'manifest.json'
     data, digest = audit.corpus(manifest)
     locked, plan_digest = read_json(folder / 'threshold-plan.json')
-    actual = audit.plan(manifest, folder / 'calibration')
-    fields = ('thresholds', 'selected_detector', 'calibration_openings', 'calibration_sources',
-              'manifest_sha256', 'profile', 'layout')
-    if any(actual.get(k) != locked.get(k) for k in fields):
-        raise ValueError('Calibration does not match the frozen plan')
     # Confirm source separation, file digests, opening identity and control lengths before handing out text.
-    measured = audit.evaluate(manifest, folder / 'holdout', locked)
+    measured = audit.evaluate(manifest, folder / 'holdout', locked, calibration_directory=folder / 'calibration')
     if measured['manifest_sha256'] != digest:
         raise ValueError('The manifest changed during verification')
     layout = data.get('layout', audit.WINDOW_LAYOUT)

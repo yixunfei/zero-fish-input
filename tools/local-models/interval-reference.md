@@ -481,7 +481,7 @@ evaluation.
 
 `carrier_corpus_audit.py` measures complete Mandarin documents. A version 1
 manifest uses `window-four` by default. Set `layout` to `authored-eight` for
-the authored-title format with a 162-byte authenticated envelope. Each case
+the authored-title format. Its usual authenticated envelope is 162 bytes. Each case
 supplies a carrier, an ordinary continuation and a rewrite sampled from the
 same model rules without a payload. The three documents must preserve all
 exact openings for the selected layout. Each control's total body length
@@ -492,14 +492,30 @@ template group labels that cross calibration and holdout. For `authored-eight`,
 it also checks the title syntax and rejects reused sets of exact source
 paragraphs even when titles or section order change.
 
+For the compact Mandarin situation-and-question profile, use the exact
+`compact_answer_reference.CONTEXT_PROFILE.hex()` and `authored-eight`.
+Keep the original eight `part_bytes` values for the source binding or omit
+them to use the default. Payloads of 1–28, 29–92 and 93–156 bytes require
+88, 152 and 216 envelope bytes respectively. The report includes the
+actual `wire_partition` for each held-out case. The audit also checks the
+visible situation and final question in each section and rejects duplicate
+sets of eight model prompts, even when the introductory facts change.
+The separate compact experiment with author-supplied leads is unsupported.
+These checks validate metadata and matching only. Recovery, authentication
+and factual review still need independent evidence.
+
 Run `carrier_corpus_audit.py calibrate MANIFEST CORPUS PLAN` before
 `carrier_corpus_audit.py evaluate MANIFEST CORPUS REPORT --threshold-plan PLAN`.
 Calibration reads only its documents and binds the thresholds to the layout
-and complete corpus manifest. The fixed scans measure exact markers,
+and complete corpus manifest. Evaluation recomputes the plan and checks it
+against the frozen copy before reading any holdout documents. When the
+splits live in separate directories, pass the holdout directory as `CORPUS`
+and add `--calibration-directory CALIBRATION` to the evaluation command.
+The fixed scans measure exact markers,
 invisible formatting and selectors, mixed identifiers with a limited set of
 lookalikes, and a comma-and-period-only body. The scored scans measure punctuation density,
 short clauses, repeated four-grams and occurrence of the reviewed scene words.
-The plan chooses the detector with the most calibration carrier hits at at
+The plan chooses the detector with the most calibration carrier hits at
 most 1% false positives on ordinary controls. Holdout reports give counts,
 rates and 95% Wilson intervals for carriers, ordinary text and sampled
 rewrites separately, plus payload sizes and feature values per case.

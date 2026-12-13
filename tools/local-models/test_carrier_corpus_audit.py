@@ -4,7 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from carrier_corpus_audit import (AUTHORED_LAYOUT, WINDOW_LAYOUT, echoed_sections, evaluate, plan, proportion,
+import compact_answer_reference as compact
+from test_context_question_reference import SOURCES
+from carrier_corpus_audit import (AUTHORED_LAYOUT, WINDOW_LAYOUT, corpus, echoed_sections, evaluate, plan, proportion,
                                   surface_scores)
 
 
@@ -47,6 +49,73 @@ class TestCarrierCorpusAudit(unittest.TestCase):
     def write_files(self, payloads):
         for name, raw in payloads.items():
             (self.root / name).write_bytes(raw)
+
+    def compact_manifest(self, held, **overrides):
+        cases = []
+        for split, openings in (('calibration', SOURCES), ('holdout', held)):
+            case, _ = self.pair(split, split, split, '')
+            case['envelope_bytes'] = 88
+            for role, text in (('carrier', CARRIER), ('ordinary', ORDINARY), ('rewrite', REWRITE)):
+                raw = '\n\n'.join(f'{opening}\n\n{text}风吹过石桥。' for opening in openings).encode()
+                case[role]['sha256'] = sha256(raw).hexdigest()
+                (self.root / case[role]['name']).write_bytes(raw)
+            cases.append(case)
+        data = {'version': 1, 'profile': compact.CONTEXT_PROFILE.hex(), 'language': 'zh',
+                'layout': AUTHORED_LAYOUT, 'cases': cases} | overrides
+        self.manifest.write_text(json.dumps(data), encoding='utf-8')
+        return data
+
+    def test_compact_sizes_match_payload_buckets_and_only_the_bound_layout(self):
+        held = tuple(s.replace('？', '呢？') for s in SOURCES)
+        data = self.compact_manifest(held)
+        for size, wire in ((1, 88), (28, 88), (29, 152), (92, 152), (93, 216), (156, 216)):
+            data['cases'][1].update(payload_bytes=size, envelope_bytes=wire)
+            self.manifest.write_text(json.dumps(data), encoding='utf-8')
+            frozen = plan(self.manifest, self.root)
+            report = evaluate(self.manifest, self.root, frozen)
+            row = report['holdout'][0]
+            self.assertEqual(row['wire_partition'], list(compact.partition(wire, compact.PARTS)))
+            self.assertNotIn(row['prompt_sha256'], frozen['calibration_prompts'])
+        for size, wire in ((0, 88), (25, 162), (29, 88), (92, 216), (93, 152), (157, 216)):
+            for case in data['cases']:
+                case.update(payload_bytes=size, envelope_bytes=wire)
+            self.manifest.write_text(json.dumps(data), encoding='utf-8')
+            with self.subTest(size=size, wire=wire), self.assertRaises(ValueError):
+                corpus(self.manifest)
+        for override in (dict(profile=PROFILE), dict(profile=compact.PROFILE.hex()), dict(layout=WINDOW_LAYOUT),
+                         dict(part_bytes=list(reversed(compact.PARTS)))):
+            self.compact_manifest(held, **override)
+            with self.assertRaises(ValueError):
+                corpus(self.manifest)
+
+    def test_compact_rejects_reordered_prompts_with_new_headings_and_introductory_facts(self):
+        held = tuple(s.replace('\n', '篇\n上午有雨。') for s in reversed(SOURCES))
+        data = self.compact_manifest(held)
+        with self.assertRaisesRegex(ValueError, 'prompts are reused across'):
+            evaluate(self.manifest, self.root, plan(self.manifest, self.root))
+        data['cases'][1]['split'] = 'calibration'
+        other = self.pair('holdout', '乙', '插图', '空气清新')[0]
+        other.update(id='third', envelope_bytes=88)
+        data['cases'].append(other)
+        self.manifest.write_text(json.dumps(data), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'prompts are reused within'):
+            plan(self.manifest, self.root)
+
+    def test_compact_requires_complete_visible_questions(self):
+        self.compact_manifest(tuple(s.replace('？', '。') for s in SOURCES))
+        with self.assertRaisesRegex(ValueError, 'question'):
+            evaluate(self.manifest, self.root, plan(self.manifest, self.root))
+
+    def test_evaluation_checks_frozen_calibration_before_accessing_holdout(self):
+        first, files = self.pair('calibration', '甲', '草图', '日光清亮')
+        second, _ = self.pair('holdout', '乙', '插图', '空气清新')
+        self.write_manifest(first, second)
+        self.write_files(files)
+        frozen = plan(self.manifest, self.root)
+        for changes in ({'thresholds': frozen['thresholds'] | {'fourgram_reuse': 99999}},
+                        {'calibration_openings': [PROFILE]}, {'version': True}):
+            with self.assertRaisesRegex(ValueError, 'Calibration'):
+                evaluate(self.manifest, self.root, frozen | changes)
 
     def test_calibration_reads_only_its_split_and_reports_rewrite_separately(self):
         calibration, files = self.pair('calibration', '甲', '草图', '日光清亮')
