@@ -28,6 +28,7 @@ python -I -S -B "$ref/art/build_fresh.py" "$out/host"
 python -I -S -B "$ref/art/check_fresh.py" "$out/host"
 python -I -S -B "$ref/art/fresh.py" --build "$out/host" --model $model --probe $hostProbe
 python -I -S -B "$ref/art/build_fresh.py" "$out/android" --android
+python -I -S -B "$ref/art/check_fresh.py" "$out/android" --serial $writerSerial --apk $apk
 python -I -S -B "$ref/art/fresh.py" --build "$out/android" --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --scene 3 --negative
 python -I -S -B "$ref/art/fresh.py" --build "$out/android" --model $model --probe $probe --apk $apk --sender $readerSerial --reader $writerSerial --scene 9
 ```
@@ -39,15 +40,22 @@ after checking the reader. Scenes 0–11 cover everyday descriptions,
 times, objects and notices. They share drawing questions and do not count
 as independent quality evidence. The sender generates its own salts and
 nonce. The receiver reads only the credential identifier and a big-endian
-u16 length followed by exact visible UTF-8. Both roles run in fresh
-directories. Binary input and hex output stay in pipes. The judge checks
+u16 length followed by exact visible UTF-8. The sender also independently
+replays the final bytes through batch prediction and checks the recovered
+payload before output. Both roles run in fresh directories. Android uses
+lowercase hexadecimal in both directions to avoid Windows adb translating
+control bytes. The host uses binary input and hex output. The judge checks
 the openings and compares the original bytes after receipt.
 
 Require a delivery record and successful exit. With `--negative`, also
 require four silent rejections (wrong credential, changed heading, body
 and tail), an injected one-step capacity limit and cancellation after the
 first prediction. No extra attempts are made. Elapsed process times
-exclude file staging. This is a reference tool with a research timeout,
+exclude file staging. Phase times include model verification and first
+tokenization in preparation, inner and outer derivations in sealing, then
+generation, full self-check and receiver recovery. The per-run 100-second
+screen is a pilot measurement. P95 requires a separate series.
+This is a reference tool with a research timeout,
 outside the IME and its operation deadlines.
 
 ## Build

@@ -9,6 +9,21 @@ import dev.zeroinput.security.message.MessageFailure;
 abstract class FreshTrial {
     final byte[] profile = PublicPredictor.unhex(Rules.DRAWING_PROFILE);
     String phrase;
+    private long last = System.nanoTime();
+
+    final void measure(String phase) {
+        long now = System.nanoTime();
+        System.err.println("trial-ms " + phase + " " + (now - last) / 1_000_000);
+        last = now;
+    }
+
+    final byte[] receive(String carrier, PublicPredictor model) throws Exception {
+        openings(carrier, true);
+        String[] sections = carrier.split("\n\n(?=## )", -1);
+        PublicPredictor.Section[] parts = new PublicPredictor.Section[sections.length];
+        for (int i = 0; i < parts.length; i++) parts[i] = model.replay(sections[i], false);
+        return new CompactIntervals(parts).receive(profile, phrase);
+    }
 
     static void check(boolean ok) { PublicPredictor.require(ok); }
 
@@ -59,12 +74,26 @@ abstract class FreshTrial {
         return text(raw);
     }
 
+    // Windows adb can treat a random 0x1a as EOF or translate CRLF on stdin.
+    // Keep this adapter outside the visible document and the model protocol.
+    private static DataInputStream input(boolean android) throws IOException {
+        BufferedInputStream stream = new BufferedInputStream(System.in);
+        if (!android) return new DataInputStream(stream);
+        int limit = (16 + 2 + 156 + 2 + 16384) * 2;
+        StringBuilder hex = new StringBuilder();
+        for (int c; (c = stream.read()) != -1; ) {
+            check(hex.length() < limit && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')));
+            hex.append((char)c);
+        }
+        return new DataInputStream(new ByteArrayInputStream(PublicPredictor.unhex(hex.toString())));
+    }
+
     final void run(String[] args) {
         try {
             check(args.length == 0 || args.length == 2);
             String probe = args.length == 0 ? "./probe" : args[0];
             String weights = args.length == 0 ? "public.gguf" : args[1];
-            DataInputStream input = new DataInputStream(new BufferedInputStream(System.in));
+            DataInputStream input = input(args.length == 0);
             byte[] id = new byte[16];
             input.readFully(id);
             phrase = "public trial " + PublicPredictor.hex(id);

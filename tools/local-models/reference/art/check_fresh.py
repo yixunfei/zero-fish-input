@@ -1,4 +1,5 @@
 """Check both JVM parsers and missing-model handling without starting any native code."""
+import argparse
 import os
 from pathlib import Path
 import sys
@@ -7,6 +8,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from reference.art.fresh import dependencies, execute, request
 from reference.art.trials import trial
+from reference.replay import stage_synthetic
 
 
 def verify(build):
@@ -14,7 +16,7 @@ def verify(build):
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         def check(role, data, status=2):
             command = ['java', '-cp', str(build / role) + os.pathsep + cp, 'Fresh' + role.title()]
-            execute(command, data, tmp, status)
+            execute(command + ['unused', 'missing'], data, tmp, status)
 
         for index in range(12):
             key, payload, source = trial(index, 25)
@@ -36,5 +38,31 @@ def verify(build):
     print('Public request grammar and missing-model checks passed')
 
 
+def verify_android(build, serial, apk):
+    # Include control bytes in the credential and payload. The model is deliberately absent.
+    # A truncated record must be rejected before attempting to open the weights.
+    dex = build / 'sender/classes.dex'
+    with stage_synthetic(serial, dex, apk) as (_, adb, directory):
+        command = adb + ['shell', '-T', f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk FreshSender']
+        _, _, source = trial(0, 1)
+        for offset in (0, 128):
+            values = bytes(range(offset, offset + 128))
+            data = request(bytes([26]) * 16, source, values).hex().encode('ascii')
+            execute(command, data, None, 1)
+        for damaged in (data[:-1], data + b'0a', b'g' + data[1:], b'0' * 33121):
+            execute(command, damaged, None, 2)
+    print('Android control bytes and malformed input checks passed')
+
+
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('build', type=Path)
+    parser.add_argument('--serial')
+    parser.add_argument('--apk', type=Path)
+    args = parser.parse_args()
+    if args.serial and args.apk:
+        verify_android(args.build.resolve(), args.serial, args.apk)
+    elif not args.serial and not args.apk:
+        verify(args.build.resolve())
+    else:
+        parser.error('Use --serial and --apk together')

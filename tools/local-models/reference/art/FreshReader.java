@@ -5,13 +5,14 @@ public final class FreshReader extends FreshTrial {
     @Override byte[] execute(DataInputStream input, String probe, String weights) throws Exception {
         String carrier = document(input);
         openings(carrier, true);
-        String[] sections = carrier.split("\n\n(?=## )", -1);
-        PublicPredictor.Section[] parts = new PublicPredictor.Section[sections.length];
         PublicPredictor.checkModel(new File(weights));
         try (PublicPredictor model = new PublicPredictor(probe, weights)) {
-            for (int i = 0; i < parts.length; i++) parts[i] = model.replay(sections[i], false);
+            model.tokenize("## ");
+            measure("prepare");
+            byte[] result = receive(carrier, model);
+            measure("recover");
+            return result;
         }
-        return new CompactIntervals(parts).receive(profile, phrase);
     }
 
     public static void main(String[] args) { new FreshReader().run(args); }

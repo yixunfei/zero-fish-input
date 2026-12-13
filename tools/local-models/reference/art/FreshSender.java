@@ -25,13 +25,23 @@ public final class FreshSender extends FreshTrial {
              MessageCredential key = new MessageCredential(MessageCredentialMode.PASSPHRASE,
                      phrase.toCharArray(), null, null)) {
             CompactWriter writer = new CompactWriter(model, false, source);
+            measure("prepare");
             if (mode == 1) writer.budget = 1;
             writer.cancelAfterFirst = mode == 2;
             CompactIntervals intervals = new CompactIntervals(writer.sections);
             byte[] wire = CompactSevenReview.seal(2, intervals.binding(profile, salt), key, payload);
             try {
-                byte[] output = writer.generate(salt, wire, CompactIntervals.mapping(salt, profile, phrase));
-                check(Arrays.equals(source, openings(text(output), true)));
+                var mapping = CompactIntervals.mapping(salt, profile, phrase);
+                measure("seal");
+                byte[] output = writer.generate(salt, wire, mapping);
+                measure("generate");
+                String document = text(output);
+                check(Arrays.equals(source, openings(document, true)));
+                // Replay the final visible bytes in batch mode. No writer rows or section state cross over.
+                byte[] decoded = receive(document, model);
+                try { check(java.security.MessageDigest.isEqual(decoded, payload)); }
+                finally { Arrays.fill(decoded, (byte)0); }
+                measure("selfcheck");
                 return output;
             } finally { Arrays.fill(wire, (byte)0); }
         }

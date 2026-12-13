@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -29,6 +30,13 @@ def execute(command, data, cwd, expected=0):
     start = monotonic_ns()
     result = subprocess.run(command, cwd=cwd, input=data, capture_output=True, timeout=PROBE_TIMEOUT_SECONDS)
     elapsed = (monotonic_ns() - start) // 1_000_000
+    timings = {}
+    for line in (result.stderr or b'').splitlines():
+        timing = re.fullmatch(rb'trial-ms (prepare|seal|generate|selfcheck|recover) ([0-9]{1,8})', line)
+        if timing:
+            timings[timing[1].decode()] = int(timing[2])
+    if timings:
+        print(json.dumps(dict(phase_ms=timings)), flush=True)
     if result.returncode and result.stdout:
         raise ValueError('Output on failed trial')
     if result.returncode != expected:
@@ -71,7 +79,7 @@ def run(args):
             art = (root / role / 'classes.dex', args.apk, None)
             with stage_android(serial, probe, model, art=art) as (_, adb, directory):
                 cmd = f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk {name}'
-                return execute(adb + ['shell', '-T', cmd], data, None, expected)
+                return execute(adb + ['shell', '-T', cmd], data.hex().encode('ascii'), None, expected)
         command = ['java', '-Xmx512m', '-cp', str(root / role) + os.pathsep + cp, name, probe, model]
         with tempfile.TemporaryDirectory(dir=root) as cwd:
             return execute(command, data, cwd, expected)
@@ -91,7 +99,8 @@ def judge(invoke, scene, size, negative):
     output, read_ms = invoke('reader', request(key, carrier))
     if output != payload:
         raise ValueError('Fresh public receipt mismatch')
-    print(json.dumps(dict(delivered=1, read_ms=read_ms)), flush=True)
+    print(json.dumps(dict(delivered=1, read_ms=read_ms, within_screen=max(send_ms, read_ms) <= 100_000)),
+          flush=True)
     if negative:
         for mode, code in [(1, 4), (2, 3)]:
             invoke('sender', request(key, source, payload, mode), code)
