@@ -32,6 +32,27 @@ class LocalImeDictationPlatformTest {
     private val main = Handler(Looper.getMainLooper())
     private val id = LocalModelCatalog.DICTATION_ID
 
+    @Test fun scoreStorageRejectsInvalidFramesAndRecoversAfterDecoderFailure() {
+        val features = SenseVoiceFeatures()
+        for (rows in listOf(Int.MIN_VALUE, 0, 4, 505, Int.MAX_VALUE)) {
+            assertNull(features.withScores(rows) { error("Unexpected allocation") })
+        }
+        val failure = IllegalStateException()
+        val result = runCatching {
+            features.withScores(5) { buffer ->
+                assertTrue(buffer.isDirect)
+                assertEquals(5 * 25_055 * Float.SIZE_BYTES, buffer.capacity())
+                buffer.putFloat(0, 1f)
+                throw failure
+            }
+        }
+        assertTrue(result.exceptionOrNull() === failure)
+        assertEquals("ok", features.withScores(5) { buffer ->
+            assertEquals(0f, buffer.getFloat(0), 0f)
+            "ok"
+        })
+    }
+
     @Test fun releaseWhileThePublicGraphIsStillLoading() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationLoading") == "true")
         requireOffline()

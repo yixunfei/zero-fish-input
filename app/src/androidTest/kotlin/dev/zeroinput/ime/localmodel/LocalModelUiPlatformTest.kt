@@ -888,6 +888,10 @@ class LocalModelUiPlatformTest {
 
     @Test fun firstMicrophonePermissionRequiresANewHold() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalSpeechUiProbe") == "true")
+        if (InstrumentationRegistry.getArguments().getString("publicLocalSpeechInjection") == "true") {
+            check(shell("getprop ro.kernel.qemu").trim() == "1")
+            check("Active default network: none" in shell("dumpsys connectivity"))
+        }
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_DENIED)
         val release = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }.release
         check(graph.localModels.store.installed(release.id) == null)
@@ -948,10 +952,7 @@ class LocalModelUiPlatformTest {
             spaceCenter(checkNotNull(microphone()))
         }
         when {
-            arguments.getString("publicLocalSpeechInjection") == "true" -> {
-                instrumentation.sendStatus(0, Bundle().apply { putString("dictation_touch", "${position.x},${position.y}") })
-                await(60_000) { editor.editor.text.toString() == "开放时间早上9点至下午5点。" }
-            }
+            arguments.getString("publicLocalSpeechInjection") == "true" -> verifyPublicRecording(editor, ::microphone)
             arguments.getString("publicLocalSilentMic") == "true" -> {
                 verifySilentRecorder(editor, position, ::microphone)
                 if (arguments.getString("publicLocalSpeechInterruptions") == "true") {
@@ -961,11 +962,35 @@ class LocalModelUiPlatformTest {
         }
     }
 
-    private fun verifySilentRecorder(editor: InputFixtureActivity, position: Point, microphone: () -> View?) {
-        val audio = checkNotNull(context.getSystemService(AudioManager::class.java))
-        fun recording() = audio.activeRecordingConfigurations.any {
-            it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION
+    private fun recording() = checkNotNull(context.getSystemService(AudioManager::class.java))
+        .activeRecordingConfigurations.any { it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION }
+
+    private fun verifyPublicRecording(editor: InputFixtureActivity, microphone: () -> View?) {
+        fun idle() = !recording() && graph.localModels.worker.activeModelId() == null
+        assertTrue("Granting microphone permission must leave the recorder idle", idle())
+        val expected = "开放时间早上9点至下午5点。"
+        repeat(2) { attempt ->
+            await(10_000) { editor.hasWindowFocus() && microphone() != null && idle() }
+            withHeldMicrophone(microphone, ::recording) {
+                // The host streams the 5.6 s Mandarin fixture at 44.1 kHz in blocking mode.
+                instrumentation.sendStatus(0, Bundle().apply { putInt("dictation_recording_ready", 1) })
+                SystemClock.sleep(6_200)
+                assertTrue(recording())
+                onMain { assertTrue(editor.editor.text.toString() == expected.repeat(attempt)) }
+            }
+            val released = SystemClock.elapsedRealtime()
+            await(60_000) { idle() && editor.editor.text.length > expected.length * attempt }
+            onMain {
+                val committed = editor.editor.text.toString()
+                assertTrue("Expected exactly one public transcript per hold", committed == expected.repeat(attempt + 1))
+            }
+            instrumentation.sendStatus(0, Bundle().apply {
+                putLong("dictation_release_to_commit_ms", SystemClock.elapsedRealtime() - released)
+            })
         }
+    }
+
+    private fun verifySilentRecorder(editor: InputFixtureActivity, position: Point, microphone: () -> View?) {
         fun idle() = !recording() && graph.localModels.worker.activeModelId() == null
         assertTrue("Granting microphone permission must leave the recorder idle", idle())
         withHeldMicrophone(microphone, ::recording) { down ->
@@ -1013,16 +1038,12 @@ class LocalModelUiPlatformTest {
         val original = activity.editor
         val container = onMain { original.parent as ViewGroup }
         val imm = checkNotNull(activity.getSystemService(InputMethodManager::class.java))
-        val audio = checkNotNull(context.getSystemService(AudioManager::class.java))
         val models = graph.localModels
         val id = LocalModelCatalog.DICTATION_ID
         val settings = graph.settings
         val learning = settings.learningEnabled
         val incognito = settings.incognitoMode
         val fields = mutableListOf<EditText>()
-        fun recording() = audio.activeRecordingConfigurations.any {
-            it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION
-        }
         fun idle() = !recording() && models.worker.activeModelId() == null
         fun verifyField(field: EditText, allowed: Boolean) {
             await(10_000) {

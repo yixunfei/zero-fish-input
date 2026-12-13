@@ -12,6 +12,7 @@ namespace {
 constexpr int kSampleRate = 16000;
 constexpr int kMaxSamples = 30 * kSampleRate;
 constexpr int kBins = 80;
+constexpr int kVocabulary = 25055;
 
 template <typename T>
 void wipe(T *data, size_t count) {
@@ -29,6 +30,11 @@ struct Scratch {
         wipe(window.data(), window.size());
         wipe(bins.data(), bins.size());
     }
+};
+
+struct Scores {
+    std::vector<float> values;
+    ~Scores() { wipe(values.data(), values.size()); }
 };
 
 jfloatArray extract(JNIEnv *env, jshortArray audio, jsize sample_count) {
@@ -76,4 +82,25 @@ Java_dev_zeroinput_ime_localmodel_SenseVoiceFeatures_nativeExtract(JNIEnv *env, 
     } catch (...) {
         return nullptr;
     }
+}
+
+// One synchronous ORT run. The Java callback must close the tensor and never retain the view.
+extern "C" JNIEXPORT jobject JNICALL
+Java_dev_zeroinput_ime_localmodel_SenseVoiceFeatures_nativeWithScores(JNIEnv *env, jobject,
+                                                                    jint rows, jobject callback) {
+    if (!callback || rows < 5 || rows > 504) return nullptr;
+    jclass function = env->FindClass("java/util/function/Function");
+    if (!function || !env->IsInstanceOf(callback, function)) return nullptr;
+    jmethodID apply = env->GetMethodID(function, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
+    if (!apply) return nullptr;
+    Scores scores;
+    try {
+        scores.values.resize(static_cast<size_t>(rows) * kVocabulary);
+    } catch (...) {
+        return nullptr;
+    }
+    jobject view = env->NewDirectByteBuffer(scores.values.data(), scores.values.size() * sizeof(float));
+    if (!view) return nullptr;
+    // Stack cleanup also wipes partial output when the callback raises a Java exception.
+    return env->CallObjectMethod(callback, apply, view);
 }

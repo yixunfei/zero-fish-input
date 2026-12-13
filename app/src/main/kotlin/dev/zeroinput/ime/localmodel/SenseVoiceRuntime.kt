@@ -4,13 +4,13 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
-import ai.onnxruntime.TensorInfo
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import java.util.concurrent.CompletableFuture
+import java.util.function.Function
 
 internal class SenseVoiceFeatures {
     fun compute(audio: DictationCaptureResult.Audio): FloatArray? {
@@ -19,6 +19,14 @@ internal class SenseVoiceFeatures {
     }
 
     private external fun nativeExtract(samples: ShortArray, sampleCount: Int): FloatArray?
+
+    /** Only valid during this call. Never retain the buffer or a tensor backed by it. */
+    fun withScores(rows: Int, read: Function<ByteBuffer, String?>): String? {
+        System.loadLibrary("zeroinput_local_inference")
+        return nativeWithScores(rows, read)
+    }
+
+    private external fun nativeWithScores(rows: Int, read: Function<ByteBuffer, String?>): String?
 }
 
 /** Worker-owned recognizer for the reviewed 2024 CPU graph. */
@@ -79,7 +87,7 @@ internal class SenseVoiceRuntime(private val features: SenseVoiceFeatures = Sens
                     vector(environment, 0).use { language ->
                         vector(environment, 14).use { normalization ->
                             val inputs = mapOf("x" to x, "x_length" to length, "language" to language, "text_norm" to normalization)
-                            return infer(session, inputs, rows, tokens, task)
+                            return infer(environment, session, inputs, rows + 4, tokens, task)
                         }
                     }
                 }
@@ -87,19 +95,25 @@ internal class SenseVoiceRuntime(private val features: SenseVoiceFeatures = Sens
         } finally { wipe(signal) }
     }
 
-    private fun infer(session: OrtSession, inputs: Map<String, OnnxTensor>, rows: Int, tokens: List<String>,
-        task: LocalModelExecutor.Task): String? {
+    private fun infer(environment: OrtEnvironment, session: OrtSession, inputs: Map<String, OnnxTensor>,
+        rows: Int, tokens: List<String>, task: LocalModelExecutor.Task): String? {
+        val output = session.outputNames.singleOrNull() ?: return null
+        val shape = longArrayOf(1, rows.toLong(), VOCABULARY.toLong())
         OrtSession.RunOptions().use { options ->
             options.setLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL)
             task.registerCancellation { runCatching { options.setTerminate(true) } }.use {
                 if (task.cancelled) return null
-                session.run(inputs, options).use { results ->
-                    if (task.cancelled || results.size() != 1) return null
-                    val logits = results[0] as? OnnxTensor ?: return null
-                    val info = logits.info as? TensorInfo ?: return null
-                    if (!info.shape.contentEquals(longArrayOf(1, rows.toLong() + 4, VOCABULARY.toLong()))) return null
-                    val scores = logits.floatBuffer ?: return null
-                    return try { decode(scores, rows + 4, tokens, task) } finally { wipe(scores) }
+                // Pin the exact graph output. getFloatBuffer() copies up to 50 MB into the IME heap.
+                return features.withScores(rows) { buffer ->
+                    if (task.cancelled || buffer.capacity() != rows * VOCABULARY * Float.SIZE_BYTES) return@withScores null
+                    val scores = buffer.order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    OnnxTensor.createTensor(environment, scores, shape).use { logits ->
+                        session.run(inputs, emptySet(), mapOf(output to logits), options).use { results ->
+                            if (task.cancelled || results.size() != 1 || results[0] !== logits ||
+                                results.isResultOwner(0)) return@withScores null
+                            decode(scores, rows, tokens, task)
+                        }
+                    }
                 }
             }
         }

@@ -1099,8 +1099,10 @@ controllers authorize the route and send a bounded draft plus explicitly
 selected conversation turns. `LocalModels` owns the verified model store and
 the shared text and speech task reservation. It passes leased data files to
 the CPU runtime on a worker. The keyboard recorder produces one bounded PCM
-buffer for its SenseVoice frontend and recognizer. IME rendering and editor
-binding checks stay on the main thread.
+buffer for its SenseVoice frontend and recognizer. A synchronous JNI callback
+binds the graph output to a bounded native buffer for one recognition call.
+Decoding reads that buffer directly, avoiding a full score copy into the IME
+heap. IME rendering and editor binding checks stay on the main thread.
 
 The assistant and keyboard each have a local model preference in the display
 settings store. Writing a choice leaves the active editor session intact.

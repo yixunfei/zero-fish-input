@@ -84,6 +84,10 @@ commit. Closing that watch invalidates delayed checks. A non-interruptible
 session creation may finish after cancellation, with the lease still held.
 
 The permitted data flow is single-channel 16 kHz PCM to the local recognizer.
+The score tensor contains speech-derived data. Its native storage is limited
+to 504 rows of 25,055 floats and cannot outlive the synchronous decoder call.
+The borrowed view must never escape. The caller closes the result and tensor
+before native cleanup wipes the storage, including after a Java exception.
 The recorder stops at release, interruption
 or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal
 release transfers a single closeable buffer to the caller. Digital silence is
