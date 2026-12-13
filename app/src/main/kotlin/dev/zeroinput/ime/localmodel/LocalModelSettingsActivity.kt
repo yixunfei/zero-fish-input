@@ -34,6 +34,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     private var download: LocalModelTransfer? = null
     private var downloadingId: String? = null
     private var downloadedBytes = 0L
+    private val retries = mutableMapOf<String, LocalModelStore.Retry>()
     private val downloadFeedback = mutableMapOf<String, Int>()
     private var revision = 0L
     private var progressView: LinearProgressIndicator? = null
@@ -105,6 +106,9 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         removingId = null
         usageObserver?.close()
         usageObserver = null
+        graph.localModels.discard(retries.values)
+        retries.clear()
+        downloadFeedback.clear()
         download?.cancel()
         download = null
         downloadingId = null
@@ -176,16 +180,24 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             downloadFeedback[release.id]?.let { message ->
                 list.addView(TextView(this).apply { setText(message) })
             }
+            val retained = retries[release.id]?.bytes ?: 0L
+            if (retained > 0 && downloadingId != release.id) {
+                list.addView(TextView(this).apply { text = resumeMessage(release, retained) })
+            }
             when {
                 downloadingId == release.id -> actions.addView(outlineButton().apply {
                     setText(R.string.cancel)
                     contentDescription = getString(R.string.local_model_cancel_named, entry.name)
                     isEnabled = download?.isStopped() == false
-                    setOnClickListener { download?.cancel(); isEnabled = false }
+                    setOnClickListener {
+                        discard(release.id)
+                        download?.cancel()
+                        isEnabled = false
+                    }
                 })
                 else -> {
                     if (state != null && entry.openForDownloads && (installed == null || update || damaged)) {
-                        addDownloadButton(actions, entry, update, available)
+                        addDownloadButton(actions, entry, update, available, retained > 0)
                     }
                     if (installed != null || damaged) actions.addView(outlineButton().apply {
                         setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorError, currentTextColor))
@@ -227,13 +239,35 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         render()
     }
 
-    private fun addDownloadButton(actions: LinearLayout, entry: LocalModelEntry, update: Boolean, available: Boolean) {
+    private fun discard(id: String) {
+        retries.remove(id)?.let { graph.localModels.discard(listOf(it)) }
+        downloadFeedback.remove(id)
+    }
+
+    private fun resumeMessage(release: LocalModelRelease, retained: Long): String {
+        val format = bytesFormat()
+        return getString(R.string.local_model_resume_notice, format.format(retained),
+            format.format(release.downloadBytes - retained))
+    }
+
+    private fun addDownloadButton(actions: LinearLayout, entry: LocalModelEntry, update: Boolean, available: Boolean,
+        resume: Boolean) {
         actions.addView(MaterialButton(this).apply {
-            setText(if (update) R.string.local_model_update else R.string.local_model_download)
-            val label = if (update) R.string.local_model_update_named else R.string.local_model_download_named
+            val (title, label) = when {
+                resume -> R.string.local_model_resume to R.string.local_model_resume_named
+                update -> R.string.local_model_update to R.string.local_model_update_named
+                else -> R.string.local_model_download to R.string.local_model_download_named
+            }
+            setText(title)
             contentDescription = getString(label, entry.name)
             isEnabled = available
             setOnClickListener { confirmDownload(entry) }
+        })
+        if (resume) actions.addView(outlineButton().apply {
+            setText(R.string.local_model_discard)
+            contentDescription = getString(R.string.local_model_discard_named, entry.name)
+            isEnabled = available
+            setOnClickListener { discard(entry.release.id); render() }
         })
     }
 
@@ -278,10 +312,13 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         val format = bytesFormat()
         val release = entry.release
         val installed = graph.localModels.installedRelease(release.id)
+        val retained = retries[release.id]?.bytes ?: 0L
         val message = buildString {
             appendLine(purpose(entry))
             appendLine(storageDetails(release, format))
-            if (installed != null) {
+            if (retained > 0) {
+                appendLine(resumeMessage(release, retained))
+            } else if (installed != null) {
                 appendLine(getString(R.string.local_model_upgrade_storage, format.format(release.installedBytes)))
             }
             append(sourceDetails(entry, source))
@@ -290,8 +327,12 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         confirmation = MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.local_model_download_question, entry.name))
             .setMessage("$message\n\n$terms")
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.local_model_accept_download) { _, _ -> if (observer != null) startDownload(entry) }
+            .setNegativeButton(if (retained > 0) R.string.local_model_discard else R.string.cancel) { _, _ ->
+                if (retained > 0) { discard(release.id); render() }
+            }
+            .setPositiveButton(if (retained > 0) R.string.local_model_accept_resume else R.string.local_model_accept_download) { _, _ ->
+                if (observer != null && (retries[release.id]?.bytes ?: 0L) == retained) startDownload(entry)
+            }
             .show().also { dialog -> dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true }
     }
 
@@ -315,15 +356,22 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         }
     }
 
+    internal fun downloadRow(release: LocalModelRelease): LocalModelStore.Retry {
+        check(observer != null)
+        return retries.getOrPut(release.id) { LocalModelStore.Retry(release) }
+    }
+
     private fun startDownload(entry: LocalModelEntry) {
         val token = ++revision
         var nextUpdate = 0L
-        download = graph.localModels.install(entry.release.id, progress = { bytes ->
+        val retry = downloadRow(entry.release)
+        val retained = retry.bytes
+        download = graph.localModels.install(retry, progress = { bytes ->
             val now = SystemClock.elapsedRealtime()
             if (now >= nextUpdate || bytes == entry.release.downloadBytes) {
                 nextUpdate = now + 350
                 runOnUiThread {
-                    if (revision == token) {
+                    if (revision == token && !retry.revoked) {
                         downloadedBytes = bytes
                         updateProgress(entry.release)
                     }
@@ -334,6 +382,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 if (revision != token) return@runOnUiThread
                 download = null
                 downloadingId = null
+                if (retry.bytes == 0L) retries.remove(entry.release.id)
                 val message = when (status) {
                     LocalModels.InstallResult.INSTALLED -> null
                     LocalModels.InstallResult.CANCELLED -> R.string.local_model_download_cancelled
@@ -349,7 +398,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         })
         if (download != null) {
             downloadFeedback.remove(entry.release.id)
-            downloadedBytes = 0
+            downloadedBytes = retained
             downloadingId = entry.release.id
             render()
         } else {
@@ -363,6 +412,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             .setMessage(getString(R.string.local_model_remove_question, entry.name))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.local_model_remove) { _, _ ->
+                discard(entry.release.id)
                 val token = ++revision
                 removingId = entry.release.id
                 render()

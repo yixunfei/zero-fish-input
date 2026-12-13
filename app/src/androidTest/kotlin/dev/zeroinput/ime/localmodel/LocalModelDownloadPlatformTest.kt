@@ -199,6 +199,57 @@ class LocalModelDownloadPlatformTest {
         }
     }
 
+    @Test fun interruptedDownloadRequiresConfirmationAndCannotSurviveLeavingSettings() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicResumeUiProbe") == "true")
+        val shell = instrumentation.uiAutomation
+        fun read(command: String) = ParcelFileDescriptor.AutoCloseInputStream(shell.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+        check(read("getprop ro.kernel.qemu").trim() == "1")
+        check("Active default network: none" in read("dumpsys connectivity"))
+        val entry = LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }
+        val id = entry.release.id
+        check(models.store.installed(id) == null)
+        val resume = context.getString(R.string.local_model_resume_named, entry.name)
+        val discard = context.getString(R.string.local_model_discard_named, entry.name)
+        val download = context.getString(R.string.local_model_download_named, entry.name)
+        val modelDir = context.noBackupFilesDir.resolve("local-models/$id")
+        fun staged() = modelDir.listFiles().orEmpty().any { it.name.startsWith("staging-") }
+        fun visible(label: String) = onMain { views().any { it.isEnabled && it.contentDescription == label } }
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+            await(10_000) { visible(download) }
+            repeat(2) { attempt ->
+                lateinit var row: LocalModelStore.Retry
+                scenario.onActivity { row = it.downloadRow(entry.release) }
+                org.junit.Assert.assertThrows(ModelSourceTimeout::class.java) {
+                    models.store.download(row, LocalModelTransfer(), { _, _ ->
+                        object : java.io.ByteArrayInputStream(ByteArray(4096)) {
+                            override fun read(bytes: ByteArray, start: Int, length: Int): Int {
+                                if (available() == 0) throw ModelSourceTimeout()
+                                return super.read(bytes, start, length)
+                            }
+                        }
+                    }, {}, {})
+                }
+                press { it.text == context.getString(R.string.local_model_check) }
+                await(10_000) { visible(resume) && visible(discard) }
+                assertTrue(staged() && row.bytes == 4096L && !models.isInstalled(id))
+                press { it.contentDescription == resume }
+                await(10_000) { onMain { views().filterIsInstance<Button>().any {
+                    it.text == context.getString(R.string.local_model_accept_resume)
+                } } }
+                assertTrue(staged() && row.bytes == 4096L)
+                if (attempt == 0) {
+                    press { it.contentDescription == null && it.text == context.getString(R.string.local_model_discard) }
+                    await(10_000) { visible(download) && !staged() }
+                } else {
+                    scenario.recreate()
+                    await(10_000) { visible(download) && !visible(resume) && !staged() }
+                }
+                assertTrue(row.revoked && row.bytes == 0L && !models.isInstalled(id))
+            }
+        }
+    }
+
     @Test fun confirmCancelAndInstallReviewedModelFromSettings() {
         val id = InstrumentationRegistry.getArguments().getString("publicModelDownloadId")
         assumeTrue(id != null)
@@ -208,13 +259,14 @@ class LocalModelDownloadPlatformTest {
         ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
             val download = context.getString(R.string.local_model_download_named, entry.name)
             val cancel = context.getString(R.string.local_model_cancel_named, entry.name)
+            val resume = context.getString(R.string.local_model_resume_named, entry.name)
             var percent = 0
             fun checkStillDownloading() {
                 var failure: String? = null
                 instrumentation.runOnMainSync {
                     percent = maxOf(percent, views().filterIsInstance<LinearProgressIndicator>()
                         .maxOfOrNull { it.progress } ?: 0)
-                    if (views().any { it.isEnabled && it.contentDescription == download } &&
+                    if (views().any { it.isEnabled && (it.contentDescription == download || it.contentDescription == resume) } &&
                         !models.isInstalled(entry.release.id)) {
                         failure = downloadFailure()
                     }

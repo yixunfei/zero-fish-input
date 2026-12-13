@@ -22,6 +22,12 @@
     <string name="local_model_update_named">Update %1$s</string>
     <string name="local_model_available">Available to download</string>
     <string name="local_model_download">Download model</string>
+    <string name="local_model_resume">Resume</string>
+    <string name="local_model_resume_named">Resume downloading %1$s</string>
+    <string name="local_model_discard">Discard progress</string>
+    <string name="local_model_discard_named">Discard download progress for %1$s</string>
+    <string name="local_model_accept_resume">Accept terms and resume</string>
+    <string name="local_model_resume_notice">%1$s bytes saved temporarily, %2$s bytes left to download. Leaving this page clears progress.</string>
     <string name="local_model_download_named">Download %1$s</string>
     <string name="local_model_cancel_named">Cancel downloading %1$s</string>
     <string name="local_model_remove_named">Delete %1$s</string>

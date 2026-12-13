@@ -139,7 +139,16 @@ class LocalModelRangeReplayPlatformTest {
             assertEquals(emptyList<File>(), directory.resolve(release.id).listFiles().orEmpty().toList())
 
             var received = 0L
-            replay(store, entry, LocalModelTransfer()) { received = it }
+            val retry = LocalModelStore.Retry(release)
+            if (entry.source?.projectRelease == true) {
+                assertThrows(ModelSourceUnavailable::class.java) {
+                    replay(store, entry, LocalModelTransfer(), retry = retry, disconnect = true) {}
+                }
+                assertNull(store.installed(release.id))
+                assertEquals(INTERRUPTION_BYTES, retry.bytes)
+            }
+            replay(store, entry, LocalModelTransfer(), retry = retry) { received = it }
+            assertEquals(0L, retry.bytes)
             assertEquals(release.downloadBytes, received)
             val installed = checkNotNull(store.acquire(release.id) { false }).use { it.files }
             assertEquals(release.files.map { it.bytes }, installed.map { it.length() })
@@ -166,15 +175,17 @@ class LocalModelRangeReplayPlatformTest {
     }
 
     private fun replay(store: LocalModelStore, entry: LocalModelEntry, transfer: LocalModelTransfer,
-        damaged: LocalModelFile? = null, progress: (Long) -> Unit) {
+        damaged: LocalModelFile? = null, retry: LocalModelStore.Retry = LocalModelStore.Retry(entry.release),
+        disconnect: Boolean = false, progress: (Long) -> Unit) {
         val source = checkNotNull(entry.source)
+        val retained = retry.bytes
         // Keep the public fixture inside one reuse window, independent of emulator speed.
         val origins = entry.release.files.associateBy { source.url(it).toString() }
         val assets = mutableMapOf<String, LocalModelFile>()
         val reader = LocalModelDownloadTransport(nanoTime = { 0L }, utcNow = { java.time.Instant.EPOCH }) { address, start, until, _ ->
             val origin = origins[address]
             if (source.projectRelease && origin != null) {
-                assertEquals(0L, start)
+                assertEquals(if (origin == entry.release.files.first()) retained else 0L, start)
                 val asset = "https://release-assets.githubusercontent.com/github-production-release-asset/" +
                     "1358954728/${java.util.UUID.nameUUIDFromBytes(origin.name.toByteArray())}?se=1970-01-01T00:45:00Z"
                 assertNull(assets.put(asset, origin))
@@ -183,6 +194,7 @@ class LocalModelRangeReplayPlatformTest {
                 )
             }
             val spec = if (source.projectRelease) assets.getValue(address) else checkNotNull(origin)
+            if (disconnect && start == INTERRUPTION_BYTES) throw ModelSourceUnavailable()
             val fixture = fixtureRoot.resolve(spec.name)
             assertEquals(spec.bytes, fixture.length())
             val size = until - start
@@ -192,13 +204,13 @@ class LocalModelRangeReplayPlatformTest {
             if (spec == damaged && start == 0L) bytes[0] = (bytes[0].toInt() xor 1).toByte()
             LocalModelRangeReply(206, size, bytes.inputStream(), ranges = listOf("bytes $start-${until - 1}/${spec.bytes}"))
         }
-        store.install(entry.release, { reader.open(source, it, transfer) }, { files ->
+        store.download(retry, transfer, { spec, offset -> reader.open(source, spec, transfer, offset) }, { files ->
             when (entry.chat) {
                 LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3")
                 LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3")
                 null -> Unit
             }
-        }, transfer::isStopped, progress)
+        }, progress)
         if (source.projectRelease) assertEquals(entry.release.files.toSet(), assets.values.toSet())
     }
 

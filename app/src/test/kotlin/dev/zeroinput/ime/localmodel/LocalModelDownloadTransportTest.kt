@@ -13,6 +13,29 @@ class LocalModelDownloadTransportTest {
     private val source = checkNotNull(LocalModelCatalog.entries.first().source)
     private val file = LocalModelFile("tokens.txt", 4, "0".repeat(64))
     private val bytes = byteArrayOf(1, 2, 3, 4)
+
+    @Test fun resumingPinsTheRequestedStartAndRejectsFullOrOverlappingResponses() {
+        val origin = source.url(file).toString()
+        for (range in listOf("bytes 0-3/4", "bytes 1-3/4", "bytes 2-3/5")) {
+            val transport = LocalModelDownloadTransport { address, from, until, _ ->
+                assertEquals(origin, address)
+                assertEquals(2L, from)
+                assertEquals(4L, until)
+                LocalModelRangeReply(206, 2, bytes.inputStream(), ranges = listOf(range))
+            }
+            assertThrows(UnverifiedModelResponse::class.java) {
+                transport.open(source, file, LocalModelTransfer(), 2).use { it.read() }
+            }
+        }
+        val transport = LocalModelDownloadTransport { _, _, _, _ -> reply(200) }
+        assertThrows(UnverifiedModelResponse::class.java) {
+            transport.open(source, file, LocalModelTransfer(), 2).use { it.read() }
+        }
+        for (offset in listOf(-1L, 4L, 5L)) assertThrows(IllegalArgumentException::class.java) {
+            transport.open(source, file, LocalModelTransfer(), offset)
+        }
+    }
+
     private val project = checkNotNull(LocalModelCatalog.entries.single { it.release.id == "qwen3-1-7b" }.source)
     private val cdnFile = "https://release-assets.githubusercontent.com/github-production-release-asset/" +
         "1358954728/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa?sig=public"

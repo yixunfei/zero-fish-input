@@ -223,6 +223,22 @@ failure, cancellation, low storage and failed verification have separate
 messages on the affected row. A retry asks for consent again. The status
 uses local resource strings, without response URLs or exception details.
 
+On 2026-12-13 the user approved manual resume within the current settings
+page. An interrupted connection or timeout can leave one incomplete staging
+directory per model. The row displays retained and remaining bytes. Only the
+same live row for the exact release can reclaim that directory. Continuing
+requires another confirmation and a fresh request to the pinned origin.
+There is no background retry, saved download URL or persistent resume index.
+The worker checks remaining space, verifies completed files again, hashes
+the partial file from byte zero and requests only its missing suffix. All
+file digests and model metadata must pass before publication.
+
+Cancel, discard, removal and stopping the settings page revoke the row.
+Cleanup runs on the storage worker. A new page cannot reuse those files,
+even during cleanup. A process restart removes abandoned staging directories
+on the next store recovery. Verification or storage failure discards staging
+and leaves the active installation intact.
+
 An explicit offline check verifies the length and SHA-256 of every installed
 file on the storage worker. Leaving settings cancels the scan. Ordinary
 refreshes only inspect the active pointers. A failed check on acquisition

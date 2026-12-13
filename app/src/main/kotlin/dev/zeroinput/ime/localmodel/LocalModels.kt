@@ -187,18 +187,27 @@ internal class LocalModels(
     }
 
     private fun reload() {
+        store.discardRevoked()
         val next = catalog.keys.associateWith(store::status)
         if (installations.getAndSet(next) != next) listeners.forEach { it() }
     }
 
-    fun install(id: String, progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
-        val entry = catalog[id]?.takeIf { it.openForDownloads } ?: return null
+    fun discard(retries: Collection<LocalModelStore.Retry>) {
+        if (retries.isEmpty()) return
+        retries.forEach { it.revoke() }
+        // If the queue is full, already queued operations run the same cleanup in reload().
+        try { management.execute { store.discardRevoked() } } catch (_: RejectedExecutionException) { }
+    }
+
+    fun install(retry: LocalModelStore.Retry, progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
+        val entry = catalog[retry.release.id]?.takeIf { it.openForDownloads && it.release == retry.release } ?: return null
+        if (retry.revoked) return null
         val source = entry.source ?: return null
         val task = LocalModelTransfer()
         if (!transfer.compareAndSet(null, task)) return null
         return try {
             management.execute {
-                val result = install(entry, source, task, progress)
+                val result = install(entry, source, task, retry, progress)
                 transfer.compareAndSet(task, null)
                 reload()
                 completed(result)
@@ -211,8 +220,8 @@ internal class LocalModels(
     }
 
     private fun install(entry: LocalModelEntry, source: LocalModelSource, task: LocalModelTransfer,
-        progress: (Long) -> Unit): InstallResult = try {
-        store.install(entry.release, open = { download.open(source, it, task) },
+        retry: LocalModelStore.Retry, progress: (Long) -> Unit): InstallResult = try {
+        store.download(retry, task, open = { file, offset -> download.open(source, file, task, offset) },
             validate = { files ->
                 try {
                     when (entry.chat) {
@@ -223,7 +232,7 @@ internal class LocalModels(
                 } catch (_: IllegalArgumentException) {
                     throw DamagedLocalModel()
                 }
-            }, cancelled = task::isStopped, progress = progress)
+            }, progress = progress)
         InstallResult.INSTALLED
     } catch (error: Exception) {
         when {

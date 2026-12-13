@@ -20,6 +20,114 @@ class LocalModelStoreTest {
     private val weights = "synthetic weights".toByteArray()
     private val altered = "synthetic weight!".toByteArray()
 
+    private fun pause(store: LocalModelStore, retry: LocalModelStore.Retry) {
+        val release = retry.release
+        assertThrows(ModelSourceUnavailable::class.java) {
+            store.download(retry, LocalModelTransfer(), { file, offset ->
+                assertEquals(0L, offset)
+                if (file != release.files.last()) weights.inputStream()
+                else object : java.io.ByteArrayInputStream(weights, 0, 5) {
+                    override fun read(bytes: ByteArray, start: Int, length: Int): Int {
+                        if (available() == 0) throw ModelSourceUnavailable()
+                        return super.read(bytes, start, length)
+                    }
+                }
+            }, {}, {})
+        }
+        assertEquals(release.installedBytes - weights.size + 5, retry.bytes)
+    }
+
+    @Test fun samePageRetryRechecksEarlierShardsAndRequestsOnlyTheMissingBytes() {
+        val files = (1..2).map { spec("Model-Q4_K_M-0000$it-of-00002.gguf", weights) }
+        val release = LocalModelRelease("text", LocalModelFormat.GGUF_Q4_K_M, 2L * weights.size, "a".repeat(64), files)
+        val retry = LocalModelStore.Retry(release)
+        var space = release.installedBytes
+        val store = LocalModelStore(temp.newFolder(), listOf(release)) { space }
+        pause(store, retry)
+        assertNull(store.installed(release.id))
+        space -= retry.bytes
+        val progress = mutableListOf<Long>()
+        store.download(retry, LocalModelTransfer(), { file, from ->
+            assertEquals(files.last(), file)
+            assertEquals(5L, from)
+            weights.inputStream(5, weights.size - 5)
+        }, { assertEquals(files.map { it.name }, it.map(File::getName)) }, { progress += it })
+        assertEquals(listOf(release.installedBytes), progress)
+        assertEquals(0L, retry.bytes)
+        store.acquire(release.id) { false }.use { assertEquals(release, it?.release) }
+    }
+
+    @Test fun tamperedPrefixOrRejectedRangeClearsThePartialAndKeepsTheInstalledVersion() {
+        val current = gguf(altered)
+        val release = gguf(weights)
+        val root = temp.newFolder()
+        val store = LocalModelStore(root, listOf(current, release))
+        install(store, current, altered)
+        val retry = LocalModelStore.Retry(release)
+        pause(store, retry)
+        val dir = root.resolve(release.id)
+        val partial = dir.listFiles().orEmpty().single { it.name.startsWith("staging-") }
+        partial.resolve(release.files.single().name).writeBytes(ByteArray(5))
+        assertThrows(DamagedLocalModel::class.java) {
+            store.download(retry, LocalModelTransfer(), { _, _ -> weights.inputStream(5, weights.size - 5) }, {}, {})
+        }
+        assertEquals(0L, retry.bytes)
+        assertFalse(partial.exists())
+        pause(store, retry)
+        assertThrows(UnverifiedModelResponse::class.java) {
+            store.download(retry, LocalModelTransfer(), { _, _ -> throw UnverifiedModelResponse() }, {}, {})
+        }
+        assertEquals(0L, retry.bytes)
+        assertEquals(current, store.installed(current.id))
+    }
+
+    @Test fun cancellationRemovalAndPageExitPreventLateRetention() {
+        val release = gguf(weights)
+        for (action in listOf("cancel", "remove", "leave")) {
+            val root = temp.newFolder()
+            val store = LocalModelStore(root, listOf(release))
+            val retry = LocalModelStore.Retry(release)
+            pause(store, retry)
+            val task = LocalModelTransfer()
+            assertThrows(CancellationException::class.java) {
+                store.download(retry, task, { _, _ -> weights.inputStream(5, weights.size - 5) }, {}, {
+                    when (action) {
+                        "cancel" -> task.cancel()
+                        "remove" -> store.remove(release.id)
+                        else -> retry.revoke()
+                    }
+                })
+            }
+            assertEquals(0L, retry.bytes)
+            assertNull(store.installed(release.id))
+            assertTrue(root.resolve(release.id).listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun onlyTheOriginalRowCanResumeAndAbandonedStagingCannotSurviveRecovery() {
+        val release = gguf(weights)
+        val root = temp.newFolder()
+        val store = LocalModelStore(root, listOf(release))
+        val first = LocalModelStore.Retry(release)
+        pause(store, first)
+        val next = LocalModelStore.Retry(release)
+        pause(store, next)
+        assertEquals(0L, first.bytes)
+        first.revoke()
+        store.discardRevoked()
+        assertEquals(5L, next.bytes)
+        next.revoke()
+        store.discardRevoked()
+        assertTrue(root.resolve(release.id).listFiles().orEmpty().isEmpty())
+        assertThrows(CancellationException::class.java) {
+            store.download(next, LocalModelTransfer(), { _, _ -> error("Revoked page") }, {}, {})
+        }
+        pause(store, LocalModelStore.Retry(release))
+        val fresh = LocalModelStore(root, listOf(release))
+        assertNull(fresh.installed(release.id))
+        assertTrue(root.resolve(release.id).listFiles().orEmpty().isEmpty())
+    }
+
     @Test fun `corrupt or incompatible upgrade preserves the earlier verified release`() {
         val first = gguf(weights)
         val second = gguf(altered)

@@ -83,10 +83,11 @@ internal class LocalModelDownloadTransport(
     private val request: (address: String, from: Long, until: Long, transfer: LocalModelTransfer) -> LocalModelRangeReply =
         PublicModelRequests()::get,
 ) {
-    fun open(source: LocalModelSource, file: LocalModelFile, transfer: LocalModelTransfer): InputStream =
+    fun open(source: LocalModelSource, file: LocalModelFile, transfer: LocalModelTransfer, from: Long = 0L): InputStream =
         object : InputStream() {
-            private var offset = 0L
-            private var until = 0L
+            init { require(from in 0 until file.bytes) }
+            private var offset = from
+            private var until = from
             private var response: LocalModelRangeReply? = null
             private var closed = false
             // A validated GitHub asset is scoped to this open file. HF links can be range-specific.

@@ -24,6 +24,7 @@ internal class LocalModelStore(
     private val recovered = mutableSetOf<String>()
     private val leases = mutableMapOf<File, Int>()
     private val failedChecks = mutableMapOf<String, File>()
+    private val interrupted = mutableMapOf<String, Partial>()
     private var installing: Installation? = null
 
     init {
@@ -41,6 +42,29 @@ internal class LocalModelStore(
 
     fun installed(id: String): LocalModelRelease? = status(id).release
 
+    /** Only a live settings row can reclaim its staging directory. No path leaves the worker. */
+    class Retry(val release: LocalModelRelease) {
+        @Volatile var revoked = false
+            private set
+        @Volatile private var saved = 0L
+        val bytes: Long get() = if (revoked) 0L else saved
+        fun revoke() { revoked = true }
+        internal fun record(bytes: Long) { saved = bytes }
+    }
+
+    private class Partial(val owner: Retry, val directory: File, val bytes: Long)
+
+    fun discardRevoked() = synchronized(monitor) {
+        interrupted.filterValues { it.owner.revoked }.keys.forEach(::discard)
+    }
+
+    private fun discard(id: String) {
+        interrupted.remove(id)?.let {
+            it.owner.record(0)
+            deleteTree(it.directory)
+        }
+    }
+
     /** open supplies only the reviewed installed files after any archive checks. */
     fun install(
         release: LocalModelRelease,
@@ -48,35 +72,57 @@ internal class LocalModelStore(
         validate: (List<File>) -> Unit,
         cancelled: () -> Boolean,
         progress: (Long) -> Unit,
+    ) = stage(release, null, null, { spec, _ -> open(spec) }, validate, cancelled, progress)
+
+    fun download(
+        retry: Retry,
+        transfer: LocalModelTransfer,
+        open: (LocalModelFile, Long) -> InputStream,
+        validate: (List<File>) -> Unit,
+        progress: (Long) -> Unit,
+    ) = stage(retry.release, retry, transfer, open, validate, transfer::isStopped, progress)
+
+    private fun stage(
+        release: LocalModelRelease,
+        retry: Retry?,
+        transfer: LocalModelTransfer?,
+        open: (LocalModelFile, Long) -> InputStream,
+        validate: (List<File>) -> Unit,
+        cancelled: () -> Boolean,
+        progress: (Long) -> Unit,
     ) {
         val id = release.id
+        val partial: Partial?
         val installation = synchronized(monitor) {
             require(release in catalog[id].orEmpty())
             check(installing == null) { "A model installation is already active" }
             recover(id)
+            active { retry?.revoked == true }
+            if (interrupted[id]?.owner !== retry) discard(id)
+            partial = interrupted.remove(id)
+            retry?.record(0)
             Installation(id).also { installing = it }
         }
         val modelRoot = modelRoot(id)
-        val staging = File(modelRoot, "staging-${UUID.randomUUID()}")
+        val staging = partial?.directory ?: File(modelRoot, "staging-${UUID.randomUUID()}")
         val destination = File(modelRoot, "version-${UUID.randomUUID()}")
-        fun checkActive() { active { installation.removed || cancelled() } }
+        var received = partial?.bytes ?: 0L
+        var pause = false
+        fun checkActive() { active { installation.removed || retry?.revoked == true || cancelled() } }
         try {
             checkActive()
             Files.createDirectories(modelRoot.toPath())
-            if (availableBytes(modelRoot) < release.installedBytes) throw ModelSpaceUnavailable()
-            Files.createDirectory(staging.toPath())
+            if (availableBytes(modelRoot) < release.installedBytes - received) throw ModelSpaceUnavailable()
+            if (partial == null) Files.createDirectory(staging.toPath())
+            else if (!Files.isDirectory(staging.toPath(), NOFOLLOW_LINKS)) throw DamagedLocalModel()
             var completed = 0L
             val staged = release.files.map { spec ->
                 checkActive()
                 val file = File(staging, spec.name)
-                open(spec).use { source ->
-                    FileOutputStream(file).use { output ->
-                        verify(source, spec, ::checkActive) { bytes, count, offset ->
-                            output.write(bytes, 0, count)
-                            progress(completed + offset)
-                        }
-                        output.fd.sync()
-                    }
+                val prefix = (received - completed).coerceIn(0L, spec.bytes)
+                stageFile(file, spec, prefix, open, ::checkActive) { offset ->
+                    received = completed + offset
+                    progress(received)
                 }
                 completed += spec.bytes
                 file
@@ -89,10 +135,50 @@ internal class LocalModelStore(
                 publish(modelRoot, destination.name, release.fingerprint, ::checkActive)
                 failedChecks.remove(id)
             }
+        } catch (error: Exception) {
+            pause = error is ModelSourceUnavailable || error is ModelSourceTimeout ||
+                (error is CancellationException && transfer?.hasTimedOut() == true)
+            throw error
         } finally {
             synchronized(monitor) {
-                deleteTree(staging)
+                if (pause && retry != null && !retry.revoked && !installation.removed &&
+                    received in 1 until release.installedBytes) {
+                    interrupted[id] = Partial(retry, staging, received)
+                    retry.record(received)
+                } else deleteTree(staging)
                 try { collectInactive(id) } finally { installing = null }
+            }
+        }
+    }
+
+    private fun stageFile(
+        file: File,
+        spec: LocalModelFile,
+        prefix: Long,
+        open: (LocalModelFile, Long) -> InputStream,
+        checkActive: () -> Unit,
+        progress: (Long) -> Unit,
+    ) {
+        if (prefix > 0 || Files.exists(file.toPath(), NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) || file.length() != prefix) throw DamagedLocalModel()
+        }
+        if (prefix == spec.bytes) {
+            file.inputStream().use { verify(it, spec, checkActive) }
+            return
+        }
+        // Rehash the untrusted prefix before opening a new network stream.
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (prefix > 0) file.inputStream().use { existing ->
+            readBounded(existing, prefix, digest, checkActive) { _, _, _ -> }
+        }
+        open(spec, prefix).use { source ->
+            FileOutputStream(file, prefix > 0).use { output ->
+                readBounded(source, spec.bytes - prefix, digest, checkActive) { bytes, count, offset ->
+                    output.write(bytes, 0, count)
+                    progress(prefix + offset)
+                }
+                if (digest.digest().modelHex() != spec.sha256) throw DamagedLocalModel()
+                output.fd.sync()
             }
         }
     }
@@ -137,6 +223,7 @@ internal class LocalModelStore(
     fun remove(id: String) = synchronized(monitor) {
         recover(id)
         installing?.takeIf { it.id == id }?.removed = true
+        discard(id)
         Files.deleteIfExists(activeFile(id).toPath())
         failedChecks.remove(id)
         collect(id, null)
@@ -156,22 +243,32 @@ internal class LocalModelStore(
         source: InputStream,
         spec: LocalModelFile,
         checkActive: () -> Unit,
-        write: (ByteArray, Int, Long) -> Unit = { _, _, _ -> },
     ) {
         val digest = MessageDigest.getInstance("SHA-256")
+        readBounded(source, spec.bytes, digest, checkActive) { _, _, _ -> }
+        if (digest.digest().modelHex() != spec.sha256) throw DamagedLocalModel()
+    }
+
+    private fun readBounded(
+        source: InputStream,
+        expected: Long,
+        digest: MessageDigest,
+        checkActive: () -> Unit,
+        write: (ByteArray, Int, Long) -> Unit,
+    ) {
         val buffer = ByteArray(64 * 1024)
         var bytes = 0L
         while (true) {
             checkActive()
-            val wanted = minOf(spec.bytes - bytes + 1, buffer.size.toLong()).toInt()
+            val wanted = minOf(expected - bytes + 1, buffer.size.toLong()).toInt()
             val count = source.read(buffer, 0, wanted)
             if (count < 0) break
             bytes += count
-            if (count == 0 || bytes > spec.bytes) throw DamagedLocalModel()
+            if (count == 0 || bytes > expected) throw DamagedLocalModel()
             digest.update(buffer, 0, count)
             write(buffer, count, bytes)
         }
-        if (bytes != spec.bytes || digest.digest().modelHex() != spec.sha256) throw DamagedLocalModel()
+        if (bytes != expected) throw DamagedLocalModel()
     }
 
     private fun publish(modelRoot: File, version: String, fingerprint: String, checkActive: () -> Unit) {
