@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -70,6 +71,28 @@ class LocalModelCpuPlatformTest {
         assertNotNull(revised)
         assertTrue(revised!!.contains("Friday") && revised.contains("Riverside Library") && '9' in revised)
         if (arguments.getString("localModelChineseProbe") == "true") checkChineseText(model, template, id)
+    }
+
+    @Test fun shortAndLongPromptsReserveTheWholeReplyBudget() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("localModelTextTiming") == "true" &&
+            args.getString("localModelTextId") == LocalModelCatalog.QWEN_06_ID)
+        val id = LocalModelCatalog.QWEN_06_ID
+        val spec = LocalModelCatalog.entries.single { it.release.id == id }.release.files.single()
+        val model = fixture(spec.name, spec.bytes, spec.sha256)
+        val runtime = LlamaTextRuntime()
+        // The pinned Qwen tokenizer encodes each repeated " a" as one token.
+        for ((index, repeats) in listOf(0, 300, 850, 1350).withIndex()) {
+            val request = LocalTextRequest(id, AiAction.ASK,
+                "Sample:" + " a".repeat(repeats) + "\nWhat is the capital of France? Answer in one word.")
+            val report = Bundle()
+            val result = PublicLocalTextTiming.measure({
+                runtime.generate(model, LocalChatTemplate.QWEN3, request, LocalModelExecutor.Task(id))
+            }) { PublicLocalTextTiming.addMetrics(report, "capacity", it) }
+            assertTrue(!result.isNullOrBlank())
+            assertEquals(512L * (index + 1), report.getLong("capacity_context_tokens"))
+            instrumentation.sendStatus(0, report)
+        }
     }
 
     private fun checkChineseText(model: File, template: LocalChatTemplate, id: String) {

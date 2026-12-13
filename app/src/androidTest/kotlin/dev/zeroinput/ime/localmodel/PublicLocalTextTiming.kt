@@ -23,6 +23,12 @@ internal object PublicLocalTextTiming {
 
     fun addMetrics(report: Bundle, name: String, timing: LongArray) {
         val (load, first, span, tokens) = timing
+        val prompt = timing[4]
+        val capacity = timing[5]
+        check(prompt in 1L..1536L && capacity in 512L..2048L)
+        check(capacity % 512L == 0L && capacity - prompt in 256L..767L)
+        report.putLong("${name}_prompt_tokens", prompt)
+        report.putLong("${name}_context_tokens", capacity)
         check(load > 0 && first >= load && tokens in 1L..256L)
         check(if (tokens == 1L) span == 0L else span > 0L)
         report.putLong("${name}_load_us", load / 1_000)

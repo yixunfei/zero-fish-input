@@ -24,6 +24,17 @@ constexpr int kContextSize = 2048;
 constexpr int kBatchSize = 256;
 constexpr int kMaxTextBytes = 32768;
 
+// The entire prompt is tokenized before the single-sequence context is created.
+// Keep the full reply budget without reserving the longest history for every turn.
+constexpr int context_capacity(int prompt_tokens) {
+    constexpr int block = 512;
+    return ((prompt_tokens + kOutputTokens + block - 1) / block) * block;
+}
+
+static_assert(context_capacity(1) == 512);
+static_assert(context_capacity(256) == 512 && context_capacity(257) == 1024);
+static_assert(context_capacity(kInputTokens) == kContextSize);
+
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
 using ProbeClock = std::chrono::steady_clock;
 
@@ -33,6 +44,8 @@ struct PublicTextTiming {
     ProbeClock::time_point first;
     ProbeClock::time_point last;
     jlong tokens = 0;
+    jlong prompt_tokens = 0;
+    jlong context_tokens = 0;
     bool completed = false;
 
     void record_token() {
@@ -40,12 +53,12 @@ struct PublicTextTiming {
         if (tokens++ == 0) first = last;
     }
 
-    std::array<jlong, 4> values() const {
+    std::array<jlong, 6> values() const {
         using std::chrono::duration_cast;
         using std::chrono::nanoseconds;
         return {duration_cast<nanoseconds>(loaded - start).count(),
                 duration_cast<nanoseconds>(first - start).count(),
-                duration_cast<nanoseconds>(last - first).count(), tokens};
+                duration_cast<nanoseconds>(last - first).count(), tokens, prompt_tokens, context_tokens};
     }
 };
 
@@ -122,7 +135,7 @@ Tokenization tokenize(JNIEnv *env, const llama_vocab *vocab, jobjectArray parts,
 jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
     const llama_vocab *vocab = llama_model_get_vocab(task->model.get());
     auto params = llama_context_default_params();
-    params.n_ctx = kContextSize;
+    params.n_ctx = context_capacity(static_cast<int>(tokens.size()));
     params.n_batch = kBatchSize;
     params.n_ubatch = 128;
     params.n_threads = 2;
@@ -132,6 +145,12 @@ jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
     std::unique_ptr<llama_context, decltype(&llama_free)> context(
         llama_init_from_model(task->model.get(), params), &llama_free);
     if (!context || stopped(task)) return nullptr;
+#ifdef ZI_PUBLIC_TEXT_BENCHMARK
+    if (public_text_timing) {
+        public_text_timing->prompt_tokens = static_cast<jlong>(tokens.size());
+        public_text_timing->context_tokens = llama_n_ctx(context.get());
+    }
+#endif
     for (size_t start = 0; start < tokens.size(); start += kBatchSize) {
         const int count = static_cast<int>(std::min(tokens.size() - start, static_cast<size_t>(kBatchSize)));
         if (stopped(task) || llama_decode(context.get(), llama_batch_get_one(tokens.data() + start, count)) != 0) {

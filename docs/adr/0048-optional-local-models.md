@@ -44,6 +44,13 @@ against 1,536 tokens before inference. On overflow neither entry point
 truncates the request or retries automatically. The keyboard keeps its
 draft and the assistant makes the failed message available for editing.
 
+Each text request creates a fresh inference context after tokenization.
+It reserves the formatted prompt plus the entire 256-token reply budget,
+rounded up to the next multiple of 512 positions, up to 2,048. Short
+requests therefore use a smaller attention cache. No previous prompt,
+model reader or attention cache is reused. Weight verification, input
+limits and the shared deadline are unchanged.
+
 The assistant and keyboard remember the last local selection independently
 across process restarts. A missing ID on the local route requires the user to
 select an installed model. An explicit return to the network route clears that
