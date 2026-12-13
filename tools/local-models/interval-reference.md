@@ -1676,6 +1676,25 @@ The 6,611-byte arithmetic sample above lacks selected wording in sections
 1, 5 and 7. Withhold the sample. The screen measures exact wording only
 and provides no evidence of stronger model interoperability.
 
+### Review of actions and newly introduced instructions
+
+The sender checks the completed reply for a repeated action in a paired
+expression from its question. For example, replacing 随用随还 with 随用随用
+loses the return step. Where a question discusses equal allocation, a
+reply directly suggesting a larger or smaller share during equal allocation
+also requires review. A new instruction to add a mark, stick on a label or
+assign a number is compared with that section's opening. These checks
+do not participate in token prediction, profile selection or recovery.
+
+The 6,611-byte calibration carrier triggered the action check in section
+7 and the marking check in section 8, even without selected phrases.
+In the 60 ordinary controls above, the added checks flagged two 0.6B
+replies about returning tools and one 4B reply about dividing paper.
+The first marking rule had also flagged an optional map annotation in a
+1.7B reply. The narrower rule excludes that wording. Both the rules and
+the examples were examined together. These counts do not estimate error
+rates on new data. Passing the checks does not establish factual accuracy.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

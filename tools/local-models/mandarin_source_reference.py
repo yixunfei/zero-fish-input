@@ -81,6 +81,7 @@ _REVIEW_TERMS = (
     ('permission-or-proof', ('许可', '授权', '凭证', '证明文件', '证明材料', '批准书', '通行证', '法规')),
     ('payment-or-benefit', ('付费', '付款', '支付', '补贴', '补助', '报销', '退款', '保证金')),
 )
+_MARKING = re.compile(r'(?:放|贴|写|打|做|留|加|画)(?:上|下|出|一个|一处|一格)?(标记)|贴上?(标签)|(编上?号)')
 _FIXED_TIME = re.compile(r'(?:时间|时段|时长|日程|场次)(?:已经|已|是)?固定|固定的?(?:时间|时段|时长|日程|场次)')
 _COUNT_CHARS = rf'{NUMERALS}兩\d'
 _SCHEDULE_COUNT = re.compile(
@@ -102,6 +103,8 @@ def review_claims(opening, body):
     for category, terms in _REVIEW_TERMS:
         if any(term in body and term not in paragraph for term in terms):
             yield category
+    if set(_MARKING.findall(body)) - set(_MARKING.findall(paragraph)):
+        yield 'new-marking'
     if _FIXED_TIME.search(paragraph):
         if _SCHEDULE_CHANGE.search(body):
             yield 'fixed-schedule-change'

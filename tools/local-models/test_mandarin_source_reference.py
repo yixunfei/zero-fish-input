@@ -98,6 +98,16 @@ class TestMandarinSource(unittest.TestCase):
             (1, 'fixed-schedule-change'), (2, 'identity-or-record'), (3, 'permission-or-proof'),
             (3, 'payment-or-benefit'), (4, 'permission-or-proof')))
 
+    def test_introduced_marking_procedure_requires_review_only_in_the_affected_section(self):
+        opening = '## 归还工具\n把工具放回盒子。'
+        self.assertFalse(list(review_claims(opening, '可以将路线标记在手机地图上。')))
+        self.assertEqual(list(review_claims(opening + '请先编号。', '在盒上贴标签。')), ['new-marking'])
+        for term in ('放一格标记', '贴标签', '贴上标签', '编号'):
+            body = f'在盒内{term}。'
+            self.assertIsNone(source_guard(opening)(body))
+            self.assertEqual(list(review_claims(opening, body)), ['new-marking'])
+            self.assertFalse(list(review_claims(opening + body, body)))
+
     def test_review_checks_slot_counts_and_incomplete_ranges_missed_by_generation(self):
         openings = ('## 三个时段\n活动时间固定。两场活动内容相同。',
                     '## 等候安排\n请讨论等待和调整行程的一般做法。')

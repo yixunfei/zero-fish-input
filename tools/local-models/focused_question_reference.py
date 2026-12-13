@@ -74,7 +74,24 @@ def receiver_cues(carrier):
 _EITHER_OR = re.compile(r'在[^。！？]{1,40}[和与或][^。！？]{1,40}之间(?:做出?|作出?)?选择')
 _YES_NO = re.compile(r'选择(?:是否|要不要|能否)')
 _EQUAL = re.compile(rf'(?:平分|均分|平均分配)({HAN}{{1,6}})(?=[，：、]|$)')
+_SHARE_ACTION = re.compile(
+    r'(?<![不没非])(?:平分|均分|平均分配)(?:时|的时候|的过程中)，?'
+    r'(?:可能|就|会|还|建议|应该|应当|需要|可以|可|应|要|适当){0,4}[多少]分(?:配)?给'
+)
+_ACTION_PAIR = re.compile(rf'([随边即])({HAN})\1({HAN})')
 _LEAD = re.compile(rf'^[“‘（\s]*({HAN}{{2}})')
+
+
+def _repeated_action(prompt, body):
+    # In e.g. 随借随还 the two verbs describe different steps.
+    for marker, first, second in _ACTION_PAIR.findall(prompt):
+        if first == second:
+            continue
+        for verb in (first, second):
+            repeated = (marker + verb) * 2
+            if repeated in body and repeated not in prompt:
+                return True
+    return False
 
 
 def review_replies(questions, replies):
@@ -86,6 +103,11 @@ def review_replies(questions, replies):
         starts.append(lead[1] if lead else None)
         if _EITHER_OR.search(prompt) and not _YES_NO.search(prompt) and _YES_NO.search(body):
             findings.append((index, 'changed-choice'))
+        if _repeated_action(prompt, body):
+            findings.append((index, 'repeated-action'))
+        if re.search('平分|均分|平均分配', prompt) and _SHARE_ACTION.search(body):
+            findings.append((index, 'unequal-share'))
+            continue
         for clause in re.split('[。！？；\n]', body):
             equal = _EQUAL.search(clause)
             if not equal or equal[1] not in prompt:
@@ -98,7 +120,7 @@ def review_replies(questions, replies):
                 break
     frequencies = Counter(starts)
     findings.extend((i, 'repeated-lead') for i, lead in enumerate(starts, 1)
-                    if lead and frequencies[lead] * 2 > len(starts))
+                    if lead and frequencies[lead] > 1 and frequencies[lead] * 2 > len(starts))
     return tuple(findings)
 
 

@@ -82,13 +82,30 @@ class FocusedQuestionTest(unittest.TestCase):
         def review(answer):
             focused.check_candidate(document(sources, (answer, *REPLIES[1:])), sources)
 
-        for reply in ('按桌平分纸张，可能导致纸张量不一。', '平均分配纸张，结果纸张数量不同。'):
+        for reply in ('按桌平分纸张，可能导致纸张量不一。', '平均分配纸张，结果纸张数量不同。',
+                      '若有的桌用纸较多，平分时可能多分给它。', '均分的时候，可以少分配给小组。'):
             self.assertIsNone(focused.source_guard(sources[0])(reply))
             with self.assertRaisesRegex(ValueError, 'consistency'):
                 review(reply)
         for reply in ('按桌均分纸张，但各桌用量不同。', '按桌平分纸张，可以避免纸张数量不一。',
-                      '平分纸张，按需分配时纸张数量不同。', '平分纸张，纸张数量不一定够用。'):
+                      '平分纸张，按需分配时纸张数量不同。', '平分纸张，纸张数量不一定够用。',
+                      '平分时不能多分给某桌。', '不平分时可能多分给用量大的组。', '平分后若有剩余，可按需多分给其他人。'):
             review(reply)
+
+    def test_repeated_action_is_scoped_to_the_question_and_does_not_change_the_reader(self):
+        for pair, error in (('随用随还', '随用随用'), ('随借随还', '随还随还'), ('边读边写', '边读边读')):
+            question = f'工具共用时，怎样做到{pair}？'
+            sources = (*SOURCES[:6], OPENINGS[6] + question, SOURCES[7])
+            replies = (*REPLIES[:6], f'建议{error}。', REPLIES[7])
+            carrier = document(sources, replies)
+            prompts = focused.cues(sources)
+            self.assertEqual(focused.receiver_cues(carrier), prompts)
+            self.assertEqual(focused.review_replies(prompts.values(), replies), ((7, 'repeated-action'),))
+            with self.assertRaisesRegex(ValueError, 'consistency'):
+                focused.check_candidate(carrier, sources)
+            for prompt, body in ((question, f'建议{pair}。'), ('怎样归还工具？', error),
+                                 (f'为何不能写成{error}，而要写{pair}？', error)):
+                self.assertFalse(focused.review_replies([prompt], [body]))
 
     def test_comparison_changed_to_yes_no_is_a_sender_finding_only(self):
         sources = (OPENINGS[0] + '怎样在看平面图和沿指示牌找路之间做选择？', *SOURCES[1:])
