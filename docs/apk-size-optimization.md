@@ -2,37 +2,37 @@
 
 ## Optional local models, 2026-12-14
 
-The full ARM64 unsigned Release measures **79,573,273 bytes** after
-recompression, 426,727 bytes below the 80,000,000-byte target.
+The full ARM64 unsigned Release measures **79,577,345 bytes** after
+recompression, 422,655 bytes below the 80,000,000-byte target.
 Run the following command from the repository root before signing.
 
 ```powershell
 ./tools/package-compact-release.ps1 -Bundle full
 ```
 
-The script built ARM64 alone, producing 80,390,813 bytes. Recompression
-and alignment saved 817,540 bytes. All 4,912 entries retained the same
+The script built ARM64 alone, producing 80,394,709 bytes. Recompression
+and alignment saved 817,364 bytes. All 4,912 entries retained the same
 order, paths, storage methods, uncompressed lengths and SHA-256 digests.
-The CPU library occupies 963,648 compressed bytes after this step and
+The CPU library occupies 963,778 compressed bytes after this step and
 the two ONNX libraries occupy 3,529,947. The unsigned APK SHA-256 was
-`ff6a4d435dddbdf38d69b7456a81057b8e88df3c997d86d0bd3d58bbadcd15fd`.
+`35ed14d3b1cb64ceda5b377e258dfc4c580364ac2a2a56e53e8aaf8dc4a36f84`.
 Measure again after signing.
 
 The following comparison uses the standard split APKs from building
 all three ABIs together with `-PrequireRime=true`, before recompression.
 The ARM64 split was 16 bytes smaller than the single-ABI build and
-17,609,203 bytes below the 98,000,000-byte ceiling. The baseline is the
+17,605,307 bytes below the 98,000,000-byte ceiling. The baseline is the
 December 10 full Release. Native library sizes are compressed bytes.
 
 | ABI | Baseline APK | Current APK | APK increase | New CPU library | ONNX and JNI increase |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| arm64-v8a | 79,199,194 | 80,390,797 | 1,191,603 | 1,008,139 | 98,987 |
-| armeabi-v7a | 78,537,658 | 79,618,647 | 1,080,989 | 905,487 | 91,018 |
-| x86_64 | 79,416,826 | 80,705,026 | 1,288,200 | 1,098,606 | 105,120 |
+| arm64-v8a | 79,199,194 | 80,394,693 | 1,195,499 | 1,008,140 | 98,987 |
+| armeabi-v7a | 78,537,658 | 79,622,539 | 1,084,881 | 905,486 | 91,018 |
+| x86_64 | 79,416,826 | 80,708,918 | 1,292,092 | 1,098,607 | 105,120 |
 
 On ARM64 the shared ONNX libraries grew from 3,567,456 to 3,666,443
 bytes. The new CPU library includes text generation and speech feature
-extraction. The remaining 84,477 bytes of growth include changes outside
+extraction. The remaining 88,372 bytes of growth include changes outside
 these libraries. Mini and its vocabulary remain at 12,019,776 bytes.
 The five optional weight sets are separate downloads.
 
@@ -41,6 +41,15 @@ library's ELF target and seven exported JNI functions for each packaged ABI.
 The dedicated timing build has extra JNI exports and fails the ordinary
 delivery check. The verifier also rejects GGUF files and ONNX files
 outside the reviewed Mini path.
+
+For an ARM64 timing run, keep the ordinary Debug APK and its SHA-256
+alongside the matching instrumentation APK and timing build. Check that
+both main APKs use the same signing certificate and compare uncompressed
+entries. In this build only `AndroidManifest.xml` (the test-only flag)
+and `lib/arm64-v8a/libzeroinput_local_inference.so` differed across
+5,005 entries. The two instrumentation APKs were byte-identical.
+Restore the ordinary APK from the same build after measuring. A matching
+version name alone cannot distinguish these builds.
 
 ## Lossless public reading maps (2026-12-02)
 
