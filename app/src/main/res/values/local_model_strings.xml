@@ -27,6 +27,7 @@
     <string name="local_model_discard">清除进度</string>
     <string name="local_model_discard_named">清除 %1$s 的下载进度</string>
     <string name="local_model_accept_resume">接受条款并继续</string>
+    <string name="local_model_keep_awake">本次下载和校验时保持亮屏</string>
     <string name="local_model_resume_notice">已暂存 %1$s 字节，还需下载 %2$s 字节。离开此页会清除进度。</string>
     <string name="local_model_download_named">下载 %1$s</string>
     <string name="local_model_cancel_named">取消下载 %1$s</string>

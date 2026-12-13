@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
@@ -15,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.R as MaterialR
@@ -32,6 +34,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     private var removingId: String? = null
     private var confirmation: androidx.appcompat.app.AlertDialog? = null
     private var download: LocalModelTransfer? = null
+    private var keepAwakeFor: LocalModelTransfer? = null
+    private var foreground = false
     private var downloadingId: String? = null
     private var downloadedBytes = 0L
     private val retries = mutableMapOf<String, LocalModelStore.Retry>()
@@ -98,6 +102,26 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         render()
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        updateScreenPolicy()
+    }
+
+    override fun onPause() {
+        foreground = false
+        updateScreenPolicy()
+        super.onPause()
+    }
+
+    private fun updateScreenPolicy() {
+        if (foreground && keepAwakeFor === download && download?.isStopped() == false) {
+            window.addFlags(FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     override fun onStop() {
         confirmation?.dismiss()
         revision++
@@ -111,6 +135,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         downloadFeedback.clear()
         download?.cancel()
         download = null
+        keepAwakeFor = null
         downloadingId = null
         observer?.close()
         observer = null
@@ -192,6 +217,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                     setOnClickListener {
                         discard(release.id)
                         download?.cancel()
+                        keepAwakeFor = null
+                        updateScreenPolicy()
                         isEnabled = false
                     }
                 })
@@ -324,16 +351,41 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             append(sourceDetails(entry, source))
         }
         confirmation?.dismiss()
-        confirmation = MaterialAlertDialogBuilder(this)
+        val builder = MaterialAlertDialogBuilder(this)
+        val keepAwake = MaterialCheckBox(builder.context).apply {
+            setText(R.string.local_model_keep_awake)
+            isChecked = false
+            isSaveEnabled = false
+            filterTouchesWhenObscured = true
+            minHeight = dp(48)
+        }
+        confirmation = builder
             .setTitle(getString(R.string.local_model_download_question, entry.name))
-            .setMessage("$message\n\n$terms")
+            .setView(downloadConsent(keepAwake, "$message\n\n$terms"))
             .setNegativeButton(if (retained > 0) R.string.local_model_discard else R.string.cancel) { _, _ ->
                 if (retained > 0) { discard(release.id); render() }
             }
             .setPositiveButton(if (retained > 0) R.string.local_model_accept_resume else R.string.local_model_accept_download) { _, _ ->
-                if (observer != null && (retries[release.id]?.bytes ?: 0L) == retained) startDownload(entry)
+                if (foreground && observer != null && (retries[release.id]?.bytes ?: 0L) == retained) {
+                    startDownload(entry, keepAwake.isChecked)
+                }
             }
             .show().also { dialog -> dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true }
+    }
+
+    // Keep the option and long license in one scrolling region, including on short landscape screens.
+    private fun downloadConsent(option: MaterialCheckBox, message: String) = ScrollView(option.context).apply {
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(4), dp(24), dp(8))
+            addView(option, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(TextView(context).apply {
+                id = android.R.id.message
+                textSize = 16f
+                text = message
+                setPadding(0, dp(8), 0, 0)
+            })
+        })
     }
 
     private fun purpose(entry: LocalModelEntry) = getString(
@@ -361,7 +413,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         return retries.getOrPut(release.id) { LocalModelStore.Retry(release) }
     }
 
-    private fun startDownload(entry: LocalModelEntry) {
+    private fun startDownload(entry: LocalModelEntry, keepAwake: Boolean) {
         val token = ++revision
         var nextUpdate = 0L
         val retry = downloadRow(entry.release)
@@ -381,6 +433,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             runOnUiThread {
                 if (revision != token) return@runOnUiThread
                 download = null
+                keepAwakeFor = null
+                updateScreenPolicy()
                 downloadingId = null
                 if (retry.bytes == 0L) retries.remove(entry.release.id)
                 val message = when (status) {
@@ -397,6 +451,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             }
         })
         if (download != null) {
+            keepAwakeFor = download.takeIf { keepAwake }
+            updateScreenPolicy()
             downloadFeedback.remove(entry.release.id)
             downloadedBytes = retained
             downloadingId = entry.release.id

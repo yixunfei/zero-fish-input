@@ -5,8 +5,10 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import android.view.inspector.WindowInspector
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -165,18 +167,56 @@ class LocalModelDownloadPlatformTest {
     private fun verifyOfflineRetry(entry: LocalModelEntry) {
         check(models.store.installed(entry.release.id) == null) { "Use a clean emulator without this model" }
         val networkFailure = context.getString(R.string.local_model_source_unavailable)
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
             press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
-            press { it.text == context.getString(R.string.local_model_accept_download) }
+            confirmScreenChoice(scenario, keepAwake = entry.chat != null)
             await(25_000) { onMain { views().filterIsInstance<TextView>().any { it.text == networkFailure } } }
+            assertScreenChoice(scenario, false)
             assertFalse(models.isInstalled(entry.release.id))
             assertTrue(models.store.installed(entry.release.id) == null)
             press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
+            checkFreshChoice()
             await(10_000) { onMain { views().filterIsInstance<Button>().any {
                 it.isEnabled && it.text == context.getString(R.string.local_model_accept_download)
             } } }
             assertFalse(models.isInstalled(entry.release.id))
         }
+    }
+
+    private fun assertScreenChoice(scenario: ActivityScenario<LocalModelSettingsActivity>, expected: Boolean) {
+        scenario.onActivity { assertTrue((it.window.attributes.flags and FLAG_KEEP_SCREEN_ON != 0) == expected) }
+    }
+
+    private fun checkFreshChoice() {
+        await(10_000) { onMain {
+            val box = views().filterIsInstance<CheckBox>().singleOrNull {
+                it.text == context.getString(R.string.local_model_keep_awake)
+            } ?: return@onMain false
+            val terms = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
+            !box.isChecked && box.isEnabled && box.getGlobalVisibleRect(android.graphics.Rect()) &&
+                terms?.getGlobalVisibleRect(android.graphics.Rect()) == true
+        } }
+    }
+
+    private fun confirmScreenChoice(scenario: ActivityScenario<LocalModelSettingsActivity>, keepAwake: Boolean,
+        accept: Int = R.string.local_model_accept_download) {
+        checkFreshChoice()
+        if (keepAwake) assertTrue(onMain {
+            val option = views().filterIsInstance<CheckBox>().single { it.text == context.getString(R.string.local_model_keep_awake) }
+            option.performClick()
+            option.isChecked
+        })
+        assertScreenChoice(scenario, false)
+        // AlertDialog posts its positive action. Queue the observation before the worker can post failure.
+        val confirmed = java.util.concurrent.CompletableFuture<Boolean>()
+        scenario.onActivity { activity ->
+            val button = views().filterIsInstance<Button>().single { it.text == context.getString(accept) }
+            assertTrue(button.isEnabled && button.performClick())
+            activity.window.decorView.post {
+                confirmed.complete(activity.window.attributes.flags and FLAG_KEEP_SCREEN_ON != 0)
+            }
+        }
+        assertTrue(confirmed.get(5, java.util.concurrent.TimeUnit.SECONDS) == keepAwake)
     }
 
     @Test fun progressUsesCumulativeBytesAcrossFilesAndDoesNotClaimEarlyInstallation() {
@@ -286,9 +326,9 @@ class LocalModelDownloadPlatformTest {
             }
             return reason
         }
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
             press { it.contentDescription == download }
-            press { it.text == context.getString(R.string.local_model_accept_download) }
+            confirmScreenChoice(scenario, keepAwake = true)
             await(120_000) {
                 failure()?.let { error("Download reported $it before interruption") }
                 (staged().singleOrNull()?.let(::bytes) ?: 0L) >= 512 * 1024
@@ -297,13 +337,14 @@ class LocalModelDownloadPlatformTest {
             signal("disconnect", bytes(partial))
             await(45_000) { "Active default network: none" in shell("dumpsys connectivity") }
             await(90_000) { visible(resume) }
+            assertScreenChoice(scenario, false)
             val retained = bytes(partial)
             assertTrue(retained in 1 until entry.release.downloadBytes)
             signal("reconnect", retained)
             await(45_000) { Regex("Active default network: [0-9]+").containsMatchIn(shell("dumpsys connectivity")) }
             press { it.contentDescription == resume }
             assertTrue(bytes(partial) == retained && !models.isInstalled(entry.release.id))
-            press { it.text == context.getString(R.string.local_model_accept_resume) }
+            confirmScreenChoice(scenario, keepAwake = true, accept = R.string.local_model_accept_resume)
             await(120_000) {
                 failure()?.let { error("Resume reported $it. Retained ${bytes(partial)} of $retained bytes") }
                 val current = bytes(partial)
@@ -313,8 +354,10 @@ class LocalModelDownloadPlatformTest {
                 } }
             }
             signal("continued", bytes(partial))
+            assertScreenChoice(scenario, true)
             press { it.contentDescription == context.getString(R.string.local_model_cancel_named, entry.name) }
             await(20_000) { visible(download) && staged().isEmpty() }
+            assertScreenChoice(scenario, false)
             assertFalse(models.isInstalled(entry.release.id))
         }
     }
@@ -359,11 +402,16 @@ class LocalModelDownloadPlatformTest {
                 checkStillDownloading()
                 models.isInstalled(entry.release.id)
             }
-            models.store.acquire(entry.release.id) { false }.use { lease ->
-                assertTrue(lease?.files?.map { it.length() } == entry.release.files.map { it.bytes })
-            }
+            verifyInstalledFiles(entry)
             val keep = InstrumentationRegistry.getArguments().getString("keepPublicModel") == "true"
             if (!keep) delete(entry)
+        }
+    }
+
+    private fun verifyInstalledFiles(entry: LocalModelEntry) {
+        checkNotNull(models.store.acquire(entry.release.id) { false }).use { lease ->
+            assertTrue(lease.release == entry.release)
+            assertTrue(lease.files.map { it.name to it.length() } == entry.release.files.map { it.name to it.bytes })
         }
     }
 

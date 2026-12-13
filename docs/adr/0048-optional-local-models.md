@@ -245,6 +245,13 @@ even during cleanup. A process restart removes abandoned staging directories
 on the next store recovery. Verification or storage failure discards staging
 and leaves the active installation intact.
 
+The optional screen-on checkbox starts unchecked for every confirmation,
+including retries. Only the corresponding transfer while the settings
+activity is resumed can hold the window flag. The flag covers the final
+installation checks and clears on pause, cancellation, failure or completion.
+The application does not change the system timeout or acquire a wake lock.
+Manual screen-off still stops the page and discards the partial download.
+
 On a disposable API 29 x86_64 emulator, the host disconnected the data
 network during a live Phi-4-mini download. After the connection returned,
 the settings confirmation resumed the same file from 2,016,256 bytes.
