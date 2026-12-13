@@ -149,6 +149,45 @@ class LocalModelUiPlatformTest {
         } finally { onMain { assistant.finish() } }
     }
 
+    @Test fun qwen17PolishPreservesTheAfternoonClockWithoutInventingAMorning() = withQwen17 { entry ->
+        val assistant = launchAssistant()
+        try {
+            selectLocalModel(entry.name)
+            click(UiR.string.ai_action_ask)
+            click(UiR.string.ai_action_polish)
+            val draft = "请大家周四14:20来河畔图书馆，记得带3支蓝笔和报名表，别忘了带。"
+            val edited = runAssistantPrompt(assistant, entry.name, "polish_clock", draft)
+            assertTrue("Keep the original clock", "14:20" in edited && "上午" !in edited && "早上" !in edited)
+            assertTrue("Retain the appointment", "周四" in edited && "河畔图书馆" in edited)
+            assertTrue("Keep the requested supplies", "3支蓝笔" in edited && "报名表" in edited)
+            assertTrue("Actually polish the draft", edited != draft)
+        } finally { onMain { assistant.finish() } }
+    }
+
+    @Test fun qwen17KeyboardPolishKeepsBothTimesInAQuestion() = withQwen17 { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_polish)
+            val draft = "明天的课是13:00开始，还是13:30开始？我想问下。"
+            val edited = runKeyboardPrompt(entry.name, "polish_time_choice", draft)
+            assertTrue("Keep both choices in order", "13:00" in edited && edited.indexOf("13:00") < edited.indexOf("13:30"))
+            assertTrue("Keep the question", "明天" in edited && "课" in edited && '？' in edited && "上午" !in edited)
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
+    @Test fun qwen17PolishKeepsTheOriginalAndRevisedAppointments() = withQwen17 { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            click(UiR.string.ai_action_polish)
+            val draft = "活动从周五17:00改到周六14:00了，麻烦大家注意下时间。"
+            val edited = runKeyboardPrompt(entry.name, "polish_reschedule", draft)
+            assertTrue("Keep the original appointment", "周五" in edited && "17:00" in edited)
+            assertTrue("Keep the revised appointment", "周六" in edited && "14:00" in edited)
+            assertTrue("Keep the direction of the change",
+                Regex("周五\\s*17:00.*(改|调|变更).*周六\\s*14:00").containsMatchIn(edited))
+            insertKeyboardPreview(editor, edited)
+        }
+    }
+
     @Test fun smallQwenAssistantReturnsOnlyTheRevisedTime() = withSmallQwen { entry ->
         val assistant = launchAssistant()
         try {
@@ -1159,6 +1198,11 @@ class LocalModelUiPlatformTest {
         val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe")
         graph.localModels.store.install(entry.release, { fixtures.resolve(it.name).inputStream() },
             { GgufMetadata.verify(it, architecture) }, { false }, {})
+    }
+
+    private fun withQwen17(work: (LocalModelEntry) -> Unit) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalModelUiId") == "qwen3-1-7b")
+        withPublicModel(work = work)
     }
 
     private fun withSmallQwen(work: (LocalModelEntry) -> Unit) {

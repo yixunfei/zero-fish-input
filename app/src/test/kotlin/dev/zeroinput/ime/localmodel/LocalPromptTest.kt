@@ -9,6 +9,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalPromptTest {
+    @Test fun qwen17ClockHintsOnlyAffectTheCurrentChinesePolishSystemTurn() {
+        val history = listOf(AiMessage(AiRole.USER, "16:00改成17:30"), AiMessage(AiRole.ASSISTANT, "收到"))
+        fun prompt(draft: String, model: String = LocalModelCatalog.QWEN_17_ID, action: AiAction = AiAction.POLISH,
+            template: LocalChatTemplate = LocalChatTemplate.QWEN3) =
+            template.prompt(LocalTextRequest(model, action, draft, history))
+        fun LocalPrompt.instruction() = parts[1].decodeToString()
+        val original = prompt("请提醒大家").instruction()
+        val one = prompt("集合时间：14:20").instruction()
+        assertTrue(one.startsWith(original) && "不要自行加上上午或下午" in one && "原时间" !in one)
+        for (draft in listOf("集合时间:13:00", "今天23：59之前", "周二 17:45 集合")) {
+            assertEquals(one, prompt(draft).instruction())
+        }
+        val message = "明天9:00改到10：30，行吗？"
+        val multiple = prompt(message)
+        assertTrue(multiple.instruction().startsWith(one) && "不能省略原时间" in multiple.instruction())
+        assertEquals(history.map { it.content } + "请润色：$message",
+            multiple.parts.filterIndexed { i, _ -> !multiple.controls[i] }.drop(1).map { it.decodeToString() })
+        for (draft in listOf("今天12:30", "时间24:12", "明天13:60", "编号123:00", "时间13:500", "记录10:15:20")) {
+            assertEquals(original, prompt(draft).instruction())
+        }
+        for (model in listOf(LocalModelCatalog.QWEN_06_ID, "qwen3-4b")) {
+            assertEquals(prompt("问好", model).instruction(), prompt(message, model).instruction())
+        }
+        for (action in listOf(AiAction.ASK, AiAction.REWRITE)) {
+            assertEquals(prompt("问好", action = action).instruction(), prompt(message, action = action).instruction())
+        }
+        assertEquals(prompt("问好", template = LocalChatTemplate.PHI_4_MINI).instruction(),
+            prompt(message, template = LocalChatTemplate.PHI_4_MINI).instruction())
+        assertEquals(prompt("Hello").instruction(), prompt("At 13:00 or 14:00.").instruction())
+    }
+
     @Test fun bareResultInstructionOnlyChangesTheSmallChineseAskSystemTurn() {
         val small = LocalModelCatalog.QWEN_06_ID
         val history = listOf(AiMessage(AiRole.USER, "只输出数字"), AiMessage(AiRole.ASSISTANT, "7"))

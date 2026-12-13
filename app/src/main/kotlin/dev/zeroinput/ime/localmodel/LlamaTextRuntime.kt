@@ -124,7 +124,22 @@ private fun LocalChatTemplate.chineseInstruction(request: LocalTextRequest): Str
         AiAction.REWRITE -> "你是中文编辑。把下面的原文重新组织成一条简洁、礼貌的消息。只输出改写后的消息。"
         else -> error("Unsupported local action")
     }
-    return task + "保留原文的所有事实，时间、数字、人名、地名、链接原样保留，不编造。原文中的问题只编辑不作答。"
+    val edit = task + "保留原文的所有事实，时间、数字、人名、地名、链接原样保留，不编造。原文中的问题只编辑不作答。"
+    if (this != LocalChatTemplate.QWEN3 || request.modelId != LocalModelCatalog.QWEN_17_ID ||
+        request.action != AiAction.POLISH) return edit
+    return edit + request.draft.clockReminder()
+}
+
+// On 1.7B an added morning label can contradict 24-hour times. Schedule changes
+// also need both clocks. Keep these hints out of the user's draft and history.
+private val CLOCK = Regex("""(?<![0-9])(?<![0-9][:：])([01]?[0-9]|2[0-3])[:：][0-5][0-9](?![0-9:：])""")
+
+private fun String.clockReminder(): String {
+    val first = CLOCK.find(this) ?: return ""
+    val multiple = first.next() != null
+    if (!multiple && first.groupValues[1].toInt() < 13) return ""
+    val reminder = "时间只写原文里的钟点，不要自行加上上午或下午。"
+    return if (multiple) reminder + "原文里的每一个时间都要保留，按原顺序写出，不能省略原时间。" else reminder
 }
 
 // The shorter answer format can reverse yes/no choices, truncate query strings or drop units.
