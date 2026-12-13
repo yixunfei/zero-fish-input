@@ -90,6 +90,15 @@ _SCHEDULE_COUNT = re.compile(
 _INCOMPLETE_DURATION = re.compile(
     rf'[{_COUNT_CHARS}]\s*(?:至|到|—)\s*(?:[分秒刻][钟鐘]|[个個]?小[时時])'
 )
+_STATEMENT = re.compile(r'[^。！？\n]+[。！？\n]?')
+_NEW_RULE = re.compile(
+    r'(?<![无没未不])(?<!没有)(?<!并非)(?<!是否)规定(?!的|中|外|内|上|下|了哪些|吗|时间内)(?=[\u3400-\u9fff：])'
+    r'|(?<![非不])(?<!是否)(?:仅限|只允许|一律)(?=[\u3400-\u9fff])'
+)
+_ASSURANCE = re.compile(
+    r'(?<!是否)(?<![不未难怎岂])(?<!无法)(?<!不可)(?:能够|可以|能|可)(?:保证(?!金)|确保)'
+    r'|(?<!是否)(?<![不未难])一定(?:会|能|有|是|不会)'
+)
 _SCHEDULE_CHANGE = re.compile(
     r'(?:活动|会议|课程|演出|开放|营业|闭馆|开场|结束)(?:开始|结束|持续)?(?:时间|时段|时长)?'
     r'(?:可能|可以|应当|应该|需要|适当|建议|会|要|可|需|应|更){0,4}(?:提前|推迟|延长|缩短|调整|变更|改期|灵活)'
@@ -112,6 +121,19 @@ def review_claims(opening, body):
             yield 'new-schedule-count'
     if _INCOMPLETE_DURATION.search(body):
         yield 'incomplete-duration'
+    # Match complete statements so that dropping a condition before a comma
+    # or changing a source question into an assertion still triggers review.
+    supported = set(_declarations(paragraph))
+    added = set(_declarations(body)) - supported
+    for category, pattern in (('new-rule', _NEW_RULE), ('new-assurance', _ASSURANCE)):
+        if any(pattern.search(statement) for statement in added):
+            yield category
+
+
+def _declarations(text):
+    for match in _STATEMENT.finditer(text):
+        if not match[0].endswith('？'):
+            yield match[0].rstrip('。！\n')
 
 
 def review_surface(carrier, originals, *, parts=PAIRED_PART_BYTES):

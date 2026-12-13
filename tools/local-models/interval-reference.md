@@ -1736,6 +1736,57 @@ The first marking rule had also flagged an optional map annotation in a
 the examples were examined together. These counts do not estimate error
 rates on new data. Passing the checks does not establish factual accuracy.
 
+### Can the model verify a public answer?
+
+`mandarin_fact_probe.py` uses only the rejected public Mandarin vector.
+Eight pairs change the answer while keeping the source fixed. Four other
+pairs change the evidence while keeping the answer fixed. Each judgment
+runs twice with the letter meanings exchanged. The eight generated
+answers are reported separately. Neither labels nor edits enter the codec.
+
+Iterate over `prompts()` on the host. Give the local model only the
+returned prompt text, with Qwen3 chat boundaries already included.
+Predict one greedy token per prompt with no conversation history. Pass
+`assess()` the 64 records in order, each containing `key` (the returned
+key as a list), `sha256` (lowercase hex over the UTF-8 prompt) and
+`label` (exact A, B or ? for any other output). A correct pair requires
+consistent judgments in both orders on each side. An abstention or a
+change with the letter order does not count as detecting an error.
+
+The local llama.cpp CPU run used Q4_K_M, a 2,048-token window, flash
+attention off, temperature zero and seed 1301. The first two counts are
+correct pairs. The last counts explicit objections to supported answers.
+
+| Qwen3 | Changed answer / 8 | Changed evidence / 4 | Incorrect objections / 12 |
+| --- | ---: | ---: | ---: |
+| 0.6B | 0 | 0 | 0 |
+| 1.7B | 0 | 0 | 0 |
+| 4B | 3 | 2 | 1 |
+
+The smallest model accepted every answer. The largest accepted swapped
+entrances in both tests. It rejected both the correct and the incorrect
+location for returning the pens. No verdict authorizes a candidate.
+
+In a separate ordinary generation screen, the same three models each
+answered all eight questions with the complete public paragraph, with
+that paragraph and a shorter advice instruction, and with the situation,
+question and an author-written first sentence. All 72 replies ended
+naturally with the sampling settings of the selected-alternatives screen.
+Even with the first sentence fixed, 4B gave an incorrect arithmetic
+example and suggested marking a box. These public experiments do not
+change what the frozen predictor receives.
+
+The sender now flags some newly asserted rules and guarantees. It compares
+complete declarations within the section, preserving conditions before
+a comma. A source question cannot support a declaration. The 6,611-byte
+carrier triggers these checks in sections two and three. They flag three
+altered answers and none of the twelve positive answers in this calibration
+set. Across the 72 ordinary replies, they flag 19, including 10 beyond
+the prior prose and claim checks. These findings require reading. For
+example, they also flag a reasonable statement that equal shares give each
+table the same resources. The rules miss paraphrases and do not verify
+arithmetic or infer causality. These are calibration results only.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure

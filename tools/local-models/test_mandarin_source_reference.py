@@ -128,6 +128,24 @@ class TestMandarinSource(unittest.TestCase):
         for body in ('等待十到小时。', '等 5 — 分钟。'):
             self.assertEqual(tuple(review_claims(opening, body)), ('incomplete-duration',))
 
+    def test_new_rules_and_promises_do_not_inherit_qualifiers_from_the_source(self):
+        first = '## 待确认\n馆里规定读者离场？如果能看清方向，就能确保走对路。'
+        body = '馆里规定读者离场。就能确保走对路。'
+        second = '## 已确认\n' + body
+        self.assertIsNone(source_guard(first)(body))
+        self.assertEqual(tuple(review_claims(first, body)), ('new-rule', 'new-assurance'))
+        self.assertEqual(tuple(review_claims(second, body)), ())
+        self.assertEqual(tuple(review_claims(second, '馆里规定所有人离场。')), ('new-rule',))
+        self.assertEqual(tuple(review_claims(second, '活动仅限读者。使用者只允许旁听。')), ('new-rule',))
+        self.assertEqual(tuple(review_claims(first, '一定有空位。可以保证有座位。')), ('new-assurance',))
+
+    def test_negations_and_requests_to_verify_are_not_promises(self):
+        for body in ('是否能保证有座位，请核实。', '不能保证。无法确保。不可保证。不可能保证。',
+                     '先确认是否仅限读者。没有规定读者先走。', '请在规定时间内核对。', '请查看现场规定。',
+                     '可以确保材料足够吗？', '未必能按时赶到，不一定会迟到。'):
+            with self.subTest(body=body):
+                self.assertEqual(tuple(review_claims(OPENING, body)), ())
+
     def test_review_distinguishes_visitor_choices_and_keeps_evidence_local(self):
         first = '## 行程选择\n活动时间已固定。交通补贴需核对身份。'
         second = '## 身份与补贴\n请比较两种到达方式。'

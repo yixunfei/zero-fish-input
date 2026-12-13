@@ -77,7 +77,9 @@ class MandarinContextVectorTest(unittest.TestCase):
         questions = tuple(focused.question(opening) for opening in openings)
         replies = tuple(item['text'].partition(codec.PARAGRAPH_BREAK)[2] for item in self.sections)
         self.assertEqual(focused.review_replies(questions, replies), ((7, 'repeated-action'),))
-        self.assertEqual(mandarin.review_surface(self.carrier, openings), ((8, 'new-marking'),))
+        self.assertEqual(mandarin.review_surface(self.carrier, openings), (
+            (2, 'new-rule'), (2, 'new-assurance'), (3, 'new-assurance'), (8, 'new-marking'),
+        ))
         with self.assertRaisesRegex(ValueError, 'Flagged'):
             context.check_candidate(self.carrier, openings)
 
