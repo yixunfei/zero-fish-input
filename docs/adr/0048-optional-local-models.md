@@ -281,9 +281,26 @@ suffix from the project release. Only that suffix tests the live network.
 With prefix replay, the second file of Phi-4-mini resumed at a cumulative
 2,480,340,288 bytes and Qwen3-4B at 2,485,304,406 bytes on API 29 x86_64.
 Both installations passed offline desktop questions, polishing and
-keyboard insertion. An attempt to start Phi-4-mini without fixtures timed
-out before the planned interruption. Full network delivery of the split
-models remains unverified.
+keyboard insertion. A separate attempt to start Phi-4-mini without fixtures
+timed out before the planned interruption.
+
+The opt-in `installBothShardsFromAnEmptyPageWithExplicitNetworkRetries`
+test takes `publicSplitFromZeroId` on an isolated emulator. It rejects
+installed or staged files for that model and the CPU fixture directory.
+The test can press the download or resume button and accept the terms up
+to seven times in one hour. Only a displayed timeout or unavailable source
+allows another confirmation. The app has no automatic retry. The test
+records public byte counts, verifies the ordered files on a new lease
+and removes the installation unless `keepPublicModel=true` is specified.
+
+With adaptive ranges on API 29 x86_64, Phi-4-mini resumed from
+1,368,391,680 bytes after one network failure. The first Qwen3-4B run,
+including three controlled disconnections, exhausted the test's retry
+budget at 138,914,349 bytes. On a new page it timed out twice before
+receiving data, then downloaded both files. These successful runs installed
+2,491,874,464 and 2,497,280,448 bytes respectively, all from the pinned
+project release. This verifies the current emulator path and leaves
+handset network behavior to be tested separately.
 
 An explicit offline check verifies the length and SHA-256 of every installed
 file on the storage worker. Leaving settings cancels the scan. Ordinary

@@ -411,6 +411,83 @@ class LocalModelDownloadPlatformTest {
         return row.bytes
     }
 
+    /** Opt-in only. Every byte comes through the settings transport on an empty test emulator. */
+    @Test fun installBothShardsFromAnEmptyPageWithExplicitNetworkRetries() {
+        val args = InstrumentationRegistry.getArguments()
+        val id = args.getString("publicSplitFromZeroId")
+        assumeTrue(id != null)
+        val emulator = ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("getprop ro.kernel.qemu"),
+        ).bufferedReader().use { it.readText().trim() }
+        check(emulator == "1" && !args.containsKey("publicSplitPrefixReplay"))
+        val entry = LocalModelCatalog.entries.single { it.release.id == id }
+        val release = entry.release
+        check(entry.openForDownloads && entry.source?.projectRelease == true && release.files.size == 2)
+        check(models.store.installed(release.id) == null)
+        val directory = context.noBackupFilesDir.resolve("local-models/${release.id}")
+        fun staged() = directory.listFiles().orEmpty().filter { it.name.startsWith("staging-") }.singleOrNull()
+        check(directory.listFiles()?.isEmpty() != false && !context.noBackupFilesDir.resolve("local-model-cpu-probe").exists())
+        val download = context.getString(R.string.local_model_download_named, entry.name)
+        val resume = context.getString(R.string.local_model_resume_named, entry.name)
+        val installed = context.getString(R.string.local_model_remove_named, entry.name)
+        fun signal(event: String, bytes: Long) = instrumentation.sendStatus(2, android.os.Bundle().apply {
+            putString("model_network_event", event)
+            putLong("model_progress_bytes", bytes)
+        })
+        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+            var retained = 0L
+            var partial: java.io.File? = null
+            var nextReport = 128L * 1024 * 1024
+            val deadline = SystemClock.elapsedRealtime() + 60 * 60_000L
+            repeat(7) { attempt ->
+                val action = if (retained == 0L) download else resume
+                press { it.contentDescription == action }
+                assertFalse(models.isInstalled(release.id))
+                assertTrue(staged() == partial)
+                signal("confirm", retained)
+                confirmScreenChoice(scenario, true, if (retained == 0L) R.string.local_model_accept_download
+                    else R.string.local_model_accept_resume)
+                var retryable = false
+                await(deadline - SystemClock.elapsedRealtime()) {
+                    val received = staged()?.listFiles().orEmpty().sumOf { it.length() }
+                    if (received >= nextReport) {
+                        signal("progress", received)
+                        nextReport += 128L * 1024 * 1024
+                    }
+                    onMain {
+                        val buttons = views().filterIsInstance<Button>().filter { it.isEnabled }
+                        if (models.isInstalled(release.id)) return@onMain buttons.any { it.contentDescription == installed }
+                        if (buttons.none { it.contentDescription == resume || it.contentDescription == download }) {
+                            return@onMain false
+                        }
+                        retryable = views().filterIsInstance<TextView>().any {
+                            it.text == context.getString(R.string.local_model_download_timed_out) ||
+                                it.text == context.getString(R.string.local_model_source_unavailable)
+                        }
+                        check(retryable) { "Non-network failure: ${downloadFailure()}" }
+                        true
+                    }
+                }
+                assertScreenChoice(scenario, false)
+                if (!retryable) {
+                    assertTrue(directory.listFiles().orEmpty().none { it.name.startsWith("staging-") })
+                    verifyInstalledFiles(entry)
+                    signal("installed", release.downloadBytes)
+                    if (args.getString("keepPublicModel") != "true") delete(entry)
+                    return@use
+                }
+                val previous = partial
+                partial = staged()
+                val bytes = partial?.listFiles().orEmpty().sumOf { it.length() }
+                signal("interrupted", bytes)
+                check(bytes in retained until release.downloadBytes && (previous == null || previous == partial))
+                retained = bytes
+                check(attempt < 6 && SystemClock.elapsedRealtime() + 5_000 < deadline) { "Network retry budget exhausted" }
+                SystemClock.sleep(5_000)
+            }
+        }
+    }
+
     @Test fun confirmCancelAndInstallReviewedModelFromSettings() {
         val id = InstrumentationRegistry.getArguments().getString("publicModelDownloadId")
         assumeTrue(id != null)
