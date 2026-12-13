@@ -2260,6 +2260,62 @@ scene. Measure checks also flagged ordinary descriptive phrases.
 These reused prompts supply no independent evaluation cases. Neither
 document qualifies for product use or a new device acceptance vector.
 
+### Ordinary wording choices under changed evidence
+
+The [public wording screen](mandarin_choice_probe.py) tests how much of
+a proposed Mandarin reply the model can supply reliably before attempting
+interval encoding. Eight new editing questions each have two mutually
+exclusive options. For example, the reader has either opened an attachment
+or searched the mailbox without finding it. For each question the screen
+swaps the two options, changes the situation to favor the opposite answer,
+then tests both orders again. Each variant keeps four correct options in
+each position. The original name, issue number, date and link stay in the
+visible openings outside the model prompt.
+
+On a host, iterate over `prompts()` with a fresh context for each prompt.
+The text already includes the Qwen3 chat delimiters. Supply all 32 records
+to `assess()` in that order, including failures to follow instructions.
+Use the three integers returned as the key in a JSON array named `key`,
+the lowercase SHA-256 of the UTF-8 prompt as `sha256`, the unedited reply
+as `answer` and `eos` or `limit` as `stop`. A missing or misaligned reply
+invalidates the run. The screen has no credential, model profile selection
+or payload input.
+
+The literal check requires a natural stop, one paragraph and the expected
+phrase in Chinese double quotes at the start. Both exact alternatives
+must appear in those quotes, with no other quoted terms. The screen also
+reports whether the words occur anywhere, regardless of punctuation.
+The existing public situation and question checks apply separately to
+each assembled document. None of these checks verifies the explanation.
+For example, a reply can open by quoting the option it goes on to reject.
+
+The Windows CPU run used the reviewed Qwen3 Q4_K_M files in increasing
+download size, four threads, no flash attention and a 2,048-token context.
+Each request used seed 1301, top 24, temperature 1 and a 512-token output
+limit. All 96 replies stopped naturally.
+
+| Model | Both terms present | Exact Chinese quotes | All literal checks | Intended choice | Opposite choice | Conflicting or unclear |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.6B | 21 | 4 | 4 | 12 | 11 | 9 |
+| 1.7B | 29 | 0 | 0 | 19 | 11 | 2 |
+| 4B | 32 | 15 | 8 | 23 | 9 | 0 |
+
+The last three columns are a single unblinded assistant assessment of
+the recommendation in the whole reply. Clear paraphrases count in the
+direction selected. Explicit endorsement of both conflicting options or
+no identifiable selection counts as unresolved. A recommendation of the
+wrong option still counts as opposite when its explanation repeats the
+right facts. This assessment does not establish the quality of the reasons.
+
+The 1.7B model frequently used straight quotation marks. In the 4B
+computer repair example, reversing the order changed the recommendation
+to 全部停用 even though the answer said that some computers remained
+available. All three models missed at least one of the four variants of
+every scenario. No complete document passed the existing surface checks.
+These are ordinary calibration replies to related prompts. They supply no
+matched carrier pairs, independent ratings or evidence of channel capacity.
+Do not use term presence or the first quoted phrase to certify a choice.
+
 Before integration, reject token sequences that fail byte-exact round trips
 and evaluate at least 1,000
 independent covers and paired ordinary controls per enabled language. Measure
