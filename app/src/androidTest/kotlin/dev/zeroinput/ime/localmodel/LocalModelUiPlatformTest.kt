@@ -26,7 +26,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ai.api.AiConversation
+import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ai.api.AiMessage
+import dev.zeroinput.ai.api.AiReference
 import dev.zeroinput.ai.api.AiRole
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.R
@@ -361,6 +363,73 @@ class LocalModelUiPlatformTest {
                 assertTrue(editor.editor.text.toString() == "AB")
             }
         }
+    }
+
+    @Test fun keyboardContinuesPastLocalContextAndTranscriptLimits() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            val panel = onMain { keyboard() }
+            val detached = CountDownLatch(1)
+            val observer = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = Unit
+                override fun onViewDetachedFromWindow(view: View) = detached.countDown()
+            }
+            onMain { panel.addOnAttachStateChangeListener(observer) }
+            try {
+                val transcript = mutableListOf<String>()
+                for (turn in 1..12) {
+                    val china = turn % 2 == 1
+                    val question = if (china) "中国的首都是哪里？" else "法国的首都是哪里？"
+                    val answer = runKeyboardPrompt(entry.name, "turn_$turn", question)
+                    assertTrue("Unexpected answer on turn $turn", (if (china) "北京" else "巴黎") in answer)
+                    transcript.add(context.getString(UiR.string.ai_user_message, question))
+                    transcript.add(context.getString(UiR.string.ai_assistant_message, answer))
+                    onMain {
+                        assertTrue("Keyboard recreated on turn $turn", detached.count == 1L &&
+                            keyboard() === panel && panel.isAiOpen && editor.editor.text.isEmpty())
+                        val model = panel.findViewById<View>(UiR.id.ai_model_button)
+                        assertTrue(model.contentDescription == model.context.getString(UiR.string.ai_switch_named_model, entry.name))
+                    }
+                    if (turn == 12) {
+                        insertKeyboardPreview(editor, answer)
+                        break
+                    }
+                    // Keep older explicit choices until Recent is pressed. Turn 11 drops the oldest pair.
+                    when (turn) {
+                        7 -> reviewRecentLocalTurns(panel, transcript, previouslySelectedFrom = 0)
+                        10 -> reviewRecentLocalTurns(panel, transcript, previouslySelectedFrom = 2)
+                        11 -> reviewRecentLocalTurns(panel, transcript, previouslySelectedFrom = 6)
+                    }
+                    onMain {
+                        assertTrue(panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick())
+                        repeat(question.length) { panel.onAiDraftChanged(KeyboardAction.Backspace) }
+                    }
+                }
+            } finally {
+                onMain { panel.removeOnAttachStateChangeListener(observer) }
+            }
+        }
+    }
+
+    private fun reviewRecentLocalTurns(panel: ZeroInputView, transcript: List<String>, previouslySelectedFrom: Int) {
+        fun press(label: Int) {
+            fun button() = walk(panel).filterIsInstance<TextView>().singleOrNull {
+                it.isEnabled && it.text == it.context.getString(label)
+            }
+            await(10_000) { button() != null }
+            onMain { assertTrue(checkNotNull(button()).performClick()) }
+        }
+        val retained = transcript.takeLast(AiLimits.MAX_HISTORY_MESSAGES)
+        fun checkSelection(start: Int) = onMain {
+            val rows = walk(panel).filterIsInstance<android.widget.CheckBox>().toList()
+            assertTrue("Unexpected retained transcript", rows.map { it.text.toString() } == retained)
+            val indices = start until start + AiReference.MAX_CONTEXT_MESSAGES
+            assertTrue("Unexpected selected history positions", rows.indices.filter { rows[it].isChecked } == indices.toList())
+        }
+        press(UiR.string.ai_context_review_latest)
+        checkSelection(previouslySelectedFrom)
+        press(UiR.string.ai_context_recent)
+        checkSelection(retained.size - AiReference.MAX_CONTEXT_MESSAGES)
+        onMain { assertTrue(!panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled) }
     }
 
     @Test fun keyboardContinuesAfterIdlePreviewAndUnsentDraft() {
