@@ -4,12 +4,95 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class LocalModelExecutorTest {
+    @Test fun carrierNeverEntersSpeechCaptureAndOnlyStopsForItsCurrentReader() {
+        val task = LocalModelExecutor.Task("model", LocalModelExecutor.Kind.CARRIER)
+        assertThrows(IllegalStateException::class.java) { task.beginSpeechWatch() }
+        LocalModelExecutor().use { executor ->
+            executor.watchMemory(task) { false }.use {
+                task.checkMemory { error("No reader yet") }
+                val first = task.registerCancellation { error("Closed reader") }
+                var replacement: AutoCloseable? = null
+                var stops = 0
+                task.checkMemory {
+                    first.close()
+                    replacement = task.registerCancellation { stops++ }
+                    true
+                }
+                assertFalse(task.cancelled)
+                task.checkMemory { true }
+                task.cancel()
+                replacement?.close()
+                assertEquals(1, stops)
+                assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, task.stopReason)
+            }
+        }
+    }
+
+    @Test fun cancelledCarrierRetainsTheSlotAndDiscardsLateBytesUntilCleanup() {
+        val running = CountDownLatch(1)
+        val cleanup = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val late = byteArrayOf(1, 2)
+        var published = false
+        LocalModelExecutor().use { executor ->
+            val handle = checkNotNull(executor.submitCarrier("model", 5_000, { _, result ->
+                published = result != null
+                released.countDown()
+            }) { task ->
+                task.registerCancellation { stopped.countDown() }.use {
+                    running.countDown()
+                    cleanup.await(5, TimeUnit.SECONDS)
+                    late
+                }
+            })
+            try {
+                assertTrue(running.await(2, TimeUnit.SECONDS))
+                executor.cancelChat()
+                assertEquals(1L, stopped.count)
+                executor.cancel("model")
+                assertTrue(stopped.await(2, TimeUnit.SECONDS))
+                handle.cancel()
+                assertEquals("model", executor.activeModelId())
+                assertNull(executor.submit("voice", 5_000) {})
+                assertNull(executor.submitText("model", 5_000) {})
+                assertNull(executor.submitCarrier("model", 5_000, { _, _ -> }) { null })
+            } finally {
+                cleanup.countDown()
+            }
+            assertTrue(released.await(2, TimeUnit.SECONDS))
+            assertTrue(late.all { it == 0.toByte() })
+            assertFalse(published)
+            assertNull(executor.activeModelId())
+        }
+    }
+
+    @Test fun expiredCarrierNeverReturnsAnOutput() {
+        val stopped = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        var reason: LocalModelExecutor.Task.Stop? = null
+        LocalModelExecutor().use { executor ->
+            assertNotNull(executor.submitCarrier("model", 50, { task, result ->
+                if (result == null) reason = task.stopReason
+                finished.countDown()
+            }) { task ->
+                task.registerCancellation { stopped.countDown() }.use {
+                    stopped.await(2, TimeUnit.SECONDS)
+                    byteArrayOf(1)
+                }
+            })
+            assertTrue(finished.await(3, TimeUnit.SECONDS))
+            assertEquals(LocalModelExecutor.Task.Stop.TIMEOUT, reason)
+        }
+    }
+
     @Test fun terminalDeliveryReleasesTheSlotButTheNextReaderStillWaitsForDeliveryToReturn() {
         val delivering = CountDownLatch(1)
         val finishDelivery = CountDownLatch(1)
@@ -129,7 +212,7 @@ class LocalModelExecutorTest {
     }
 
     @Test fun pressureStopsOnlyAnActiveTextReaderAndNeverReportsAUserStopAsPressure() {
-        val task = LocalModelExecutor.Task("model", text = true)
+        val task = LocalModelExecutor.Task("model", LocalModelExecutor.Kind.CHAT)
         task.checkMemory { error("No reader yet") }
         var signals = 0
         task.registerCancellation { signals++ }.use {
@@ -144,7 +227,7 @@ class LocalModelExecutorTest {
         assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, task.stopReason)
         assertEquals(1, signals)
 
-        val stopped = LocalModelExecutor.Task("model", text = true)
+        val stopped = LocalModelExecutor.Task("model", LocalModelExecutor.Kind.CHAT)
         stopped.registerCancellation { signals++ }.use {
             stopped.checkMemory { stopped.cancel(); true }
         }
@@ -156,7 +239,7 @@ class LocalModelExecutorTest {
     @Test fun latePressureCannotCancelAReplacementOrBlockNativeRelease() {
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
-        val task = LocalModelExecutor.Task("model", text = true)
+        val task = LocalModelExecutor.Task("model", LocalModelExecutor.Kind.CHAT)
         val first = task.registerCancellation { error("Closed reader") }
         val checker = java.util.concurrent.FutureTask<Unit> {
             task.checkMemory {
@@ -249,6 +332,7 @@ class LocalModelExecutorTest {
                 assertNull(executor.submitText("second", 5_000) {})
                 first.cancel()
                 assertNull(executor.submit("speech", 5_000) {})
+                assertNull(executor.submitCarrier("model", 5_000, { _, _ -> }) { null })
                 assertNotNull(executor.submitText("second", 5_000) { if (!it.cancelled) replacement.countDown() })
                 assertNull(executor.submitText("third", 5_000) {})
                 assertFalse(replacement.await(30, TimeUnit.MILLISECONDS))

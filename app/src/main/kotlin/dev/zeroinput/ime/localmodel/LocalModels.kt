@@ -329,7 +329,7 @@ internal class LocalModels(
         }
     }
 
-    fun cancelChat() { catalog.values.filter { it.chat != null }.forEach { worker.cancel(it.release.id) } }
+    fun cancelChat() = worker.cancelChat()
 
     override fun close() {
         transfer.get()?.cancel()

@@ -37,7 +37,7 @@ class LocalModelMemoryPlatformTest {
     @Test fun memorySignalsRespectReaderLifetimeAndIgnoreUiVisibility() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("localModelLowMemoryProbe") == "true")
         val application = app.applicationContext as Application
-        val old = LocalModelExecutor.Task(text.release.id, text = true)
+        val old = LocalModelExecutor.Task(text.release.id, LocalModelExecutor.Kind.CHAT)
         val voice = LocalModelExecutor.Task(speech.release.id)
         LocalModels(app, isLowMemory = { false }).use { models ->
             val staleCalls = AtomicInteger()
@@ -57,7 +57,7 @@ class LocalModelMemoryPlatformTest {
                     assertEquals(0, staleCalls.get())
                 }
             }
-            val cancelled = LocalModelExecutor.Task(text.release.id, text = true)
+            val cancelled = LocalModelExecutor.Task(text.release.id, LocalModelExecutor.Kind.CHAT)
             models.watchRuntimeMemory(cancelled).use {
                 cancelled.cancel()
                 instrumentation.runOnMainSync { application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) }
