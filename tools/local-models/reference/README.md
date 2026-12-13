@@ -1,4 +1,4 @@
-# Android replay of public Mandarin vectors
+# Public Mandarin vectors on Android and the host
 
 This standalone experiment checks the [frozen Mandarin context vector](../interval-reference.md#frozen-mandarin-context-vector),
 the [compact drawing questions](../interval-reference.md#compact-public-answers-from-the-visible-question)
@@ -140,6 +140,47 @@ stops. The expected trace digest is
 `8e39b6a445d6ceea5f6c972f8e648bcc6cfa72d8b5b7dc1685fabd7177e9f1c8`.
 The host checker below also verifies this second compact transport
 vector. Neither control document is an input to the recipient.
+
+## Regenerate both compact samples with live model predictions
+
+Use the compact JVM checker from the drawing example above. Run one
+sample at a time. These commands use the Android probe built above and
+the same dedicated offline device. The host coordinates both processes.
+
+```powershell
+python -I -S -B "$ref/send_public.py" --profile drawing --serial $serial --probe "$out/probe" `
+    --model $model --classpath $drawingCp
+python -I -S -B "$ref/send_public.py" --profile botanical --serial $serial --probe "$out/probe" `
+    --model $model --classpath $drawingCp
+```
+
+For Windows x64 with Visual Studio 2022 and CMake on the path, omit
+`--serial` and use a native build in a separate directory.
+
+```powershell
+$win = 'build/public-sender-x64'
+python -I -S -B "$ref/prepare_reference.py" $win
+cmake -S $ref -B $win -G "Visual Studio 17 2022" -A x64
+cmake --build $win --config Release --target context-probe --parallel 4
+python -I -S -B "$ref/send_public.py" --profile drawing --probe "$win/Release/context-probe.exe" `
+    --model $model --classpath $drawingCp
+```
+
+The test first authenticates a frozen public fixture to obtain the
+opening paragraphs, outer salt, binding and envelope. A fresh sender
+uses those inputs and asks the live model for every prediction. It
+reuses the attention cache only for a single token appended to the
+previous prefix. The host checks the resulting UTF-8 digest before
+starting a fresh receiver. That receiver reconstructs its predictions
+from the visible document. The host checks the frozen trace, verifies
+the recovered payload and compares every visited sender row, including
+the frequencies of unselected alternatives. The receiver also evaluates
+the final prefix of each section, which a sender can skip at punctuation.
+
+Only the final JSON indicates success. The times include host work and
+pipe traffic. They exclude initial fixture validation and device staging.
+This calibration deliberately reproduces two public samples that failed
+quality review. It cannot take a custom message, password or prompt.
 
 ## Complete compact receipt on Android
 

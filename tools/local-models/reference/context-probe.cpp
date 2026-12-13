@@ -1,4 +1,4 @@
-// Host-controlled replay of public Qwen3-0.6B test vectors only. Not linked into the app.
+// Host-controlled generation and replay of public Qwen3-0.6B test vectors. Not linked into the app.
 #include <llama.h>
 
 #include <algorithm>
@@ -79,10 +79,29 @@ class Predictor {
 public:
     Predictor(llama_context *context, const llama_vocab *vocab) : context_(context), vocab_(vocab) {}
 
+    bool print_next(std::vector<llama_token> &tokens) {
+        if (tokens.empty() || tokens.size() >= context_tokens) return false;
+        // Reuse only a literal append of one token. A new question, shorter path or
+        // edited prefix starts a clean context, as does a request following replay.
+        const bool append = !previous_.empty() && tokens.size() == previous_.size() + 1
+            && std::equal(previous_.begin(), previous_.end(), tokens.begin());
+        if (!append) llama_memory_clear(llama_get_memory(context_), true);
+        const int count = static_cast<int>(tokens.size());
+        for (int begin = append ? count - 1 : 0; begin < count;) {
+            const int length = std::min(32, count - begin);
+            auto batch = llama_batch_get_one(tokens.data() + begin, length);
+            if (llama_decode(context_, batch) != 0) return false;
+            begin += length;
+        }
+        previous_.swap(tokens);
+        return print_logits(llama_get_logits_ith(context_, -1));
+    }
+
     bool print_replay(std::vector<llama_token> &tokens, std::string_view mode, int first_row) {
         if (tokens.empty() || tokens.size() >= context_tokens || first_row < 0
                 || static_cast<std::size_t>(first_row) >= tokens.size()) return false;
         if (mode != "batch32") return false;
+        previous_.clear();
         llama_memory_clear(llama_get_memory(context_), true);
         const auto started = std::chrono::steady_clock::now();
         const int count = static_cast<int>(tokens.size());
@@ -136,6 +155,7 @@ private:
 
     llama_context *context_;
     const llama_vocab *vocab_;
+    std::vector<llama_token> previous_;
 };
 }
 
@@ -167,11 +187,13 @@ int main(int argc, char **argv) {
         const auto body = line.substr(2);
         if (line[0] == 'T' || line[0] == 'S') {
             if (!print_tokens(vocab, body, line[0] == 'S')) return 6;
-        } else if (line[0] == 'B' || line[0] == 'R') {
+        } else if (line[0] == 'B' || line[0] == 'R' || line[0] == 'P') {
             std::istringstream input{std::string(body)};
             std::vector<llama_token> tokens;
             if (line[0] == 'R') {
                 if (!read_tokens(input, vocab, tokens) || !print_text(vocab, tokens)) return 7;
+            } else if (line[0] == 'P') {
+                if (!read_tokens(input, vocab, tokens) || !predictor.print_next(tokens)) return 8;
             } else {
                 std::string mode;
                 int first_row = 0;

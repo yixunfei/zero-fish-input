@@ -90,6 +90,9 @@ class Probe:
             self.pieces[tokens] = bytes.fromhex(''.join(self.request('R ' + ' '.join(map(str, tokens)))))
         return self.pieces[tokens]
 
+    def raw_prediction(self, tokens):
+        return self.request('P ' + ' '.join(map(str, tokens)))
+
     def replay_rows(self, first, tokens):
         self.send(f'B batch32 {first} ' + ' '.join(map(str, tokens)))
         # Consume the complete batch before conditioning requests token pieces over this pipe.
@@ -162,23 +165,27 @@ def stage_android(serial, probe, model, *, art=None):
 
 
 @contextmanager
+def open_probe(command):
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        deadline = Timer(PROBE_TIMEOUT_SECONDS, process.kill)
+        deadline.start()
+        try:
+            reader = Probe(process)
+            yield reader
+            reader.send('Q')
+            if process.wait(timeout=20):
+                raise RuntimeError('Public probe did not exit cleanly')
+        finally:
+            deadline.cancel()
+            if process.poll() is None:
+                process.kill()
+
+
+@contextmanager
 def android_probe(serial, probe, model):
     with stage_android(serial, probe, model) as (abi, adb, directory):
-        executable, weights = directory + '/probe', directory + '/public.gguf'
-        with subprocess.Popen(adb + ['shell', '-T', executable, weights],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            deadline = Timer(PROBE_TIMEOUT_SECONDS, process.kill)
-            deadline.start()
-            try:
-                reader = Probe(process)
-                yield abi, reader
-                reader.send('Q')
-                if process.wait(timeout=20):
-                    raise RuntimeError('Public probe did not exit cleanly')
-            finally:
-                deadline.cancel()
-                if process.poll() is None:
-                    process.kill()
+        with open_probe(adb + ['shell', '-T', directory + '/probe', directory + '/public.gguf']) as reader:
+            yield abi, reader
 
 
 def collect(reader, visible, *, botanical=False):

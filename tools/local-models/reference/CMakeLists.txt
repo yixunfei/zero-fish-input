@@ -51,6 +51,11 @@ else()
 endif()
 
 add_subdirectory("${LLAMA}" llama EXCLUDE_FROM_ALL)
+if(MSVC)
+    # MSVC defines the feature macro before ops.h sees the constant declared in <new>.
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/ops-fixed.cpp"
+        TARGET_DIRECTORY ggml-cpu PROPERTIES COMPILE_OPTIONS "/FInew")
+endif()
 set_source_files_properties("${CPU}/ops.cpp" "${CPU}/vec.cpp"
     TARGET_DIRECTORY ggml-cpu PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(ggml-cpu PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ops-fixed.cpp" "${CMAKE_CURRENT_BINARY_DIR}/vec-fixed.cpp")
