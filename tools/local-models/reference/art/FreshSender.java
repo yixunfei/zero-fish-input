@@ -6,6 +6,8 @@ import dev.zeroinput.security.message.MessageCredentialMode;
 
 /** Public calibration data only. Never packaged in the app. */
 public final class FreshSender extends FreshTrial {
+    @Override boolean isReader() { return false; }
+
     @Override byte[] execute(DataInputStream input, String probe, String weights) throws Exception {
         int mode = input.readUnsignedByte();
         int size = input.readUnsignedByte();
@@ -21,7 +23,7 @@ public final class FreshSender extends FreshTrial {
         PublicPredictor.checkModel(new File(weights));
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
-        try (PublicPredictor model = new PublicPredictor(probe, weights);
+        try (PublicPredictor model = predictor(probe, weights);
              MessageCredential key = new MessageCredential(MessageCredentialMode.PASSPHRASE,
                      phrase.toCharArray(), null, null)) {
             CompactWriter writer = new CompactWriter(model, false, source);

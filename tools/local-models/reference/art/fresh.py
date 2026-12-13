@@ -39,6 +39,9 @@ def execute(command, data, cwd, expected=0):
         print(json.dumps(dict(phase_ms=timings)), flush=True)
     if result.returncode and result.stdout:
         raise ValueError('Output on failed trial')
+    if result.returncode == 5:
+        print(json.dumps(dict(expired=1, elapsed_ms=elapsed)), flush=True)
+        raise TimeoutError(f'Workspace expired after {elapsed} ms without output')
     if result.returncode != expected:
         raise RuntimeError(f'Expected trial exit {expected}, got {result.returncode} after {elapsed} ms')
     if expected:
@@ -69,8 +72,10 @@ def run(args):
         reader = b''.join(f.read_bytes() for f in sorted((root / 'reader').glob('*.class')))
     check_reader(reader)
     print(json.dumps(dict(reader_sha256=hashlib.sha256(reader).hexdigest(), probe=digest(probe),
-                          android=android)), flush=True)
+                          android=android, workspace=args.workspace)), flush=True)
     cp = dependencies() if not android else None
+
+    flags = ['--workspace'] if args.workspace else []
 
     def invoke(role, data, expected=0):
         name = 'Fresh' + role.title()
@@ -79,8 +84,10 @@ def run(args):
             art = (root / role / 'classes.dex', args.apk, None)
             with stage_android(serial, probe, model, art=art) as (_, adb, directory):
                 cmd = f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk {name}'
+                if args.workspace:
+                    cmd += ' --workspace'
                 return execute(adb + ['shell', '-T', cmd], data.hex().encode('ascii'), None, expected)
-        command = ['java', '-Xmx512m', '-cp', str(root / role) + os.pathsep + cp, name, probe, model]
+        command = ['java', '-Xmx512m', '-cp', str(root / role) + os.pathsep + cp, name, probe, model, *flags]
         with tempfile.TemporaryDirectory(dir=root) as cwd:
             return execute(command, data, cwd, expected)
 
@@ -127,5 +134,6 @@ if __name__ == '__main__':
     parser.add_argument('--scene', type=int, choices=range(12), default=0)
     parser.add_argument('--size', type=int, choices=range(1, 157), default=25, metavar='BYTES')
     parser.add_argument('--reuse', action='store_true', help='Reuse current public prediction rows for sender self-check only')
+    parser.add_argument('--workspace', action='store_true', help='Enforce the IME operation gate in the public processes')
     parser.add_argument('--negative', action='store_true')
     run(parser.parse_args())

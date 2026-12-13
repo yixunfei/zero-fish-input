@@ -4,11 +4,25 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import dev.zeroinput.security.message.MessageFailure;
+import dev.zeroinput.ime.core.stego.StegoOperationGate;
 
 /** One bounded public test request on stdin. No draft, password or message CLI options. */
 abstract class FreshTrial {
     final byte[] profile = PublicPredictor.unhex(Rules.DRAWING_PROFILE);
     String phrase;
+    private static final class Expired extends RuntimeException {}
+    private StegoOperationGate gate;
+    private long token;
+
+    final void checkpoint() {
+        if (gate != null && !gate.accepts(token)) throw new Expired();
+    }
+
+    final PublicPredictor predictor(String probe, String weights) throws IOException {
+        checkpoint();
+        return new PublicPredictor(probe, weights, this::checkpoint);
+    }
+
     private long last = System.nanoTime();
 
     final void measure(String phase) {
@@ -63,6 +77,8 @@ abstract class FreshTrial {
         return sections;
     }
 
+    abstract boolean isReader();
+
     abstract byte[] execute(DataInputStream input, String probe, String weights) throws Exception;
 
     static String document(DataInputStream input) throws IOException {
@@ -90,16 +106,33 @@ abstract class FreshTrial {
 
     final void run(String[] args) {
         try {
-            check(args.length == 0 || args.length == 2);
-            String probe = args.length == 0 ? "./probe" : args[0];
-            String weights = args.length == 0 ? "public.gguf" : args[1];
-            DataInputStream input = input(args.length == 0);
+            boolean timed = args.length > 0 && args[args.length - 1].equals("--workspace");
+            int paths = args.length - (timed ? 1 : 0);
+            check(paths == 0 || paths == 2);
+            String probe = paths == 0 ? "./probe" : args[0];
+            String weights = paths == 0 ? "public.gguf" : args[1];
+            DataInputStream input = input(paths == 0);
             byte[] id = new byte[16];
             input.readFully(id);
             phrase = "public trial " + PublicPredictor.hex(id);
+            if (timed) {
+                gate = new StegoOperationGate(() -> System.nanoTime() / 1_000_000);
+                gate.open();
+                token = Objects.requireNonNull(gate.begin());
+            }
             byte[] output = execute(input, probe, weights);
-            try { System.out.println(PublicPredictor.hex(output)); }
-            finally { Arrays.fill(output, (byte)0); }
+            try {
+                if (timed) {
+                    boolean result = isReader();
+                    var phase = result ? StegoOperationGate.Phase.RESULT : StegoOperationGate.Phase.PREVIEW;
+                    // The isolated judge consumes one public result. No editor or insertion path.
+                    if (!gate.complete(token, result) || !gate.consume(phase)) throw new Expired();
+                    check(!gate.consume(phase));
+                }
+                System.out.println(PublicPredictor.hex(output));
+            } finally { Arrays.fill(output, (byte)0); }
+        } catch (Expired limit) {
+            System.exit(5);
         } catch (CompactIntervals.Capacity limit) {
             System.exit(4);
         } catch (CancellationException cancelled) {

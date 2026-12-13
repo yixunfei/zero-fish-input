@@ -57,6 +57,15 @@ batch agreement there. The independent reader always regenerates its
 own predictions from visible text in a fresh process. Keep full replay
 as the default and report the two timings separately.
 
+Use `--workspace` to apply the existing IME operation gate to both public
+processes. The clock starts before checking the model. The gate is checked
+before probe requests and after closing the model. A running native batch
+may finish before cancellation takes effect. Expiry (exit 5) suppresses
+all output bytes. On success the test judge consumes the preview or result
+once and verifies a duplicate is denied. This tests the deadline and
+publication state only. It does not exercise actual editor binding, a model
+lease, the UI or a human review interval.
+
 Require a delivery record and successful exit. With `--negative`, also
 require four silent rejections (wrong credential, changed heading, body
 and tail), an injected one-step capacity limit and cancellation after the
@@ -65,8 +74,7 @@ exclude file staging. Phase times include model verification and first
 tokenization in preparation, inner and outer derivations in sealing, then
 generation, full self-check and receiver recovery. The per-run 100-second
 screen is a pilot measurement. P95 requires a separate series.
-This is a reference tool with a research timeout,
-outside the IME and its operation deadlines.
+Without `--workspace` only the outer reference timeout applies.
 
 ## Build
 

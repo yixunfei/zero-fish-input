@@ -8,6 +8,7 @@ import java.util.regex.*;
 /** Command pipe to the standalone one-thread reference model. Only public text enters this pipe. */
 final class PublicPredictor implements AutoCloseable {
     private final Process child;
+    private final Runnable checkpoint;
     private final BufferedReader replies;
     private final BufferedWriter requests;
     private final Map<Integer,byte[]> pieces = new HashMap<>();
@@ -57,16 +58,18 @@ final class PublicPredictor implements AutoCloseable {
     }
 
     PublicPredictor() throws IOException {
-        this("./probe", "public.gguf");
+        this("./probe", "public.gguf", () -> {});
     }
 
-    PublicPredictor(String probe, String weights) throws IOException {
+    PublicPredictor(String probe, String weights, Runnable checkpoint) throws IOException {
+        this.checkpoint = checkpoint;
         child = new ProcessBuilder(probe, weights).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         replies = new BufferedReader(new InputStreamReader(child.getInputStream(), StandardCharsets.US_ASCII));
         requests = new BufferedWriter(new OutputStreamWriter(child.getOutputStream(), StandardCharsets.US_ASCII));
     }
 
     private void send(String line) throws IOException {
+        if (!line.equals("Q")) checkpoint.run();
         require(line.length() < 32772);
         requests.write(line);
         requests.write('\n');

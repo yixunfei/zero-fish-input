@@ -75,6 +75,13 @@ class FreshReceiptTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     fresh.judge(lambda *_: next(results), 0, 1, False)
 
+    def test_expired_workspace_never_delivers_or_counts_as_invalid_input(self):
+        for output, error in ((b'', TimeoutError), (b'00\n', ValueError)):
+            result = subprocess.CompletedProcess([], 5, output)
+            with patch.object(subprocess, 'run', return_value=result), redirect_stdout(io.StringIO()):
+                with self.assertRaises(error):
+                    fresh.execute([], b'', None, 2)
+
     def test_bounds_and_canonical_output_including_failure(self):
         key = bytes(16)
         for message in (b'', bytes(157)):
