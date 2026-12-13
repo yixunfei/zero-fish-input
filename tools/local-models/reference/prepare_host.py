@@ -32,16 +32,23 @@ def classpath(home):
     return os.pathsep.join(map(str, entries))
 
 
-def prepare(output, home):
+def prepare(output, home, *, drawing=False):
     dependencies = classpath(home.resolve())
-    records = json.loads((HERE.parent / 'fixtures/mandarin-context-v1.json').read_bytes())
+    if drawing:
+        dependencies += os.pathsep + str(ROOT / 'ime-core/build/tmp/kotlin-classes/debug')
+        sources = [ROOT / 'tools/themed-verse/CompactSevenReview.java', HERE / 'PublicCompact.java']
+        fixture = 'compact-mandarin-context-v1.json'
+    else:
+        sources = [HERE / 'PublicContext.java']
+        fixture = 'mandarin-context-v1.json'
+    records = json.loads((HERE.parent / 'fixtures' / fixture).read_bytes())
     raw = '\n\n'.join(item['text'] for item in records).encode()
-    public_sections(raw)
+    public_sections(raw, drawing=drawing)
     output.mkdir(parents=True, exist_ok=False)
     classes = output / 'classes'
     classes.mkdir()
     subprocess.run(['javac', '-proc:none', '-encoding', 'UTF-8', '-cp', dependencies,
-                    '-d', classes, HERE / 'PublicContext.java'], check=True, timeout=60)
+                    '-d', classes, *sources], check=True, timeout=60)
     (output / 'carrier.txt').write_bytes(raw)
     print(str(classes.resolve()) + os.pathsep + dependencies)
 
@@ -49,6 +56,7 @@ def prepare(output, home):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--drawing', action='store_true', help='Select only the compact public drawing questions')
     parser.add_argument('--gradle-home', type=Path, default=Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle')))
     args = parser.parse_args()
-    prepare(args.output, args.gradle_home)
+    prepare(args.output, args.gradle_home, drawing=args.drawing)

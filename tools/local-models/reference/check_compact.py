@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from prepare_host import HERE, ROOT, classpath
 import compact_answer_reference as compact
 import context_question_reference as context
-from context_trace import RecordedPath, trace_digest
+from context_trace import RecordedPath, verify as verify_trace
 from test_locked_answer_reference import PublicRows, Replay, SOURCES, REPLIES
 
 
@@ -20,16 +20,14 @@ SAMPLE = b'public sectioned password'
 
 
 def verify_recorded_context(derive, authenticate, open_rust):
-    """Use the public replay only. Reconstruct the wire and salt before checking any sender-side expectation."""
+    """Check the same public trace as the device runner, then independently rebuild its text."""
     records = json.loads((HERE.parent / 'fixtures/compact-mandarin-context-v1.json').read_bytes())
-    if trace_digest(records) != '35fe44bb25717283f08a3ae3bfd5fe700ddec5137c9ba0b12169f8badbe8d6ad':
-        raise ValueError('Changed public context trace')
     text = '\n\n'.join(item['text'] for item in records)
     openings = tuple(context.receiver_cues(text))
-    reader = RecordedPath(records)
     recovered = {}
 
-    def check(binding, wire):
+    def check(data):
+        binding, wire = data[:32], data[32:]
         digest = authenticate(binding, wire)
         if digest != sha256(SAMPLE).digest() or open_rust(binding, wire) != SAMPLE:
             raise ValueError('Public payload mismatch')
@@ -40,9 +38,7 @@ def verify_recorded_context(derive, authenticate, open_rust):
         recovered['salt'] = salt
         return derive(salt)
 
-    compact._decode(text, reader, compact.CONTEXT_PROFILE, reader.replay, root, check)
-    if sha256(recovered['wire']).hexdigest() != '9ffb7b0f19967334227fcf0b6b316c0941939324bb6567d35c443223a9a1181b':
-        raise ValueError('Unexpected authenticated public wire')
+    verify_trace(records, root, check, drawing=True)
 
     def seal(binding):
         if binding != recovered['binding']:

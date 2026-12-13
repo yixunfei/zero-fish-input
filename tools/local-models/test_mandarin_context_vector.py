@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import context_question_reference as context
 import context_trace as trace
@@ -140,3 +141,36 @@ class MandarinContextVectorTest(unittest.TestCase):
                         line + 'DONE -1\n', line + done.rstrip(), 'a' * 32774 + '\n'):
             with self.assertRaises(ValueError):
                 pipe(invalid).replay_rows(1, (4, 7))
+
+
+class DrawingReplayTest(unittest.TestCase):
+    def setUp(self):
+        self.records = json.loads(TRACE.with_name('compact-mandarin-context-v1.json').read_bytes())
+        self.raw = '\n\n'.join(item['text'] for item in self.records).encode()
+
+    def test_only_the_explicit_drawing_profile_accepts_the_unchanged_drawing_carrier(self):
+        self.assertEqual(trace.public_sections(self.raw, drawing=True),
+                         tuple(item['text'] for item in self.records))
+        with self.assertRaises(ValueError):
+            trace.public_sections(self.raw)
+        other = json.loads(TRACE.read_bytes())
+        original = '\n\n'.join(item['text'] for item in other).encode()
+        for wrong in (original, self.raw[:-1], self.raw + b'\n', self.raw.replace(b'/7 ', b'/8 ')):
+            with self.subTest(size=len(wrong)), self.assertRaises(ValueError):
+                trace.public_sections(wrong, drawing=True)
+        with patch.object(trace.compact, 'CONTEXT_PROFILE', bytes.fromhex(trace.PROFILE)):
+            with self.assertRaisesRegex(ValueError, 'matching profile'):
+                trace.verify(self.records, self.fail, self.fail, drawing=True)
+
+    def test_frequency_drift_and_reordered_sections_never_reach_the_credential(self):
+        with self.assertRaisesRegex(ValueError, 'frozen trace'):
+            trace.verify(self.records, self.fail, self.fail)
+        with self.assertRaisesRegex(ValueError, 'frozen trace'):
+            trace.verify(self.records[::-1], self.fail, self.fail, drawing=True)
+        # The last prediction is part of the ABI comparison even when it carries no bits.
+        row = self.records[-1]['rows'][-1]
+        first, second = [cell for cell in row if cell[1] > 1][:2]
+        first[1] += 1
+        second[1] -= 1
+        with self.assertRaisesRegex(ValueError, 'frozen trace'):
+            trace.verify(self.records, self.fail, self.fail, drawing=True)

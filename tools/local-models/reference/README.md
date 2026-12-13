@@ -1,8 +1,9 @@
-# Android replay of the public Mandarin vector
+# Android replay of public Mandarin vectors
 
-This standalone experiment checks the [frozen Mandarin context vector](../interval-reference.md#frozen-mandarin-context-vector).
-It accepts one rejected public calibration sample. Its text fails factual
-review. A successful run only shows agreement for that sample. The probe,
+This standalone experiment checks either the [frozen Mandarin context vector](../interval-reference.md#frozen-mandarin-context-vector)
+or the [compact drawing questions](../interval-reference.md#compact-public-answers-from-the-visible-question).
+Both public samples failed factual review. A successful run shows agreement
+for the selected sample only. The probe,
 credential fixture and reference kernels stay out of the application.
 
 ## Build
@@ -87,11 +88,36 @@ expected 25 public bytes and reject the wrong password and changed tag
 before the host prints a result. No test accepts a user password or draft.
 Keep physical device results separate from CPU emulation.
 
+### Compact drawing questions on Android
+
+Use the same model and executable. Select `--drawing` explicitly in
+both commands. The host builds the compact verifier with the Debug
+classes from `security` and `ime-core`. The fresh output directory
+contains only the compiled verifier and a 3,002-byte visible document.
+Keep the original profile and this one separate. Neither mode attempts
+to recognize or try the other carrier.
+
+```powershell
+./gradlew.bat :security:testDebugUnitTest :ime-core:compileDebugKotlin --offline --no-parallel
+$drawingCp = python -I -S -B "$ref/prepare_host.py" "$out/drawing" --drawing
+python -I -S -B "$ref/replay.py" --drawing --serial $serial --probe "$out/probe" `
+    --model $model --carrier "$out/drawing/carrier.txt" --classpath $drawingCp
+```
+
+Expect eight sections, 410 predictions and zero explicit stops.
+The expected trace digest is
+`35fe44bb25717283f08a3ae3bfd5fe700ddec5137c9ba0b12169f8badbe8d6ad`.
+The final prediction of each section is included even when it carries
+no bits. After the trace matches, the compact reader must recover the
+88-byte envelope and pass the public JVM checks for 25 bytes, including
+rejection of changed binding, wrong passphrase and damaged tag. The
+runner prints a JSON report only after all checks succeed.
+
 ## Compact envelope calibration on the host
 
 This separate experiment uses synthetic rows and a recorded public CPU
-trace. Build the Debug
-classes for `security` and `ime-core` first. Use the same Gradle user home
+trace. Build the Debug classes for `security` and `ime-core` first.
+Use the same Gradle user home
 and a local Rust toolchain with the locked dependencies already cached.
 
 ```powershell

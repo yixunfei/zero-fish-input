@@ -1873,6 +1873,16 @@ The [offline checker](reference/README.md#compact-envelope-calibration-on-the-ho
 also opens the recovered wire in Rust and the JVM and verifies byte-exact
 reconstruction of the carrier. It requires no sender draft.
 
+The [Android replay](reference/README.md#compact-drawing-questions-on-android)
+recomputed the eight sections on an offline API 29 x86_64 emulator.
+The Android ARM64 reference executable ran separately under CPU emulation.
+Both matched the frozen digest over all 410 conditioned predictions,
+including unused alternatives and the eight terminal rows. Neither run
+produced an explicit model stop. The host JVM authenticated the same
+88-byte envelope in each case and rejected the wrong passphrase, changed
+binding and damaged tag. These are reference results for one public
+sample. Physical ARM64 interoperability remains unverified.
+
 The sample fails review. All eight openings survived, including the name,
 date, issue number and URL. In section six the question specified
 watercolour but the answer introduced gouache and oil paint. The first

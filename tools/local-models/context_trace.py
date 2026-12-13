@@ -1,8 +1,9 @@
-"""Live receiver checks for one fixed, public Mandarin calibration vector."""
+"""Live receiver checks for fixed public Mandarin calibration vectors."""
 
 from hashlib import sha256
 import json
 
+import compact_answer_reference as compact
 import context_question_reference as context
 import interval_reference as codec
 import rolling_section_reference as rolling
@@ -16,11 +17,17 @@ BASE = context.predictor_fingerprint(context.QWEN_BASE)
 PROFILE = '408ed546cf6b86b2fb5f022976f7b646002885fb0bd4e97bc089ce0035a66e21'
 ENVELOPE = '9b4f3a6a6fb0c6d3ead334b585a2f0f6e9e8e88847ab609e1793c9e65cb1368a'
 PAYLOAD = '54e37ee8d6b2006576595054a48b4b06596fca515a11d7d78be6740004404891'
+DRAWING_CARRIER = '25d47589a0a28971b02d1b9d1d9d223752d9558dda9acfe8de99ceb3f16a6c0c'
+DRAWING_TRACE = '35fe44bb25717283f08a3ae3bfd5fe700ddec5137c9ba0b12169f8badbe8d6ad'
+DRAWING_PROFILE = '675015319060bc24ba257b155e4178218bd8f1f5a0954ebed1eab750a6eefc8c'
+DRAWING_ENVELOPE = '9ffb7b0f19967334227fcf0b6b316c0941939324bb6567d35c443223a9a1181b'
 
 
-def public_sections(raw):
+def public_sections(raw, *, drawing=False):
     """No sender-owned material, alternative carriers or user credentials are accepted."""
-    if sha256(raw).hexdigest() != CARRIER or rolling.sized_profile_for(BASE, PARTS).hex() != PROFILE:
+    profile = compact.CONTEXT_PROFILE if drawing else rolling.sized_profile_for(BASE, PARTS)
+    if (sha256(raw).hexdigest() != (DRAWING_CARRIER if drawing else CARRIER)
+            or profile.hex() != (DRAWING_PROFILE if drawing else PROFILE)):
         raise ValueError('Expected the public Mandarin carrier and its matching profile')
     text = raw.decode('utf8')
     context.receiver_cues(text)
@@ -49,28 +56,39 @@ def trace_digest(records):
     return sha256(json.dumps(records, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
 
 
-def verify(records, derive, authenticate):
+def verify(records, derive, authenticate, *, drawing=False):
     """Compare live model output before invoking the public JVM credential oracle."""
-    if trace_digest(records) != TRACE:
+    expected_trace = DRAWING_TRACE if drawing else TRACE
+    expected_envelope = DRAWING_ENVELOPE if drawing else ENVELOPE
+    if trace_digest(records) != expected_trace:
         raise ValueError('The public replay differs from the frozen trace')
     carrier = '\n\n'.join(item['text'] for item in records)
-    public_sections(carrier.encode())
+    public_sections(carrier.encode(), drawing=drawing)
     reader = RecordedPath(records)
 
-    def check(wire, salt, profile, source):
-        if profile.hex() != PROFILE or sha256(wire).hexdigest() != ENVELOPE:
+    def check(binding, wire):
+        if sha256(wire).hexdigest() != expected_envelope:
             raise ValueError('Unexpected public envelope')
-        cover = sha256(b'ZeroInput public password envelope fixture v1\0' + profile + salt + source).hexdigest()
-        digest = authenticate(cover.encode('ascii') + wire)
+        digest = authenticate(binding + wire)
         if digest != bytes.fromhex(PAYLOAD):
             raise ValueError('Public message verification failed')
         return digest
 
-    restored = rolling.decode_sized(carrier, BASE, derive, reader, check, parts=PARTS, replay=reader.replay)
-    return dict(profile=PROFILE, carrier_sha256=CARRIER, trace_sha256=TRACE,
+    def check_sized(wire, salt, profile, source):
+        if profile.hex() != PROFILE:
+            raise ValueError('Unexpected public profile')
+        cover = sha256(b'ZeroInput public password envelope fixture v1\0' + profile + salt + source).hexdigest()
+        return check(cover.encode('ascii'), wire)
+
+    if drawing:
+        restored = compact._decode(carrier, reader, compact.CONTEXT_PROFILE, reader.replay, derive, check)
+    else:
+        restored = rolling.decode_sized(carrier, BASE, derive, reader, check_sized, parts=PARTS, replay=reader.replay)
+    return dict(profile=DRAWING_PROFILE if drawing else PROFILE, carrier_sha256=sha256(carrier.encode()).hexdigest(),
+                trace_sha256=expected_trace,
                 rows=sum(len(item['rows']) for item in records),
                 stops=sum(item['rows'].count('end') for item in records),
-                envelope_sha256=ENVELOPE, payload_sha256=restored.hex())
+                envelope_sha256=expected_envelope, payload_sha256=restored.hex())
 
 
 class RecordedPath:

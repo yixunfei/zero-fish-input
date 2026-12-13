@@ -25,17 +25,19 @@ def digest(path):
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
-def oracle(classpath, operation, data):
-    result = subprocess.run(['java', '-cp', classpath, 'PublicContext', operation], input=data,
+def oracle(classpath, operation, data, *, drawing=False):
+    target = 'PublicCompact' if drawing else 'PublicContext'
+    args = ['25'] if drawing and operation == 'check' else []
+    result = subprocess.run(['java', '-cp', classpath, target, operation, *args], input=data,
                             capture_output=True, timeout=60)
     if result.returncode or len(result.stdout) != 32:
         raise ValueError('Public JVM credential check failed')
     return result.stdout
 
 
-def verify(records, classpath):
-    return trace.verify(records, lambda salt: oracle(classpath, 'derive', salt),
-                        lambda envelope: oracle(classpath, 'check', envelope))
+def verify(records, classpath, *, drawing=False):
+    return trace.verify(records, lambda salt: oracle(classpath, 'derive', salt, drawing=drawing),
+                        lambda envelope: oracle(classpath, 'check', envelope, drawing=drawing), drawing=drawing)
 
 
 class Probe:
@@ -160,15 +162,17 @@ def main():
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--carrier', type=Path, required=True)
     parser.add_argument('--classpath', required=True)
+    parser.add_argument('--drawing', action='store_true', help='Select only the compact public drawing questions')
     args = parser.parse_args()
     with args.carrier.open('rb') as source:
-        visible = trace.public_sections(source.read(6612))
+        visible = trace.public_sections(source.read(6612), drawing=args.drawing)
     records = []
     with android_probe(args.serial, args.probe, args.model) as (abi, reader):
         for section in visible:
             records.append(trace.capture_section(reader, section))
             print(f'Completed section {len(records)}/{len(visible)}', file=sys.stderr, flush=True)
-    print(json.dumps(dict(abi=abi, probe_sha256=digest(args.probe), **verify(records, args.classpath))))
+    report = verify(records, args.classpath, drawing=args.drawing)
+    print(json.dumps(dict(abi=abi, probe_sha256=digest(args.probe), **report)))
 
 
 if __name__ == '__main__':
