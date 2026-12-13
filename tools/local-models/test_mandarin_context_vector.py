@@ -2,10 +2,16 @@
 
 from hashlib import sha256
 import json
+import io
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 import context_question_reference as context
+import context_trace as trace
+from context_trace import RecordedPath
+from reference.replay import Probe
+from test_context_question_reference import Replay, ROW, SOURCES
 import focused_question_reference as focused
 import interval_reference as codec
 import mandarin_source_reference as mandarin
@@ -16,49 +22,6 @@ from topic_continuation_reference import PAIRED_PART_BYTES as PARTS
 
 BASE = context.predictor_fingerprint(context.QWEN_BASE)
 TRACE = Path(__file__).parent / 'fixtures/mandarin-context-v1.json'
-
-
-class RecordedPath:
-    """Only the observed public token path exists. No fallback to another section or prompt."""
-
-    def __init__(self, sections):
-        self.pieces = {}
-        self.tokens = {}
-        self.predictions = {}
-        self.paths = {}
-        for item in sections:
-            prefix, body = tuple(item['prefix']), tuple(item['body'])
-            text = item['text']
-            raw = text.encode()
-            offset = 0
-            for token, width in zip(prefix + body, item['widths'], strict=True):
-                piece = raw[offset:offset + width]
-                if width <= 0 or self.pieces.setdefault(token, piece) != piece:
-                    raise ValueError('Inconsistent public token rendering')
-                offset += width
-            if offset != len(raw) or not self.render(prefix).endswith(codec.PARAGRAPH_BREAK):
-                raise ValueError('Invalid token boundaries')
-            self.tokens[self.render(prefix)] = prefix
-            self.tokens[text] = prefix + body
-            self.paths[prefix, body] = item['rows']
-            for index, row in enumerate(item['rows']):
-                self.predictions[prefix + body[:index]] = None if row == 'end' else row
-
-    def render(self, tokens):
-        return b''.join(self.pieces[token] for token in tokens).decode()
-
-    def tokenize(self, text):
-        return self.tokens[text]
-
-    def replay(self, prefix, body):
-        for row in self.paths[prefix, body]:
-            yield (None, True) if row == 'end' else (row, False)
-
-    def predict(self, prefix):
-        return self.predictions[prefix]
-
-    def natural_end(self, prefix):
-        return self.predictions[prefix] is None
 
 
 class MandarinContextVectorTest(unittest.TestCase):
@@ -117,3 +80,61 @@ class MandarinContextVectorTest(unittest.TestCase):
         self.assertEqual(mandarin.review_surface(self.carrier, openings), ((8, 'new-marking'),))
         with self.assertRaisesRegex(ValueError, 'Flagged'):
             context.check_candidate(self.carrier, openings)
+
+    def test_live_check_binds_every_interval_before_requesting_the_public_credential(self):
+        raw = self.carrier.encode()
+        self.assertEqual(trace.public_sections(raw), tuple(s['text'] for s in self.sections))
+        for wrong in (raw[:-1], raw + b'\n', raw.replace(b'\n', b'\r\n')):
+            with self.assertRaises(ValueError):
+                trace.public_sections(wrong)
+        derive = {self.salt: self.root}.__getitem__
+        expected = self.cover.encode() + self.envelope
+        report = trace.verify(self.sections, derive, {expected: bytes.fromhex(trace.PAYLOAD)}.__getitem__)
+        self.assertEqual((report['rows'], report['stops']), (733, 7))
+        with self.assertRaisesRegex(ValueError, 'verification failed'):
+            trace.verify(self.sections, derive, lambda _: bytes(32))
+
+        def unexpected(*_):
+            self.fail('A different trace must not reach the credential oracle')
+
+        # Perturb a *non-selected* interval, preserving total mass and the observed token.
+        row = self.sections[0]['rows'][0]
+        token = self.sections[0]['body'][0]
+        larger, smaller = [cell for cell in row if cell[0] != token and cell[1] > 1][:2]
+        larger[1] += 1
+        smaller[1] -= 1
+        with self.assertRaisesRegex(ValueError, 'frozen trace'):
+            trace.verify(self.sections, unexpected, unexpected)
+
+    def test_section_probe_reconstructs_one_visible_turn_and_checks_every_piece(self):
+        reader = Replay()
+        text = SOURCES[0] + codec.PARAGRAPH_BREAK + '甲。'
+        item = trace.capture_section(reader, text)
+        self.assertEqual(len(reader.prompts), 1)
+        self.assertEqual(item['body'], reader.tokenize('甲。'))
+        self.assertEqual(sum(item['widths']), len(text.encode()))
+        self.assertEqual(len(item['rows']), 3)
+        reader.render_raw = lambda _: b'?'
+        with self.assertRaisesRegex(ValueError, 'token rendering'):
+            trace.capture_section(reader, text)
+        reader.plain_profile = bytes(32)
+        with self.assertRaisesRegex(ValueError, 'profile'):
+            trace.capture_section(reader, text)
+        self.assertEqual(len(reader.prompts), 1)
+
+    def test_complete_probe_batch_must_arrive_before_token_requests(self):
+        def pipe(reply):
+            return Probe(SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(reply.encode())))
+
+        line = 'ROW 1 OK ' + ' '.join(ROW) + '\n'
+        done = 'DONE 78\n'
+        reader = pipe(line + done + 'OK e794b2\n')
+        self.assertEqual(reader.replay_rows(1, (4, 7)), [list(ROW)])
+        self.assertEqual(reader.render((7,)), '甲')
+        self.assertEqual(reader.process.stdin.getvalue(), b'B batch32 1 4 7\nR 7\n')
+        with self.assertRaises(ValueError):
+            reader.trusted('untrusted input')
+        for invalid in (done, line, line + line + done, line.replace('ROW 1', 'ROW 0') + done,
+                        line + 'DONE -1\n', line + done.rstrip(), 'a' * 32774 + '\n'):
+            with self.assertRaises(ValueError):
+                pipe(invalid).replay_rows(1, (4, 7))

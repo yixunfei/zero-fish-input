@@ -1641,6 +1641,11 @@ gate. Keep both samples out of the held-out set.
 
 ### Frozen Mandarin context vector
 
+The [live Android check](reference/README.md) rebuilds the prediction
+rows from the visible carrier with the pinned Qwen3-0.6B CPU reference.
+It checks the full ordered trace, including unselected alternatives,
+before invoking the existing JVM credential implementation.
+
 The [public trace](fixtures/mandarin-context-v1.json) records the eight
 sections of the rejected calibration sample above. It is a transport
 regression fixture. Rejoin the visible `text` fields with two LF characters.

@@ -113,32 +113,40 @@ def validate_row(raw):
         seen.add(token)
 
 
+def replay_section(model, prefix, body):
+    """Recompute one visible section on an independent public reference session."""
+    if model.plain_profile != QWEN_BASE:
+        raise ValueError('Expected the matching public Qwen3 profile')
+    front = model.render(prefix)
+    opening = front.removesuffix(PARAGRAPH_BREAK)
+    if opening == front:
+        raise ValueError('Unrecognized public opening')
+    prompt = situation(opening) + focused.question(opening)
+    header = (model.trusted(SYSTEM) + model.tokenize(STYLE) + model.trusted(USER)
+              + model.tokenize(prompt) + model.trusted(ASSISTANT))
+    if not header or len(header) + len(body) >= 2048:
+        raise ValueError('Outside the public prediction window')
+    guard = source_guard(opening)
+    # Prediction at the last prompt token selects the first answer token.
+    predictions = model.replay_rows(len(header) - 1, header + body)
+    visible = b''
+    for index, raw in zip(range(len(body) + 1), predictions, strict=True):
+        validate_row(raw)
+        if index:
+            visible += model.render_raw((body[index - 1],))
+        row = condition_row(prefix + body[:index], front.encode(), visible,
+                            raw, model.tokenize_raw, model.render_raw, guard=guard, allow_forced=True)
+        yield row, raw[0] == 'end=1'
+
+
 def decode_fixture(carrier, model, root_for_salt, authenticate):
     """Read the fixed public experiment. The model supplies the tokenizer and causal replay only."""
     if model.plain_profile != QWEN_BASE:
         raise ValueError('Expected the matching public Qwen3 profile')
-    prompts = receiver_cues(carrier)
+    receiver_cues(carrier)  # Validate the complete set, including duplicate questions, before inference.
 
     def replay(prefix, body):
-        front = model.render(prefix)
-        opening = front.removesuffix(PARAGRAPH_BREAK)
-        if opening == front or opening not in prompts:
-            raise ValueError('Unrecognized public opening')
-        header = (model.trusted(SYSTEM) + model.tokenize(STYLE) + model.trusted(USER)
-                  + model.tokenize(prompts[opening]) + model.trusted(ASSISTANT))
-        if not header or len(header) + len(body) >= 2048:
-            raise ValueError('Outside the public prediction window')
-        guard = source_guard(opening)
-        # Prediction at the last prompt token selects the first answer token.
-        predictions = model.replay_rows(len(header) - 1, header + body)
-        visible = b''
-        for index, raw in zip(range(len(body) + 1), predictions, strict=True):
-            validate_row(raw)
-            if index:
-                visible += model.render_raw((body[index - 1],))
-            row = condition_row(prefix + body[:index], front.encode(), visible,
-                                raw, model.tokenize_raw, model.render_raw, guard=guard, allow_forced=True)
-            yield row, raw[0] == 'end=1'
+        return replay_section(model, prefix, body)
 
     return rolling.decode_sized(carrier, predictor_fingerprint(QWEN_BASE), root_for_salt, model, authenticate,
                                 parts=PAIRED_PART_BYTES, replay=replay)
