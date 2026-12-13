@@ -1883,6 +1883,28 @@ lead is supplied or moved. The profile fingerprint is
 The receiver requires an exact profile match and never tries another
 prompt layout after a failure.
 
+The [compact boundary vectors](fixtures/compact-context-boundaries-v1.json)
+exercise this transport with a four-choice synthetic predictor. They freeze
+one outer salt, Rust envelope and carrier digest at each of seven lengths.
+The sender reconstructs the eight public openings from the test corpus.
+The [isolated receiver](reference/read_synthetic.py) reads only the visible
+document and uses the fixed public test credential. The interval layer
+recovers the outer salt and one-byte wire length. The JVM accepts only
+88, 152 or 216 wire bytes, authenticates the complete frame and then reads
+the two-byte payload length inside it. Only the sender and the outer test
+harness know the expected length. A successful receipt returns a digest
+of the verified public sample. See the [host check](reference/README.md#compact-envelope-calibration-on-the-host)
+for the independent process and failure cases.
+
+The visible carrier and unauthenticated size byte are untrusted. The
+receiver bounds input before tokenization and rejects any unrecognized
+size class. Changing a visible time can leave every synthetic prediction
+unchanged, so the authenticated binding must still cover the ordered
+openings. The size class remains observable to a reader with the public
+fixture credential. A separate interpreter tests data dependencies and
+does not sandbox the host. The fixed credential and digest output are
+for public test data only.
+
 On Windows x86_64 the Qwen3-0.6B CPU sender used 402 predictions in
 244 seconds to carry the 88-byte envelope for 25 public bytes. The
 visible document occupied 3,002 UTF-8 bytes. An independent receiver

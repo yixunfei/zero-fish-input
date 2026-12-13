@@ -3,10 +3,10 @@ import unittest
 import context_question_reference as context
 import focused_question_reference as focused
 import rolling_section_reference as rolling
-from model_interval_rows import probability_row
+from reference.synthetic_rows import ROW, Replay
 from test_focused_question_reference import QUESTIONS, REPLIES, document
 from test_paired_question_reference import OPENINGS, PublicQuestionRows
-from test_sectioned_reference import Model, PAYLOAD, PROFILE, SALT, frame, public_root, verify
+from test_sectioned_reference import PAYLOAD, PROFILE, SALT, frame, public_root, verify
 from topic_continuation_reference import PAIRED_PART_BYTES as PARTS
 
 
@@ -15,30 +15,6 @@ SCENES = (
     '大家在做纸艺作品。', '手工课快结束了。', '大家共用工具。', '我正收拾画笔。',
 )
 SOURCES = tuple(a + b + c for a, b, c in zip(OPENINGS, SCENES, QUESTIONS, strict=True))
-CHOICES = tuple((ord(token), 0 if token == '。' else -12) for token in '。丙乙甲')
-ROW = ('end=0', *(f'{token}={delta}' for token, delta in CHOICES),
-       *(f'{token}=-20' for token in range(33, 93)))
-
-
-class Replay(Model):
-    plain_profile = context.QWEN_BASE
-    trusted = staticmethod(Model.tokenize)
-    tokenize_raw = staticmethod(lambda raw: Model.tokenize(raw.decode()))
-    predict = staticmethod(lambda _: probability_row(CHOICES))
-
-    @staticmethod
-    def render_raw(tokens):
-        if len(tokens) != 1:
-            raise AssertionError('Expected exactly one token per piece lookup')
-        return Model.render(tokens).encode()
-
-    def __init__(self, extra=0):
-        self.extra = extra
-        self.prompts = []
-
-    def replay_rows(self, first, tokens):
-        self.prompts.append(self.render(tokens[:first + 1]))
-        return (ROW for _ in range(len(tokens) - first + self.extra))
 
 
 class ContextQuestionTest(unittest.TestCase):

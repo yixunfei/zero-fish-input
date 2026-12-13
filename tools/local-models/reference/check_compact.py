@@ -5,7 +5,9 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from prepare_host import HERE, ROOT, classpath
@@ -19,6 +21,64 @@ from test_locked_answer_reference import PublicRows, Replay, SOURCES, REPLIES
 
 PHRASE = b'public calibration passphrase v1'
 SAMPLE = b'public sectioned password'
+LENGTHS = (1, 25, 28, 29, 92, 93, 156)
+
+
+def isolated_check(cp, carrier, expected):
+    # The sender's salt, source text, packet length and fixture file are absent from the arguments.
+    result = subprocess.run([sys.executable, '-I', '-S', '-B', HERE / 'read_synthetic.py', cp],
+                            input=carrier, capture_output=True, timeout=150)
+    if expected is None:
+        if result.returncode != 1 or result.stdout or result.stderr:
+            raise ValueError('Expected silent rejection of the modified public carrier')
+    elif result.returncode or result.stdout != expected:
+        raise ValueError('Unexpected isolated public recovery result')
+
+
+def verify_boundaries(cp, java, pipe):
+    fixture = json.loads((HERE.parent / 'fixtures/compact-context-boundaries-v1.json').read_bytes())
+    if fixture['profile'] != compact.CONTEXT_PROFILE.hex():
+        raise ValueError('Wrong public context profile')
+
+    def derive(salt):
+        return java(salt, 'derive')
+
+    for length, case in zip(LENGTHS, fixture['cases'], strict=True):
+        message = (SAMPLE * 7)[:length]
+        size = compact.envelope_size(length)
+        wire = bytes.fromhex(case['wire'])
+        if case['length'] != length or len(wire) != size:
+            raise ValueError('Invalid frozen public boundary')
+        frozen = compact.encode_context(SOURCES, PublicRows(), bytes.fromhex(case['salt']), derive,
+                                        lambda _: wire).encode()
+        if sha256(frozen).hexdigest() != case['carrier_sha256']:
+            raise ValueError('Changed public boundary carrier')
+        isolated_check(cp, frozen, sha256(message).digest())
+
+        def seal(binding):
+            fresh = java(binding, 'seal', str(length))
+            compact.validate_wire(fresh)
+            if len(fresh) != size or pipe('open', binding, fresh) != message:
+                raise ValueError('Fresh JVM envelope disagrees with the Rust reader')
+            return fresh
+
+        fresh = compact.encode_context(SOURCES, PublicRows(), secrets.token_bytes(16), derive, seal).encode()
+        isolated_check(cp, fresh, sha256(message).digest())
+        if length in (28, 92, 156):
+            # Alter a visible fact. The synthetic rows stay fixed, so only the binding changes.
+            if frozen.count(b'14:20') != 1:
+                raise ValueError('Expected one public time')
+            isolated_check(cp, frozen.replace(b'14:20', b'14:21'), None)
+        if length == 156:
+            isolated_check(cp, frozen[:-1], None)
+            isolated_check(cp, frozen + b'\n', None)
+            # Keep the interval mapping valid so the wrong public credential reaches authentication.
+            def wrong_credential(binding):
+                return pipe('seal', binding, message, phrase=b'public calibration passphrase v2')
+
+            wrong = compact.encode_context(SOURCES, PublicRows(), secrets.token_bytes(16), derive, wrong_credential)
+            isolated_check(cp, wrong.encode(), None)
+        print(f'Isolated receipt of {length} bytes in {size}-byte frozen and fresh envelopes', flush=True)
 
 
 def verify_recorded_context(derive, authenticate, open_rust, *, botanical=False):
@@ -64,10 +124,18 @@ def verify_recorded_context(derive, authenticate, open_rust, *, botanical=False)
 def verify(cp, rust):
     def java(data, *args):
         return subprocess.run(['java', '-cp', cp, 'PublicCompact', *args], input=data, check=True,
-                              stdout=subprocess.PIPE, timeout=60).stdout
+                              capture_output=True, timeout=60).stdout
 
-    def pipe(operation, binding, data):
-        return subprocess.run([rust, operation, 'passphrase'], input=PHRASE + binding + data, check=True,
+    def reject(data, *args):
+        try:
+            java(data, *args)
+        except subprocess.CalledProcessError as failure:
+            if failure.returncode == 1 and not failure.stdout:
+                return
+        raise ValueError('Expected the public JVM checker to fail without output')
+
+    def pipe(operation, binding, data, *, phrase=PHRASE):
+        return subprocess.run([rust, operation, 'passphrase'], input=phrase + binding + data, check=True,
                               stdout=subprocess.PIPE, timeout=30).stdout
 
     def require(condition):
@@ -77,6 +145,15 @@ def verify(cp, rust):
     fixture = json.loads((HERE.parent / 'fixtures/compact-public-answers-v1.json').read_bytes())
     require(fixture['profile'] == compact.PROFILE.hex() and fixture['length'] == len(SAMPLE))
     binding = bytes.fromhex(fixture['binding'])
+    valid = binding + bytes.fromhex(fixture['wire'])
+    reject(valid, 'check', str(len(SAMPLE)))
+    reject(valid[:-1], 'check')
+    reject(valid + b'\0', 'check')
+    reject(valid[:-1] + bytes([valid[-1] ^ 1]), 'check')
+    reject(binding + pipe('seal', binding, SAMPLE, phrase=b'public calibration passphrase v2'), 'check')
+    reject(binding + pipe('seal', binding, b'X' * len(SAMPLE)), 'check')
+    reject(binding, 'seal', '0')
+    reject(binding, 'seal', '157')
 
     def seal(context):
         require(context == binding)
@@ -86,7 +163,7 @@ def verify(cp, rust):
         return java(salt, 'derive')
 
     def authenticate(context, wire):
-        return java(context + wire, 'check', str(len(SAMPLE)))
+        return java(context + wire, 'check')
 
     text = compact.encode_fixture(SOURCES, REPLIES, PublicRows(), bytes.fromhex(fixture['salt']), derive, seal)
     require(sha256(text.encode()).hexdigest() == fixture['carrier_sha256'])
@@ -95,19 +172,20 @@ def verify(cp, rust):
     for botanical in (False, True):
         verify_recorded_context(derive, authenticate, lambda source, wire: pipe('open', source, wire),
                                 botanical=botanical)
-    for length in (1, 25, 28, 29, 92, 93, 156):
+    verify_boundaries(cp, java, pipe)
+    for length in LENGTHS:
         message = (SAMPLE * 7)[:length]
         rust_wire = pipe('seal', binding, message)
-        jvm_wire = java(binding, 'seal', str(length))
-        require(len(rust_wire) == len(jvm_wire) == compact.envelope_size(length))
+        require(len(rust_wire) == compact.envelope_size(length))
         compact.validate_wire(rust_wire)
-        compact.validate_wire(jvm_wire)
-        require(java(binding + rust_wire, 'check', str(length)) == sha256(message).digest())
-        require(pipe('open', binding, jvm_wire) == message)
-        print(f'Passed both directions and JVM rejection checks for {length} public bytes', flush=True)
+        require(java(binding + rust_wire, 'check') == sha256(message).digest())
+        print(f'Passed fresh Rust to JVM rejection and recovery checks for {length} public bytes', flush=True)
+    oversized = pipe('seal', binding, (SAMPLE * 7)[:157])
+    reject(binding + oversized, 'check')
     try:
-        compact.validate_wire(pipe('seal', binding, (SAMPLE * 7)[:157]))
+        compact.validate_wire(oversized)
     except ValueError:
+        print('Rejected excess lengths, incorrect credentials, damaged inputs and altered public samples', flush=True)
         return
     raise ValueError('Accepted an oversize public envelope')
 

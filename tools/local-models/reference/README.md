@@ -143,8 +143,8 @@ vector. Neither control document is an input to the recipient.
 
 ## Compact envelope calibration on the host
 
-This separate experiment uses synthetic rows and a recorded public CPU
-trace. Build the Debug classes for `security` and `ime-core` first.
+This separate experiment uses synthetic rows and two recorded public CPU
+traces. Build the Debug classes for `security` and `ime-core` first.
 Use the same Gradle user home
 and a local Rust toolchain with the locked dependencies already cached.
 
@@ -163,8 +163,20 @@ carrier. The `Public drawing capacity` line reports the
 [per-section and per-block measurements](../interval-reference.md#measuring-capacity-on-a-public-path)
 for this fixed path. The recorded test runs without inference and uses
 the same compact profile as the Android replay with `--drawing`.
-The JVM checks the recovered public sample and rejects changes to the
-password, binding and tag. Rust and the JVM also exchange fresh envelopes
-for 1, 25, 28, 29, 92, 93 and 156 bytes independently of the carrier.
-The next bucket exceeds the one-byte wire length. These checks exercise
-the transport only. They cannot establish language quality or model capacity.
+The [boundary fixtures](../fixtures/compact-context-boundaries-v1.json)
+cover 1, 25, 28, 29, 92, 93 and 156 public bytes. Each case runs twice
+through the synthetic predictor. One run uses the frozen Rust envelope
+and outer salt. The other uses a fresh JVM envelope and outer salt.
+Rust also opens the fresh JVM envelope, and the JVM opens a fresh Rust
+envelope at each length.
+
+Each synthetic receipt starts a new Python interpreter. Its only input
+besides the fixed test code and classpath is the visible UTF-8 document
+on standard input. The synthetic predictor contains no source paragraphs.
+The JVM checker takes the recovered binding and wire, determines the
+payload length after authentication and checks the public byte pattern.
+The test runner compares the returned digest with the intended sample.
+It requires empty output for a changed time in each bucket, truncation,
+an extra newline and an envelope sealed with a different public password.
+The next bucket exceeds the one-byte wire length. Synthetic rows provide
+no evidence of language quality or the capacity of a real model.

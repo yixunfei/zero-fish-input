@@ -29,8 +29,7 @@ def digest(path):
 
 def oracle(classpath, operation, data, *, drawing=False):
     target = 'PublicCompact' if drawing else 'PublicContext'
-    args = ['25'] if drawing and operation == 'check' else []
-    result = subprocess.run(['java', '-cp', classpath, target, operation, *args], input=data,
+    result = subprocess.run(['java', '-cp', classpath, target, operation], input=data,
                             capture_output=True, timeout=60)
     if result.returncode or len(result.stdout) != 32:
         raise ValueError('Public JVM credential check failed')
