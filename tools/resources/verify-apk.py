@@ -36,10 +36,53 @@ def verify_prebuilt(archive, names):
                 'Damaged prebuilt startup asset')
 
 
+LOCAL_RUNTIME = 'libzeroinput_local_inference.so'
 REQUIRED_LIBRARIES = {'libzeroinput_rime.so', 'libc++_shared.so',
-                      'libonnxruntime.so', 'libonnxruntime4j_jni.so',
-                      'libzeroinput_local_inference.so'}
-SUPPORTED_ABIS = {'arm64-v8a', 'armeabi-v7a', 'x86_64'}
+                      'libonnxruntime.so', 'libonnxruntime4j_jni.so', LOCAL_RUNTIME}
+# ELF class and machine for each Android target.
+ELF_TARGETS = {'arm64-v8a': (2, 183), 'armeabi-v7a': (1, 40), 'x86_64': (2, 62)}
+SUPPORTED_ABIS = set(ELF_TARGETS)
+LOCAL_JNI = {b'Java_dev_zeroinput_ime_localmodel_' + method for method in (
+    b'LlamaTextRuntime_nativeCreate', b'LlamaTextRuntime_nativeLoad',
+    b'LlamaTextRuntime_nativeGenerate', b'LlamaTextRuntime_nativeCancel',
+    b'LlamaTextRuntime_nativeClose', b'SenseVoiceFeatures_nativeExtract',
+    b'SenseVoiceFeatures_nativeWithScores',
+)}
+
+
+def verify_local_runtime(data, abi):
+    """Check defined JNI exports in the stripped library, including the absence of timing hooks."""
+    width, machine = ELF_TARGETS[abi]
+    wide = width == 2
+    require(len(data) >= 64 and data[:7] == b'\x7fELF' + bytes((width, 1, 1)) and
+            struct.unpack_from('<HH', data, 16) == (3, machine), 'Incorrect local runtime ABI')
+    offset, = struct.unpack_from('<Q' if wide else '<I', data, 40 if wide else 32)
+    stride, count = struct.unpack_from('<HH', data, 58 if wide else 46)
+    section = struct.Struct('<IIQQQQIIQQ' if wide else '<IIIIIIIIII')
+    require(stride == section.size and offset >= (64 if wide else 52) and offset + stride * count <= len(data),
+            'Invalid local runtime section table')
+    sections = [section.unpack_from(data, offset + stride * i) for i in range(count)]
+    tables = [s for s in sections if s[1] == 11]  # SHT_DYNSYM
+    require(len(tables) == 1, 'Missing or ambiguous local runtime symbol table')
+    start, size, link = tables[0][4:7]
+    symbol = struct.Struct('<IBBHQQ' if wide else '<IIIBBH')
+    require(tables[0][9] == symbol.size and size % symbol.size == 0 and start + size <= len(data)
+            and link < count and sections[link][1] == 3, 'Invalid local runtime symbol table')
+    names, length = sections[link][4:6]
+    require(names + length <= len(data), 'Truncated local runtime string table')
+    exports = set()
+    for pos in range(start, start + size, symbol.size):
+        entry = symbol.unpack_from(data, pos)
+        name = names + entry[0]
+        info, visibility, index = entry[1:4] if wide else entry[3:6]
+        if not 0 < index < count or (visibility & 3) not in (0, 3) or (info >> 4) not in (1, 2):
+            continue
+        if not data.startswith(b'Java_', name, names + length):
+            continue
+        end = data.find(b'\0', name, names + length)
+        require(end >= 0 and (info & 15) == 2, 'Invalid JNI function in local runtime')
+        exports.add(data[name:end])
+    require(exports == LOCAL_JNI, 'Unexpected local runtime JNI exports for ' + abi)
 
 
 def verify_native_libraries(names, expected_abis=None):
@@ -156,6 +199,10 @@ def verify(path, bundle, expected_abis=None):
         jni_abis = {name.split('/')[1] for name in names if name.startswith('lib/') and name.endswith('/libonnxruntime4j_jni.so')}
         require(runtime_abis and runtime_abis == jni_abis and runtime_abis <= runtime['libraries'].keys(),
                 'Missing or unsupported runtime ABI')
+        for abi in runtime_abis:
+            local = archive.getinfo(f'lib/{abi}/{LOCAL_RUNTIME}')
+            require(0 < local.file_size <= 256 * 1024 * 1024, 'Invalid local runtime size')
+            verify_local_runtime(archive.read(local), abi)
         verify_prebuilt(archive, names)
         verify_tables(archive, names, lock)
         for entry in entries:
@@ -179,7 +226,8 @@ def verify(path, bundle, expected_abis=None):
                 'Obsolete source dictionaries were packaged')
         require('assets/glide-zh.tsv' in names, 'Missing offline glide index')
         require(('assets/mini-int8/model.onnx' in names) == (bundle == 'full'), 'Incorrect full/lite model set')
-        require(not any(name.endswith(('.gguf', 'model.int8.onnx')) for name in names),
+        require(not any(name.lower().endswith(('.gguf', '.onnx')) and name != 'assets/mini-int8/model.onnx'
+                        for name in names),
                 'Optional local model weights must stay outside APKs')
         emoji_images = [name for name in names if name.startswith('assets/emoji/18.0/images/')]
         require(len(emoji_images) == 3972, 'Emoji artwork set is incomplete')

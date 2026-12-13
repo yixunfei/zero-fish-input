@@ -16,6 +16,52 @@ VERIFIER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFIER)
 
 
+def local_library(abi='x86_64', *, extra=(), omit=None, visibility=0, defined=True):
+    """Minimal stripped Android ELF with a dynamic symbol table and its string table."""
+    width, machine = {'armeabi-v7a': (1, 40), 'arm64-v8a': (2, 183), 'x86_64': (2, 62)}[abi]
+    wide = width == 2
+    header_size, stride, symbol_size = (64, 64, 24) if wide else (52, 40, 16)
+    header = bytearray(header_size)
+    header[:7] = b'\x7fELF' + bytes((width, 1, 1))
+    struct.pack_into('<HH', header, 16, 3, machine)
+    struct.pack_into('<Q' if wide else '<I', header, 40 if wide else 32, header_size)
+    struct.pack_into('<HHH', header, 58 if wide else 46, stride, 4, 0)
+    names, symbols = bytearray(b'\0'), bytearray(symbol_size)
+    for export in sorted(VERIFIER.LOCAL_JNI.union(extra)):
+        offset = len(names)
+        names.extend(export + b'\0')
+        if export == omit:
+            continue  # Keep the name in the file without actually exporting it.
+        index = 3 if defined else 0
+        symbols.extend(struct.pack('<IBBHQQ', offset, 0x12, visibility, index, 0, 1) if wide else
+                       struct.pack('<IIIBBH', offset, 0, 1, 0x12, visibility, index))
+    sections = bytearray(4 * stride)
+    position = header_size + len(sections)
+    for i, (kind, data, link, size) in enumerate(((11, symbols, 2, symbol_size), (3, names, 0, 0),
+                                                  (1, b'\0', 0, 0)), 1):
+        struct.pack_into('<IIQQQQIIQQ' if wide else '<IIIIIIIIII', sections, i * stride,
+                         0, kind, 0, 0, position, len(data), link, 0, 1, size)
+        position += len(data)
+    return bytes(header + sections + symbols + names + b'\0')
+
+
+class LocalInferenceLibraryTest(unittest.TestCase):
+    def test_only_defined_visible_functions_count_for_each_target(self):
+        for abi in VERIFIER.SUPPORTED_ABIS:
+            VERIFIER.verify_local_runtime(local_library(abi), abi)
+            for options in ({'visibility': 2}, {'defined': False}, *({'omit': name} for name in VERIFIER.LOCAL_JNI)):
+                with self.subTest(abi=abi, options=options), self.assertRaisesRegex(ValueError, 'JNI exports'):
+                    VERIFIER.verify_local_runtime(local_library(abi, **options), abi)
+
+    def test_wrong_machine_and_truncated_symbol_data_fail(self):
+        library = local_library('arm64-v8a')
+        with self.assertRaisesRegex(ValueError, 'ABI'):
+            VERIFIER.verify_local_runtime(library, 'x86_64')
+        for cut in (0, 55, 68, 330, len(library) - 2):
+            with self.subTest(cut=cut), self.assertRaises(ValueError):
+                VERIFIER.verify_local_runtime(library[:cut], 'arm64-v8a')
+
+
 class RecompressedPayloadTest(unittest.TestCase):
     def test_repacking_preserves_paths_storage_methods_and_uncompressed_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -116,7 +162,7 @@ class RuntimeIntegrityTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
 
-    def apk(self, runtime, jni, abi='x86_64', prebuilt=True, prebuilt_data=None, manifest=None):
+    def apk(self, runtime, jni, abi='x86_64', prebuilt=True, prebuilt_data=None, manifest=None, timing=False):
         path = self.root / 'fixture.apk'
         with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.writestr('assets/rime/public-dictionaries.json', json.dumps(self.sources))
@@ -136,7 +182,8 @@ class RuntimeIntegrityTest(unittest.TestCase):
                 archive.writestr(f'assets/emoji/18.0/images/{index}.webp', b'public artwork fixture')
             archive.writestr(f'lib/{abi}/libzeroinput_rime.so', b'public Rime fixture')
             archive.writestr(f'lib/{abi}/libc++_shared.so', b'public C++ fixture')
-            archive.writestr(f'lib/{abi}/libzeroinput_local_inference.so', b'public local inference fixture')
+            extra = (b'Java_dev_zeroinput_ime_localmodel_PublicLocalTextTiming_start',) if timing else ()
+            archive.writestr(f'lib/{abi}/libzeroinput_local_inference.so', local_library(extra=extra))
             if runtime is not None:
                 archive.writestr(f'lib/{abi}/libonnxruntime.so', runtime)
             if jni is not None:
@@ -145,6 +192,18 @@ class RuntimeIntegrityTest(unittest.TestCase):
 
     def test_reviewed_libraries_need_no_generated_verification_stamp(self):
         VERIFIER.verify(self.apk(self.runtime, self.jni), 'lite')
+
+    def test_timing_build_cannot_pass_as_a_delivery_apk(self):
+        with self.assertRaisesRegex(ValueError, 'JNI exports'):
+            VERIFIER.verify(self.apk(self.runtime, self.jni, timing=True), 'lite')
+
+    def test_optional_weights_cannot_be_bundled_with_the_runtime(self):
+        for name in ('Qwen3-0.6B.GGUF', 'weights-00002-of-00002.gguf', 'model.int8.onnx', 'speech.ONNX'):
+            apk = self.apk(self.runtime, self.jni)
+            with zipfile.ZipFile(apk, 'a') as archive:
+                archive.writestr('assets/test/' + name, b'public fixture')
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Optional local model weights'):
+                VERIFIER.verify(apk, 'lite')
 
     def test_generation_identity_and_dictionary_definition_match_the_reviewed_sources(self):
         self.dictionary += b'changed'
