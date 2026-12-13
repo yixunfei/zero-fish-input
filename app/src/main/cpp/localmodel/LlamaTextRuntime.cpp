@@ -38,6 +38,10 @@ static_assert(context_capacity(kInputTokens) == kContextSize);
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
 using ProbeClock = std::chrono::steady_clock;
 
+jlong probe_nanos(ProbeClock::time_point time) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+}
+
 struct PublicTextTiming {
     ProbeClock::time_point start;
     ProbeClock::time_point loaded;
@@ -53,12 +57,13 @@ struct PublicTextTiming {
         if (tokens++ == 0) first = last;
     }
 
-    std::array<jlong, 6> values() const {
+    std::array<jlong, 7> values() const {
         using std::chrono::duration_cast;
         using std::chrono::nanoseconds;
         return {duration_cast<nanoseconds>(loaded - start).count(),
                 duration_cast<nanoseconds>(first - start).count(),
-                duration_cast<nanoseconds>(last - first).count(), tokens, prompt_tokens, context_tokens};
+                duration_cast<nanoseconds>(last - first).count(), tokens, prompt_tokens, context_tokens,
+                probe_nanos(start)};
     }
 };
 
@@ -233,6 +238,12 @@ Java_dev_zeroinput_ime_localmodel_LlamaTextRuntime_nativeLoad(JNIEnv *env, jobje
 }
 
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
+// The submitting thread and inference worker must use the same clock origin.
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_zeroinput_ime_localmodel_PublicLocalTextTiming_nowNanos(JNIEnv *, jobject) {
+    return probe_nanos(ProbeClock::now());
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_zeroinput_ime_localmodel_PublicLocalTextTiming_start(JNIEnv *, jobject) {
     if (public_text_timing) return JNI_FALSE;

@@ -20,7 +20,8 @@ if ($LASTEXITCODE -or $lines -notcontains 'OK (1 test)' -or $lines -notcontains 
 
 # Only the public model ID, fingerprint and named measurements may leave the test output.
 $metrics = [ordered]@{}
-$fields = 'ms|load_us|first_token_us|output_tokens|prompt_tokens|context_tokens|tokens_per_second|decode_span_us|' +
+$fields = 'ms|before_load_us|load_us|first_token_us|request_to_first_token_us|output_tokens|' +
+    'prompt_tokens|context_tokens|tokens_per_second|decode_span_us|' +
     'peak_sampled_pss_kib|inference_pss_samples|baseline_pss_kib|thermal_before|thermal_peak|thermal_after'
 $numeric = '^INSTRUMENTATION_STATUS: installed_(total_ram_bytes|cancel_to_release_us|' +
     '(?:first|stop|retry|polish[2-5]?)_(?:' + $fields + '))=([0-9]+(?:\.[0-9]+)?(?:E-?[0-9]+)?)$'
@@ -42,7 +43,8 @@ if ($RepeatPolish) { $steps += @('polish2','polish3','polish4','polish5') }
 foreach ($step in $steps) {
     $names = @('ms','peak_sampled_pss_kib','baseline_pss_kib','inference_pss_samples')
     if ($step -ne 'stop') {
-        $names += @('load_us','first_token_us','output_tokens','prompt_tokens','context_tokens','decode_span_us')
+        $names += @('before_load_us','load_us','first_token_us','request_to_first_token_us',
+            'output_tokens','prompt_tokens','context_tokens','decode_span_us')
     }
     if ($step.StartsWith('polish')) { $names += 'tokens_per_second' }
     if ($RepeatPolish) { $names += @('thermal_before','thermal_peak','thermal_after') }
@@ -50,5 +52,15 @@ foreach ($step in $steps) {
 }
 foreach ($key in $required) {
     if (!$metrics.Contains($key)) { throw "Incomplete report. Missing $key" }
+}
+foreach ($step in $steps) {
+    if ($step -eq 'stop') { continue }
+    $nativeFirst = $metrics["${step}_first_token_us"]
+    $sum = $metrics["${step}_before_load_us"] + $nativeFirst
+    $requestFirst = $metrics["${step}_request_to_first_token_us"]
+    # The probe floors each interval to microseconds after adding the original nanoseconds.
+    if ($nativeFirst -lt $metrics["${step}_load_us"] -or $requestFirst -lt $sum -or $requestFirst -gt ($sum + 1)) {
+        throw "Inconsistent first token timing for $step"
+    }
 }
 $metrics | ConvertTo-Json

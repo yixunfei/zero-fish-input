@@ -178,9 +178,28 @@ the repository root.
 
 The probe uses fixed public prompts. It checks the installed fingerprint
 and both model choices before and after the run. Output includes the
-model ID, fingerprint, total RAM and numeric measurements. Native time
-to first token excludes file verification. End-to-end request time also
-includes verification and cleanup. Peak PSS is sampled every 200 ms and
+model ID, fingerprint, total RAM and numeric measurements. For completed
+requests the probe uses one native monotonic clock on both threads. It
+records only durations in the report. For example, the initial question
+produces the following measurements.
+
+| Metric | Start | End |
+| --- | --- | --- |
+| `first_before_load_us` | Submission to the local generator | Start of native model loading |
+| `first_load_us` | Start of native model loading | End of native model loading |
+| `first_first_token_us` | Start of native model loading | First generated token |
+| `first_request_to_first_token_us` | Submission to the local generator | First generated token |
+| `first_ms` | Start of the measured request | Worker release and completion checks |
+
+The submission interval includes scheduling, memory checks and verification
+of installed files. The first token can precede the full answer preview.
+Library initialization for the timing probe happens before submission.
+File pages may already be cached. The probe sums durations before rounding
+down to microseconds, so the reported sum can differ by one microsecond
+from the sum of the two displayed intervals. Use a matching pair of app
+and test APKs built together with the current measurement script.
+
+Peak PSS is sampled every 200 ms and
 may miss shorter peaks. Interrupting the long request measures cancellation
 through worker release, excluding user interaction time.
 

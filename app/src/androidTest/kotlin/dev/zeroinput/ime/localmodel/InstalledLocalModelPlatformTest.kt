@@ -191,6 +191,7 @@ internal class InstalledTextProbe {
                     released.countDown()
                 }
             }.use {
+                val submittedNanos = PublicLocalTextTiming.nowNanos()
                 val handle = models.generate(request) { event ->
                     when (event) {
                         AiStreamEvent.LocalGenerating -> generating.countDown()
@@ -210,7 +211,7 @@ internal class InstalledTextProbe {
                     } else check(released.await(125, TimeUnit.SECONDS))
                     check(started && accepted && generating.count == 0L && worker.activeModelId() == null)
                     if (stop) check(timing == null)
-                    else PublicLocalTextTiming.addMetrics(report, name, checkNotNull(timing))
+                    else PublicLocalTextTiming.addMetrics(report, name, checkNotNull(timing), submittedNanos)
                 } finally {
                     if (released.count != 0L) {
                         handle.cancel()

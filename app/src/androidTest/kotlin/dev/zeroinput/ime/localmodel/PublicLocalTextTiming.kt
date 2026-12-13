@@ -21,7 +21,8 @@ internal object PublicLocalTextTiming {
         return answer
     }
 
-    fun addMetrics(report: Bundle, name: String, timing: LongArray) {
+    fun addMetrics(report: Bundle, name: String, timing: LongArray, submittedNanos: Long? = null) {
+        check(timing.size == 7) { "Use the matching public benchmark build" }
         val (load, first, span, tokens) = timing
         val prompt = timing[4]
         val capacity = timing[5]
@@ -31,6 +32,13 @@ internal object PublicLocalTextTiming {
         report.putLong("${name}_context_tokens", capacity)
         check(load > 0 && first >= load && tokens in 1L..256L)
         check(if (tokens == 1L) span == 0L else span > 0L)
+        if (submittedNanos != null) {
+            // Only durations leave the probe. This includes the store's per-request file verification.
+            val beforeLoad = Math.subtractExact(timing[6], submittedNanos)
+            check(beforeLoad >= 0)
+            report.putLong("${name}_before_load_us", beforeLoad / 1_000)
+            report.putLong("${name}_request_to_first_token_us", Math.addExact(beforeLoad, first) / 1_000)
+        }
         report.putLong("${name}_load_us", load / 1_000)
         report.putLong("${name}_first_token_us", first / 1_000)
         report.putLong("${name}_decode_span_us", span / 1_000)
@@ -38,6 +46,7 @@ internal object PublicLocalTextTiming {
         if (tokens > 1L) report.putDouble("${name}_tokens_per_second", (tokens - 1L) * 1e9 / span)
     }
 
+    external fun nowNanos(): Long
     external fun start(): Boolean
     external fun finish(): LongArray?
 }

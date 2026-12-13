@@ -110,6 +110,22 @@ class LocalModelCpuPlatformTest {
             place && morning && hour && weekday)
     }
 
+    @Test fun firstTokenTimingIncludesPreloadOnlyForSubmittedRequests() {
+        val timing = longArrayOf(50_000, 125_800, 70_000, 3, 12, 512, 9_000_750)
+        val report = Bundle()
+        PublicLocalTextTiming.addMetrics(report, "probe", timing, submittedNanos = 8_000_000)
+        assertEquals(50L, report.getLong("probe_load_us"))
+        assertEquals(125L, report.getLong("probe_first_token_us"))
+        assertEquals(1_000L, report.getLong("probe_before_load_us"))
+        assertEquals(1_126L, report.getLong("probe_request_to_first_token_us"))
+        PublicLocalTextTiming.addMetrics(report, "direct", timing)
+        assertTrue(!report.containsKey("direct_request_to_first_token_us"))
+        for (invalid in listOf(timing.copyOf(6), timing.copyOf().also { it[6] = 7_999_999 })) {
+            val failure = runCatching { PublicLocalTextTiming.addMetrics(Bundle(), "bad", invalid, 8_000_000) }
+            assertTrue(failure.exceptionOrNull() is IllegalStateException)
+        }
+    }
+
     @Test fun publicTimingProbeClosesWhenModelLoadFails() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("localModelTextTiming") == "true")
         val missing = File(fixtureRoot, "missing-for-public-timing-probe.gguf")
