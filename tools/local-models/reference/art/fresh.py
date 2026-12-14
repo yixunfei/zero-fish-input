@@ -107,12 +107,13 @@ def run(args):
         return b''.join(f.read_bytes() for f in sorted(folder.glob('*.class')))
 
     reader = artifact(root / 'reader')
-    check_reader(reader, args.short)
-    check_profile(artifact(root / 'sender'), args.short)
+    check_reader(reader, args.short, args.sectioned)
+    check_profile(artifact(root / 'sender'), args.short, args.sectioned)
     if args.mismatch:
-        check_reader(artifact(args.mismatch.resolve() / 'reader'), not args.short)
+        check_reader(artifact(args.mismatch.resolve() / 'reader'), args.sectioned or not args.short)
     print(json.dumps(dict(reader_sha256=hashlib.sha256(reader).hexdigest(), probe=digest(probe),
-                          android=android, workspace=args.workspace, short=args.short, prefix=args.prefix)), flush=True)
+                          android=android, workspace=args.workspace, short=args.short,
+                          sectioned=args.sectioned, prefix=args.prefix)), flush=True)
     cp = dependencies() if not android else None
 
     def invoke(role, data, expected=0):
@@ -123,6 +124,9 @@ def run(args):
             if not args.mismatch or expected != 2:
                 raise ValueError('Unrequested reader')
             location, role = args.mismatch.resolve(), 'reader'
+            if args.sectioned:
+                # The other reader in this comparison uses the same short instruction.
+                flags = workspace_flags(args.workspace, args.prefix, role)
         name = 'Fresh' + role.title()
         if android:
             serial = args.reader if role == 'reader' else args.sender
@@ -146,8 +150,9 @@ def run(args):
         control = partial(compare, args.sender, probe, model, args.prefix in ('sender', 'both'))
     if args.series:
         run_series(invoke, args.reuse, args.group, args.skip_trials)
-    elif args.pilot:
-        run_pilot(invoke, args.size, args.reuse, args.group, args.skip_trials, control=control)
+    elif args.pilot or args.section_check:
+        run_pilot(invoke, args.size, args.reuse, args.group, args.skip_trials, control=control,
+                  section_check=args.section_check)
     else:
         judge(invoke, args.scene or 0, args.size, args.negative, args.reuse, bool(args.mismatch), args.group, control)
 
@@ -219,7 +224,7 @@ def check_edits(invoke, key, carrier):
         print(json.dumps(dict(edit=edit, result='rejected' if changed else 'unchanged')), flush=True)
 
 
-def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=None):
+def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=None, section_check=False):
     # A device hosts at most one worker. The next send may overlap one independent receipt.
     from reference.art.trials import trial
     results = []
@@ -237,7 +242,7 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=No
     pending = None
     try:
         with ThreadPoolExecutor(max_workers=1) as reader:
-            for scene in range(first_scene, 12):
+            for scene in ((0, 1, 5, 11) if section_check else range(first_scene, 12)):
                 if pending and pending[1].done():
                     collect(pending)
                     pending = None
@@ -282,6 +287,8 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=No
                 collect(pending)
         finally:
             report = dict(group=group, size=size, first_scene=first_scene, cases=results, **summary(results))
+            if section_check:
+                report['section_check'] = True
             if control:
                 from reference.art.control import summarize
                 report['controls'] = summarize(results)
@@ -356,6 +363,7 @@ if __name__ == '__main__':
     parser.add_argument('--size', type=int, choices=range(1, 157), metavar='BYTES')
     parser.add_argument('--mismatch', type=Path, help='After successful delivery, test rejection in this other build')
     parser.add_argument('--short', action='store_true', help='Require the dedicated short prompt build')
+    parser.add_argument('--sectioned', action='store_true', help='Require the short public section allocation build')
     parser.add_argument('--group', choices=('drawing', 'brief', 'phrases'), default='drawing')
     parser.add_argument('--reuse', action='store_true', help='Reuse current public prediction rows for sender self-check only')
     parser.add_argument('--prefix', choices=('sender', 'reader', 'both'),
@@ -365,6 +373,7 @@ if __name__ == '__main__':
     parser.add_argument('--negative', action='store_true')
     batch = parser.add_mutually_exclusive_group()
     batch.add_argument('--pilot', action='store_true', help='Run one independent attempt in each of 12 scenes')
+    batch.add_argument('--section-check', action='store_true', help='Run the four previously unsuccessful brief scenes')
     batch.add_argument('--series', action='store_true', help='Run two passes at each of 1, 12 and 25 bytes')
     parser.add_argument('--skip-trials', type=int, default=0, metavar='N',
                         help='Skip the first N scheduled slots after an infrastructure interruption')
@@ -377,9 +386,13 @@ if __name__ == '__main__':
         args.size = 25
     if args.control and (args.series or not (args.apk and args.workspace and args.short)):
         parser.error('Use --control for one short timed Android document or --pilot')
+    if args.sectioned and not (args.workspace and args.short):
+        parser.error('Use --sectioned only with --workspace and --short')
     if args.prefix and not (args.workspace and args.short):
         parser.error('Use --prefix only with --workspace and --short')
-    if (args.pilot or args.series) and (not args.apk or not args.workspace or args.negative or
+    if args.section_check and (args.group != 'brief' or args.size != 25 or args.control or not args.short):
+        parser.error('Use --section-check with --short --group brief --size 25 and no control')
+    if (args.pilot or args.series or args.section_check) and (not args.apk or not args.workspace or args.negative or
                                       args.mismatch or args.scene is not None):
         parser.error('Batch trials require two Android devices, --workspace and no single-case options')
     run(args)

@@ -32,7 +32,15 @@ def short_profile():
     return sha256(b'ZeroInput compact public short prompt v1\0' + base + '\0'.join(fields).encode()).hexdigest()
 
 
-def rules(*, fresh=False, short=False):
+def sectioned_profile():
+    return sha256(b'ZeroInput public section allocations v2\0' + bytes.fromhex(short_profile()) +
+                  b'first=1,13,13,13,12,12,12,12;step=8;salt-and-length-in-first;'
+                  b'carry=sentence-eos;tail=greedy-64;tokens=512').hexdigest()
+
+
+def rules(*, fresh=False, short=False, sectioned=False):
+    if sectioned and not short:
+        raise ValueError('Fixed sections require the short public prompt')
     if short and not fresh:
         raise ValueError('Short prompts are exclusive to fresh public trials')
     # No sender paths, probability rows, model outputs, salts, or lengths from the sample.
@@ -42,13 +50,14 @@ def rules(*, fresh=False, short=False):
     if fresh:
         entries.update(DRAWING_PROFILE=trace.DRAWING_PROFILE, TITLE=topic.AUTHORED_TITLE_PATTERN.pattern)
         if short:
-            entries.update(DRAWING=SHORT_STYLE, DRAWING_PROFILE=short_profile())
+            entries.update(DRAWING=SHORT_STYLE, DRAWING_PROFILE=sectioned_profile() if sectioned else short_profile())
     else:
         for name in ('DRAWING', 'BOTANICAL'):
             for kind in ('CARRIER', 'PROFILE'):
                 key = name + '_' + kind
                 entries[key] = getattr(trace, key)
     yield 'final class Rules {'
+    yield f'static final boolean SECTIONED = {str(sectioned).lower()};'
     for name, value in entries.items():
         yield f'static final String {name} = {json.dumps(value, ensure_ascii=False)};'
     blocked = (*topic.SPECIFIC, *topic.PROCEDURAL_CLAIMS, topic.DURATION,

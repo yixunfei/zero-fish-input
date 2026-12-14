@@ -136,6 +136,27 @@ The test fails if the other reader times out, exits abnormally or
 returns any bytes. The judge never uses another profile to recover
 from a failed delivery.
 
+#### Checking all eight sections
+
+Use the separate [per-section profile](public-receipt.md#per-section-public-trial)
+with the same short prompt and two offline devices. Keep the original
+short build available for the explicit mismatch check.
+
+```powershell
+python -I -S -B "$ref/art/build_fresh.py" "$out/sectioned" --android --short --sectioned
+python -I -S -B "$ref/art/fresh.py" --build "$out/sectioned" --short --sectioned --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --group brief --size 25 --workspace --reuse --prefix both --section-check
+python -I -S -B "$ref/art/fresh.py" --build "$out/sectioned" --short --sectioned --model $model --probe $probe --apk $apk --sender $readerSerial --reader $writerSerial --group brief --scene 3 --size 12 --workspace --reuse --prefix both --mismatch "$out/short"
+```
+
+`--section-check` selects scenes 0, 1, 5 and 11, the four failed sends
+in an earlier 25-byte comparison. It also works with the original short
+build when `--sectioned` is omitted. Each slot draws new public inputs
+once. Report `generated / attempted` for eight-section completion and
+`delivered / generated` for verified recovery. Keep this selected group
+separate from full pilots. It cannot establish an overall success rate.
+
+#### Full short-prompt pilot
+
 To measure a first pass over all twelve public scenarios, run the following
 after a successful single case. Each document has its own credential,
 payload and salts. The two dedicated devices can work on different

@@ -63,6 +63,25 @@ class FreshReceiptTest(unittest.TestCase):
         with patch.object(prepare, 'SHORT_STYLE', prepare.SHORT_STYLE + ' '):
             self.assertNotEqual(build_fresh.SHORT_PROFILE, prepare.short_profile())
 
+    def test_section_profile_is_pinned_and_excludes_both_older_profiles(self):
+        self.assertEqual(build_fresh.SECTIONED_PROFILE, prepare.sectioned_profile())
+        reader = '\n'.join(prepare.rules(fresh=True, short=True, sectioned=True)).encode() + b'FreshReader'
+        build_fresh.check_reader(reader, short=True, sectioned=True)
+        self.assertIn(b'SECTIONED = true', reader)
+        for short in (False, True):
+            with self.assertRaises(ValueError):
+                build_fresh.check_reader(reader, short=short)
+            old = '\n'.join(prepare.rules(fresh=True, short=short)).encode() + b'FreshReader'
+            for data in (old, old + reader):
+                with self.assertRaises(ValueError):
+                    build_fresh.check_reader(data, short=True, sectioned=True)
+        with self.assertRaises(ValueError):
+            list(prepare.rules(fresh=True, sectioned=True))
+        with self.assertRaises(ValueError):
+            build_fresh.build(None, False, False, True, lifecycle=True, sectioned=True)
+        with patch.object(prepare, 'SHORT_STYLE', prepare.SHORT_STYLE + ' '):
+            self.assertNotEqual(build_fresh.SECTIONED_PROFILE, prepare.sectioned_profile())
+
     def test_other_profile_receives_the_same_document_only_after_verified_delivery(self):
         key, payload, source = trials.trial(9, 25)
         carrier = b'\n\n'.join(section + b'\n\n!' for section in source.split(b'\n\n'))
@@ -181,6 +200,16 @@ class FreshReceiptTest(unittest.TestCase):
             with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
                 with self.assertRaises(ValueError):
                     fresh.judge(lambda *_: next(results), 0, 1, False)
+
+    def test_section_check_keeps_the_four_selected_slots_including_failures(self):
+        errors = [fresh.TrialRejected(code, 9) for code in (7, 8, 11, 15)]
+        with patch.object(fresh, 'generate', side_effect=errors) as send, redirect_stdout(io.StringIO()):
+            report = fresh.run_pilot(None, 25, True, 'brief', section_check=True)
+        self.assertEqual([0, 1, 5, 11], [call.args[1] for call in send.call_args_list])
+        self.assertTrue(report['section_check'])
+        self.assertEqual(4, report['attempted'])
+        self.assertEqual(0, report['generated'])
+        self.assertEqual({'sections': 1, 'tail_tokens': 1}, report['capacity_limits'])
 
     def test_pilot_counts_failed_attempts_and_preserves_no_sample(self):
         for code in (2, 4, 6, 7, 8):

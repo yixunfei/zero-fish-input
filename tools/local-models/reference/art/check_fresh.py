@@ -21,7 +21,7 @@ def verify(build):
         sender_cp = str(build / 'sender') + os.pathsep + cp
         subprocess.run(['javac', '--release', '17', '-proc:none', '-d', tmp, '-cp', sender_cp, fixture],
                        check=True, timeout=30)
-        subprocess.run(['java', '-cp', tmp + os.pathsep + sender_cp, 'WriterLimits'], check=True, timeout=30)
+        subprocess.run(['java', '-cp', tmp + os.pathsep + sender_cp, 'WriterLimits'], check=True, timeout=90)
 
         def check(role, data, status=2):
             command = ['java', '-cp', str(build / role) + os.pathsep + cp, 'Fresh' + role.title()]

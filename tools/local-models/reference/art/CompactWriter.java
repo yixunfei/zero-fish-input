@@ -104,7 +104,7 @@ final class CompactWriter {
     }
 
     private int[][] next() throws IOException {
-        if ((current <= completed || count >= 448) && sentenceEnd()) advance();
+        if (!Rules.SECTIONED && (current <= completed || count >= 448) && sentenceEnd()) advance();
         int[][] row = predict();
         if (row == null) {
             if (!sentenceEnd()) throw new EarlyStop();
@@ -190,9 +190,20 @@ final class CompactWriter {
             block(Arrays.copyOfRange(wire, offset, end), mapping, i+2);
             offset = end;
             completed = i;
+            // A model stop at a complete sentence may have moved the unfinished
+            // block forward. Pay off that remainder before closing this section.
+            if (Rules.SECTIONED && current == i && i + 1 < sections.length) {
+                finishSentence();
+                advance();
+            }
         }
         check(offset == wire.length);
         if (current != sections.length - 1) throw new IncompleteSections();
+        finishSentence();
+        return PublicPredictor.bytes(document.toString());
+    }
+
+    private void finishSentence() throws IOException {
         int start = count;
         while (!sentenceEnd()) {
             if (count - start >= 64) throw new Capacity(Limit.TAIL_TOKENS);
@@ -202,6 +213,5 @@ final class CompactWriter {
             if (token < 0) throw new PublicPredictor.NoChoices();
             append(token);
         }
-        return PublicPredictor.bytes(document.toString());
     }
 }

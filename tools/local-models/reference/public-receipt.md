@@ -147,6 +147,35 @@ logit. This optimization changes no profile field and is off by default.
 Require the [cold comparisons](README.md#public-question-groups-and-instruction-reuse)
 and independent recovery before counting a result.
 
+## Per-section public trial
+
+Select this experimental profile explicitly on both sides. Its ID is
+`f49655fa2d3ea922d25d6c0c8de246099bbb769a0748759404f5348d61c6f1f2`.
+[The build](art/prepare.py) hashes the ASCII label
+`ZeroInput public section allocations v2`, NUL, the 32-byte short profile
+and the exact ASCII rule string in `sectioned_profile()`. Both mapping
+and authentication use the new ID. The prompt, opening grammar, envelope
+and partition sizes above stay the same.
+
+Start the salt, length and first part in section one. Each successive
+section is responsible for the next part. Apply these boundary rules
+in place of the 448-token transition and last-only completion rule.
+
+* After completing the part assigned to the current section, close the
+  sentence at the first ending from `.!?。！？`. If needed, append up to
+  64 highest-mass non-LF-ending choices, breaking ties by lower ID.
+  These tokens carry no further data. Start the next part in the next
+  section. Require the exact continuation and no extra text at each end.
+* While a block is unfinished, advance only if the model predicts a stop
+  at a sentence ending. Continue the same interval and step count in the
+  next section. Finish outstanding parts before closing that section.
+  The receiver independently checks for that stop. Punctuation alone
+  cannot authorize moving an unfinished block.
+* Reject a mid-sentence stop, exhausted budget, missing section or data
+  left after the eighth answer. Keep the 512-token limit per reply,
+  2,048 steps per block and the 120-second workspace deadline per role.
+  No alternate profile, extra message or retry is available on failure.
+
 ## Failure and review boundaries
 
 A cancelled, late, invalid or incomplete send has no output. A damaged

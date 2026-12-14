@@ -34,7 +34,8 @@ class CompactIntervals {
 
     private int[][] next() {
         PublicPredictor.Section part = sections[section];
-        if ((section <= completed || position >= 448 || part.rows[position] == null) && sentenceEnd()) {
+        boolean scheduled = !Rules.SECTIONED && (section <= completed || position >= 448);
+        if ((scheduled || part.rows[position] == null) && sentenceEnd()) {
             check(position == part.body.length && section+1 < sections.length);
             part = sections[++section];
             position = 0;
@@ -43,8 +44,7 @@ class CompactIntervals {
         return part.rows[position];
     }
 
-    private void finish() {
-        check(section == sections.length-1);
+    private void finishSentence() {
         PublicPredictor.Section part = sections[section];
         int start = position;
         while (!sentenceEnd()) {
@@ -164,8 +164,14 @@ class CompactIntervals {
         for (int i=0; i<FIRST.length; ++i) {
             wire.put(block(partLength(i, size), hmac, i+2));
             completed = i;
+            if (Rules.SECTIONED && section == i && i + 1 < sections.length) {
+                finishSentence();
+                section++;
+                position = 0;
+            }
         }
-        finish();
+        check(section == sections.length-1);
+        finishSentence();
         check(wire.remaining() == 0 && wire.get(0) == 1 && wire.get(1) == 2);
         return wire.array();
     }
