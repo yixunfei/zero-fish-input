@@ -167,10 +167,11 @@ must not be reported as 72 completed attempts.
 
 If device staging fails, stop and recheck both dedicated devices,
 including offline state. Keep the partial reports. Only after resolving
-an infrastructure interruption, `--series --skip-trials N` can run the
-unattempted suffix in schedule order. Include failed and in-flight slots
-in N. No earlier carrier, credential or process state is restored. The
-new report counts only that suffix and lists N separately. Combine the
+an infrastructure interruption, use `--skip-trials N` with the original
+`--series` (1 to 71) or `--pilot` (1 to 11) to run the unattempted suffix
+in schedule order. Include failed and in-flight slots in N. No earlier
+carrier, credential or process state is restored. The new report counts
+only that suffix and identifies its starting point. Combine the
 individual case records once for overall percentiles. Keep every missing
 receipt visible. Never use an offset to bypass a timing screen or a
 failed protocol comparison.

@@ -141,7 +141,7 @@ def run(args):
     if args.series:
         run_series(invoke, args.reuse, args.group, args.skip_trials)
     elif args.pilot:
-        run_pilot(invoke, args.size, args.reuse, args.group, control=control)
+        run_pilot(invoke, args.size, args.reuse, args.group, args.skip_trials, control=control)
     else:
         judge(invoke, args.scene or 0, args.size, args.negative, args.reuse, bool(args.mismatch), args.group, control)
 
@@ -271,7 +271,7 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=No
             if pending and pending[0]['status'] == 'generated':
                 collect(pending)
         finally:
-            report = dict(group=group, size=size, cases=results, **summary(results))
+            report = dict(group=group, size=size, first_scene=first_scene, cases=results, **summary(results))
             if control:
                 from reference.art.control import summarize
                 report['controls'] = summarize(results)
@@ -359,8 +359,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.series and args.size is not None:
         parser.error('--series sets its own payload sizes')
-    if args.skip_trials and (not args.series or not 0 < args.skip_trials < 72):
-        parser.error('Use --skip-trials only with --series and an offset of 1 through 71')
+    if args.skip_trials and (not (args.series or args.pilot) or not 0 < args.skip_trials < (72 if args.series else 12)):
+        parser.error('Use --skip-trials with --pilot (1 through 11) or --series (1 through 71)')
     if args.size is None:
         args.size = 25
     if args.control and (args.series or not (args.apk and args.workspace and args.short)):

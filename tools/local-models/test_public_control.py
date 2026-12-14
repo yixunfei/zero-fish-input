@@ -114,6 +114,27 @@ class PublicControlTest(unittest.TestCase):
         self.assertIsNone(result['ordinary'])
         self.assertIsNone(result['encoded'])
 
+    def test_interrupted_control_pilot_keeps_receipt_and_skips_already_started_scenes(self):
+        def invoke(role, data):
+            if role == 'reader':
+                return b'a', 3, b'tables'
+            source = data[21:]
+            carrier = b'\n\n'.join(part + b'\n\n!' for part in source.split(b'\n\n'))
+            return carrier, 2, b'tables'
+
+        def sample(scene, size, group):
+            return bytes(16), b'a', trials.openings(scene, 1234, group).encode()
+
+        with patch.object(trials, 'trial', side_effect=sample) as new, redirect_stdout(io.StringIO()) as out:
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                fresh.run_pilot(invoke, 1, True, 'brief', 4, control=Mock(side_effect=RuntimeError('interrupted')))
+            interrupted = json.loads(out.getvalue().splitlines()[-1])
+            suffix = fresh.run_pilot(invoke, 1, True, 'brief', 5, control=Mock(return_value={'status': 'expired'}))
+        self.assertEqual([4, 5, 6, 7, 8, 9, 10, 11], [c.args[0] for c in new.call_args_list])
+        self.assertEqual(1, interrupted['delivered'])
+        self.assertEqual({'unverified': 1}, interrupted['controls']['ordinary_outcomes'])
+        self.assertEqual((5, 7, 0), (suffix['first_scene'], suffix['attempted'], suffix['controls']['paired']))
+
     def test_fixed_instruction_requires_exact_count_and_equal_raw_predictions(self):
         probe = Mock()
         probe.request.return_value = ['2']
