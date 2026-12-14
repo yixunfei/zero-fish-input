@@ -13,8 +13,6 @@ import dev.zeroinput.security.message.MessageKeys;
 
 /** Independent integer receiver for the public compact profiles. No model calls or sender data. */
 class CompactIntervals {
-    static final class Capacity extends RuntimeException {}
-
     private static final int[] FIRST = {1, 13, 13, 13, 12, 12, 12, 12};
     private static final byte[] PARTS = {7, 23, 22, 22, 22, 22, 22, 22};
     final PublicPredictor.Section[] sections;

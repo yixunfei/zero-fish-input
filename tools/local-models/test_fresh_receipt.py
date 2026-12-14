@@ -139,7 +139,7 @@ class FreshReceiptTest(unittest.TestCase):
         with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
             fresh.judge(invoke, 3, 25, True)
         self.assertEqual(('reader', key + len(carrier).to_bytes(2, 'big') + carrier, 0), calls[1])
-        self.assertEqual([0, 0, 4, 3] + [2] * 8, [call[-1] for call in calls])
+        self.assertEqual([0, 0, 13, 3] + [2] * 8, [call[-1] for call in calls])
         self.assertEqual(9, len({data for role, data, _ in calls if role == 'reader'}))
 
     def test_channel_simulation_never_repairs_or_replays_unchanged_documents(self):
@@ -191,6 +191,18 @@ class FreshReceiptTest(unittest.TestCase):
             self.assertEqual([c.args[1] for c in send.call_args_list], list(range(12)))
             self.assertIsNone(report['recovery'])
             self.assertEqual(report['delivered'], 0)
+
+    def test_capacity_summary_separates_limits_and_never_guesses_old_failures(self):
+        codes = (4, 11, 12, 13, 14, 15, 8, 6, 7, 2, 11, 15)
+        failures = [fresh.TrialRejected(code, 1) for code in codes]
+        with patch.object(fresh, 'generate', side_effect=failures), redirect_stdout(io.StringIO()):
+            report = fresh.run_pilot(None, 25, True)
+        self.assertEqual(8, report['outcomes']['capacity'])
+        self.assertEqual(1, report['outcomes']['incomplete_sections'])
+        self.assertEqual({'unspecified': 1, 'sections': 2, 'answer_tokens': 1, 'predictions': 1,
+                          'block_steps': 1, 'tail_tokens': 2}, report['capacity_limits'])
+        self.assertNotIn('limit', report['cases'][0])
+        self.assertEqual('tail_tokens', report['cases'][-1]['limit'])
 
     def test_pilot_uses_each_new_sender_result_once_and_stops_on_failed_receipt(self):
         def generate(_, scene, size, reuse, group):

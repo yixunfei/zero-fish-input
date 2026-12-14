@@ -34,10 +34,16 @@ class WorkspaceExpired(TimeoutError):
     pass
 
 
+CAPACITY_LIMITS = {11: 'sections', 12: 'answer_tokens', 13: 'predictions',
+                   14: 'block_steps', 15: 'tail_tokens'}
+
+
 class TrialRejected(RuntimeError):
     def __init__(self, code, elapsed):
         self.code, self.elapsed = code, elapsed
-        super().__init__(f'Public trial exit {code} after {elapsed} ms')
+        self.limit = CAPACITY_LIMITS.get(code)
+        reason = f' ({self.limit})' if self.limit else ''
+        super().__init__(f'Public trial exit {code}{reason} after {elapsed} ms')
 
 
 def execute(command, data, cwd, expected=0):
@@ -183,7 +189,7 @@ def judge(invoke, scene, size, negative, reuse=False, mismatch=False, group='dra
         invoke('mismatch', request(key, carrier), 2)
         print(json.dumps(dict(profile_rejected=1)), flush=True)
     if negative:
-        for mode, code in [(1, 4), (2, 3)]:
+        for mode, code in [(1, 13), (2, 3)]:
             invoke('sender', request(key, source, payload, mode), code)
         for index, (bad_key, damaged) in enumerate(mutations(key, carrier), 1):
             invoke('reader', request(bad_key, damaged), 2)
@@ -244,8 +250,12 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=No
                     options = {'sample': sample} if control else {}
                     key, payload, _, carrier, elapsed, rows = generate(invoke, scene, size, reuse, group, **options)
                 except TrialRejected as failure:
-                    reason = {2: 'invalid', 4: 'capacity', 6: 'no_choices', 7: 'early_stop',
-                              8: 'incomplete_sections'}.get(failure.code)
+                    if failure.limit:
+                        reason = 'capacity'
+                        record['limit'] = failure.limit
+                    else:
+                        reason = {2: 'invalid', 4: 'capacity', 6: 'no_choices', 7: 'early_stop',
+                                  8: 'incomplete_sections'}.get(failure.code)
                     if not reason:
                         raise
                     record.update(status=reason, send_ms=failure.elapsed)
@@ -285,6 +295,8 @@ def summary(results):
     report = dict(attempted=len(results), generated=generated, delivered=len(delivered),
                   recovery=len(delivered) / generated if generated else None,
                   outcomes=dict(Counter(row['status'] for row in results)))
+    report['capacity_limits'] = dict(Counter(row.get('limit', 'unspecified') for row in results
+                                             if row['status'] == 'capacity'))
     for field in ('send_ms', 'read_ms'):
         samples = sorted(row[field] for row in delivered)
         if samples:

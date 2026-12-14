@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -14,6 +15,14 @@ from reference.replay import stage_synthetic
 def verify(build):
     cp = dependencies()
     with tempfile.TemporaryDirectory(dir=build) as tmp:
+        # The synthetic predictor is confined to this subprocess. Parser checks use
+        # the original build classpath and neither trial directory is modified.
+        fixture = Path(__file__).resolve().parent / 'test' / 'WriterLimits.java'
+        sender_cp = str(build / 'sender') + os.pathsep + cp
+        subprocess.run(['javac', '--release', '17', '-proc:none', '-d', tmp, '-cp', sender_cp, fixture],
+                       check=True, timeout=30)
+        subprocess.run(['java', '-cp', tmp + os.pathsep + sender_cp, 'WriterLimits'], check=True, timeout=30)
+
         def check(role, data, status=2):
             command = ['java', '-cp', str(build / role) + os.pathsep + cp, 'Fresh' + role.title()]
             execute(command + ['unused', 'missing', '--workspace'], data, tmp, status)
@@ -39,7 +48,7 @@ def verify(build):
             check('reader', raw)
         for size in (0, 157):
             check('sender', key + bytes([0, size]) + bytes(size) + request(key, source)[16:])
-    print('Public request grammar and missing-model checks passed')
+    print('Public capacity limits, request grammar and missing-model checks passed')
 
 
 def verify_android(build, serial, apk):

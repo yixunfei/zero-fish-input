@@ -22,6 +22,15 @@ public final class FreshSender extends FreshTrial {
             throw new GenerationFailure(7);
         } catch (CompactWriter.IncompleteSections incomplete) {
             throw new GenerationFailure(8);
+        } catch (CompactWriter.Capacity exhausted) {
+            // Fixed, content-free process results. Never expose the failing row or partial text.
+            throw new GenerationFailure(switch (exhausted.limit) {
+                case SECTIONS -> 11;
+                case ANSWER_TOKENS -> 12;
+                case PREDICTIONS -> 13;
+                case BLOCK_STEPS -> 14;
+                case TAIL_TOKENS -> 15;
+            });
         } finally { Arrays.fill(payload, (byte)0); }
     }
 

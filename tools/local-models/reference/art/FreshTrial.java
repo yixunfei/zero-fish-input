@@ -245,8 +245,6 @@ abstract class FreshTrial {
             System.exit(5);
         } catch (PublicPredictor.UnverifiedModel missing) {
             System.exit(10);
-        } catch (CompactIntervals.Capacity limit) {
-            System.exit(4);
         } catch (CancellationException cancelled) {
             System.exit(3);
         } catch (IllegalArgumentException | MessageFailure | EOFException | java.nio.charset.CharacterCodingException invalid) {

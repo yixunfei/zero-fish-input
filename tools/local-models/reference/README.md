@@ -149,6 +149,24 @@ The final JSON counts attempts, complete carriers and exact deliveries.
 No completion means a null recovery rate. The report lists per-scene
 outcomes including early model stops, empty candidate rows, capacity
 limits, incomplete section coverage, other invalid results and expiry.
+For a capacity failure, each new sender reports a fixed exit code. The
+judge records the corresponding `limit` and counts it in `capacity_limits`.
+
+| Exit | Limit | Stop condition |
+| --- | --- | --- |
+| 11 | `sections` | Another section was needed after the eighth |
+| 12 | `answer_tokens` | One reply reached 512 tokens |
+| 13 | `predictions` | The prediction budget was exhausted |
+| 14 | `block_steps` | One block needed more than 2,048 steps |
+| 15 | `tail_tokens` | No sentence ending was reached within 64 extra tokens |
+
+Earlier exit 4 counts as `unspecified`. An early finish before all eight
+sections are used remains `incomplete_sections` (exit 8). Failed runs
+emit no partial carrier or prediction digest. Rebuild both trial roles
+before running `--negative`, which requires exit 13 for the one-step
+budget check. The host `check_fresh.py` tests all five limits with
+synthetic predictions confined to a temporary JVM classpath.
+
 Failed receipt stops the run
 with a nonzero exit. A send already in flight can finish but no further
 receipt is scheduled. The median and nearest-rank P95 cover delivered

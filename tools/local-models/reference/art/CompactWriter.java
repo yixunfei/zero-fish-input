@@ -7,6 +7,11 @@ import javax.crypto.Mac;
 final class CompactWriter {
     static final class EarlyStop extends IllegalArgumentException {}
     static final class IncompleteSections extends IllegalArgumentException {}
+    enum Limit { SECTIONS, ANSWER_TOKENS, PREDICTIONS, BLOCK_STEPS, TAIL_TOKENS }
+    static final class Capacity extends RuntimeException {
+        final Limit limit;
+        Capacity(Limit limit) { this.limit = limit; }
+    }
     private final PublicPredictor model;
     private final boolean botanical;
     final PublicPredictor.Section[] sections = new PublicPredictor.Section[8];
@@ -73,7 +78,7 @@ final class CompactWriter {
     }
 
     private void advance() throws IOException {
-        if (++current >= sections.length) throw new CompactIntervals.Capacity();
+        if (++current >= sections.length) throw new Capacity(Limit.SECTIONS);
         if (current != 0) document.append("\n\n");
         PublicPredictor.Section part = sections[current];
         String front = part.opening + "\n\n";
@@ -86,7 +91,8 @@ final class CompactWriter {
 
     private int[][] predict() throws IOException {
         if (cancelAfterFirst && predictions > 0) throw new java.util.concurrent.CancellationException();
-        if (count >= 512 || ++predictions > budget) throw new CompactIntervals.Capacity();
+        if (count >= 512) throw new Capacity(Limit.ANSWER_TOKENS);
+        if (++predictions > budget) throw new Capacity(Limit.PREDICTIONS);
         int[][] row = model.predict(sections[current], botanical, context, reply, prefix);
         if (row != null && observeRow != null) observeRow.accept(current, row);
         if (evidence != null) {
@@ -171,7 +177,7 @@ final class CompactWriter {
             if (low.shiftRight(shift).equals(target) &&
                     low.add(width).subtract(BigInteger.ONE).shiftRight(shift).equals(target)) return;
         }
-        throw new CompactIntervals.Capacity();
+        throw new Capacity(Limit.BLOCK_STEPS);
     }
 
     byte[] generate(byte[] salt, byte[] wire, Mac mapping) throws Exception {
@@ -189,7 +195,7 @@ final class CompactWriter {
         if (current != sections.length - 1) throw new IncompleteSections();
         int start = count;
         while (!sentenceEnd()) {
-            if (count - start >= 64) throw new CompactIntervals.Capacity();
+            if (count - start >= 64) throw new Capacity(Limit.TAIL_TOKENS);
             int[][] row = predict();
             if (row == null) throw new EarlyStop();
             int token = model.continuation(row);
