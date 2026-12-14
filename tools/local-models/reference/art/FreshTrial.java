@@ -63,17 +63,27 @@ abstract class FreshTrial {
     }
 
     final PublicPredictor predictor(String probe, String weights) throws IOException {
-        checkpoint();
-        PublicPredictor model = new PublicPredictor(probe, weights, this::checkpoint);
-        if (prefix) {
-            try {
-                model.reuseInstruction();
-            } catch (IOException | RuntimeException failure) {
-                try { model.close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
-                throw failure;
+        return openPredictor(probe, weights, workerTask, prefix, this::checkpoint);
+    }
+
+    static PublicPredictor openPredictor(String probe, String weights, LocalModelExecutor.Task task,
+                                         boolean prefix, Runnable checkpoint) throws IOException {
+        checkpoint.run();
+        PublicPredictor model = new PublicPredictor(probe, weights, checkpoint);
+        try {
+            if (task != null) {
+                model.attach(task.registerCancellation(() -> {
+                    model.abort();
+                    return Unit.INSTANCE;
+                }));
+                checkpoint.run();
             }
+            if (prefix) model.reuseInstruction();
+            return model;
+        } catch (IOException | RuntimeException failure) {
+            try { model.close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
         }
-        return model;
     }
 
     private long last = System.nanoTime();
@@ -184,10 +194,15 @@ abstract class FreshTrial {
             });
             if (handle == null) throw new IllegalStateException();
             byte[] output = released.get(remaining + 30_000, TimeUnit.MILLISECONDS);
-            check(worker.activeModelId() == null);
-            checkpoint();
-            if (workerFailure != null) throw workerFailure;
-            return Objects.requireNonNull(output);
+            try {
+                check(worker.activeModelId() == null);
+                checkpoint();
+                if (workerFailure != null) throw workerFailure;
+                return Objects.requireNonNull(output);
+            } catch (Exception failure) {
+                if (output != null) Arrays.fill(output, (byte) 0);
+                throw failure;
+            }
         } catch (java.util.concurrent.TimeoutException stalled) {
             throw new Expired();
         }

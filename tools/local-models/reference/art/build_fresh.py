@@ -31,7 +31,7 @@ def check_reader(data, short=False):
         if marker.encode() in data.lower() or bytes.fromhex(marker) in data:
             raise ValueError('Frozen sample in fresh reader')
     if any(key in data for key in (b'FreshSender', b'CompactWriter', b'public calibration passphrase',
-                                   b'PublicIntervals', b'PublicReceiver', b'Inputs;')):
+                                   b'PublicIntervals', b'PublicReceiver', b'Inputs;', b'FreshLifecycle')):
         raise ValueError('Unexpected test reader contents')
 
 
@@ -43,12 +43,17 @@ def dependencies():
                             str(ROOT / 'ai-api/build/classes/kotlin/main')])
 
 
-def build(output, sender, android, short=False):
+def build(output, sender, android, short=False, *, lifecycle=False):
+    if lifecycle and (sender or not short):
+        raise ValueError('The isolated lifecycle check requires the short profile')
     if compact.CONTEXT_PROFILE.hex() != trace.DRAWING_PROFILE or (short and short_profile() != SHORT_PROFILE):
         raise ValueError('Unexpected context profile')
     output.mkdir(parents=True, exist_ok=False)
     sources = ['PublicPredictor', 'CompactIntervals', 'FreshTrial']
-    sources += ['CompactWriter', 'FreshSender'] if sender else ['FreshReader']
+    if lifecycle:
+        sources.append('FreshLifecycle')
+    else:
+        sources += ['CompactWriter', 'FreshSender'] if sender else ['FreshReader']
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         config = Path(tmp) / 'Rules.java'
         config.write_text('\n'.join(rules(fresh=True, short=short)), encoding='utf-8')
@@ -66,7 +71,11 @@ def build(output, sender, android, short=False):
             data = b''.join(f.read_bytes() for f in files)
             for f in files:
                 f.rename(output / f.name)
-        if sender:
+        if lifecycle:
+            if b'FreshLifecycle' not in data or b'FreshSender' in data or b'FreshReader' in data:
+                raise ValueError('Unexpected lifecycle test contents')
+            check_profile(data, short)
+        elif sender:
             check_profile(data, short)
         else:
             check_reader(data, short)

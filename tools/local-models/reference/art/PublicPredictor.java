@@ -13,6 +13,8 @@ final class PublicPredictor implements AutoCloseable {
     private final Runnable checkpoint;
     private final BufferedReader replies;
     private final BufferedWriter requests;
+    private AutoCloseable stopHook;
+    private volatile boolean aborted;
     private final Map<Integer,byte[]> pieces = new HashMap<>();
     private String fixedHeader;
     private static final Pattern PROSE = Pattern.compile(Rules.PROSE);
@@ -50,12 +52,19 @@ final class PublicPredictor implements AutoCloseable {
     }
 
     static void checkModel(File model) throws Exception {
+        checkModel(model, () -> {});
+    }
+
+    static void checkModel(File model, Runnable checkpoint) throws Exception {
         if (!model.isFile() || model.length() != 396705472L) throw new UnverifiedModel();
         MessageDigest hash = MessageDigest.getInstance("SHA-256");
         byte[] block = new byte[65536];
         try (InputStream stream = new FileInputStream(model)) {
             int length;
-            while ((length = stream.read(block)) != -1) hash.update(block, 0, length);
+            while ((length = stream.read(block)) != -1) {
+                checkpoint.run();
+                hash.update(block, 0, length);
+            }
         }
         if (!hex(hash.digest()).equals(Rules.MODEL)) throw new UnverifiedModel();
     }
@@ -80,13 +89,20 @@ final class PublicPredictor implements AutoCloseable {
     }
 
     private String receive() throws IOException {
+        checkpoint.run();
         String line = replies.readLine();
+        checkpoint.run();
         require(line != null && line.length() <= 32772);
         return line;
     }
 
     private String request(String line) throws IOException {
+        return request(line, null);
+    }
+
+    private String request(String line, Runnable dispatched) throws IOException {
         send(line);
+        if (dispatched != null) dispatched.run();
         String result = receive();
         require(result.startsWith("OK "));
         return result.substring(3);
@@ -206,8 +222,12 @@ final class PublicPredictor implements AutoCloseable {
         return head + " " + tokenize(part.scene + part.question) + " " + special(Rules.ASSISTANT);
     }
 
+    String predictRow(String context, Runnable dispatched) throws IOException {
+        return request("P " + context, dispatched);
+    }
+
     int[][] predict(Section part, boolean botanical, String context, String reply, String prefix) throws IOException {
-        return condition(part, botanical, request("P " + context), part.opening + "\n\n", reply, prefix);
+        return condition(part, botanical, predictRow(context, null), part.opening + "\n\n", reply, prefix);
     }
 
     int continuation(int[][] row) throws IOException {
@@ -343,14 +363,32 @@ final class PublicPredictor implements AutoCloseable {
         return selected;
     }
 
+    void attach(AutoCloseable hook) {
+        require(stopHook == null);
+        stopHook = hook;
+    }
+
+    void abort() {
+        aborted = true;
+        child.destroyForcibly();
+    }
+
+    boolean running() { return child.isAlive(); }
+
     @Override public void close() throws Exception {
-        try {
-            send("Q");
-            require(child.waitFor(15, TimeUnit.SECONDS) && child.exitValue() == 0);
-        } finally {
-            child.destroyForcibly();
-            requests.close();
-            replies.close();
+        // Only the worker waits for termination. Keep the hook live through a normal quit.
+        try (AutoCloseable hook = stopHook; BufferedReader input = replies; BufferedWriter output = requests) {
+            try {
+                if (!aborted) {
+                    send("Q");
+                    require(child.waitFor(15, TimeUnit.SECONDS) && child.exitValue() == 0);
+                }
+            } finally {
+                if (running()) {
+                    child.destroyForcibly();
+                    require(child.waitFor(5, TimeUnit.SECONDS));
+                }
+            }
         }
     }
 }

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import context_question_reference as context
 import context_trace as trace
-from reference.art import build_fresh, fresh, phrases, prepare, trials
+from reference.art import build_fresh, check_lifecycle, fresh, phrases, prepare, trials
 
 
 class FreshReceiptTest(unittest.TestCase):
@@ -24,13 +24,29 @@ class FreshReceiptTest(unittest.TestCase):
             for value in (marker.upper().encode(), bytes.fromhex(marker)):
                 with self.assertRaises(ValueError):
                     build_fresh.check_reader(reader + value)
-        for leaked in (b'FreshSender', b'CompactWriter', b'PublicIntervals', b'PublicReceiver',
+        for leaked in (b'FreshSender', b'FreshLifecycle', b'CompactWriter', b'PublicIntervals', b'PublicReceiver',
                        b'public calibration passphrase'):
             with self.assertRaises(ValueError):
                 build_fresh.check_reader(reader + leaked)
         for invalid in (rules, b'FreshReader', b''):
             with self.assertRaises(ValueError):
                 build_fresh.check_reader(invalid)
+
+    def test_stop_report_requires_one_bounded_release_per_reason_and_successful_restart(self):
+        rows = b'CANCELLED 11\nTIMEOUT 12\nLOW_MEMORY 13\nRESTARTED\n'
+        self.assertEqual({'CANCELLED': 11, 'TIMEOUT': 12, 'LOW_MEMORY': 13}, check_lifecycle.verify(rows))
+        for bad in (b'', rows[:-3], rows + b'\n', rows.replace(b'12', b'5001'),
+                    rows.replace(b'TIMEOUT', b'CANCELLED'), rows.replace(b'CANCELLED', b'OTHER')):
+            with self.assertRaises(ValueError):
+                check_lifecycle.verify(bad)
+        with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, rows)), \
+                self.assertRaises(RuntimeError):
+            check_lifecycle.run([])
+
+    def test_lifecycle_probe_cannot_be_built_as_a_writer_or_with_a_different_profile(self):
+        for sender, short in ((True, True), (False, False)):
+            with self.assertRaises(ValueError):
+                build_fresh.build(None, sender, False, short, lifecycle=True)
 
     def test_short_profile_binds_prompt_and_has_no_frozen_fallback(self):
         self.assertEqual(build_fresh.SHORT_PROFILE, prepare.short_profile())

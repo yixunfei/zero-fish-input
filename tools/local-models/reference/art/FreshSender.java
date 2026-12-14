@@ -26,7 +26,7 @@ public final class FreshSender extends FreshTrial {
     }
 
     private byte[] generate(int mode, byte[] payload, String[] source, String probe, String weights) throws Exception {
-        PublicPredictor.checkModel(new File(weights));
+        PublicPredictor.checkModel(new File(weights), this::checkpoint);
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
         try (PublicPredictor model = predictor(probe, weights);

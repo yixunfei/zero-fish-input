@@ -7,7 +7,7 @@ public final class FreshReader extends FreshTrial {
     @Override byte[] execute(DataInputStream input, String probe, String weights) throws Exception {
         String carrier = document(input);
         openings(carrier, true);
-        PublicPredictor.checkModel(new File(weights));
+        PublicPredictor.checkModel(new File(weights), this::checkpoint);
         try (PublicPredictor model = predictor(probe, weights)) {
             model.tokenize("## ");
             measure("prepare");

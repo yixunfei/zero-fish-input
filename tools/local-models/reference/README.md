@@ -96,6 +96,28 @@ generation, full self-check and receiver recovery. The per-run 100-second
 screen is a pilot measurement. P95 requires a separate series.
 Without `--workspace` only the outer reference timeout applies.
 
+### In-flight CPU cancellation
+
+Use a fresh output directory per run. The lifecycle executable and DEX
+are separate from both trial roles. Use the pinned weights and the same
+CPU probe as the timed short trials.
+
+```powershell
+python -I -S -B "$ref/art/check_lifecycle.py" "$out/stop-host" --model $model --probe $hostProbe
+python -I -S -B "$ref/art/check_lifecycle.py" "$out/stop-device" --model $model --probe $probe --serial $writerSerial --apk $apk
+```
+
+Each case loads the real model and dispatches a prediction for one public
+question. The test closes the workspace and separately signals cancellation,
+low memory or deadline expiry through the shared executor. Pressure and
+expiry are injected directly into the task. The five-second release bound
+is a test timeout. Check that another job is refused during prediction,
+the child process terminates, late synthetic bytes are erased, the old
+workspace token cannot publish and a new prediction completes on the same
+worker. The report gives milliseconds from stop initiation to the terminal
+callback. This measures the standalone child process on that device.
+It does not exercise a real system memory warning or an in-app JNI session.
+
 ### Short public prompt comparison
 
 The [short profile](public-receipt.md#short-prompt-variant) uses a separate
