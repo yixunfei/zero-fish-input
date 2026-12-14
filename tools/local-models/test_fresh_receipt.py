@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import hashlib
 import io
+import json
 from pathlib import Path
 import tempfile
 import subprocess
@@ -224,6 +225,39 @@ class FreshReceiptTest(unittest.TestCase):
             self.assertEqual((reason, 12, 72), (report['stop'], report['attempted'], report['planned']))
             self.assertEqual(0, report['by_size'][12]['attempted'])
             self.assertIsNone(report['by_size'][25]['recovery'])
+
+    def test_interrupted_series_never_replaces_attempted_slots(self):
+        ok = (bytes(16), b'a', b'source', b'carrier', 1, b'rows')
+        with patch.object(fresh, 'generate', return_value=ok) as send, \
+                patch.object(fresh, 'receive', return_value=1), redirect_stdout(io.StringIO()):
+            report = fresh.run_series(None, True, 'brief', skip=17)
+        self.assertEqual((17, 55), (report['skipped'], report['attempted']))
+        self.assertEqual(7, report['by_size'][1]['attempted'])
+        self.assertEqual((5, 1), send.call_args_list[0].args[1:3])
+        for invalid in (-1, 72):
+            with self.assertRaises(ValueError):
+                fresh.run_series(None, True, 'brief', skip=invalid)
+
+    def test_failed_send_does_not_hide_pending_receipt(self):
+        from threading import Event
+        sent = Event()
+
+        def generate(_, scene, *args):
+            if scene:
+                sent.set()
+                raise RuntimeError('staging failed')
+            return bytes(16), b'a', b'source', b'carrier', 1, b'rows'
+
+        def receive(*args):
+            self.assertTrue(sent.wait(3))
+            return 42
+
+        with patch.object(fresh, 'generate', generate), patch.object(fresh, 'receive', receive), \
+                redirect_stdout(io.StringIO()) as out, self.assertRaisesRegex(RuntimeError, 'staging failed'):
+            fresh.run_pilot(None, 1, True)
+        report = json.loads(out.getvalue().splitlines()[-1])
+        self.assertEqual({'delivered': 1, 'error': 1}, report['outcomes'])
+        self.assertEqual(42, report['cases'][0]['read_ms'])
 
     def test_expired_workspace_never_delivers_or_counts_as_invalid_input(self):
         for output, error in ((b'', TimeoutError), (b'00\n', ValueError)):

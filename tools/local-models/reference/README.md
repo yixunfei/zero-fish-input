@@ -143,6 +143,16 @@ An incorrect receipt still aborts immediately. Check the final `stop`
 field, attempted count and per-size denominators. A stopped sequence
 must not be reported as 72 completed attempts.
 
+If device staging fails, stop and recheck both dedicated devices,
+including offline state. Keep the partial reports. Only after resolving
+an infrastructure interruption, `--series --skip-trials N` can run the
+unattempted suffix in schedule order. Include failed and in-flight slots
+in N. No earlier carrier, credential or process state is restored. The
+new report counts only that suffix and lists N separately. Combine the
+individual case records once for overall percentiles. Keep every missing
+receipt visible. Never use an offset to bypass a timing screen or a
+failed protocol comparison.
+
 ### Public question groups and instruction reuse
 
 Use `--group drawing` (default), `--group brief` or `--group phrases` for

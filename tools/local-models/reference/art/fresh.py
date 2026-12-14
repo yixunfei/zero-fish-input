@@ -139,7 +139,7 @@ def run(args):
         from reference.art.control import compare
         control = partial(compare, args.sender, probe, model, args.prefix in ('sender', 'both'))
     if args.series:
-        run_series(invoke, args.reuse, args.group)
+        run_series(invoke, args.reuse, args.group, args.skip_trials)
     elif args.pilot:
         run_pilot(invoke, args.size, args.reuse, args.group)
     else:
@@ -213,7 +213,7 @@ def check_edits(invoke, key, carrier):
         print(json.dumps(dict(edit=edit, result='rejected' if changed else 'unchanged')), flush=True)
 
 
-def run_pilot(invoke, size, reuse, group='drawing'):
+def run_pilot(invoke, size, reuse, group='drawing', first_scene=0):
     # A device hosts at most one worker. The next send may overlap one independent receipt.
     results = []
 
@@ -226,10 +226,10 @@ def run_pilot(invoke, size, reuse, group='drawing'):
         record['status'] = 'delivered'
         print(json.dumps(record), flush=True)
 
+    pending = None
     try:
         with ThreadPoolExecutor(max_workers=1) as reader:
-            pending = None
-            for scene in range(12):
+            for scene in range(first_scene, 12):
                 if pending and pending[1].done():
                     collect(pending)
                     pending = None
@@ -253,8 +253,14 @@ def run_pilot(invoke, size, reuse, group='drawing'):
                 print(json.dumps(record), flush=True)
             collect(pending)
     finally:
-        report = dict(group=group, size=size, cases=results, **summary(results))
-        print(json.dumps(report), flush=True)
+        try:
+            # The worker has joined. A concurrent send failure must not hide a
+            # completed receipt or call it a second time after a reader failure.
+            if pending and pending[0]['status'] == 'generated':
+                collect(pending)
+        finally:
+            report = dict(group=group, size=size, cases=results, **summary(results))
+            print(json.dumps(report), flush=True)
     return report
 
 
@@ -272,15 +278,22 @@ def summary(results):
     return report
 
 
-def run_series(invoke, reuse, group):
+def run_series(invoke, reuse, group, skip=0):
     """Two independent passes per size. Never retry a scene to replace a failure."""
     sizes = (1, 12, 25)
     results = []
     stop = None
+    if not 0 <= skip < 72:
+        raise ValueError('Invalid public series offset')
+    remaining_skip = skip
     for size in sizes:
         for repeat in (1, 2):
-            print(json.dumps(dict(size=size, repeat=repeat)), flush=True)
-            batch = run_pilot(invoke, size, reuse, group)
+            if remaining_skip >= 12:
+                remaining_skip -= 12
+                continue
+            print(json.dumps(dict(size=size, repeat=repeat, first_scene=remaining_skip)), flush=True)
+            batch = run_pilot(invoke, size, reuse, group, remaining_skip)
+            remaining_skip = 0
             results.extend(dict(row, size=size, repeat=repeat) for row in batch['cases'])
             if batch['outcomes'].get('expired'):
                 stop = 'expired'
@@ -293,7 +306,7 @@ def run_series(invoke, reuse, group):
         if stop:
             break
     per_size = {n: summary([row for row in results if row['size'] == n]) for n in sizes}
-    report = dict(group=group, planned=72, stop=stop, by_size=per_size, **summary(results))
+    report = dict(group=group, planned=72, skipped=skip, stop=stop, by_size=per_size, **summary(results))
     print(json.dumps(report), flush=True)
     return report
 
@@ -326,9 +339,13 @@ if __name__ == '__main__':
     batch = parser.add_mutually_exclusive_group()
     batch.add_argument('--pilot', action='store_true', help='Run one independent attempt in each of 12 scenes')
     batch.add_argument('--series', action='store_true', help='Run two passes at each of 1, 12 and 25 bytes')
+    parser.add_argument('--skip-trials', type=int, default=0, metavar='N',
+                        help='Skip the first N scheduled slots after an infrastructure interruption')
     args = parser.parse_args()
     if args.series and args.size is not None:
         parser.error('--series sets its own payload sizes')
+    if args.skip_trials and (not args.series or not 0 < args.skip_trials < 72):
+        parser.error('Use --skip-trials only with --series and an offset of 1 through 71')
     if args.size is None:
         args.size = 25
     if args.control and not (args.apk and args.workspace and args.short):
