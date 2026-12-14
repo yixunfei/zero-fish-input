@@ -135,6 +135,18 @@ is out of band. The old vectors retain their original ID and prompt.
 The shorter instruction omits advice about preserving details. Evaluate
 invented facts and other wording defects separately from transport cost.
 
+For timed short trials the CPU probe can retain the fixed instruction
+within one document. Before the first prediction, `F` declares exactly
+the trusted system delimiter, short style and trusted user delimiter
+(21 tokens here, bounded at 32). The first section starts empty. Every
+later section must match those tokens. Remove the entire suffix, verify
+the remaining position range and preserve absolute batch boundaries.
+No question, answer or generated row is reused across sections. Refuse
+a second declaration, a different prefix or a request for a retained
+logit. This optimization changes no profile field and is off by default.
+Require the [cold comparisons](README.md#public-question-groups-and-instruction-reuse)
+and independent recovery before counting a result.
+
 ## Failure and review boundaries
 
 A cancelled, late, invalid or incomplete send has no output. A damaged

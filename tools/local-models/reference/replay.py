@@ -217,9 +217,9 @@ def _stage(device, probe, model, art):
 
 
 @contextmanager
-def open_probe(command, reader_type=Probe):
+def open_probe(command, reader_type=Probe, *, timeout=PROBE_TIMEOUT_SECONDS):
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-        deadline = Timer(PROBE_TIMEOUT_SECONDS, process.kill)
+        deadline = Timer(timeout, process.kill)
         deadline.start()
         try:
             reader = reader_type(process)

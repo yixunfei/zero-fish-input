@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from time import monotonic_ns
+import unicodedata
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
@@ -71,6 +72,14 @@ def execute(command, data, cwd, expected=0):
     return raw, elapsed, rows[0]
 
 
+def workspace_flags(workspace, prefix, role):
+    if prefix and not workspace:
+        raise ValueError('Instruction reuse requires the timed workspace')
+    if role != 'mismatch' and prefix in (role, 'both'):
+        return ['--workspace-prefix']
+    return ['--workspace'] if workspace else []
+
+
 def run(args):
     root = args.build.resolve()
     model, probe = args.model.resolve(), args.probe.resolve()
@@ -96,14 +105,13 @@ def run(args):
     if args.mismatch:
         check_reader(artifact(args.mismatch.resolve() / 'reader'), not args.short)
     print(json.dumps(dict(reader_sha256=hashlib.sha256(reader).hexdigest(), probe=digest(probe),
-                          android=android, workspace=args.workspace, short=args.short)), flush=True)
+                          android=android, workspace=args.workspace, short=args.short, prefix=args.prefix)), flush=True)
     cp = dependencies() if not android else None
-
-    flags = ['--workspace'] if args.workspace else []
 
     def invoke(role, data, expected=0):
         # Only an explicit negative test can select the other reader. No fallback on failed receipt.
         location = root
+        flags = workspace_flags(args.workspace, args.prefix, role)
         if role == 'mismatch':
             if not args.mismatch or expected != 2:
                 raise ValueError('Unrequested reader')
@@ -114,23 +122,31 @@ def run(args):
             art = (location / role / 'classes.dex', args.apk, None)
             with stage_android(serial, probe, model, art=art) as (_, adb, directory):
                 cmd = f'cd {directory} && dalvikvm -Xmx512m -cp classes.dex:app.apk {name}'
-                if args.workspace:
-                    cmd += ' --workspace'
+                if flags:
+                    cmd += ' ' + flags[0]
                 return execute(adb + ['shell', '-T', cmd], data.hex().encode('ascii'), None, expected)
         command = ['java', '-Xmx512m', '-cp', str(location / role) + os.pathsep + cp, name, probe, model, *flags]
         with tempfile.TemporaryDirectory(dir=root) as cwd:
             return execute(command, data, cwd, expected)
 
+    if args.group == 'phrases':
+        from reference.art.phrases import verify
+        verify()
+    control = None
+    if args.control:
+        from functools import partial
+        from reference.art.control import compare
+        control = partial(compare, args.sender, probe, model, args.prefix in ('sender', 'both'))
     if args.pilot:
-        run_pilot(invoke, args.size, args.reuse)
+        run_pilot(invoke, args.size, args.reuse, args.group)
     else:
-        judge(invoke, args.scene or 0, args.size, args.negative, args.reuse, bool(args.mismatch))
+        judge(invoke, args.scene or 0, args.size, args.negative, args.reuse, bool(args.mismatch), args.group, control)
 
 
-def generate(invoke, scene, size, reuse):
+def generate(invoke, scene, size, reuse, group='drawing'):
     from reference.art.trials import trial
-    key, payload, source = trial(scene, size)
-    print(json.dumps(dict(attempt=1, scene=scene, size=size, reuse=reuse)), flush=True)
+    key, payload, source = trial(scene, size, group)
+    print(json.dumps(dict(attempt=1, scene=scene, size=size, reuse=reuse, group=group)), flush=True)
     carrier, send_ms, rows = invoke('sender', request(key, source, payload, 3 if reuse else 0))
     parts = carrier.decode().split('\n\n## ')
     if len(parts) != 8 or '\n\n## '.join(p.partition('\n\n')[0] for p in parts).encode() != source:
@@ -150,9 +166,16 @@ def receive(invoke, key, payload, carrier, send_ms, sent_rows):
     return read_ms
 
 
-def judge(invoke, scene, size, negative, reuse=False, mismatch=False):
-    key, payload, source, carrier, send_ms, rows = generate(invoke, scene, size, reuse)
-    receive(invoke, key, payload, carrier, send_ms, rows)
+def judge(invoke, scene, size, negative, reuse=False, mismatch=False, group='drawing', control=None):
+    key, payload, source, carrier, send_ms, rows = generate(invoke, scene, size, reuse, group)
+    if control:
+        # Reuse the now idle sender device. The ordinary probe sees no key, payload or reference rows.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            comparison = worker.submit(control, scene, source, carrier)
+            receive(invoke, key, payload, carrier, send_ms, rows)
+            print(json.dumps(dict(comparison=comparison.result())), flush=True)
+    else:
+        receive(invoke, key, payload, carrier, send_ms, rows)
     if mismatch:
         invoke('mismatch', request(key, carrier), 2)
         print(json.dumps(dict(profile_rejected=1)), flush=True)
@@ -163,9 +186,31 @@ def judge(invoke, scene, size, negative, reuse=False, mismatch=False):
             invoke('reader', request(bad_key, damaged), 2)
             print(json.dumps(dict(rejected_case=index)), flush=True)
         print(json.dumps(dict(rejected=4, cancelled=1, limited=1)), flush=True)
+        check_edits(invoke, key, carrier)
 
 
-def run_pilot(invoke, size, reuse):
+def check_edits(invoke, key, carrier):
+    """Simulate text edits locally. Count an unchanged transform only as byte equality."""
+    text = carrier.decode()
+    sections = text.split('\n\n## ')
+    if len(sections) != 8:
+        raise ValueError('Incomplete public document')
+    sections[1], sections[2] = sections[2], sections[1]
+    changes = {
+        'nfc': unicodedata.normalize('NFC', text),
+        'nfkc': unicodedata.normalize('NFKC', text),
+        'fold_breaks': text.replace('\n\n', '\n'),
+        'strip_tail': text[:-1],
+        'swap_sections': '\n\n## '.join(sections),
+    }
+    for edit, value in changes.items():
+        changed = value.encode() != carrier
+        if changed:
+            invoke('reader', request(key, value.encode()), 2)
+        print(json.dumps(dict(edit=edit, result='rejected' if changed else 'unchanged')), flush=True)
+
+
+def run_pilot(invoke, size, reuse, group='drawing'):
     # A device hosts at most one worker. The next send may overlap one independent receipt.
     results = []
 
@@ -188,7 +233,7 @@ def run_pilot(invoke, size, reuse):
                 record = dict(scene=scene, status='error')
                 results.append(record)
                 try:
-                    key, payload, _, carrier, elapsed, rows = generate(invoke, scene, size, reuse)
+                    key, payload, _, carrier, elapsed, rows = generate(invoke, scene, size, reuse, group)
                 except TrialRejected as failure:
                     reason = {2: 'invalid', 4: 'capacity', 6: 'no_choices', 7: 'early_stop',
                               8: 'incomplete_sections'}.get(failure.code)
@@ -207,7 +252,7 @@ def run_pilot(invoke, size, reuse):
     finally:
         delivered = [row for row in results if row['status'] == 'delivered']
         generated = sum('carrier_bytes' in row for row in results)
-        report = dict(attempted=len(results), generated=generated, delivered=len(delivered),
+        report = dict(group=group, size=size, attempted=len(results), generated=generated, delivered=len(delivered),
                       recovery=len(delivered) / generated if generated else None, cases=results)
         # Nearest-rank P95 for these twelve cases only.
         for field in ('send_ms', 'read_ms'):
@@ -236,11 +281,19 @@ if __name__ == '__main__':
     parser.add_argument('--size', type=int, choices=range(1, 157), default=25, metavar='BYTES')
     parser.add_argument('--mismatch', type=Path, help='After successful delivery, test rejection in this other build')
     parser.add_argument('--short', action='store_true', help='Require the dedicated short prompt build')
+    parser.add_argument('--group', choices=('drawing', 'brief', 'phrases'), default='drawing')
     parser.add_argument('--reuse', action='store_true', help='Reuse current public prediction rows for sender self-check only')
+    parser.add_argument('--prefix', choices=('sender', 'reader', 'both'),
+                        help='Retain only the fixed short instruction within the selected processes')
     parser.add_argument('--workspace', action='store_true', help='Enforce the IME operation gate in the public processes')
+    parser.add_argument('--control', action='store_true', help='Compare ordinary replies to this public trial')
     parser.add_argument('--negative', action='store_true')
     parser.add_argument('--pilot', action='store_true', help='Run one independent attempt in each of 12 scenes')
     args = parser.parse_args()
+    if args.control and (args.pilot or not (args.apk and args.workspace and args.short)):
+        parser.error('Use --control for one short, timed Android document')
+    if args.prefix and not (args.workspace and args.short):
+        parser.error('Use --prefix only with --workspace and --short')
     if args.pilot and (not args.apk or not args.workspace or args.negative or args.mismatch or args.scene is not None):
         parser.error('Use --pilot with two Android devices, --workspace and no scene or negative options')
     run(args)

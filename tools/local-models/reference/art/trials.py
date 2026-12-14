@@ -28,10 +28,70 @@ QUESTIONS = (
 )
 
 
-def trial(index, size):
+# Group B changes only the visible, authored questions. No group ID enters the model or reader.
+BRIEF = (
+    (
+        ('位置', '{}周围很挤。', '怎样腾出空间？'),
+        ('取放', '{}旁常要拿东西。', '怎样摆放更顺手？'),
+        ('采光', '{}靠窗。', '怎样利用自然光？'),
+        ('清洁', '{}容易积灰。', '日常如何打理？'),
+        ('分类', '{}旁有些杂物。', '如何分类收纳？'),
+        ('配色', '{}放在浅色背景前。', '怎样搭配颜色？'),
+        ('装饰', '想装点{}。', '如何避免显得杂乱？'),
+        ('维护', '{}刚整理好。', '怎样保持整洁？'),
+    ),
+    (
+        ('到达', '有人先到{}。', '怎样安排等候？'),
+        ('提示', '{}有新安排。', '怎样提醒大家？'),
+        ('引导', '{}周围人多。', '怎样指引方向？'),
+        ('布置', '{}空间有限。', '如何布置更灵活？'),
+        ('物品', '{}有些杂物。', '怎样收好随身物品？'),
+        ('交流', '{}有点吵。', '怎样听清交流内容？'),
+        ('休息', '{}附近有空地。', '怎样布置休息区？'),
+        ('收尾', '{}要恢复原样。', '怎样分工整理？'),
+    ),
+    (
+        ('外形', '想介绍{}。', '如何描述轮廓？'),
+        ('材质', '想拍{}的表面。', '怎样表现质感？'),
+        ('背景', '要拍摄{}。', '背景怎么选？'),
+        ('角度', '{}放在桌上。', '怎样选拍摄角度？'),
+        ('光影', '{}背光。', '怎样柔化阴影？'),
+        ('颜色', '{}旁有彩纸。', '如何搭配色彩？'),
+        ('细节', '想画{}。', '哪些细节值得保留？'),
+        ('收藏', '{}暂时不用。', '如何妥善收纳？'),
+    ),
+    (
+        ('介绍', '想介绍{}。', '怎样写开场白？'),
+        ('海报', '{}需要海报。', '标题怎么排版？'),
+        ('配图', '想给{}配图。', '怎样选择照片？'),
+        ('问候', '{}迎来新客。', '怎样打招呼更自然？'),
+        ('路线', '{}入口不显眼。', '怎样指路更清楚？'),
+        ('陈列', '{}有空白墙面。', '怎样布置展示区？'),
+        ('留言', '{}想收集意见。', '怎样设计留言板？'),
+        ('回顾', '想记录{}的活动。', '如何整理照片？'),
+    ),
+)
+
+
+def openings(index, number, group='drawing'):
+    if not 0 <= index < len(SCENES) or not 1000 <= number <= 9999:
+        raise ValueError('Invalid public scene')
     title, fact, subject = SCENES[index]
-    number = secrets.randbelow(9000) + 1000
-    source = '\n\n'.join(f'## {title}的{heading}\n第{number}期。{fact if i == 0 else ""}'
+    if group == 'drawing':
+        questions = QUESTIONS
+    elif group == 'brief':
+        questions = BRIEF[index // 3]
+    elif group == 'phrases':
+        from reference.art.phrases import OPTIONS
+        questions = [(heading, scene, question)
+                     for (heading, scene, _), (_, question) in zip(BRIEF[index // 3], OPTIONS[index // 3], strict=True)]
+    else:
+        raise ValueError('Invalid public question group')
+    return '\n\n'.join(f'## {title}的{heading}\n第{number}期。{fact if i == 0 else ""}'
                            + scene.format(subject) + question
-                           for i, (heading, scene, question) in enumerate(QUESTIONS))
+                           for i, (heading, scene, question) in enumerate(questions))
+
+
+def trial(index, size, group='drawing'):
+    source = openings(index, secrets.randbelow(9000) + 1000, group)
     return secrets.token_bytes(16), secrets.token_bytes(size), source.encode()

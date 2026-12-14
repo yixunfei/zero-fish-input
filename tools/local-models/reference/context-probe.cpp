@@ -79,16 +79,24 @@ class Predictor {
 public:
     Predictor(llama_context *context, const llama_vocab *vocab) : context_(context), vocab_(vocab) {}
 
+    // The trial may declare its immutable public role/style tokens once, before any decoding.
+    bool set_prefix(std::vector<llama_token> tokens) {
+        if (started_ || !fixed_.empty() || tokens.empty() || tokens.size() > 32) return false;
+        fixed_.swap(tokens);
+        std::cout << "OK " << fixed_.size();
+        return true;
+    }
+
     bool print_next(std::vector<llama_token> &tokens) {
         if (tokens.empty() || tokens.size() >= context_tokens) return false;
-        // Reuse only a literal append of one token. A new question, shorter path or
-        // edited prefix starts a clean context, as does a request following replay.
+        // Only a literal one-token append can retain the current answer.
         const bool append = !previous_.empty() && tokens.size() == previous_.size() + 1
             && std::equal(previous_.begin(), previous_.end(), tokens.begin());
-        if (!append) llama_memory_clear(llama_get_memory(context_), true);
         const int count = static_cast<int>(tokens.size());
-        for (int begin = append ? count - 1 : 0; begin < count;) {
-            const int length = std::min(32, count - begin);
+        int begin = append ? count - 1 : start_section(tokens, count - 1);
+        if (begin < 0) return false;
+        while (begin < count) {
+            const int length = std::min(32 - begin % 32, count - begin);
             auto batch = llama_batch_get_one(tokens.data() + begin, length);
             if (llama_decode(context_, batch) != 0) return false;
             begin += length;
@@ -102,11 +110,12 @@ public:
                 || static_cast<std::size_t>(first_row) >= tokens.size()) return false;
         if (mode != "batch32") return false;
         previous_.clear();
-        llama_memory_clear(llama_get_memory(context_), true);
         const auto started = std::chrono::steady_clock::now();
         const int count = static_cast<int>(tokens.size());
-        for (int begin = 0; begin < count;) {
-            const int length = std::min(32, count - begin);
+        int begin = start_section(tokens, first_row);
+        if (begin < 0) return false;
+        while (begin < count) {
+            const int length = std::min(32 - begin % 32, count - begin);
             std::array<int8_t, 32> requested{};
             for (int index = 0; index < length; ++index) requested[index] = begin + index >= first_row;
             auto batch = llama_batch_get_one(tokens.data() + begin, length);
@@ -122,12 +131,29 @@ public:
         }
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started).count();
-        llama_memory_clear(llama_get_memory(context_), true);
+        if (fixed_.empty()) llama_memory_clear(llama_get_memory(context_), true);
         std::cout << "DONE " << elapsed;
         return true;
     }
 
 private:
+    int start_section(const std::vector<llama_token> &tokens, int first_row) {
+        const int keep = static_cast<int>(fixed_.size());
+        if (keep > first_row || !std::equal(fixed_.begin(), fixed_.end(), tokens.begin())) return -1;
+        const auto memory = llama_get_memory(context_);
+        if (!started_ || keep == 0) {
+            llama_memory_clear(memory, true);
+            started_ = true;
+            return 0;
+        }
+        // Never retain a previous question or answer. Preserve absolute positions
+        // and original batch boundaries for all tokens after the common prefix.
+        if (!llama_memory_seq_rm(memory, 0, keep, -1) ||
+                llama_memory_seq_pos_min(memory, 0) != 0 ||
+                llama_memory_seq_pos_max(memory, 0) != keep - 1) return -1;
+        return keep;
+    }
+
     bool print_logits(const float *logits) {
         if (!logits) return false;
         using Choice = std::pair<int, llama_token>;
@@ -156,6 +182,8 @@ private:
     llama_context *context_;
     const llama_vocab *vocab_;
     std::vector<llama_token> previous_;
+    std::vector<llama_token> fixed_;
+    bool started_ = false;
 };
 }
 
@@ -195,10 +223,13 @@ int main(int argc, char **argv) {
         const auto body = line.substr(2);
         if (line[0] == 'T' || line[0] == 'S') {
             if (!print_tokens(vocab, body, line[0] == 'S')) return 6;
-        } else if (line[0] == 'B' || line[0] == 'R' || line[0] == 'P') {
+        } else if (line[0] == 'B' || line[0] == 'R' || line[0] == 'P' || line[0] == 'F') {
             std::istringstream input{std::string(body)};
             std::vector<llama_token> tokens;
-            if (line[0] == 'R') {
+            if (line[0] == 'F') {
+                if (parallel_replay || !read_tokens(input, vocab, tokens) ||
+                        !predictor.set_prefix(std::move(tokens))) return 8;
+            } else if (line[0] == 'R') {
                 if (!read_tokens(input, vocab, tokens) || !print_text(vocab, tokens)) return 7;
             } else if (line[0] == 'P') {
                 if (parallel_replay) return 8;

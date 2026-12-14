@@ -1,13 +1,16 @@
 """The independent judge never supplies a reference answer to the reader."""
 from contextlib import redirect_stdout
+import hashlib
 import io
+from pathlib import Path
+import tempfile
 import subprocess
 import unittest
 from unittest.mock import patch
 
 import context_question_reference as context
 import context_trace as trace
-from reference.art import build_fresh, fresh, prepare, trials
+from reference.art import build_fresh, fresh, phrases, prepare, trials
 
 
 class FreshReceiptTest(unittest.TestCase):
@@ -59,9 +62,51 @@ class FreshReceiptTest(unittest.TestCase):
 
     def test_all_public_openings_follow_the_existing_visible_prompt_rules(self):
         for i in range(12):
-            key, payload, source = trials.trial(i, 25)
-            self.assertEqual((16, 25), (len(key), len(payload)))
-            self.assertEqual(8, len(context.cues(source.decode().split('\n\n'))))
+            for group in ('drawing', 'brief', 'phrases'):
+                key, payload, source = trials.trial(i, 25, group)
+                self.assertEqual((16, 25), (len(key), len(payload)))
+                self.assertEqual(8, len(context.cues(source.decode().split('\n\n'))))
+
+    def test_brief_comparison_preserves_public_facts_and_shortens_each_scene(self):
+        for i, (_, fact, subject) in enumerate(trials.SCENES):
+            full = trials.openings(i, 1234)
+            brief = trials.openings(i, 1234, 'brief')
+            self.assertLess(len(brief), len(full))
+            alternative = trials.openings(i, 1234, 'phrases')
+            self.assertNotEqual(brief, alternative)
+            for text in (full, brief, alternative):
+                self.assertEqual(1, text.count(fact))
+                self.assertEqual(8, text.count('1234'))
+                cues = context.cues(text.split('\n\n'))
+                self.assertTrue(all(subject in cue and fact not in cue for cue in cues.values()))
+
+    def test_alternatives_are_checked_against_the_pinned_public_table(self):
+        words = []
+        for options in phrases.OPTIONS:
+            for word, question in options:
+                self.assertIn(word, question)
+                words.append(word.encode() + b'\tentry\n')
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / 'base'
+            data = b''.join(words)
+            table.write_bytes(data)
+            phrases.check_table(table, hashlib.sha256(data).hexdigest())
+            for invalid, digest in [(data, '0' * 64), (b''.join(words[1:]), None), (data + b'x' * 4097, None)]:
+                table.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    phrases.check_table(table, digest or hashlib.sha256(invalid).hexdigest())
+        with self.assertRaises(ValueError):
+            trials.openings(0, 1234, 'unknown')
+
+    def test_prefix_reuse_is_explicit_and_isolated_to_the_requested_role(self):
+        for role in ('sender', 'reader'):
+            self.assertEqual(['--workspace-prefix'], fresh.workspace_flags(True, role, role))
+            self.assertEqual(['--workspace-prefix'], fresh.workspace_flags(True, 'both', role))
+            self.assertEqual(['--workspace'], fresh.workspace_flags(True, None, role))
+            with self.assertRaises(ValueError):
+                fresh.workspace_flags(False, role, role)
+        self.assertEqual(['--workspace'], fresh.workspace_flags(True, 'sender', 'reader'))
+        self.assertEqual(['--workspace'], fresh.workspace_flags(True, 'both', 'mismatch'))
 
     def test_judge_gives_only_the_credential_and_visible_text_to_reader(self):
         key, payload, source = trials.trial(3, 25)
@@ -77,8 +122,24 @@ class FreshReceiptTest(unittest.TestCase):
         with patch.object(trials, 'trial', return_value=(key, payload, source)), redirect_stdout(io.StringIO()):
             fresh.judge(invoke, 3, 25, True)
         self.assertEqual(('reader', key + len(carrier).to_bytes(2, 'big') + carrier, 0), calls[1])
-        self.assertEqual([0, 0, 4, 3, 2, 2, 2, 2], [call[-1] for call in calls])
-        self.assertEqual(5, len({data for role, data, _ in calls if role == 'reader'}))
+        self.assertEqual([0, 0, 4, 3] + [2] * 8, [call[-1] for call in calls])
+        self.assertEqual(9, len({data for role, data, _ in calls if role == 'reader'}))
+
+    def test_channel_simulation_never_repairs_or_replays_unchanged_documents(self):
+        key, _, source = trials.trial(0, 1)
+        carrier = b'\n\n'.join(part + b'\n\n!' for part in source.split(b'\n\n'))
+        calls = []
+        with redirect_stdout(io.StringIO()) as output:
+            fresh.check_edits(lambda *args: calls.append(args), key, carrier)
+        self.assertEqual(1, output.getvalue().count('unchanged'))
+        self.assertEqual(4, len(calls))
+        for role, data, code in calls:
+            self.assertEqual(('reader', key, 2), (role, data[:16], code))
+            self.assertNotEqual(carrier, data[18:])
+        self.assertEqual(carrier[:-1], calls[-2][1][18:])
+        reordered = calls[-1][1][18:].split(b'\n\n## ')
+        original = carrier.split(b'\n\n## ')
+        self.assertEqual([original[2], original[1]], reordered[1:3])
 
     def test_row_reuse_cannot_change_any_reader_bytes(self):
         key, payload, source = trials.trial(0, 1)
@@ -115,7 +176,8 @@ class FreshReceiptTest(unittest.TestCase):
             self.assertEqual(report['delivered'], 0)
 
     def test_pilot_uses_each_new_sender_result_once_and_stops_on_failed_receipt(self):
-        def generate(_, scene, size, reuse):
+        def generate(_, scene, size, reuse, group):
+            self.assertEqual('drawing', group)
             if scene == 2:
                 raise fresh.WorkspaceExpired()
             return bytes([scene]), b'payload', b'source', b'carrier', 200 + scene, bytes([scene])

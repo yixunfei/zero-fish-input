@@ -20,6 +20,7 @@ abstract class FreshTrial {
         GenerationFailure(int code) { this.code = code; }
     }
     private LocalModelExecutor.Task workerTask;
+    private boolean prefix;
     byte[] rowDigest;
 
     /** Bind every emitted token's public, pre-permutation CDF, including unchosen candidates. */
@@ -63,7 +64,16 @@ abstract class FreshTrial {
 
     final PublicPredictor predictor(String probe, String weights) throws IOException {
         checkpoint();
-        return new PublicPredictor(probe, weights, this::checkpoint);
+        PublicPredictor model = new PublicPredictor(probe, weights, this::checkpoint);
+        if (prefix) {
+            try {
+                model.reuseInstruction();
+            } catch (IOException | RuntimeException failure) {
+                try { model.close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+                throw failure;
+            }
+        }
+        return model;
     }
 
     private long last = System.nanoTime();
@@ -187,7 +197,9 @@ abstract class FreshTrial {
 
     final void run(String[] args) {
         try {
-            boolean timed = args.length > 0 && args[args.length - 1].equals("--workspace");
+            String mode = args.length == 0 ? "" : args[args.length - 1];
+            prefix = mode.equals("--workspace-prefix");
+            boolean timed = prefix || mode.equals("--workspace");
             int paths = args.length - (timed ? 1 : 0);
             check(paths == 0 || paths == 2);
             String probe = paths == 0 ? "./probe" : args[0];

@@ -85,7 +85,11 @@ Remove the staged fixture after the test.
 Require a delivery record and successful exit. With `--negative`, also
 require four silent rejections (wrong credential, changed heading, body
 and tail), an injected one-step capacity limit and cancellation after the
-first prediction. No extra attempts are made. Elapsed process times
+first prediction. The judge then simulates NFC, NFKC, folded paragraph
+breaks, removal of the last character and a section swap. A byte-identical
+result is marked unchanged. Each changed document must be rejected in a
+fresh reader without output. These are local transformations only.
+No extra generation attempts are made. Elapsed process times
 exclude file staging. Phase times include model verification and first
 tokenization in preparation, inner and outer derivations in sealing, then
 generation, full self-check and receiver recovery. The per-run 100-second
@@ -129,6 +133,49 @@ receipt is scheduled. The median and nearest-rank P95 cover delivered
 cases only. For this small sample P95 equals the maximum. Report every
 failure separately and retain the denominator. These timings do not
 establish handset performance.
+
+### Public question groups and instruction reuse
+
+Use `--group drawing` (default), `--group brief` or `--group phrases` for
+the same twelve scenes. Each group keeps the original fact visible in the
+first opening. The second uses shorter, topic-specific questions. The third
+keeps the second group's situations and uses original alternative questions.
+Before any third-group trial the judge checks their 32 selected words against
+the prepared Wanxiang base table and its digest in
+[sources.lock.json](../../dictionaries/sources.lock.json). This requires
+the existing public dictionary assets from the build. No frequencies,
+personal vocabulary or dictionary files enter either model process.
+
+Build the probe from this checkout. Run the following comparison first on
+each target. Omit `--serial` and supply a host executable for the host check.
+
+```powershell
+python -I -S -B "$ref/art/check_prefix.py" --serial $writerSerial --probe $probe --model $model
+python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --group brief --scene 3 --size 25 --workspace --reuse --prefix sender --control --negative --mismatch "$out/android"
+python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model --probe $probe --apk $apk --sender $readerSerial --reader $writerSerial --group brief --scene 9 --size 12 --workspace --reuse --prefix reader --control
+```
+
+Require equal end flags, candidate IDs and relative scores for every row
+across cold and reused, single-step and batched passes. The comparison also
+requires rejection of an oversized, reassigned or mismatched instruction
+and a replay that would need logits inside it. `--prefix` selects the
+sender, reader or both for an isolated trial. It requires the short build
+and the timed workspace. Keep this option separate from `--reuse`, which
+only changes how the sender checks its own output. A divergent independent
+receipt fails the run.
+
+For a single Android trial, `--control` starts a separate ordinary model
+process on the idle sender while the other device reads. This process
+uses the same eight prompts. It samples the first 24 unfiltered ranked
+tokens with the existing integer masses and a reproducible Python RNG
+seed of `1301 + 8 * scene + section` (zero-based). It receives no payload,
+credential, carrier answers or prediction history. A natural stop must
+occur within 512 predictions per section and 120 seconds per document.
+The judge reports an incomplete control separately. After a successful
+receipt it reports only aggregate reply length, sections mentioning the
+subject literally, review flags and repeated four-gram share in basis
+points. These descriptive measures cannot establish factual correctness,
+naturalness or readiness for real messages.
 
 ## Build
 

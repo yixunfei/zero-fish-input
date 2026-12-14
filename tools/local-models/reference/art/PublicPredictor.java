@@ -14,6 +14,7 @@ final class PublicPredictor implements AutoCloseable {
     private final BufferedReader replies;
     private final BufferedWriter requests;
     private final Map<Integer,byte[]> pieces = new HashMap<>();
+    private String fixedHeader;
     private static final Pattern PROSE = Pattern.compile(Rules.PROSE);
     private static final Pattern MEDIA = Pattern.compile(Rules.MEDIA);
     private static final Pattern[] BLOCKED = blocked();
@@ -186,9 +187,23 @@ final class PublicPredictor implements AutoCloseable {
         return out;
     }
 
-    String header(Section part, boolean botanical) throws IOException {
+    private String instruction(boolean botanical) throws IOException {
         return special(Rules.SYSTEM) + " " + tokenize(botanical ? Rules.BOTANICAL : Rules.DRAWING)
-                + " " + special(Rules.USER) + " " + tokenize(part.scene + part.question) + " " + special(Rules.ASSISTANT);
+                + " " + special(Rules.USER);
+    }
+
+    void reuseInstruction() throws IOException {
+        require(fixedHeader == null);
+        String header = instruction(false);
+        int tokens = ids(header).length;
+        require(tokens <= 32 && request("F " + header).equals(Integer.toString(tokens)));
+        fixedHeader = header;
+    }
+
+    String header(Section part, boolean botanical) throws IOException {
+        require(!botanical || fixedHeader == null);
+        String head = fixedHeader == null ? instruction(botanical) : fixedHeader;
+        return head + " " + tokenize(part.scene + part.question) + " " + special(Rules.ASSISTANT);
     }
 
     int[][] predict(Section part, boolean botanical, String context, String reply, String prefix) throws IOException {
