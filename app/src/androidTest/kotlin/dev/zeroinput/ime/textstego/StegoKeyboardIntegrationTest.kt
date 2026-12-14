@@ -207,8 +207,10 @@ class StegoKeyboardIntegrationTest {
         await(30_000) { onMain { activity.editor.text.isNotEmpty() } }
         val encoded = onMain { activity.editor.text.toString() }
         val standard = if (mapped) {
-            assertTrue(encoded.startsWith(LanguageMapping.START))
-            LanguageMapping.standard(encoded, listOf(LanguageMapping(listOf("呜", "嗷", "汪", "～"))))
+            // Built-in senders use v2. decryptSelection(true) separately exercises the legacy v1 alphabet.
+            assertTrue(encoded.startsWith(LanguageMapping.V2_START))
+            val dog = LanguageMapping("汪嗷呜吠哼嚎嗥唔喔哦哈呵啊咕唧嘤".map(Char::toString), formatVersion = 2)
+            LanguageMapping.standard(encoded, listOf(dog))
         } else encoded
         val carrier = StegoCarrierCodec.decode(standard)
         MessageCredential(MessageCredentialMode.PASSPHRASE, passphrase.toCharArray()).use { key ->
@@ -463,7 +465,8 @@ class StegoKeyboardIntegrationTest {
         if (mapped) {
             Device.onMain { keyboard().textStegoPanel.onAction(StegoAction.TRANSPORT) }
             Device.click(resources.getString(dev.zeroinput.ime.R.string.stego_mapping))
-            Device.click(resources.getStringArray(dev.zeroinput.ime.R.array.stego_mapping_names).first())
+            // The v2 dog alphabet now fits this sample. Use the longer emoticon tokens to force overflow.
+            Device.click(resources.getStringArray(dev.zeroinput.ime.R.array.stego_mapping_names)[3])
         } else selectWording(dev.zeroinput.ime.R.string.stego_wording_seven)
         val random = java.util.Random(8177)
         val sample = String(CharArray(682) { (0x800 + random.nextInt(0x4e00 - 0x800)).toChar() })

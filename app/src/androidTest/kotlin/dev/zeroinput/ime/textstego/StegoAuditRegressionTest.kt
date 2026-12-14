@@ -29,9 +29,10 @@ class StegoAuditRegressionTest {
         lateinit var credential: StringBuilder
         Device.onMain {
             panel.onAction(StegoAction.CREDENTIAL)
+            assertTrue(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_credential_input_help) })
             "nihao".forEach { view.dispatchKeyboardAction(KeyboardAction.Text(it.toString())) }
             assertFalse(texts(panel).any { it.isShown && it.text.toString() == "nihao" })
-            assertTrue(texts(panel).any { it.text.toString() == Device.context.getString(R.string.stego_credential_input_help) })
+            assertTrue(texts(panel).any { it.isShown && it.text.toString() == Device.context.getString(R.string.stego_weak_passphrase) })
             panel.onAction(StegoAction.REVEAL)
             assertTrue(texts(panel).any { it.isShown && it.text.toString() == "nihao" })
             panel.onAction(StegoAction.CLEAR_FIELD)
