@@ -225,6 +225,24 @@ subject literally, review flags and repeated four-gram share in basis
 points. These descriptive measures cannot establish factual correctness,
 naturalness or readiness for real messages.
 
+To include every scene in the ordinary comparison, run a separate
+12-scene pilot with both flags. Keep its counts separate from the series.
+
+```powershell
+python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model --probe $probe --apk $apk --sender $writerSerial --reader $readerSerial --pilot --control --size 25 --prefix both --group brief --workspace --reuse
+```
+
+The judge keeps the original openings for the ordinary arm even on an
+expected generation failure. It runs both models on the sender in sequence.
+Each independent receipt can overlap the corresponding ordinary control.
+A receipt error aborts the pilot before publishing that comparison.
+`controls.ordinary_outcomes` counts the controls separately. Only verified
+deliveries with complete ordinary replies contribute to `controls.paired`
+and the two sets of matched metrics. Both metric sets are null when there
+are no pairs. Literal subject mentions count sections. Review flags count
+rule hits, including multiple hits per section. The length and four-gram
+statistics are medians across paired documents.
+
 ## Build
 
 Use a trusted local checkout and a dedicated offline Android test device

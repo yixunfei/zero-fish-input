@@ -1,6 +1,7 @@
 """Matched, public ordinary replies. The sampler receives visible openings only."""
 from collections import Counter
 import random
+from statistics import median
 from time import monotonic_ns
 
 from carrier_corpus_audit import surface_scores
@@ -65,8 +66,10 @@ def scores(openings, bodies, scene):
 
 def compare(serial, probe, model, prefix, scene, source, carrier):
     openings = source.decode().split('\n\n')
-    encoded = [part.partition('\n\n')[2] for part in carrier.decode().split('\n\n## ')]
-    report = dict(encoded=scores(openings, encoded, scene))
+    report = {}
+    if carrier is not None:
+        encoded = [part.partition('\n\n')[2] for part in carrier.decode().split('\n\n## ')]
+        report['encoded'] = scores(openings, encoded, scene)
     with stage_android(serial, probe, model) as (_, adb, directory):
         cmd = adb + ['shell', '-T', directory + '/probe', directory + '/public.gguf']
         start = monotonic_ns()
@@ -88,4 +91,25 @@ def compare(serial, probe, model, prefix, scene, source, carrier):
                 raise
             report.update(status='expired')
         report.update(ordinary_ms=(monotonic_ns() - start) // 1_000_000)
+    return report
+
+
+def summarize(results):
+    """Compare only the intersection. An unpaired completion still counts in its own arm."""
+    outcomes = Counter(row.get('comparison', {}).get('status', 'unverified') for row in results)
+    pairs = [row['comparison'] for row in results if row['status'] == 'delivered'
+             and row.get('comparison', {}).get('status') == 'complete']
+    report = dict(attempted=len(results), ordinary_outcomes=dict(outcomes), paired=len(pairs))
+    for side in ('encoded', 'ordinary'):
+        if not pairs:
+            report[side] = None
+            continue
+        scores = [pair[side] for pair in pairs]
+        flags = Counter()
+        for item in scores:
+            flags.update(item['review'])
+        report[side] = dict(median_chars=median(item['chars'] for item in scores),
+                            median_fourgram_bp=median(item['fourgram_bp'] for item in scores),
+                            mentions=sum(item['mentions'] for item in scores),
+                            sections=8 * len(pairs), review=dict(flags))
     return report

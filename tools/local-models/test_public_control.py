@@ -68,6 +68,52 @@ class PublicControlTest(unittest.TestCase):
         compare.assert_called_once_with(3, self.source, self.carrier)
         self.assertNotIn('comparison', output.getvalue())
 
+    def test_control_pilot_keeps_rejected_sends_and_expired_controls_out_of_pairs(self):
+        sources = []
+        seen = []
+
+        def invoke(role, data):
+            if role == 'reader':
+                return b'a', 2, b'rows'
+            source = data[21:]
+            sources.append(source)
+            if len(sources) == 1:
+                raise fresh.TrialRejected(4, 5)
+            carrier = b'\n\n'.join(part + b'\n\n!' for part in source.split(b'\n\n'))
+            return carrier, 1, b'rows'
+
+        def compare(scene, source, carrier):
+            seen.append(source)
+            self.assertEqual(carrier is None, scene == 0)
+            if scene == 1:
+                return dict(status='expired')
+            metrics = dict(chars=scene, mentions=2, review={'flag': 1}, fourgram_bp=10)
+            if carrier is None:
+                return dict(status='complete', ordinary=metrics)
+            return dict(status='complete', ordinary=metrics, encoded=metrics)
+
+        def sample(scene, size, group):
+            return bytes(16), b'a', trials.openings(scene, 1234, group).encode()
+
+        with patch.object(trials, 'trial', side_effect=sample) as new, redirect_stdout(io.StringIO()):
+            result = fresh.run_pilot(invoke, 1, True, 'brief', control=compare)
+        self.assertEqual((12, 11), (new.call_count, result['delivered']))
+        self.assertEqual(sources, seen)
+        summary = result['controls']
+        self.assertEqual({'complete': 11, 'expired': 1}, summary['ordinary_outcomes'])
+        self.assertEqual(10, summary['paired'])
+        self.assertEqual(summary['ordinary'], summary['encoded'])
+        self.assertEqual(dict(median_chars=6.5, mentions=20, sections=80, review={'flag': 10},
+                              median_fourgram_bp=10), summary['encoded'])
+
+    def test_no_matched_runs_report_absent_metrics_instead_of_zero_bias(self):
+        result = control.summarize([dict(status='receipt_failed'),
+                                    dict(status='capacity', comparison=dict(status='complete'))])
+        self.assertEqual({'unverified': 1, 'complete': 1}, result['ordinary_outcomes'])
+        self.assertEqual(0, result['paired'])
+        self.assertIsNone(result['ordinary'])
+        self.assertIsNone(result['encoded'])
+
     def test_fixed_instruction_requires_exact_count_and_equal_raw_predictions(self):
         probe = Mock()
         probe.request.return_value = ['2']

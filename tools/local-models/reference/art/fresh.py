@@ -141,14 +141,14 @@ def run(args):
     if args.series:
         run_series(invoke, args.reuse, args.group, args.skip_trials)
     elif args.pilot:
-        run_pilot(invoke, args.size, args.reuse, args.group)
+        run_pilot(invoke, args.size, args.reuse, args.group, control=control)
     else:
         judge(invoke, args.scene or 0, args.size, args.negative, args.reuse, bool(args.mismatch), args.group, control)
 
 
-def generate(invoke, scene, size, reuse, group='drawing'):
+def generate(invoke, scene, size, reuse, group='drawing', *, sample=None):
     from reference.art.trials import trial
-    key, payload, source = trial(scene, size, group)
+    key, payload, source = sample if sample is not None else trial(scene, size, group)
     print(json.dumps(dict(attempt=1, scene=scene, size=size, reuse=reuse, group=group)), flush=True)
     carrier, send_ms, rows = invoke('sender', request(key, source, payload, 3 if reuse else 0))
     parts = carrier.decode().split('\n\n## ')
@@ -213,8 +213,9 @@ def check_edits(invoke, key, carrier):
         print(json.dumps(dict(edit=edit, result='rejected' if changed else 'unchanged')), flush=True)
 
 
-def run_pilot(invoke, size, reuse, group='drawing', first_scene=0):
+def run_pilot(invoke, size, reuse, group='drawing', first_scene=0, *, control=None):
     # A device hosts at most one worker. The next send may overlap one independent receipt.
+    from reference.art.trials import trial
     results = []
 
     def collect(pending):
@@ -224,7 +225,8 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0):
         record['status'] = 'receipt_failed'
         record['read_ms'] = future.result()
         record['status'] = 'delivered'
-        print(json.dumps(record), flush=True)
+        if not control:
+            print(json.dumps(record), flush=True)
 
     pending = None
     try:
@@ -235,8 +237,12 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0):
                     pending = None
                 record = dict(scene=scene, status='error')
                 results.append(record)
+                # Keep the same openings even if the encoder runs out of capacity.
+                sample = trial(scene, size, group) if control else None
+                carrier = None
                 try:
-                    key, payload, _, carrier, elapsed, rows = generate(invoke, scene, size, reuse, group)
+                    options = {'sample': sample} if control else {}
+                    key, payload, _, carrier, elapsed, rows = generate(invoke, scene, size, reuse, group, **options)
                 except TrialRejected as failure:
                     reason = {2: 'invalid', 4: 'capacity', 6: 'no_choices', 7: 'early_stop',
                               8: 'incomplete_sections'}.get(failure.code)
@@ -249,7 +255,13 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0):
                     record.update(status='generated', carrier_bytes=len(carrier), send_ms=elapsed)
                     collect(pending)
                     pending = record, reader.submit(receive, invoke, key, payload, carrier, elapsed, rows)
-                    continue
+                    if not control:
+                        continue
+                if control:
+                    comparison = control(scene, sample[2], carrier)
+                    collect(pending)
+                    pending = None
+                    record['comparison'] = comparison
                 print(json.dumps(record), flush=True)
             collect(pending)
     finally:
@@ -260,6 +272,9 @@ def run_pilot(invoke, size, reuse, group='drawing', first_scene=0):
                 collect(pending)
         finally:
             report = dict(group=group, size=size, cases=results, **summary(results))
+            if control:
+                from reference.art.control import summarize
+                report['controls'] = summarize(results)
             print(json.dumps(report), flush=True)
     return report
 
@@ -348,11 +363,11 @@ if __name__ == '__main__':
         parser.error('Use --skip-trials only with --series and an offset of 1 through 71')
     if args.size is None:
         args.size = 25
-    if args.control and not (args.apk and args.workspace and args.short):
-        parser.error('Use --control for one short, timed Android document')
+    if args.control and (args.series or not (args.apk and args.workspace and args.short)):
+        parser.error('Use --control for one short timed Android document or --pilot')
     if args.prefix and not (args.workspace and args.short):
         parser.error('Use --prefix only with --workspace and --short')
     if (args.pilot or args.series) and (not args.apk or not args.workspace or args.negative or
-                                      args.mismatch or args.scene is not None or args.control):
+                                      args.mismatch or args.scene is not None):
         parser.error('Batch trials require two Android devices, --workspace and no single-case options')
     run(args)
