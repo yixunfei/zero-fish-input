@@ -10,7 +10,11 @@ from time import monotonic_ns
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from reference.art import trials
 from reference.art.prepare import SHORT_STYLE
-from reference.replay import Probe, check_model, context, digest, open_probe, stage_android
+from reference.replay import HostReplay, Probe, check_model, context, digest, open_probe, stage_android
+
+
+# Public scene 3, stamp 1000, fixed suffix lengths 1 through 8, reference CPU build.
+REFERENCE_SHA256 = '155460559d3a2f6cdf6d53879e43461fee1be7917e3a401e1f1debdfb77ff79d'
 
 
 def tokens(values):
@@ -34,19 +38,19 @@ def activate(probe, instruction):
 
 
 def measure(command, scene, cached, batch):
-    with open_probe(command) as probe:
+    with open_probe(command, HostReplay) as probe:
         instruction, inputs = headers(probe, scene, 'brief')
         # Cross a batch boundary and alternate the suffix lengths. This also tests
         # truncating the previous section back to precisely the instruction.
         suffix = probe.tokenize('可以先观察周围环境，再根据实际需要调整位置。')
-        if not suffix or len(inputs) != 8:
+        if len(suffix) < 8 or len(inputs) != 8:
             raise ValueError('Invalid public comparison inputs')
         if cached:
             activate(probe, instruction)
         results = []
         started = monotonic_ns()
         for index, header in enumerate(inputs):
-            path = (*header, *suffix[:1 + index % len(suffix)])
+            path = (*header, *suffix[:1 + index])
             if batch:
                 rows = probe.replay_rows(len(header) - 1, path)
             else:
@@ -55,7 +59,8 @@ def measure(command, scene, cached, batch):
                 context.validate_row(row)
             results.append(rows)
         elapsed = (monotonic_ns() - started) // 1_000_000
-    return results, elapsed
+        fingerprint = probe.raw_digest() if batch else None
+    return results, elapsed, fingerprint
 
 
 def verify_rejections(command):
@@ -78,15 +83,23 @@ def compare(command, scene):
         raise ValueError('The visible questions did not shorten every prompt set')
     reference = None
     times = {}
+    fingerprint = None
     # Reverse order for the second pair. Each pass starts a new model process.
     for batch, cached in ((False, False), (False, True), (True, True), (True, False)):
-        rows, elapsed = measure(command, scene, cached, batch)
+        rows, elapsed, measured = measure(command, scene, cached, batch)
+        if batch:
+            if fingerprint is not None and fingerprint != measured:
+                raise ValueError('Public replay input or prediction changed between passes')
+            if scene == 3 and measured != REFERENCE_SHA256:
+                raise ValueError('Public replay does not match the reference CPU vector')
+            fingerprint = measured
         if reference is None:
             reference = rows
         elif rows != reference:
             raise ValueError('Raw public prediction divergence')
         times[('batch' if batch else 'step') + ('_prefix' if cached else '_cold')] = elapsed
-    return dict(scene=scene, instruction=len(instruction), saved=7 * len(instruction),
+    return dict(scene=scene, raw_sha256=fingerprint, pinned=scene == 3,
+                instruction=len(instruction), saved=7 * len(instruction),
                 drawing_tokens=counts[0], brief_tokens=counts[1],
                 identical_rows=sum(map(len, reference)), elapsed_ms=times, rejected=verify_rejections(command))
 

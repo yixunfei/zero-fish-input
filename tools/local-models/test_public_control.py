@@ -79,6 +79,16 @@ class PublicControlTest(unittest.TestCase):
             return (1,), [(1, 2) if group == 'drawing' else (1,)] * 8
         with patch.object(check_prefix, 'open_probe', return_value=nullcontext(probe)), \
                 patch.object(check_prefix, 'headers', side_effect=inputs), \
-                patch.object(check_prefix, 'measure', side_effect=[([[self.row]], 1), ([[self.end]], 1)]):
+                patch.object(check_prefix, 'measure', side_effect=[([[self.row]], 1, None), ([[self.end]], 1, None)]):
             with self.assertRaisesRegex(ValueError, 'divergence'):
+                check_prefix.compare([], 3)
+
+    def test_matching_local_predictions_must_also_match_the_external_reference(self):
+        def inputs(_, __, group):
+            return (1,), [(1, 2) if group == 'drawing' else (1,)] * 8
+
+        with patch.object(check_prefix, 'open_probe', return_value=nullcontext(Mock())), \
+                patch.object(check_prefix, 'headers', side_effect=inputs), \
+                patch.object(check_prefix, 'measure', return_value=([[self.row]], 1, '0' * 64)):
+            with self.assertRaisesRegex(ValueError, 'reference CPU vector'):
                 check_prefix.compare([], 3)

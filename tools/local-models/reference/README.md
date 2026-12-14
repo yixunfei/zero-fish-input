@@ -165,7 +165,14 @@ python -I -S -B "$ref/art/fresh.py" --build "$out/short" --short --model $model 
 ```
 
 Require equal end flags, candidate IDs and relative scores for every row
-across cold and reused, single-step and batched passes. The comparison also
+across cold and reused, single-step and batched passes. Run the default
+scene 3 first and require `pinned: true`. Its two batch passes must match
+the Windows reference digest
+`155460559d3a2f6cdf6d53879e43461fee1be7917e3a401e1f1debdfb77ff79d`.
+This covers the eight brief prompts and suffixes of one through eight
+tokens in the raw replay format below, including all 44 rows. Other
+scenes are local comparisons only. The hash is confined to the judge.
+It cannot verify or authorize a new message. The comparison also
 requires rejection of an oversized, reassigned or mismatched instruction
 and a replay that would need logits inside it. `--prefix` selects the
 sender, reader or both for an isolated trial. It requires the short build
