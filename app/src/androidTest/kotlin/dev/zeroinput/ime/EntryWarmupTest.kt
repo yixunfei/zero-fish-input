@@ -2,6 +2,8 @@ package dev.zeroinput.ime
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -29,8 +31,18 @@ class EntryWarmupTest {
     @Test fun settingsLaunchRequestsZeroRimeOrAssociationWork() =
         verifyBrowseEntry(MainActivity::class.java, MainActivity::class.java)
 
-    @Test fun standaloneAssistantLaunchRequestsZeroRimeOrAssociationWork() =
-        verifyBrowseEntry(AiAssistantLauncherActivity::class.java, AiAssistantActivity::class.java)
+    @Test fun standaloneAssistantLaunchRequestsZeroRimeOrAssociationWork() {
+        val component = ComponentName(context, AiAssistantLauncherActivity::class.java)
+        val manager = context.packageManager
+        val original = manager.getComponentEnabledSetting(component)
+        try {
+            manager.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP)
+            verifyBrowseEntry(AiAssistantLauncherActivity::class.java, AiAssistantActivity::class.java)
+        } finally {
+            manager.setComponentEnabledSetting(component, original, PackageManager.DONT_KILL_APP)
+        }
+    }
 
     private fun verifyBrowseEntry(entry: Class<out Activity>, expected: Class<out Activity>) {
         val transitions = ConcurrentLinkedQueue<RimeRuntimeState>()

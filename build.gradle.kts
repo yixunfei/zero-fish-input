@@ -290,7 +290,7 @@ fun validStandaloneAiEntry(document: org.w3c.dom.Document): Boolean {
             attribute(it, "exported") != "false" || attribute(it, "excludeFromRecents") != "true" ||
                 it.getElementsByTagName("intent-filter").length != 0
         } || listOf(program, workflow).any { attribute(it, "allowTaskReparenting") != "false" } ||
-        attribute(gateway, "excludeFromRecents") != "true") return false
+        attribute(gateway, "excludeFromRecents") != "true" || attribute(gateway, "enabled") != "false") return false
     val filters = gateway.getElementsByTagName("intent-filter")
     if (filters.length != 1) return false
     val filter = filters.item(0) as org.w3c.dom.Element
@@ -400,12 +400,12 @@ fun testManifestAndBackupBoundaries(root: File) {
         check(!validAiVoiceConfig(mutated))
     }
     check(!approvedPrivacyResource("app/src/main/res/xml-v37/ai_voice_interaction.xml"))
-    for (mutation in listOf("action", "data", "priority", "exported", "recents")) {
+    for (mutation in listOf("action", "data", "priority", "enabled", "exported", "recents")) {
         val document = readXml(source)
         val activities = document.getElementsByTagName("activity")
         val screen = (0 until activities.length).map { activities.item(it) as org.w3c.dom.Element }
             .single { it.getAttributeNS(androidNamespace, "name").endsWith(
-                if (mutation in setOf("action", "data", "priority")) ".ai.AiAssistantLauncherActivity" else ".ai.AiAssistantActivity") }
+                if (mutation in setOf("action", "data", "priority", "enabled")) ".ai.AiAssistantLauncherActivity" else ".ai.AiAssistantActivity") }
         when (mutation) {
             "action" -> (screen.getElementsByTagName("action").item(0) as org.w3c.dom.Element)
                 .setAttributeNS(androidNamespace, "android:name", "android.intent.action.SEND")
@@ -413,6 +413,7 @@ fun testManifestAndBackupBoundaries(root: File) {
             "priority" -> (screen.getElementsByTagName("intent-filter").item(0) as org.w3c.dom.Element)
                 .setAttributeNS(androidNamespace, "android:priority", "0")
             "exported" -> screen.setAttributeNS(androidNamespace, "android:exported", "true")
+            "enabled" -> screen.setAttributeNS(androidNamespace, "android:enabled", "true")
             else -> screen.setAttributeNS(androidNamespace, "android:excludeFromRecents", "false")
         }
         check(manifestBoundaryViolations(document, false).isNotEmpty())

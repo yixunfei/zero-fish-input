@@ -83,10 +83,11 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             minHeight = dp(52)
             setOnCheckedChangeListener { _, checked ->
                 if (!rendering) {
-                    graph.settings.deviceAgentEnabled = checked
-                    if (checked && graph.settings.deviceAgentScope == DeviceCapabilityScope.DISABLED) {
-                        graph.settings.deviceAgentScope = DeviceCapabilityScope.FULL_SUPPORT
-                    } else if (!checked) {
+                    if (checked) {
+                        render()
+                        showDisclosureDialog()
+                    } else {
+                        graph.settings.deviceAgentEnabled = false
                         graph.settings.deviceAgentScope = DeviceCapabilityScope.DISABLED
                         graph.settings.deviceAgentAllowScreenshots = false
                         graph.settings.deviceAgentStage6DisclosureAccepted = false
@@ -332,7 +333,8 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             button.visibility = if (stage6Ready(capability.capability)) android.view.View.VISIBLE else android.view.View.GONE
         }
         if (!allowlist.hasFocus()) allowlist.setText(graph.settings.deviceAgentAllowedPackages.sorted().joinToString("\n"))
-        enabled.isEnabled = graph.settings.deviceAgentDisclosureAccepted
+        enabled.isEnabled = graph.aiConfigurationSnapshot()?.enabled == true || graph.settings.deviceAgentEnabled
+        disclosure.isEnabled = enabled.isEnabled
         scope.isEnabled = graph.settings.deviceAgentEnabled && graph.settings.deviceAgentDisclosureAccepted
         allowlist.isEnabled = scope.isEnabled && graph.settings.deviceAgentScope == DeviceCapabilityScope.ALLOWLIST
         allowlist.visibility = if (graph.settings.deviceAgentScope == DeviceCapabilityScope.ALLOWLIST) android.view.View.VISIBLE else android.view.View.GONE
@@ -390,34 +392,16 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         stage6Capability: DeviceStage6Capability? = null,
     ) {
         disclosureDialog?.dismiss()
+        val configuration = graph.aiConfigurationSnapshot()
+        if (configuration?.enabled != true) { render(); return }
+        val generation = graph.aiDataGeneration.current()
         val density = resources.displayMetrics.density
         val capabilityDisclosure = stage6Capability != null
         val acknowledgement = MaterialCheckBox(this).apply {
             setText(if (stage6 || capabilityDisclosure) R.string.ai_device_agent_stage6_disclosure
             else R.string.ai_device_agent_disclosure)
-            isChecked = when {
-                openSystemSettings || capabilityDisclosure -> false
-                stage6 -> graph.settings.deviceAgentStage6DisclosureAccepted
-                else -> graph.settings.deviceAgentDisclosureAccepted
-            }
+            isChecked = false
             minHeight = (56 * density).toInt()
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val padding = (20 * density).toInt()
-            setPadding(padding, 0, padding, 0)
-            addView(TextView(this@DeviceAgentSettingsActivity).apply {
-                text = when {
-                    stage6Capability != null -> getString(
-                        R.string.ai_device_agent_stage6_capability_disclosure,
-                        stage6Label(stage6Capability),
-                    )
-                    stage6 -> getString(R.string.ai_device_agent_stage6_description)
-                    else -> getString(R.string.ai_device_agent_description)
-                }
-                textSize = 15f
-            })
-            addView(acknowledgement)
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(when {
@@ -425,7 +409,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
                 stage6 -> getString(R.string.ai_device_agent_stage6_title)
                 else -> getString(R.string.ai_device_agent_title)
             })
-            .setView(content)
+            .setView(disclosureContent(acknowledgement, stage6, stage6Capability))
             .setNegativeButton(R.string.cancel) { _, _ -> render() }
             .setPositiveButton(when {
                 openSystemSettings -> R.string.ai_device_agent_authorize
@@ -436,7 +420,20 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         dialog.setOnShowListener {
             val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             DeviceAgentDisclosureAcknowledgement.bind(acknowledgement, positiveButton)
+            positiveButton.filterTouchesWhenObscured = true
             positiveButton.setOnClickListener {
+                if (!acknowledgement.isChecked || isFinishing || isDestroyed ||
+                    !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+                    graph.aiConfigurationSnapshot() != configuration || !graph.aiDataGeneration.isCurrent(generation)) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                if (((stage6 || capabilityDisclosure) &&
+                    (!graph.settings.deviceAgentEnabled || !graph.settings.deviceAgentDisclosureAccepted)) ||
+                    (capabilityDisclosure && !graph.settings.deviceAgentStage6DisclosureAccepted)) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 if (stage6Capability != null) {
                     graph.settings.deviceAgentStage6Capabilities =
                         graph.settings.deviceAgentStage6Capabilities + stage6Capability
@@ -465,7 +462,34 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
+    private fun disclosureContent(
+        acknowledgement: MaterialCheckBox,
+        stage6: Boolean,
+        stage6Capability: DeviceStage6Capability?,
+    ): ScrollView {
+        val density = resources.displayMetrics.density
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padding = (20 * density).toInt()
+            setPadding(padding, 0, padding, 0)
+            addView(TextView(this@DeviceAgentSettingsActivity).apply {
+                text = when {
+                    stage6Capability != null -> getString(
+                        R.string.ai_device_agent_stage6_capability_disclosure,
+                        stage6Label(stage6Capability),
+                    )
+                    stage6 -> getString(R.string.ai_device_agent_stage6_description)
+                    else -> getString(R.string.ai_device_agent_description)
+                }
+                textSize = 15f
+            })
+            addView(acknowledgement)
+        }
+        return ScrollView(this).apply { addView(content) }
+    }
+
     override fun onPause() {
+        disclosureDialog?.dismiss()
         permissionDialog?.dismiss()
         permissionDialog = null
         super.onPause()

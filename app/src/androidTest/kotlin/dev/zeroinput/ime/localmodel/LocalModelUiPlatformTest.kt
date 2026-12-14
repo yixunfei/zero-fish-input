@@ -674,6 +674,12 @@ class LocalModelUiPlatformTest {
             val result = runAssistantPrompt(assistant, entry.name, "over_token_limit", draft)
             assertTrue(result.isEmpty())
             await(10_000) { showsStatus(UiR.string.ai_assistant_local_input_limit) }
+            clickView("current local model") {
+                it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
+            }
+            clickView("already selected model") { it is TextView && it.text == entry.name }
+            await(5_000) { assistant.hasWindowFocus() }
+            onMain { assertTrue("Reselecting the model discarded the queued draft", showsStatus(UiR.string.ai_queue_edit)) }
             click(UiR.string.ai_queue_edit)
             await(10_000) { assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.toString() == draft }
             val answer = runAssistantPrompt(assistant, entry.name, "shortened_retry", "中国的首都是哪里？")

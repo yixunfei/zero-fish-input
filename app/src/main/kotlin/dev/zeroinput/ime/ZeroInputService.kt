@@ -27,6 +27,7 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionController
 import dev.zeroinput.ime.input.AndroidEditorConnection
+import dev.zeroinput.ime.input.languageForSubtype
 import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.settings.SecureClipboardManagerActivity
 import dev.zeroinput.ime.clipboardguard.ClipboardGuardSettingsActivity
@@ -49,7 +50,6 @@ import dev.zeroinput.ime.localmodel.LocalImeDictation
 import dev.zeroinput.ime.localmodel.LocalModelCatalog
 import dev.zeroinput.languagepack.PublicResourceCatalog
 import dev.zeroinput.model.OfflineHandwritingRecognizer
-import java.util.Locale
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 import dev.zeroinput.ai.api.AiAction
@@ -188,7 +188,7 @@ class ZeroInputService : InputMethodService() {
     private var languagePackObserver: AutoCloseable? = null
     private var settingsObserver: AutoCloseable? = null
     private var localModelObserver: AutoCloseable? = null
-    private val dictationPrivacy = EditorPrivacyPolicy()
+    private val editorPrivacy = EditorPrivacyPolicy()
     private val dictationDelegate = lazy { LocalImeDictation(this, graph.localModels, mainHandler, ::renderDictation) }
     private val dictation by dictationDelegate
     private var aiThinkingObserver: AutoCloseable? = null
@@ -514,7 +514,10 @@ class ZeroInputService : InputMethodService() {
         val token = ++sessionSequence
         val connectionBinding = SessionConnectionBinding(currentInputConnection)
         val currentSubtype = getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype
-        val subtypeLanguage = languageForSubtype(currentSubtype)
+        // System authentication can bind a text password, a numeric PIN and an empty editor
+        // in succession. A settings write on any of them would revoke the pending operation.
+        val subtypeLanguage = if (editorPrivacy.evaluate(attribute, configuredPrivacy).isSensitive) null
+            else languageForSubtype(currentSubtype)
         val initialLanguage = subtypeLanguage ?: graph.settings.lastLanguage
         if (subtypeLanguage != null && subtypeLanguage != graph.settings.lastLanguage) {
             // Android can deliver the subtype callback before this lifecycle
@@ -928,7 +931,11 @@ class ZeroInputService : InputMethodService() {
         // Android may deliver the subtype already read in onStartInput after generation began.
         // A duplicate must not close an offline model picker or interrupt local generation.
         val session = activeSession
-        val language = languageForSubtype(newSubtype)
+        // The system also announces a subtype while binding the IME, before it supplies an editor.
+        // Let onStartInput reconcile it once the editor type is known.
+        val changed = session?.subtype != null && newSubtype != session.subtype
+        val language = if (session != null && (changed || !session.controller.state.privacy.isSensitive))
+            languageForSubtype(newSubtype) else null
         val duplicateLocal = session != null && language != null && newSubtype == session.subtype &&
             language == session.controller.state.language && language == graph.settings.lastLanguage &&
             inputView?.isAiDeviceAgentMode == false && aiAllowed() && isDeviceUnlocked() &&
@@ -947,22 +954,6 @@ class ZeroInputService : InputMethodService() {
         language?.let(::switchTo)
         activeSession?.let { scheduleEngineWarmup(it, force = true) }
         if (reopenDraft) openDefaultPrivateDraft()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun languageForSubtype(subtype: InputMethodSubtype?): InputLanguage? {
-        val values = sequenceOf(subtype?.languageTag.orEmpty(), subtype?.locale.orEmpty())
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-        return values.map { value ->
-            value.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
-        }.mapNotNull { language ->
-            when (language) {
-                "en" -> InputLanguage.ENGLISH
-                "zh" -> InputLanguage.CHINESE
-                else -> null
-            }
-        }.firstOrNull()
     }
 
     private fun bindView(view: ZeroInputView) {
@@ -2147,7 +2138,7 @@ class ZeroInputService : InputMethodService() {
     private fun localDictationAllowed(): Boolean {
         val editor = currentInputEditorInfo ?: return false
         return graph.settings.localDictationEnabled && graph.localModels.isInstalled(LocalModelCatalog.DICTATION_ID) &&
-            inputViewActive && dictationPrivacy.allowsLocalDictation(editor, graph.settings.privacyConfiguration())
+            inputViewActive && editorPrivacy.allowsLocalDictation(editor, graph.settings.privacyConfiguration())
     }
 
     private fun renderDictationAvailability(view: ZeroInputView) {

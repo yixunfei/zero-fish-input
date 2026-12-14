@@ -276,7 +276,8 @@
     <string name="ai_settings_saved">AI 配置已保存</string>
     <string name="ai_data_clear_message">将删除加密保存的 API key、AI 配置和会话，且无法恢复。</string>
     <string name="ai_data_cleared">AI 配置与会话已清除</string>
-    <string name="ai_privacy_notice">开启后，仅在你点击提交或翻译时，将草稿、选定的上下文、附件和会话发送给当前服务商。服务商可能保存这些内容，请只发送你愿意提供的内容。</string>
+    <string name="ai_privacy_notice">ZeroInput 的日常输入和本地隐私功能可完全离线使用，不会自动收集或上传你的输入内容。AI 是可选功能：只有你主动提交时，所选草稿、上下文、附件或会话才会发送到你配置的 AI 服务商；主动检测模型或获取模型列表也会连接该服务商。请自行了解对方的数据保存和使用规则，选择你信任的渠道，避免发送敏感信息。启用 AI 后会显示独立桌面入口，关闭后隐藏。设备代理需要另外确认并开启。</string>
+    <string name="ai_provider_privacy_notice">主动使用联网 AI 时，所选内容会交给你配置的服务商处理。请了解对方的数据使用规则，选择你信任的渠道，并避免发送敏感信息。设备代理需要另外确认开启。</string>
     <string name="fuzzy_pinyin_enabled">启用模糊拼音</string>
     <string name="fuzzy_pinyin_enabled_help">开启时选中全部规则，关闭时清空全部规则。也可单独调整下面的选项。输入过程中切换将在本次组合结束后生效。</string>
     <string name="secure_clipboard_ordinal">安全片段 %1$d</string>

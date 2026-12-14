@@ -9,6 +9,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.zeroinput.ime.ZeroInputApplication
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,12 +41,16 @@ class AiAssistantActivityTest {
         } finally { instrumentation.runOnMainSync { toFinish.finish() } }
     }
 
-    @Test fun bothLauncherEntriesAreResolvableButTheContentScreensArePrivate() {
+    @Test fun launcherVisibilityFollowsAiConfigurationAndTheContentScreensArePrivate() {
+        val loaded = CountDownLatch(1)
+        graph.readAiConfiguration { loaded.countDown() }
+        assertTrue(loaded.await(10, TimeUnit.SECONDS))
         val manager = context.packageManager
         val entries = manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .setPackage(context.packageName), 0).map { it.activityInfo.name }.toSet()
         assertTrue(entries.contains("dev.zeroinput.ime.settings.MainActivity"))
-        assertTrue(entries.contains(AiAssistantLauncherActivity::class.java.name))
+        assertEquals(graph.aiConfigurationSnapshot()?.enabled == true,
+            entries.contains(AiAssistantLauncherActivity::class.java.name))
         assertEquals("dev.zeroinput.ime.settings.MainActivity", manager.getLaunchIntentForPackage(context.packageName)?.component?.className)
         val assistant = manager.getActivityInfo(android.content.ComponentName(context, AiAssistantActivity::class.java), 0)
         val device = manager.getActivityInfo(android.content.ComponentName(context,

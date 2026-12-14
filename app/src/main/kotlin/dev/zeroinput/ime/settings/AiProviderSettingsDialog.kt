@@ -3,6 +3,7 @@ package dev.zeroinput.ime.settings
 import android.content.Context
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -86,7 +87,7 @@ internal class AiProviderSettingsDialog(
         }
         return secure(MaterialAlertDialogBuilder(context)
             .setTitle(R.string.ai_settings_title)
-            .setView(controls)
+            .setView(ScrollView(context).apply { addView(controls) })
             .setItems(labels) { _, index -> actions(entries[index]) }
             .setPositiveButton(R.string.ai_add_provider) { _, _ -> edit(null) }
             .setNegativeButton(R.string.cancel, null)

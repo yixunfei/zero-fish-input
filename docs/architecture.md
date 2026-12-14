@@ -1108,6 +1108,12 @@ binds the graph output to a bounded native buffer for one recognition call.
 Decoding reads that buffer directly, avoiding a full score copy into the IME
 heap. IME rendering and editor binding checks stay on the main thread.
 
+The shared executor distinguishes chat, dictation and carrier reservations.
+Only a new chat request may queue behind a cancelled chat. The standalone
+public carrier harness exercises the reservation and operation gate without
+adding a format, model prompt or reader to the application. The model
+menus remain unavailable for user messages.
+
 The assistant and keyboard each have a local model preference in the display
 settings store. Writing a choice leaves the active editor session intact.
 On entry, the workbench resolves that choice against the installed catalog and
@@ -1658,3 +1664,7 @@ its separately entered authenticated cover.
 ## Mapped encrypted messages
 
 The workspace selects one of six local 16-token theme alphabets or a four-token custom dictionary for outgoing mapped messages. ZIM2 maps one envelope byte to two four-bit tokens. ZIM1 remains readable with its original four two-bit tokens per byte, including the original built-in alphabets and custom dictionaries. Both markers carry an ordered-token SHA-256 identifier and UTF-16 cover length. New messages set cover length to zero and authenticate a public context derived from the dictionary identifier. Earlier messages may include an authenticated public cover after the header. Receivers match their local dictionaries by identifier and format version. The existing message envelope authenticates the cover and ciphertext. Custom names and tokens are public settings. The typed drafts and credentials stay in the foreground workspace.
+
+### AI entry and enablement (2026-12-10)
+
+The existing AI launcher component starts disabled. AppGraph synchronizes its visibility on the serial AI persistence worker after configuration reads and control operations. No extra APK or exported component is created. Basic AI capability information is shown until the separately disclosed device agent is enabled. Each agent enable action requires fresh unchecked acknowledgement in a scrollable dialog, with configuration, generation and lifecycle checks at confirmation.

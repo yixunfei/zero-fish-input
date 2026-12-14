@@ -154,12 +154,12 @@ class KeyboardToolbarRegressionTest {
         onMain {
             val controls = listOf(
                 UiR.string.secure_clipboard_copy_selection,
+                UiR.string.ai_open,
                 UiR.string.handwriting_open,
                 UiR.string.language_switch,
                 UiR.string.keyboard_placement,
                 UiR.string.keyboard_settings,
                 UiR.string.secure_clipboard_open,
-                UiR.string.ai_open,
                 UiR.string.expression_smileys,
             ).map { checkNotNull(find(panel, it)) }
             assertNull(find(panel, UiR.string.shape_open))

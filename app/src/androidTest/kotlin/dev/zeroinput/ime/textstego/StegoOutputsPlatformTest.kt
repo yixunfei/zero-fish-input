@@ -104,6 +104,37 @@ class StegoOutputsPlatformTest {
         assertFalse(host.isFinishing)
     }
 
+    @Test fun decryptedMappingsKeepTheOriginalCarrierAndHideSyntheticCoverOutputs() = fixture { view, _ ->
+        val key = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
+        val dictionaries = MappingCatalog.dictionaries(Device.context, emptyList())
+        for (version in listOf(1, 2)) {
+            val mapping = dictionaries.first { it.formatVersion == version }
+            val envelope = MessageCredential(MessageCredentialMode.RANDOM_KEY, key.toCharArray()).use {
+                MessageEnvelope().seal(mapping.binding.toCharArray(), secret.toCharArray(), it, kdf = MessageKdf.NONE)
+            }
+            val received = try { mapping.encode("", envelope) } finally { envelope.fill(0) }
+            var saved: CharArray? = null
+            val workspace = StegoWorkspace({ graph }, Handler(Looper.getMainLooper()), view, { true },
+                { null }, {}, {}, { saved = it })
+            try {
+                Device.onMain {
+                    view.openTextStego()
+                    workspace.open(InputLanguage.ENGLISH, ChineseInputOptions(), received)
+                    workspace.type(KeyboardAction.LiteralText(key))
+                    view.textStegoPanel.onAction(StegoAction.PREPARE)
+                }
+                awaitLabel(view, Device.context.getString(dev.zeroinput.ime.R.string.stego_result))
+                Device.onMain {
+                    view.textStegoPanel.onAction(StegoAction.SAVE_COVER)
+                    view.textStegoPanel.onAction(StegoAction.SAVE_CIPHERTEXT)
+                    assertNull(saved)
+                    view.textStegoPanel.onAction(StegoAction.SAVE_CARRIER)
+                }
+                assertTrue(received.contentEquals(String(requireNotNull(saved))))
+            } finally { saved?.fill('\u0000'); Device.onMain { workspace.close() } }
+        }
+    }
+
     @Test fun detachedCiphertextNeedsOriginalCoverAndCanSaveACompleteCarrierAfterDecrypting() = fixture { view, _ ->
         val key = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
         val envelope = MessageCredential(MessageCredentialMode.RANDOM_KEY, key.toCharArray()).use {

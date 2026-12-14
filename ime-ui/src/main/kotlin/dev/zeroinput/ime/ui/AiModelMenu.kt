@@ -56,7 +56,7 @@ internal class AiModelMenu(
                     MODE -> setLocal(!local)
                     MANAGE -> localSettings()
                     SETTINGS -> settings()
-                    else -> entries.getOrNull(it.itemId)?.let(select)
+                    else -> entries.getOrNull(it.itemId)?.takeUnless { model -> model == selected }?.let(select)
                 }
                 true
             }

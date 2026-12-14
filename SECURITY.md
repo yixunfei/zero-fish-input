@@ -711,3 +711,7 @@ device key cannot be recovered from a copied envelope. See
 
 
 Language mapping applies to an already encrypted message. Custom dictionaries are public local settings. Preserve the complete carrier and the ordered dictionary when exchanging messages.
+
+### Optional AI enablement
+
+The standalone AI launcher is disabled on installation and follows the AI master switch. Ordinary AI chat does not require device-agent accessibility access. Enabling or re-enabling the device agent requires fresh risk acknowledgement. Its disclosure explains approved interface observation and actions, possible mistakes and external-provider data handling. Local input remains offline. Explicit AI requests send selected content to the configured provider, whose privacy and security practices the user must assess. Additional data categories retain their independent consent gates.

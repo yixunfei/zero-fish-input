@@ -153,7 +153,8 @@ object StegoCarrierCodec {
 
     internal fun checkCover(value: String) {
         if (value.isBlank() || value.length > 512 || checkedLength(value) > 1536 ||
-            value.contains(DENSE_START) || value.contains(DENSE_END) || value.contains(VISIBLE_START) || value.contains(LanguageMapping.START)) throw StegoFormatFailure()
+            value.contains(DENSE_START) || value.contains(DENSE_END) || value.contains(VISIBLE_START) ||
+            value.contains(LanguageMapping.START) || value.contains(LanguageMapping.V2_START)) throw StegoFormatFailure()
     }
 
     internal fun checkText(value: String) {

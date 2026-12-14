@@ -183,7 +183,12 @@ class AiAssistantActivity : AppCompatActivity() {
             queue.reset()
             if (!workbench.undoCompaction()) Toast.makeText(this, R.string.ai_compaction_unavailable, Toast.LENGTH_SHORT).show()
         }
-        panel.onDeviceAgent = { startActivity(Intent(this, AiDeviceAgentActivity::class.java)) }
+        panel.onDeviceAgent = {
+            val policy = graph.deviceAgentPolicySnapshot()
+            val destination = if (policy.enabled && policy.disclosureAccepted) AiDeviceAgentActivity::class.java
+                else dev.zeroinput.ime.ai.device.DeviceAgentSettingsActivity::class.java
+            startActivity(Intent(this, destination))
+        }
     }
 
     private fun selectModelMode(local: Boolean) {

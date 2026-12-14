@@ -43,6 +43,15 @@ internal object DeviceCapabilityOverview {
                 isSaveEnabled = false
             })
         }
+        if (!policy.enabled || !policy.disclosureAccepted || policy.scope == DeviceCapabilityScope.DISABLED) {
+            row(context.getString(R.string.ai_basic_capabilities))
+            return MaterialAlertDialogBuilder(context).setTitle(R.string.ai_capabilities)
+                .setView(ScrollView(context).apply { addView(rows) })
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.ai_device_agent_settings) { _, _ ->
+                    context.startActivity(Intent(context, DeviceAgentSettingsActivity::class.java))
+                }.create().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.show() }
+        }
         row(context.getString(R.string.ai_capability_notice))
         DeviceActionCatalog.definitions.groupBy { it.category }.forEach { (category, tools) ->
             row(text.category(category))

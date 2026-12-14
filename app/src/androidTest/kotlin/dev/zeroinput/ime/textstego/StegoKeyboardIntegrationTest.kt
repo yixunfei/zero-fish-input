@@ -7,13 +7,16 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
 import dev.zeroinput.ime.core.stego.StegoCarrierCodec
+import dev.zeroinput.ime.input.languageForSubtype
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.*
 import dev.zeroinput.security.message.*
@@ -710,6 +713,42 @@ class StegoKeyboardIntegrationTest {
             withEditor(type, flags) { _ ->
                 Device.onMain { keyboard().onTextStegoRequested(); assertFalse(keyboard().isTextStegoOpen) }
             }
+        }
+    }
+
+    @Test fun pinEditorDoesNotChangeSavedLanguageBeforeReturningToAnOrdinaryEditor() = withEditor { activity ->
+        val settings = graph.settings
+        val previous = settings.lastLanguage
+        val pack = settings.lastLanguagePackKey
+        val manager = activity.getSystemService(InputMethodManager::class.java)
+        val subtype = requireNotNull(manager.currentInputMethodSubtype)
+        val systemLanguage = requireNotNull(languageForSubtype(subtype))
+        val saved = if (systemLanguage == InputLanguage.ENGLISH) InputLanguage.CHINESE else InputLanguage.ENGLISH
+        val ime = onMain { service() }
+        // Keep the IME bound. A second "ime set" explicitly selects a subtype before the editor opens.
+        fun changeEditor(type: Int) {
+            Device.onMain {
+                activity.editor.inputType = type
+                manager.restartInput(activity.editor)
+            }
+            await { onMain { ime.currentInputEditorInfo?.inputType == type } }
+        }
+        try {
+            Device.onMain { settings.selectBuiltInLanguage(saved) }
+            changeEditor(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            assertEquals(saved, settings.lastLanguage)
+            changeEditor(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            Device.onMain {
+                assertEquals(saved, settings.lastLanguage)
+                ime.onCreateInputMethodInterface().changeInputMethodSubtype(subtype)
+                keyboard().onTextStegoRequested()
+                assertFalse(keyboard().isTextStegoOpen)
+                assertEquals(saved, settings.lastLanguage)
+            }
+            changeEditor(InputType.TYPE_CLASS_TEXT)
+            assertEquals(systemLanguage, settings.lastLanguage)
+        } finally {
+            Device.onMain { settings.selectLanguage(previous, pack) }
         }
     }
 

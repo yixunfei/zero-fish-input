@@ -9,9 +9,9 @@
     <string name="ai_device_agent_title">设备代理</string>
     <string name="ai_device_agent_service_description">ZeroInput 设备代理只在你主动启动任务期间读取当前应用界面，并执行你批准的受控操作。</string>
     <string name="ai_device_agent_settings">设备代理设置</string>
-    <string name="ai_device_agent_description">设备代理可在你主动启动的任务中观察当前应用，并提出点击、滑动、输入和导航操作。其他数据类别默认关闭，必须单独同意并启用；设备代理开关不会自动授予通知、文件、媒体、通信、联系人、日历、传感器或系统设置访问。任务默认逐步审批；你可以随时停止或撤销授权。当前界面、你选择的附件和明确允许的观察结果可能发送到当前 AI 服务商。</string>
+    <string name="ai_device_agent_description">普通 AI 对话不需要开启设备代理。如果你更看重个人隐私与安全，建议保持此功能关闭。\n\n设备代理需要另行启用无障碍服务，可在你主动启动的任务中读取当前应用界面，并按批准的范围点击、滑动、输入和导航。这些能力会扩大隐私暴露和误操作风险；AI 也可能理解错误。只有在你信任所配置的 AI 服务商、了解其数据处理方式，并愿意承担相应风险时，才建议开启。\n\nZeroInput 的日常输入和本地隐私功能离线运行，不会自动收集或上传你的输入内容。使用设备代理时，任务草稿、当前界面的有界文字，以及你选择的附件和明确批准的观察结果可能发送给该 AI 服务商。外部服务的数据保存、使用和安全性需要你自行判断，ZeroInput 无法替你保证。\n\n任务默认逐步审批，你可以随时停止任务或关闭功能。通知、文件、媒体、通信、联系人、日历、传感器和系统设置等能力默认关闭，需要逐类确认；此处的确认不会自动授予这些权限。</string>
     <string name="ai_device_agent_enable">启用设备代理</string>
-    <string name="ai_device_agent_disclosure">我已阅读并理解设备代理会读取界面并执行我确认的操作</string>
+    <string name="ai_device_agent_disclosure">我已阅读并理解隐私和误操作风险，信任所选 AI 服务商，并自愿启用设备代理</string>
     <string name="ai_device_agent_authorize">打开系统辅助功能授权</string>
     <string name="ai_device_agent_open_activity">打开独立设备任务</string>
     <string name="ai_device_agent_authorized">辅助功能已连接</string>
@@ -130,4 +130,5 @@
     <string name="ai_device_agent_stage6_field_new_start">新开始时间</string>
     <string name="ai_device_agent_stage6_field_new_end">新结束时间</string>
     <string name="ai_device_agent_stage6_field_description">描述</string>
+    <string name="ai_basic_capabilities">基本 AI 功能可用于对话、改写、翻译，以及处理你主动选择的上下文。联网调用仅在你主动操作时发生，发送的内容由所选 AI 服务商处理。本地工具可在关闭 AI 联网时使用。\n\n设备代理默认关闭，普通对话无需启用无障碍服务或设备操作权限。如果你更看重个人隐私与安全，建议保持关闭。只有在了解风险并信任所选 AI 服务商时，再到设备代理设置中单独确认开启。</string>
 </resources>

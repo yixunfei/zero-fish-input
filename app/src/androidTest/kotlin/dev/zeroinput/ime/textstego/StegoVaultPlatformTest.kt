@@ -131,13 +131,20 @@ class StegoVaultPlatformTest {
     @Test fun canceledAuthenticationOffersRetryAndLeavingDiscardsPendingSaveWithoutWriting() {
         requirePublicPin()
         val count = graph.secureClipboard.count()
+        val language = graph.settings.lastLanguage
         val activity = startSave()
         try {
             Device.click(Device.context.getString(dev.zeroinput.ime.ui.R.string.stego_save))
             if (!graph.settings.secureClipboardEnabled) confirmEnableGuide()
             awaitPrompt()
+            Device.instrumentation.uiAutomation.waitForIdle(600, 4000)
+            assertEquals("Opening the system prompt must not change language", language, graph.settings.lastLanguage)
             Device.shell("input keyevent KEYCODE_BACK")
+            // With an editable credential prompt the first Back can close only the IME.
+            Device.instrumentation.uiAutomation.waitForIdle(500, 3000)
+            if (systemPinEditorFocused()) Device.shell("input keyevent KEYCODE_BACK")
             Device.await { Device.findText(Device.context.getString(dev.zeroinput.ime.R.string.stego_retry_authentication)) != null }
+            assertEquals("Returning from the system prompt must not change language", language, graph.settings.lastLanguage)
             assertEquals(count, graph.secureClipboard.count())
             Device.onMain {
                 assertFalse(activity.isFinishing)
@@ -222,9 +229,15 @@ class StegoVaultPlatformTest {
         Device.await("Wait for the guide, which owns a separate window") {
             Device.findText(text)?.let { it.isVisibleToUser && it.isEnabled && it.window?.isFocused == true } == true
         }
+        // The guide can gain focus while its button is still moving into place.
+        Device.instrumentation.uiAutomation.waitForIdle(500, 3000)
         val bounds = android.graphics.Rect()
-        requireNotNull(Device.findText(text)).getBoundsInScreen(bounds)
+        val button = requireNotNull(Device.findText(text))
+        assertTrue(button.isVisibleToUser && button.isEnabled && button.window?.isFocused == true)
+        button.getBoundsInScreen(bounds)
+        assertFalse(bounds.isEmpty)
         Device.shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+        Device.await("Continue must dismiss the clipboard guide") { Device.findText(text) == null }
     }
 
     private fun startSave(): StegoSourceActivity {
@@ -253,6 +266,17 @@ class StegoVaultPlatformTest {
                 break
             }
         }
+        // Some API 36 images present a focused SystemUI editor instead of a keypad.
+        Device.await("System credential entry must be ready") {
+            systemPinEditorFocused() || systemDigit("2") != null
+        }
+        if (systemPinEditorFocused()) {
+            Device.shell("input text 2468")
+            Device.shell("input keyevent KEYCODE_ENTER")
+            Device.await("System PIN editor must close") { !systemPinEditorFocused() }
+            Device.instrumentation.uiAutomation.waitForIdle(500, 3000)
+            return
+        }
         // The API 37 credential prompt owns a numeric keypad rather than an EditText.
         // Search its virtual children directly; text-search IPC misses these controls.
         for (digit in listOf("2", "4", "6", "8")) {
@@ -276,6 +300,12 @@ class StegoVaultPlatformTest {
             Device.roots().any { root -> root.window?.isFocused == true &&
                     root.packageName?.toString() in setOf("com.android.systemui", "com.android.settings") && password(root) }
         }
+    }
+    private fun systemPinEditorFocused(): Boolean = Device.roots().any { root ->
+        root.window?.isFocused == true && root.packageName?.toString() == "com.android.systemui" &&
+            root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/lockPassword").any {
+                it.isVisibleToUser && it.isEnabled && it.isFocused && it.isPassword && it.isEditable
+            }
     }
     private fun systemDigit(digit: String): android.view.accessibility.AccessibilityNodeInfo? = Device.roots()
         .filter { it.window?.isFocused == true && it.packageName?.toString() in setOf("com.android.systemui", "com.android.settings") }

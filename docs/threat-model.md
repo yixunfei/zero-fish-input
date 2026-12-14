@@ -101,6 +101,29 @@ port.
 
 ## Optional local model data and generation
 
+The storage worker can still be verifying files when the user requests
+deletion. A pending removal immediately disables new chat and dictation
+requests for that model, cancels its worker and prevents a late inference
+lease. The storage snapshot stays protected until removal finishes. If
+the queue rejects deletion, the prior availability checks apply again.
+Existing readers retain their files until they close.
+
+A carrier reservation can outlive cancellation while the reader releases
+its files. It holds the shared worker until cleanup and clears cancelled
+output before the terminal callback. Memory pressure applies only to its
+current reader. Chat cancellation is scoped by task kind, while removal
+revokes all tasks using the model. Any later publication must still validate
+the workspace token. Only the isolated public harness exercises the carrier
+reservation. No user input or editor route has been approved.
+
+The standalone public reader or sender may be waiting on a native pipe
+when its worker is cancelled. Its task hook terminates only its own child
+process. The worker checks between model hash blocks and around pipe reads,
+waits for native exit during cleanup and discards late results. The lifecycle
+fixture is a separate build. It simulates pressure and expiry during real
+inference and verifies that cancellation cannot publish into a closed gate.
+It supplies no evidence about a future in-process JNI cancellation path.
+
 Stopping a transfer can make a blocked socket report a timeout or connection
 failure. The store checks for explicit cancellation before retaining any
 partial file, even when the socket reports a retryable error. A deadline
@@ -113,6 +136,14 @@ and credentials stay outside this transport. The model store verifies source
 content hashes and split metadata before publishing, then verifies leased
 files before passing them to a native parser. Invalid replacement leaves the
 previous verified release available. Download and inference can be cancelled.
+
+A timeout or connection failure can retain incomplete public weights only for
+the current settings page. A new confirmation is required for each retry.
+The worker rehashes retained bytes and checks each response against the
+requested offset, exact length and pinned source before atomic installation.
+Cancellation, deletion, discarding progress or stopping the page revokes the
+in-memory owner and schedules removal. After process death, store recovery
+deletes abandoned staging data without attempting to resume it.
 
 Each entry point remembers its own local catalog ID without retaining a draft.
 A missing or disabled local model cannot redirect the next request to a network
@@ -2077,6 +2108,16 @@ publishes no output on rejection. The receiver uses the same host codec as the
 sender in a separate process; this check does not establish independent
 implementation interoperability or human readability.
 
+The isolated [per-section public trial](../tools/local-models/reference/public-receipt.md#per-section-public-trial)
+binds a distinct profile to mapping and authentication. Moving an unfinished
+block based only on visible punctuation could allow a false boundary. The
+receiver reconstructs the model stop and verifies the sentence ending before
+carrying a remainder. At a scheduled boundary it checks every continuation
+token and the exact end of the reply. A missing or added section, changed
+tail, exceeded budget or failed authentication publishes no partial result.
+Coarse limit codes are for public tests only. They could reveal progress on
+private input. The ordinary keyboard has no entry to this experiment.
+
 The sparse host comparison binds the schedule, public line order and pair
 tables to distinct profile digests. Source couplets are rebuilt from a pinned
 public Tang shard with pinned normalization tables. A partial pair, a pair
@@ -2114,3 +2155,18 @@ components and destination apps retaining a message are outside this boundary.
 ## Mapped carrier validation
 
 Dictionary order and symbols are public configuration. The receiver bounds the full text, requires an exact dictionary identifier and canonical cover length, and rejects ambiguous prefixes, unknown tokens, incomplete groups and oversized decoded envelopes. ZIM1 retains the original four-token/two-bit encoding; ZIM2 uses a version-bound 16-token/four-bit encoding. New builds retain the original built-in dictionaries for ZIM1 reads while sending with the expanded ZIM2 alphabets. The envelope verifier authenticates the recovered bytes against the dictionary-specific context for coverless messages, or against the exact public cover for older mapped messages. Short or predictable passphrases remain vulnerable to offline guessing. The sender sees an advisory and can continue with any nonempty passphrase within the existing input limits. Share imports reserve both ZIM1 and ZIM2 markers for encrypted content. A transport that strips tags can make a message unrecoverable.
+
+### Temporary PIN editors
+
+The system can open the selected IME to confirm a device PIN. Restoring a
+different system subtype at that point could overwrite the saved language,
+remove the selected pack and cancel the pending private operation. Android
+can bind a text password field, a numeric PIN field and an empty editor in
+succession. Automatic language restoration waits for a known, non-sensitive
+editor, including when Android repeats a subtype callback. The temporary
+editors still deny private tools. Explicit subtype changes and settings
+changes still invalidate pending actions.
+
+### Optional AI entry and consent (2026-12-10)
+
+An installation must not expose an enabled standalone AI launcher by default. Its visibility follows the published AI master configuration through the serial storage worker, including disable and clear operations. Launcher visibility grants no network or device capabilities. Risk acknowledgement is initially unchecked on each device-agent enable attempt, including re-enablement and the accessibility-settings route. Backgrounding dismisses pending consent. Confirmation rejects revoked configuration or AI-data generations and inactive activities. Basic capability information avoids implying device-operation permissions for ordinary chat. Disclosure distinguishes offline local input from explicitly requested AI transfers and explains external-provider retention and unintended-action risks.

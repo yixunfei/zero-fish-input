@@ -143,6 +143,7 @@ class AppGraph(context: Context) : AutoCloseable {
     private val aiConfigurationStorage = dev.zeroinput.ime.ai.AiConfigurationStorage(aiConfiguration, aiConversations,
         aiContextLibrary, aiSkills, aiConnections, localAiConversations)
     private val aiConfigurationState = dev.zeroinput.ime.ai.AiConfigurationState()
+    private val aiLauncherEntry = dev.zeroinput.ime.ai.AiAssistantLauncherEntry(applicationContext)
     val aiCoordinator = AiCoordinator(OpenAiCompatibleProvider({ aiConfigurationSnapshot() ?: AiConfiguration() }, aiExecutor, aiCancellationExecutor,
         credentialReader = ::resolveAiCredentials))
     internal val standaloneAiCoordinator = AiCoordinator(OpenAiCompatibleProvider(
@@ -270,7 +271,13 @@ class AppGraph(context: Context) : AutoCloseable {
         try {
             aiPersistenceExecutor.execute {
                 val result = runCatching { aiConfigurationStorage.read() }
-                if (aiConfigurationState.publish(token, result.getOrNull())) {
+                val published = aiConfigurationState.publish(token, result.getOrNull())
+                val launcherUpdated = runCatching {
+                    aiLauncherEntry.synchronize(aiConfigurationState.snapshot()?.enabled == true)
+                }.isSuccess
+                if (!launcherUpdated) {
+                    completed(Result.failure(IllegalStateException("AI launcher unavailable")))
+                } else if (published) {
                     completed(if (forEditing) result else result.map(AiConfiguration::withoutCredentials))
                 } else if (forEditing) completed(result.mapCatching {
                     checkNotNull(aiConfigurationState.forEditing(token, it)) { "AI configuration revoked" }
@@ -318,7 +325,13 @@ class AppGraph(context: Context) : AutoCloseable {
 
     private fun enqueueAiControl(completed: (Boolean) -> Unit, work: () -> Unit) {
         try {
-            aiPersistenceExecutor.execute { completed(runCatching(work).isSuccess) }
+            aiPersistenceExecutor.execute {
+                val result = runCatching(work)
+                val launcherUpdated = runCatching {
+                    aiLauncherEntry.synchronize(aiConfigurationState.snapshot()?.enabled == true)
+                }.isSuccess
+                completed(result.isSuccess && launcherUpdated)
+            }
         } catch (_: java.util.concurrent.RejectedExecutionException) { completed(false) }
     }
     internal val securePaste = dev.zeroinput.ime.clipboard.SecurePasteCoordinator(applicationContext, settings, secureClipboard)

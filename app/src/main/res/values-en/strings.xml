@@ -282,7 +282,8 @@
     <string name="ai_settings_saved">AI configuration saved</string>
     <string name="ai_data_clear_message">This deletes the encrypted API key, AI configuration, and conversations permanently.</string>
     <string name="ai_data_cleared">AI configuration and conversations cleared</string>
-    <string name="ai_privacy_notice">When enabled, Send or Translate sends your draft, selected context, attachments and conversation to the active provider. The provider may retain this content. Only send content you choose to share.</string>
+    <string name="ai_privacy_notice">Everyday typing and local privacy features work offline. ZeroInput does not automatically collect or upload your input. AI is optional. When you submit a request, your selected draft, context, attachments or conversation are sent to your configured AI provider. Explicit model tests and catalog requests also connect to that provider. Please review its data retention and use policies, choose a provider you trust, and avoid sharing sensitive information. The separate launcher entry appears when AI is enabled and is hidden when AI is disabled. The device agent requires separate consent.</string>
+    <string name="ai_provider_privacy_notice">When you actively use online AI, selected content is sent to your configured provider. Review its data practices, choose a provider you trust, and avoid sending sensitive information. The device agent requires separate confirmation.</string>
     <string name="fuzzy_pinyin_enabled">Enable fuzzy pinyin</string>
     <string name="fuzzy_pinyin_enabled_help">Turning this on selects every rule; turning it off clears every rule. You can also adjust individual rules below. Changes take effect after the current composition ends.</string>
     <string name="secure_clipboard_ordinal">Secure item %1$d</string>

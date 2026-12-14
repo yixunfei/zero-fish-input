@@ -62,3 +62,7 @@ no request on entry/recreation, stale callbacks, launch expiry and single use,
 target policy, Stop availability, large fonts, rotation and themes, JVM tests,
 privacy scan, both merged manifests, Lint and Debug main/test APKs. Live-provider
 and physical-device acceptance are reported separately.
+
+## Launcher visibility adjustment (2026-12-10)
+
+The launcher activity is disabled in the manifest on installation. The serial AI configuration worker synchronizes its component state after loading or changing the configuration and after clearing AI data. Only the saved AI master switch enables the icon. Network access, assistant-role selection and device-agent permissions have separate gates. Disabling AI hides the icon without killing the input-method process. A saved enabled configuration restores the icon when the application next loads it.

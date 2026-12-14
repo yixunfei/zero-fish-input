@@ -137,13 +137,16 @@ internal class StegoCryptoTask(
         val key = requireNotNull(master)
         if (decrypt) {
             val received = String(carrier)
-            val parsed = StegoCarrierCodec.decode(LanguageMapping.standard(received, dictionaries), String(cover))
+            val standard = LanguageMapping.standard(received, dictionaries)
+            val parsed = StegoCarrierCodec.decode(standard, String(cover))
             val coverChars = parsed.cover.toCharArray()
             try {
                 val opened = crypto.open(coverChars, parsed.envelope, key) { it == kdf }
                 delivery.result = opened
-                val complete = if (received.startsWith(LanguageMapping.START)) received else StegoCarrierCodec.encode(parsed.cover, parsed.envelope, parsed.transport)
-                delivery.outputs = if (received.startsWith(LanguageMapping.START) && received.substringBefore(']').endsWith(":0"))
+                // Only detached ciphertext needs a new carrier. Mapping headers were validated above.
+                val complete = if (StegoCarrierCodec.isDetached(received))
+                    StegoCarrierCodec.encode(parsed.cover, parsed.envelope, parsed.transport) else received
+                delivery.outputs = if (standard != received && received.substringBefore(']').endsWith(":0"))
                     StegoOutputs(null, opened, null, complete) else StegoOutputs(coverChars, opened, parsed.envelope, complete)
             } finally { parsed.envelope.fill(0); coverChars.fill('\u0000') }
         } else {

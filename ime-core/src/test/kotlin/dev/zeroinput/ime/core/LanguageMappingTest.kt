@@ -55,6 +55,16 @@ class LanguageMappingTest {
         }
     }
 
+    @Test fun mappingHeadersAreReservedInOrdinaryCoversForBothVersions() {
+        for (marker in listOf(LanguageMapping.START, LanguageMapping.V2_START)) {
+            val cover = "public ${marker}example"
+            assertThrows(StegoFormatFailure::class.java) { digits.encode(cover, byteArrayOf(1)) }
+            for (format in StegoTransport.entries) {
+                assertThrows(StegoFormatFailure::class.java) { StegoCarrierCodec.encode(cover, byteArrayOf(1), format) }
+            }
+        }
+    }
+
     @Test fun incompleteUnknownOversizeAndAmbiguousInputIsRejected() {
         val text = digits.encode("public", byteArrayOf(7))
         for (bad in listOf(text.dropLast(1), text + "?", text.replace(":6]", ":06]"), text + "0".repeat(8192))) {

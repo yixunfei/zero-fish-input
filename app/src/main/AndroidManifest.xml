@@ -53,6 +53,7 @@
 
         <activity
             android:name=".ai.AiAssistantLauncherActivity"
+            android:enabled="false"
             android:label="@string/ai_assistant_app_name"
             android:exported="true"
             android:excludeFromRecents="true"

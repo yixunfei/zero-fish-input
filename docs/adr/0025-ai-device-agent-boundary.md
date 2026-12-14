@@ -100,3 +100,7 @@ validated before release. Run `privacyCheck`, merged-manifest checks, Debug lint
 unit tests, and an ABI Debug build; a real Rime Release build still requires
 `-PrequireRime=true`.
 
+
+## Enablement disclosure adjustment (2026-12-10)
+
+Every user-facing device-agent enable path displays a scrollable disclosure with an initially unchecked acknowledgement. Previously accepted disclosure does not bypass confirmation when re-enabling the agent. The AI master switch must be enabled, and confirmation rechecks the live configuration, AI data generation and foreground lifecycle. Cancelling, leaving the page or changing the configuration does not grant access. Ordinary AI usage remains independent of the agent. The disclosure explains accessibility, unintended-action and external-provider data handling risks, and recommends leaving the agent off when privacy and security take priority. Stage 6 retains its category-specific consent and operation approvals.

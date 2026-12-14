@@ -24,6 +24,7 @@ internal class AiNetworkSettingsView(
     init {
         orientation = VERTICAL
         addView(enabled); addView(network); addView(status)
+        addView(TextView(context).apply { setText(R.string.ai_provider_privacy_notice) })
         enabled.setOnCheckedChangeListener { _, checked ->
             update { copy(enabled = checked, networkAllowed = checked && networkAllowed) }
         }
