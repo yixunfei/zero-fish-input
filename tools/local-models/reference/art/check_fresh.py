@@ -18,13 +18,14 @@ def verify(build):
             command = ['java', '-cp', str(build / role) + os.pathsep + cp, 'Fresh' + role.title()]
             execute(command + ['unused', 'missing', '--workspace'], data, tmp, status)
 
-        for index in range(12):
-            key, payload, source = trial(index, 25)
-            # Valid grammar reaches the missing model. These processes have no model or probe.
-            check('sender', request(key, source, payload), 10)
-        sections = source.split(b'\n\n')
-        visible = b'\n\n'.join(s + '\n\n答。'.encode() for s in sections)
-        check('reader', request(key, visible), 10)
+        for group in ('drawing', 'brief', 'phrases'):
+            for index in range(12):
+                key, payload, source = trial(index, 25, group)
+                # Exercise both parsers before spending the device budget on inference.
+                check('sender', request(key, source, payload), 10)
+                sections = source.split(b'\n\n')
+                visible = b'\n\n'.join(s + '\n\n答。'.encode() for s in sections)
+                check('reader', request(key, visible), 10)
         # A wrong-size model must take the same controlled exit as a missing one.
         (Path(tmp) / 'missing').write_bytes(b'GGUF')
         check('reader', request(key, visible), 10)

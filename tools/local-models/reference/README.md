@@ -134,6 +134,15 @@ cases only. For this small sample P95 equals the maximum. Report every
 failure separately and retain the denominator. These timings do not
 establish handset performance.
 
+After single-case negative checks, replace `--size 1 --pilot` with
+`--series` for the full sequence. The judge runs two independent passes
+of all twelve scenes at each of 1, 12 and 25 bytes in that order. It
+never replaces a failed sample. It stops after a pass with no delivery,
+a workspace expiry or either direction over the 100-second P95 screen.
+An incorrect receipt still aborts immediately. Check the final `stop`
+field, attempted count and per-size denominators. A stopped sequence
+must not be reported as 72 completed attempts.
+
 ### Public question groups and instruction reuse
 
 Use `--group drawing` (default), `--group brief` or `--group phrases` for

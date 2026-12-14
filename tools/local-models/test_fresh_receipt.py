@@ -199,6 +199,32 @@ class FreshReceiptTest(unittest.TestCase):
             fresh.run_pilot(None, 1, True)
         self.assertLessEqual(send.call_count, 2)
 
+    def test_series_runs_exactly_two_independent_rounds_per_size_and_uses_nearest_rank(self):
+        calls = []
+        def generate(_, scene, size, reuse, group):
+            calls.append((size, scene))
+            return bytes(16), b'payload', b'source', b'carrier', len(calls), b'rows'
+
+        with patch.object(fresh, 'generate', generate), patch.object(fresh, 'receive', return_value=100_000), \
+                redirect_stdout(io.StringIO()):
+            report = fresh.run_series(None, True, 'brief')
+        self.assertEqual([(size, i) for size in (1, 12, 25) for _ in range(2) for i in range(12)], calls)
+        self.assertEqual((72, 72, 69), (report['attempted'], report['delivered'], report['send_ms']['p95']))
+        self.assertEqual(23, report['by_size'][1]['send_ms']['p95'])
+        self.assertEqual(24, report['by_size'][12]['attempted'])
+        self.assertIsNone(report['stop'])
+
+    def test_series_stops_after_failed_screen_and_keeps_unrun_sizes_empty(self):
+        ok = (bytes(16), b'a', b'source', b'carrier', 1, b'rows')
+        for reason, result in [('time_screen', [ok] * 12), ('no_delivery', [fresh.TrialRejected(4, 5)] * 12),
+                               ('expired', [fresh.WorkspaceExpired()] + [ok] * 11)]:
+            with patch.object(fresh, 'generate', side_effect=result), \
+                    patch.object(fresh, 'receive', return_value=100_001), redirect_stdout(io.StringIO()):
+                report = fresh.run_series(None, True, 'brief')
+            self.assertEqual((reason, 12, 72), (report['stop'], report['attempted'], report['planned']))
+            self.assertEqual(0, report['by_size'][12]['attempted'])
+            self.assertIsNone(report['by_size'][25]['recovery'])
+
     def test_expired_workspace_never_delivers_or_counts_as_invalid_input(self):
         for output, error in ((b'', TimeoutError), (b'00\n', ValueError)):
             result = subprocess.CompletedProcess([], 5, output)

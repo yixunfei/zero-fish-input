@@ -1,5 +1,6 @@
 """Judge a public trial in separate JVMs or on two dedicated offline Android devices."""
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from statistics import median
 import hashlib
@@ -137,7 +138,9 @@ def run(args):
         from functools import partial
         from reference.art.control import compare
         control = partial(compare, args.sender, probe, model, args.prefix in ('sender', 'both'))
-    if args.pilot:
+    if args.series:
+        run_series(invoke, args.reuse, args.group)
+    elif args.pilot:
         run_pilot(invoke, args.size, args.reuse, args.group)
     else:
         judge(invoke, args.scene or 0, args.size, args.negative, args.reuse, bool(args.mismatch), args.group, control)
@@ -250,16 +253,48 @@ def run_pilot(invoke, size, reuse, group='drawing'):
                 print(json.dumps(record), flush=True)
             collect(pending)
     finally:
-        delivered = [row for row in results if row['status'] == 'delivered']
-        generated = sum('carrier_bytes' in row for row in results)
-        report = dict(group=group, size=size, attempted=len(results), generated=generated, delivered=len(delivered),
-                      recovery=len(delivered) / generated if generated else None, cases=results)
-        # Nearest-rank P95 for these twelve cases only.
-        for field in ('send_ms', 'read_ms'):
-            samples = sorted(row[field] for row in delivered)
-            if samples:
-                report[field] = dict(median=median(samples), p95=samples[-1])
+        report = dict(group=group, size=size, cases=results, **summary(results))
         print(json.dumps(report), flush=True)
+    return report
+
+
+def summary(results):
+    delivered = [row for row in results if row['status'] == 'delivered']
+    generated = sum('carrier_bytes' in row for row in results)
+    report = dict(attempted=len(results), generated=generated, delivered=len(delivered),
+                  recovery=len(delivered) / generated if generated else None,
+                  outcomes=dict(Counter(row['status'] for row in results)))
+    for field in ('send_ms', 'read_ms'):
+        samples = sorted(row[field] for row in delivered)
+        if samples:
+            # Nearest rank. In groups of twelve the maximum is the P95.
+            report[field] = dict(median=median(samples), p95=samples[(95 * len(samples) - 1) // 100])
+    return report
+
+
+def run_series(invoke, reuse, group):
+    """Two independent passes per size. Never retry a scene to replace a failure."""
+    sizes = (1, 12, 25)
+    results = []
+    stop = None
+    for size in sizes:
+        for repeat in (1, 2):
+            print(json.dumps(dict(size=size, repeat=repeat)), flush=True)
+            batch = run_pilot(invoke, size, reuse, group)
+            results.extend(dict(row, size=size, repeat=repeat) for row in batch['cases'])
+            if batch['outcomes'].get('expired'):
+                stop = 'expired'
+            elif not batch['delivered']:
+                stop = 'no_delivery'
+            elif max(batch[field]['p95'] for field in ('send_ms', 'read_ms')) > 100_000:
+                stop = 'time_screen'
+            if stop:
+                break
+        if stop:
+            break
+    per_size = {n: summary([row for row in results if row['size'] == n]) for n in sizes}
+    report = dict(group=group, planned=72, stop=stop, by_size=per_size, **summary(results))
+    print(json.dumps(report), flush=True)
     return report
 
 
@@ -278,7 +313,7 @@ if __name__ == '__main__':
     parser.add_argument('--sender')
     parser.add_argument('--reader')
     parser.add_argument('--scene', type=int, choices=range(12))
-    parser.add_argument('--size', type=int, choices=range(1, 157), default=25, metavar='BYTES')
+    parser.add_argument('--size', type=int, choices=range(1, 157), metavar='BYTES')
     parser.add_argument('--mismatch', type=Path, help='After successful delivery, test rejection in this other build')
     parser.add_argument('--short', action='store_true', help='Require the dedicated short prompt build')
     parser.add_argument('--group', choices=('drawing', 'brief', 'phrases'), default='drawing')
@@ -288,12 +323,19 @@ if __name__ == '__main__':
     parser.add_argument('--workspace', action='store_true', help='Enforce the IME operation gate in the public processes')
     parser.add_argument('--control', action='store_true', help='Compare ordinary replies to this public trial')
     parser.add_argument('--negative', action='store_true')
-    parser.add_argument('--pilot', action='store_true', help='Run one independent attempt in each of 12 scenes')
+    batch = parser.add_mutually_exclusive_group()
+    batch.add_argument('--pilot', action='store_true', help='Run one independent attempt in each of 12 scenes')
+    batch.add_argument('--series', action='store_true', help='Run two passes at each of 1, 12 and 25 bytes')
     args = parser.parse_args()
-    if args.control and (args.pilot or not (args.apk and args.workspace and args.short)):
+    if args.series and args.size is not None:
+        parser.error('--series sets its own payload sizes')
+    if args.size is None:
+        args.size = 25
+    if args.control and not (args.apk and args.workspace and args.short):
         parser.error('Use --control for one short, timed Android document')
     if args.prefix and not (args.workspace and args.short):
         parser.error('Use --prefix only with --workspace and --short')
-    if args.pilot and (not args.apk or not args.workspace or args.negative or args.mismatch or args.scene is not None):
-        parser.error('Use --pilot with two Android devices, --workspace and no scene or negative options')
+    if (args.pilot or args.series) and (not args.apk or not args.workspace or args.negative or
+                                      args.mismatch or args.scene is not None or args.control):
+        parser.error('Batch trials require two Android devices, --workspace and no single-case options')
     run(args)
