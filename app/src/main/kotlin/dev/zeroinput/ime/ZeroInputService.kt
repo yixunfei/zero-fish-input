@@ -172,7 +172,7 @@ class ZeroInputService : InputMethodService() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
                 cancelLocalDictation()
-                editorConnection?.cancelCommitConfirmation()
+                editorConnection?.cancelPendingEditorWork()
                 val privateOpen = inputView?.let { it.isPrivateDraftOpen || it.isTextStegoOpen } == true
                 inputView?.closeAuxiliaryInput()
                 privateDraftToggle?.close()
@@ -676,7 +676,7 @@ class ZeroInputService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         cancelLocalDictation()
         clipboardGuide.close()
-        editorConnection?.cancelCommitConfirmation()
+        editorConnection?.cancelPendingEditorWork()
         textStego?.close()
         graph.stegoHandoff.leavePasteEditor()
         cancelDeviceAgentTask()
@@ -2412,7 +2412,7 @@ class ZeroInputService : InputMethodService() {
     private fun registerInteraction(preserveReconversion: Boolean = false, preservePasteConsent: Boolean = false,
         preserveWordAssociations: Boolean = false, preserveCopyConfirmation: Boolean = false, preserveStegoPaste: Boolean = false) {
         cancelLocalDictation()
-        editorConnection?.cancelCommitConfirmation()
+        editorConnection?.cancelPendingEditorWork()
         if (!preserveStegoPaste) graph.stegoHandoff.cancelPaste()
         glideInput?.invalidate()
         if (!preserveWordAssociations) controller?.invalidateWordAssociations()

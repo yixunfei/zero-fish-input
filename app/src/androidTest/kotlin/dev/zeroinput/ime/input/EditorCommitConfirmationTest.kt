@@ -101,7 +101,7 @@ class EditorCommitConfirmationTest {
         for (revoke in listOf<(Fixture) -> Unit>(
             { it.generation++ },
             { it.input = connection() },
-            { it.editor.cancelCommitConfirmation() },
+            { it.editor.cancelPendingEditorWork() },
             { it.editor.setComposingText("a") },
         )) {
             val fixture = Fixture().apply { input = connection() }
@@ -110,7 +110,7 @@ class EditorCommitConfirmationTest {
             revoke(fixture)
             fixture.editor.updateSelection(2, 2, previousStart = 0, previousEnd = 0)
             assertEquals(0, confirmed)
-            fixture.editor.cancelCommitConfirmation()
+            fixture.editor.cancelPendingEditorWork()
         }
     }
 

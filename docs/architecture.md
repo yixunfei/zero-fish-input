@@ -168,6 +168,10 @@ The optional engine editing port keeps segment selection/undo in engines;
 canonical commit readings flow through the existing encrypted learning port.
 The core owns a six-page candidate window and one bounded recent-word draft.
 Only the Android adapter verifies and reopens an editor composing region.
+It consumes the verified range once and checks that the same request and
+connection are still active across batch callbacks. It always closes an opened
+batch on the original connection. A nested edit owns its own confirmation
+even if the previous batch fails to close.
 `CompositionCursorEngine` exposes an optional selection over bounded raw pinyin.
 The candidate header owns focus-free cursor/range gestures, without platform
 text menus or clipboard access. Commands carry the expected raw input; the core
@@ -1430,6 +1434,8 @@ host, never deleted by guessed label length. Explicit key rejection falls back
 to one character. When the host returns null or exceeds the requested length, the adapter delegates
 one Delete key to the still-bound host. Exceptions and accepted keys are never
 replayed. A rejected edit can fall back only while its editor remains bound.
+For synthesized Delete and Enter gestures, the adapter rechecks the connection
+after key down. Unbinding stops the gesture before key up.
 
 Dictionary replacement selections now resolve their opaque ID against current
 active edits on the existing personalization worker and learn into the encrypted

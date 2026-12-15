@@ -11,6 +11,107 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionFailureTest {
+    @Test fun editorChangeDuringKeyDownStopsTheGestureWithoutRetryingInEitherEditor() {
+        for (operation in listOf("enter", "sensitive", "label", "unavailable")) {
+            val replacement = Fixture("")
+            var current: InputConnection? = null
+            val old = object : Fixture("") {
+                override fun getTextBeforeCursor(length: Int, flags: Int) =
+                    if (operation == "unavailable") null else "a[微笑]"
+                override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                    current = replacement
+                    return super.sendKeyEvent(event)
+                }
+            }
+            current = old
+            val editor = AndroidEditorConnection { current }
+            when (operation) {
+                "enter" -> editor.sendEnterKey()
+                "sensitive" -> editor.deleteWithoutReading()
+                else -> editor.deleteBeforeCursor()
+            }
+            assertEquals(listOf(KeyEvent.ACTION_DOWN), old.keyEvents.map { it.first })
+            assertEquals(0, old.deletes + replacement.deletes + replacement.keys)
+        }
+    }
+
+    @Test fun cursorMoveDuringReconversionCannotAuthorizeTheOriginalRangeEvenAfterMovingBack() {
+        for (stage in listOf("begin", "read", "region", "end")) {
+            lateinit var editor: AndroidEditorConnection
+            var regions = 0
+            val input = object : Fixture("") {
+                private fun move(at: String) {
+                    if (at != stage) return
+                    editor.updateSelection(3, 3, previousStart = 1, previousEnd = 1)
+                    editor.updateSelection(1, 1, previousStart = 3, previousEnd = 3)
+                }
+                override fun beginBatchEdit(): Boolean { move("begin"); return true }
+                override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+                    move("read")
+                    return super.getTextBeforeCursor(length, flags)
+                }
+                override fun setComposingRegion(start: Int, end: Int): Boolean {
+                    regions++
+                    move("region")
+                    return true
+                }
+                override fun endBatchEdit(): Boolean { move("end"); return super.endBatchEdit() }
+            }
+            editor = committedEditor(input)
+            assertFalse(stage, editor.reopenCommittedText("x"))
+            assertEquals(if (stage == "begin") 0 else 1, input.reads)
+            assertEquals(if (stage == "begin" || stage == "read") 0 else 1, regions)
+            assertEquals(1, input.batchEnds)
+            assertFalse(editor.reopenCommittedText("x"))
+        }
+    }
+
+    @Test fun explicitRevocationDuringReadPreventsRegionPlacement() {
+        lateinit var editor: AndroidEditorConnection
+        val input = object : Fixture("") {
+            override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence {
+                editor.invalidateReconversion()
+                return "x"
+            }
+            override fun setComposingRegion(start: Int, end: Int): Boolean =
+                throw AssertionError("Revoked range must not be reopened")
+        }
+        editor = committedEditor(input)
+        assertFalse(editor.reopenCommittedText("x"))
+        assertEquals(1, input.batchEnds)
+    }
+
+    @Test fun reconversionRejectsBrokenOrOversizedCursorTextWithoutCopyingIt() {
+        for (reply in listOf(
+            object : CharSequence by "xy" {
+                override fun get(index: Int): Char = throw AssertionError("Oversized result inspected")
+                override fun toString(): String = throw AssertionError("Oversized result copied")
+            },
+            object : CharSequence by "x" {
+                override val length: Int get() = throw IllegalStateException()
+            },
+            object : CharSequence by "x" {
+                override fun get(index: Int): Char = throw IllegalStateException()
+                override fun toString(): String = throw IllegalStateException()
+            },
+        )) {
+            val input = object : Fixture("") {
+                override fun getTextBeforeCursor(length: Int, flags: Int) = reply
+                override fun setComposingRegion(start: Int, end: Int): Boolean =
+                    throw AssertionError("Invalid reply must not be reopened")
+            }
+            val editor = committedEditor(input)
+            assertFalse(editor.reopenCommittedText("x"))
+            assertEquals(1, input.batchEnds)
+            assertFalse(editor.reopenCommittedText("x"))
+        }
+    }
+
+    private fun committedEditor(input: InputConnection) = AndroidEditorConnection(0, 0) { input }.also {
+        assertTrue(it.commitText("x"))
+        it.updateSelection(1, 1, previousStart = 0, previousEnd = 0)
+    }
+
     @Test fun acceptedCommitAfterUnbindingCannotFeedRankingOrAnnouncements() {
         for (paired in listOf(false, true)) {
             var bound = true

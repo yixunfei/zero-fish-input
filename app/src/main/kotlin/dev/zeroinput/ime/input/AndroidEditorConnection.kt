@@ -20,6 +20,7 @@ class AndroidEditorConnection(
 ) : CommitConfirmingEditorConnection, ReconversionEditorConnection {
     private val selection = EditorSelectionState(initialSelectionStart, initialSelectionEnd)
     private var committedConnection: InputConnection? = null
+    private var reopening: EditorSelectionState.CommitRange? = null
     private var pendingConfirmation: CommitConfirmation? = null
     private var unconfirmedCommit = false
     private var expectedReceipt: EditorSelectionState.CommitRange? = null
@@ -32,10 +33,10 @@ class AndroidEditorConnection(
     fun updateSelection(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
         previousStart: Int = -1, previousEnd: Int = -1): Boolean {
         val connection = current()
-        if (connection == null) { cancelCommitConfirmation(); return false }
+        if (connection == null) { cancelPendingEditorWork(); return false }
         val pending = pendingConfirmation
         if (pending != null && (pending.connection !== connection || pending.generation != confirmationGeneration())) {
-            cancelCommitConfirmation()
+            cancelPendingEditorWork()
         }
         val before = if (unconfirmedCommit) selection.reportedSelection() else null
         val moved = selection.updated(start, end, composingStart, composingEnd, previousStart, previousEnd)
@@ -44,14 +45,14 @@ class AndroidEditorConnection(
             pending.observed = true
             completeConfirmation(pending)
         } else if (moved) {
-            cancelCommitConfirmation()
+            cancelPendingEditorWork()
         }
         if (moved) onContextInvalidated()
         return moved
     }
 
     override fun setComposingText(text: String) {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         if (unconfirmedCommit) composingAfterCommit = text.length
         committedConnection = null
         // Register the expected cursor/span before crossing the Binder call.
@@ -67,14 +68,14 @@ class AndroidEditorConnection(
     }
 
     override fun finishComposingText() {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         composingAfterCommit = 0
         selection.finishComposition()
         if (platformCall { current()?.finishComposingText() } != true) invalidateContext()
     }
 
     override fun clearComposingText(): Boolean {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         composingAfterCommit = 0
         val connection = current() ?: run { invalidateContext(); return false }
         committedConnection = null
@@ -105,7 +106,7 @@ class AndroidEditorConnection(
 
     private fun commit(text: String, trackContext: Boolean, onConfirmed: (() -> Unit)? = null,
         pairOffset: Int? = null): CommitTextResult {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         val connection = current() ?: run {
             invalidateContext()
             if (trackContext) onCommitted(null)
@@ -181,12 +182,13 @@ class AndroidEditorConnection(
 
     private fun completeConfirmation(pending: CommitConfirmation) {
         if (pendingConfirmation !== pending || !pending.dispatched || !pending.observed) return
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         if (current() === pending.connection && confirmationGeneration() == pending.generation &&
             SystemClock.uptimeMillis() < pending.expiresAt) pending.onConfirmed()
     }
 
-    internal fun cancelCommitConfirmation() {
+    internal fun cancelPendingEditorWork() {
+        reopening = null
         if (pendingConfirmation == null) return
         pendingConfirmation = null
         expiryHandler.removeCallbacks(expireConfirmation)
@@ -197,7 +199,7 @@ class AndroidEditorConnection(
 
     override fun commitPairedTextResult(text: String, cursorOffset: Int): CommitTextResult {
         if (text.isEmpty()) {
-            cancelCommitConfirmation()
+            cancelPendingEditorWork()
             return CommitTextResult.REJECTED
         }
         return commit(text, trackContext = true, pairOffset = cursorOffset)
@@ -210,42 +212,64 @@ class AndroidEditorConnection(
         if (platformCall { connection.setSelection(target, target) } != true) invalidateContext()
     }
 
-    override fun invalidateReconversion() { selection.invalidate(); committedConnection = null }
-
-    override fun reopenCommittedText(expectedText: String): Boolean {
-        cancelCommitConfirmation()
-        onContextInvalidated()
-        if (expectedText.length !in 1..128) return false
-        val range = selection.verifiedRange(expectedText.length) ?: return false
-        val connection = current() ?: return false
-        if (connection !== committedConnection) { invalidateReconversion(); return false }
-        invalidateReconversion()
-        if (platformCall { connection.beginBatchEdit() } != true) {
-            invalidateContext()
-            return false
-        }
-        val ended: Boolean
-        val reopened = try {
-            current() === connection && reopenWithinBatch(connection, expectedText, range)
-        } finally {
-            // false normally means the outermost batch ended; only an exception is failure.
-            ended = platformCall { connection.endBatchEdit() } != null && current() === connection
-            if (!ended) invalidateContext()
-        }
-        return reopened && ended
+    override fun invalidateReconversion() {
+        reopening = null
+        selection.invalidate()
+        committedConnection = null
     }
 
-    private fun reopenWithinBatch(connection: InputConnection, expectedText: String,
-        range: EditorSelectionState.CommitRange): Boolean {
-        val before = platformCall { connection.getTextBeforeCursor(expectedText.length, 0) }
-        if (before == null || before.toString() != expectedText || current() !== connection) {
-            invalidateContext()
+    override fun reopenCommittedText(expectedText: String): Boolean {
+        cancelPendingEditorWork()
+        val connection = committedConnection
+        val range = if (expectedText.length in 1..128) selection.verifiedRange(expectedText.length) else null
+        // Consume the original authorization before callbacks can reenter or replace this edit.
+        invalidateReconversion()
+        if (range == null || connection == null || current() !== connection) {
+            onContextInvalidated()
             return false
         }
-        selection.reopened(range)
-        if (platformCall { connection.setComposingRegion(range.start, range.end) } == true) return true
-        invalidateContext()
-        return false
+        reopening = range
+        var success = false
+        try {
+            onContextInvalidated()
+            if (!canReopen(connection, range)) return false
+            success = reopenInBatch(connection, expectedText, range) && canReopen(connection, range)
+            return success
+        } finally {
+            // A nested edit owns its own cursor, confirmation and reconversion state.
+            if (reopening === range) {
+                reopening = null
+                if (!success) invalidateContext()
+            }
+        }
+    }
+
+    private fun canReopen(connection: InputConnection, range: EditorSelectionState.CommitRange): Boolean =
+        reopening === range && current() === connection
+
+    private fun reopenInBatch(connection: InputConnection, expected: String,
+        range: EditorSelectionState.CommitRange): Boolean {
+        try {
+            if (!connection.beginBatchEdit()) return false
+            try {
+                if (!canReopen(connection, range)) return false
+                val before = connection.getTextBeforeCursor(expected.length, 0) ?: return false
+                if (!canReopen(connection, range) || before.length != expected.length) return false
+                // A host-owned CharSequence may throw or synchronously change the editor.
+                // Never materialize an oversized or styled reply as a String.
+                for (index in expected.indices) {
+                    if (!canReopen(connection, range) || before[index] != expected[index]) return false
+                }
+                if (!canReopen(connection, range)) return false
+                selection.reopened(range)
+                return connection.setComposingRegion(range.start, range.end) && canReopen(connection, range)
+            } finally {
+                // Always balance the opened batch on its original connection. Outermost end can return false.
+                connection.endBatchEdit()
+            }
+        } catch (_: RuntimeException) {
+            return false
+        }
     }
 
     override fun deleteWithoutReading() {
@@ -305,7 +329,7 @@ class AndroidEditorConnection(
         performEditorActionResult(actionId) == CommitTextResult.ACCEPTED
 
     override fun performEditorActionResult(actionId: Int): CommitTextResult {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         val connection = current()
         onContextInvalidated()
         selection.invalidate()
@@ -316,7 +340,7 @@ class AndroidEditorConnection(
     }
 
     override fun sendEnterKey() {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         val connection = current()
         onContextInvalidated()
         selection.unknown()
@@ -325,13 +349,13 @@ class AndroidEditorConnection(
 
     private fun sendKey(connection: InputConnection, keyCode: Int): Boolean? {
         val accepted = platformCall { connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode)) }
-        if (accepted != true) return accepted
+        if (accepted != true || current() !== connection) return accepted
         platformCall { connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode)) }
         return true
     }
 
     private fun invalidateContext(notify: () -> Unit = onContextInvalidated) {
-        cancelCommitConfirmation()
+        cancelPendingEditorWork()
         expectedReceipt = null
         composingAfterCommit = 0
         selection.unknown()

@@ -518,7 +518,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   change, settings/session invalidation, destruction or the 30-second timeout
   clears it. Reopening requires the original connection, acknowledged collapsed
   selection, no current composing region and exact preceding text. The adapter
-  uses `setComposingRegion`; it never independently deletes an assumed word.
+  checks the returned length before comparing individual UTF-16 units. A
+  throwing or oversized reply ends the request. Cursor movement during the
+  check revokes the request even if the cursor returns to the same position.
+  The adapter uses `setComposingRegion` and never independently deletes an assumed word.
   Uncooperative editors fail closed. Android offers no atomic cross-process
   compare-and-replace, so a malicious editor is outside this guarantee.
 - Candidate history is bounded and selection verifies the restored page before
