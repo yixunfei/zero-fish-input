@@ -22,6 +22,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PreparedEngineHandoffTest {
+    @Test fun aPreparedEngineCannotClearOrRedirectTheVisiblePreedit() {
+        val valid = EngineSnapshot("ni", "ni", emptyList())
+        for (restored in listOf(valid.copy(composition = ""), valid.copy(canUndoSelection = true),
+            valid.copy(selection = CompositionSelection(0, 2)))) {
+            val editor = ComposingConnection()
+            val fallback = HandoffEngine("fallback", fallback = true)
+            controller(editor, fallback).use { input ->
+                input.start(textEditor(), InputLanguage.CHINESE, PrivacyConfiguration())
+                input.handle(InputCommand.Text("ni"))
+                val native = HandoffEngine("native")
+                val candidate = object : InputEngine by native, CompositionEditingEngine by native {
+                    override fun restoreComposition(input: String) = EngineUpdate(restored)
+                }
+                assertFalse(input.adoptPreparedEngine(prepared(input, candidate)))
+                assertTrue(native.closed)
+                assertFalse(fallback.closed)
+                assertEquals("ni", editor.composing)
+                input.handle(InputCommand.Text("hao"))
+                assertEquals("nihao", editor.composing)
+                assertTrue(editor.commits.isEmpty())
+            }
+        }
+    }
+
     @Test fun `runtime engine failure is observable and prepared replacement restores conversion`() {
         val connection = ComposingConnection()
         val failed = object : InputEngine by HandoffEngine("failed") {

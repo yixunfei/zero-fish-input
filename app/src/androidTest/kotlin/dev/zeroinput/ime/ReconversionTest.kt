@@ -19,6 +19,40 @@ import java.util.concurrent.TimeUnit
 class ReconversionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun unexpectedCommitDuringRestoreCannotReplaceTheLastWordOrAdjacentText() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val native = graph.engineExecutor.submit<InputEngine> {
+            check(graph.rime.warmUp())
+            checkNotNull(graph.rime.createNativeOrNull())
+        }.get(60, TimeUnit.SECONDS)
+        val editing = native as CompositionEditingEngine
+        val engine = object : InputEngine by native, CompositionEditingEngine by editing {
+            override fun restoreComposition(input: String) =
+                editing.restoreComposition(input).copy(committedText = "多余")
+        }
+        onMain {
+            val editor = editor("前缀后缀").apply { setSelection(2) }
+            val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+            val connection = checkNotNull(editor.onCreateInputConnection(info))
+            val adapter = AndroidEditorConnection(2, 2) { connection }
+            InputSessionController(adapter, { engine }, EmptyPersonalization).use { controller ->
+                controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
+                "nihao".forEach { controller.handle(InputCommand.Text(it.toString())) }
+                controller.handle(InputCommand.Space)
+                adapter.updateSelection(editor.selectionStart, editor.selectionEnd)
+                assertTrue(controller.state.canReconvert)
+                assertEquals("前缀你好后缀", editor.text.toString())
+                controller.handle(InputCommand.ReconvertLast)
+                assertEquals("前缀你好后缀", editor.text.toString())
+                assertEquals(4, editor.selectionStart)
+                assertEquals(4, editor.selectionEnd)
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertFalse(controller.state.canReconvert)
+                assertFalse(controller.state.snapshot.isComposing)
+            }
+        }
+    }
+
     @Test fun failedRangeBackspaceReplacesOnlyThePreeditBetweenSurroundingWords() =
         verifyFailedCursorEdit(CompositionSelection(4, 1), InputCommand.Backspace, "cun")
 

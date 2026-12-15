@@ -201,6 +201,10 @@ and resumes editing at the end of the current input.
 The core owns a six-page candidate window and one bounded recent-word draft.
 It consumes and clears that draft before calling the editor, so a word committed
 during the callback remains available for the next request.
+Before reopening a word or adopting a prepared engine mid-composition, the core
+requires the exact requested input, visible preedit, no committed text or fixed
+segments, and an end caret if the engine exposes one. A failed restore leaves
+the committed word or the current fallback composition in place.
 Only the Android adapter verifies and reopens an editor composing region.
 It consumes the verified range once and checks that the same request and
 connection are still active across batch callbacks. It always closes an opened

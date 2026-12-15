@@ -8,6 +8,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReconversionControllerTest {
+    @Test fun invalidRestoreNeverReopensOrReplacesTheCommittedWord() {
+        val valid = EngineSnapshot("nihao", "ni hao", emptyList())
+        for (result in listOf(
+            EngineUpdate(valid, consumed = false),
+            EngineUpdate(valid, committedText = "你好"),
+            EngineUpdate(valid.copy(rawInput = "ni")),
+            EngineUpdate(valid.copy(composition = "")),
+            EngineUpdate(valid.copy(canUndoSelection = true)),
+            EngineUpdate(valid.copy(selection = CompositionSelection(2))),
+        )) {
+            val engine = Engine()
+            val editor = Editor()
+            InputSessionController(editor, { engine }, Store()).use { controller ->
+                controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+                controller.handle(InputCommand.Text("nihao"))
+                controller.handle(InputCommand.SelectCandidate(0))
+                assertTrue(controller.state.canReconvert)
+                engine.restoreResult = result
+                editor.invalidated = false
+                controller.handle(InputCommand.ReconvertLast)
+                assertEquals(0, editor.reopens)
+                assertTrue(editor.invalidated)
+                assertFalse(controller.state.canReconvert)
+                assertFalse(controller.state.snapshot.isComposing)
+                assertFalse(engine.snapshot.isComposing)
+                engine.restoreResult = null
+                controller.handle(InputCommand.ReconvertLast)
+                assertEquals(0, editor.reopens)
+                assertEquals(listOf("你好"), editor.commits)
+                controller.handle(InputCommand.Text("ni"))
+                assertEquals("ni", controller.state.snapshot.rawInput)
+            }
+        }
+    }
+
     @Test fun `canonical reading is used for completed learning and failed reopening does not mutate the editor`() {
         val engine = Engine()
         val editor = Editor()
@@ -78,6 +113,7 @@ class ReconversionControllerTest {
     private fun info() = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
     private class Engine : InputEngine, CompositionEditingEngine {
         var learnable = true
+        var restoreResult: EngineUpdate? = null
         override val descriptor = EngineDescriptor("fixture", "fixture", "1", setOf(InputLanguage.CHINESE))
         override var snapshot = EngineSnapshot.Empty
         override fun start(context: EditorContext) = reset()
@@ -87,6 +123,7 @@ class ReconversionControllerTest {
         }
         override fun selectCandidate(index: Int) = EngineUpdate(reset(), "你好", committedInput = "nihao", learnable = learnable)
         override fun restoreComposition(input: String): EngineUpdate {
+            restoreResult?.let { snapshot = it.snapshot; return it }
             snapshot = EngineSnapshot(input, input, listOf(Candidate("fixture", "你好")))
             return EngineUpdate(snapshot)
         }
@@ -99,10 +136,11 @@ class ReconversionControllerTest {
 
     private class Editor : EditorConnection, ReconversionEditorConnection {
         var allow = true
+        var invalidated = false
         var reopens = 0
         val commits = ArrayList<String>()
         override fun reopenCommittedText(expectedText: String): Boolean { reopens++; return allow }
-        override fun invalidateReconversion() = Unit
+        override fun invalidateReconversion() { invalidated = true }
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() = Unit
         override fun commitText(text: String): Boolean { commits += text; return true }

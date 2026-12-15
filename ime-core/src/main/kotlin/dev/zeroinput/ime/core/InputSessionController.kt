@@ -445,12 +445,12 @@ class InputSessionController(
         if (state.snapshot.isComposing || !privacy.suggestionsAllowed) return
         recentComposition.consume { reading, text ->
             val restored = engineOperation { editing.restoreComposition(reading) }
-            if (restored.consumed && restored.snapshot.isComposing &&
+            if (isRestoredComposition(restored, reading) &&
                 (duringEdit { editor.reopenCommittedText(text) } ?: return@consume)) {
                 apply(restored)
             } else {
                 engineOperation { activeEngine.reset() }
-                recentComposition.clear()
+                invalidateReconversion(publishState = false)
                 publish(EngineSnapshot.Empty)
             }
         }
@@ -546,9 +546,13 @@ class InputSessionController(
         return true
     }
 
-    private fun isRestoredComposition(update: EngineUpdate?, input: String): Boolean =
-        update != null && update.consumed && update.committedText.isEmpty() &&
-            update.snapshot.isComposing && update.snapshot.rawInput == input
+    // A restore must not submit an edit or transfer a different preedit into the editor.
+    private fun isRestoredComposition(update: EngineUpdate?, input: String): Boolean {
+        if (update == null || !update.consumed || update.committedText.isNotEmpty()) return false
+        val snapshot = update.snapshot
+        return snapshot.rawInput == input && snapshot.composition.isNotEmpty() &&
+            !snapshot.canUndoSelection && snapshot.selection?.isAtEnd(input) != false
+    }
 
     private fun replaceEngine() {
         closeEngine()
