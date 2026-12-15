@@ -135,13 +135,16 @@ class KeyboardExperienceTest {
     @Test fun shiftedChinesePunctuationIsLiteralAndPrivateCopyIsInTheFirstToolbarPosition() = onMain {
         val panel = panel()
         panel.renderCopySelectionAvailable(true)
+        click(panel, UiR.string.keyboard_tools)
         measure(panel)
         var copied = false
         panel.onCopySelectionRequested = { copied = true }
         val copy = key(panel, panel.context.getString(UiR.string.secure_clipboard_copy_selection))
+        assertEquals(0, (copy.parent as ViewGroup).indexOfChild(copy))
         assertTrue(copy.width >= dp(panel, 48))
         copy.performClick()
         assertTrue(copied)
+        assertTrue(panel.navigateBack())
         var action: KeyboardAction? = null
         panel.onKeyboardAction = { action = it }
         click(panel, UiR.string.key_shift)

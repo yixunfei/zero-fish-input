@@ -3,6 +3,8 @@ package dev.zeroinput.ime
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -14,6 +16,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.testing.InputFixtureActivity
+import dev.zeroinput.ime.ui.InputEngineStatus
+import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
@@ -42,13 +47,15 @@ class KeyboardInteractionIntegrationTest {
             val language = checkNotNull(find(UiR.string.key_language)) as TextView
             if (language.text.toString() == "En") language.performClick()
         }
-        await { (find(UiR.string.key_language) as? TextView)?.text.toString() == "中" }
-        touchKey { key("c") }
+        await {
+            (find(UiR.string.key_language) as? TextView)?.text.toString() == "中" &&
+                panelOrNull()?.renderedEngineStatus == InputEngineStatus.READY
+        }
+        touchKey(KeyboardAction.Text("c")) { key("c") }
         await { find(UiR.string.pinyin_separator) != null }
-        touchKey { checkNotNull(find(UiR.string.pinyin_separator)) }
-        touchKey { checkNotNull(find(UiR.string.pinyin_separator)) }
-        touchKey { key("h") }
-        touchKey { checkNotNull(find(UiR.string.key_enter)) }
+        repeat(2) { touchKey(KeyboardAction.InsertPinyinSeparator) { checkNotNull(find(UiR.string.pinyin_separator)) } }
+        touchKey(KeyboardAction.Text("h")) { key("h") }
+        touchKey(KeyboardAction.Enter) { checkNotNull(find(UiR.string.key_enter)) }
         await { activity.editor.text.toString() == "c'h" }
     }
 
@@ -134,12 +141,35 @@ class KeyboardInteractionIntegrationTest {
     private fun find(label: Int): View? = panelOrNull()?.let(::views)?.firstOrNull {
         it.isShown && it.contentDescription == it.context.getString(label)
     }
-    private fun touchKey(view: () -> View) {
+    private fun touchKey(expected: KeyboardAction, view: () -> View) {
+        instrumentation.waitForIdleSync()
+        val panel = onMain { checkNotNull(panelOrNull()) }
         val location = onMain {
             val key = view()
-            IntArray(2).also(key::getLocationOnScreen).let { (x, y) -> x + key.width / 2 to y + key.height / 2 }
+            check(key.width > 0 && key.height > 0)
+            IntArray(2).also(key::getLocationOnScreen).let { (x, y) -> x + key.width / 2f to y + key.height / 2f }
         }
-        shell("input tap ${location.first} ${location.second}")
+        var delivered = false
+        val original = onMain {
+            panel.onKeyboardAction.also { forward ->
+                panel.onKeyboardAction = { action ->
+                    delivered = action == expected
+                    forward(action)
+                }
+            }
+        }
+        try {
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, location.first, location.second, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+                finally { event.recycle() }
+            }
+            await { delivered }
+        } finally {
+            onMain { panel.onKeyboardAction = original }
+        }
     }
     private fun tap(label: Int) { onMain { checkNotNull(find(label)).performClick() }; instrumentation.waitForIdleSync() }
     private fun back() {
@@ -175,9 +205,10 @@ class KeyboardInteractionIntegrationTest {
             SystemClock.sleep(16)
         }
     }
-    private fun key(label: String): View = views(checkNotNull(panelOrNull())).first {
-        it.isShown && (it.contentDescription == label || it is TextView && it.text.toString() == label)
-    }
+    private fun key(label: String): View = views(checkNotNull(panelOrNull())).filterIsInstance<KeyboardPanel>()
+        .single { it.isShown }.let(::views).first {
+            it.isShown && (it.contentDescription == label || it is TextView && it.text.toString() == label)
+        }
     private fun views(root: View): List<View> = listOf(root) + if (root is ViewGroup)
         (0 until root.childCount).flatMap { views(root.getChildAt(it)) } else emptyList()
     private fun await(condition: () -> Boolean) {
