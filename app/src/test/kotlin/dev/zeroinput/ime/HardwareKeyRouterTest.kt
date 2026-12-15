@@ -1,0 +1,149 @@
+package dev.zeroinput.ime
+
+import android.view.KeyEvent
+import dev.zeroinput.ime.HardwareKeyRouter.Release
+import dev.zeroinput.ime.ui.KeyboardAction
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class HardwareKeyRouterTest {
+    private val actions = mutableListOf<KeyboardAction>()
+    private val router = HardwareKeyRouter { actions.add(it) }
+
+    @Test fun onlyTheOriginalPressCanRepeatUntilItsRelease() {
+        val press = key()
+        assertTrue(down(press))
+        assertTrue(down(repeat(press)))
+        assertTrue(down(repeat(key(start = 2))))
+        assertEquals(Release.DELEGATE, up(key(start = 2)))
+        assertEquals(Release.CONSUME, up(press))
+        assertTrue(down(repeat(press)))
+        assertEquals(listOf(KeyboardAction.Backspace, KeyboardAction.Backspace), actions)
+        assertEquals(Release.DELEGATE, up(press))
+    }
+
+    @Test fun cancelledKeysIgnoreRepeatsAndConsumeTheirOwnReleasesAcrossDevices() {
+        val a = key()
+        val b = key(device = 2)
+        down(a)
+        router.cancel()
+        down(b)
+        down(repeat(a))
+        down(repeat(b))
+        assertEquals(3, actions.size)
+        assertEquals(Release.CONSUME, up(a))
+        assertEquals(Release.CONSUME, up(b))
+    }
+
+    @Test fun delayedReleaseFromALostPressCannotEndANewPressOfTheSameKey() {
+        val old = key()
+        val fresh = key(start = 3)
+        down(old)
+        router.cancel()
+        down(fresh)
+        assertEquals(Release.DELEGATE, up(old))
+        assertTrue(down(repeat(fresh)))
+        assertEquals(3, actions.size)
+        assertEquals(Release.CONSUME, up(fresh))
+    }
+
+    @Test fun reentrantCancellationDuringDispatchRetiresTheOriginalDown() {
+        var deliveries = 0
+        lateinit var target: HardwareKeyRouter
+        target = HardwareKeyRouter { deliveries++; target.cancel() }
+        assertTrue(target.down(key(), true, true, false))
+        assertTrue(target.down(repeat(key()), true, true, false))
+        assertEquals(1, deliveries)
+    }
+
+    @Test fun crossingTheDraftBoundaryEndsRepeatInBothDirections() {
+        for (isolated in listOf(false, true)) {
+            assertTrue(down(key(), isolated = isolated))
+            assertTrue(down(repeat(key()), isolated = !isolated))
+            assertTrue(down(repeat(key()), isolated = isolated))
+            assertEquals(Release.CONSUME, up(key()))
+        }
+        assertEquals(2, actions.size)
+    }
+
+    @Test fun lostBindingRetiresAHoldEvenIfTheConnectionReturns() {
+        val press = key()
+        down(press)
+        assertTrue(down(repeat(press), bound = false))
+        assertTrue(down(repeat(press)))
+        assertEquals(1, actions.size)
+        assertEquals(Release.CONSUME, up(press))
+        assertFalse(down(key(), bound = false))
+        assertTrue(down(key(), bound = false, isolated = true))
+        assertTrue(down(repeat(press)))
+        assertEquals(1, actions.size)
+    }
+
+    @Test fun shortcutsPassThroughOnlyOutsideIsolatedEditors() {
+        for (modifier in listOf(KeyEvent.META_CTRL_ON, KeyEvent.META_ALT_ON, KeyEvent.META_META_ON)) {
+            val shortcut = key(meta = modifier)
+            assertFalse(down(shortcut))
+            assertEquals(Release.DELEGATE, up(shortcut))
+            assertTrue(down(shortcut, isolated = true))
+            assertTrue(down(repeat(key())))
+            assertEquals(Release.CONSUME, up(shortcut))
+        }
+        for (code in listOf(KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_FORWARD_DEL)) {
+            assertFalse(down(key(code)))
+            assertTrue(down(key(code), isolated = true))
+            assertEquals(Release.CONSUME, up(key(code)))
+        }
+        assertFalse(down(key(KeyEvent.KEYCODE_VOLUME_UP), isolated = true))
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun backRequiresActiveTrackedUncancelledReleaseInTheOriginalPanel() {
+        val back = key(KeyEvent.KEYCODE_BACK)
+        assertFalse(down(back))
+        assertEquals(Release.DELEGATE, up(back, KeyEvent.FLAG_TRACKING))
+        assertTrue(down(back, panel = true))
+        assertEquals(Release.CONSUME, up(back))
+        assertTrue(down(back, panel = true))
+        assertEquals(Release.CONSUME, up(back, KeyEvent.FLAG_TRACKING or KeyEvent.FLAG_CANCELED))
+        assertTrue(down(back, panel = true))
+        router.cancel()
+        assertTrue(down(repeat(back), panel = true))
+        assertEquals(Release.CONSUME, up(back, KeyEvent.FLAG_TRACKING))
+        assertTrue(down(back, panel = true))
+        assertEquals(Release.BACK, up(back, KeyEvent.FLAG_TRACKING))
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun spaceAndEnterRemainIndependentWhenBothAreHeld() {
+        val space = key(KeyEvent.KEYCODE_SPACE)
+        val enter = key(KeyEvent.KEYCODE_ENTER)
+        down(space)
+        down(enter)
+        assertEquals(Release.CONSUME, up(enter))
+        down(repeat(space))
+        assertEquals(listOf(KeyboardAction.Space, KeyboardAction.Enter, KeyboardAction.Space), actions)
+        router.clear()
+        assertEquals(Release.DELEGATE, up(space))
+    }
+
+    @Test fun missingReleasesAreBoundedAndEvictedRepeatsCannotDispatch() {
+        for (device in 1..40) down(key(device = device))
+        assertEquals(Release.DELEGATE, up(key(device = 1)))
+        assertTrue(down(repeat(key(device = 2))))
+        assertTrue(down(repeat(key(device = 40))))
+        assertEquals(41, actions.size)
+    }
+
+    private fun key(code: Int = KeyEvent.KEYCODE_DEL, start: Long = 1, device: Int = 1, meta: Int = 0) =
+        KeyEvent(start, start, KeyEvent.ACTION_DOWN, code, 0, meta, device, 0)
+    private fun repeat(event: KeyEvent) = KeyEvent.changeTimeRepeat(event, event.downTime + 100, 1)
+    private fun down(event: KeyEvent, bound: Boolean = true, isolated: Boolean = false, panel: Boolean = false) =
+        router.down(event, bound, isolated, panel)
+    private fun up(event: KeyEvent, flags: Int = 0) =
+        router.up(KeyEvent.changeFlags(KeyEvent.changeAction(event, KeyEvent.ACTION_UP), flags))
+}

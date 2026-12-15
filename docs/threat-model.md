@@ -265,6 +265,15 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   falls through to external editor deletion. Sensitive sessions expose no
   composition editing. AI and expression drafts keep separate controllers.
 
+- A held hardware key could keep deleting or typing after a search draft closed
+  or Android restarted the editor. The IME cancels the press on those changes
+  and consumes matching repeats and releases without dispatching another edit.
+  A repeat without an owned press cannot start an edit. Up to 16 press records
+  hold device ID, key code, down time and routing flags in memory. A matching
+  release or replacement down removes the record. Lost releases cannot grow
+  the list beyond its limit. The router keeps no text, event objects, views or
+  editor connections. Credential delegation and service destruction clear it.
+
 - Explicit public dictionary downloads are the separately approved network
   exception in [ADR 0020](adr/0020-public-dictionaries.md). Catalog HTML is parsed
   without execution. A bounded history stores only parsed public catalog rows

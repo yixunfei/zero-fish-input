@@ -341,6 +341,13 @@ all pairs when disabled. Individual switches still select subsets and synchroniz
 the master state. The existing preference fields, deferred configuration and
 engine/schema effective-mask contract remain unchanged.
 
+`HardwareKeyRouter` pairs hardware presses with repeats and releases on the IME
+thread. A press is registered before dispatch so a synchronous change of input
+target can cancel it. `ZeroInputView` signals panel and draft transitions, and
+`ZeroInputService` cancels held keys on editor restart or view replacement.
+Only a fresh press can start editing a new target. The service keeps the
+existing Android handling for system credential prompts.
+
 Expression search labels are explicit internal edit targets. `app/input/LocalDraftInput`
 owns an independent bounded conversion session, shared as an implementation with
 AI drafts but instantiated separately. Its only commit target is a memory buffer;

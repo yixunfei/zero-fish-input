@@ -71,6 +71,7 @@ class ZeroInputService : InputMethodService() {
 
     private var inputView: ZeroInputView? = null
     private var inputViewActive = false
+    private val hardwareKeys = HardwareKeyRouter(::dispatchHardwareAction)
     private var hardwareEngineDemand = false
     private var pendingVisibleWarmup: Runnable? = null
     private var currentAppearance: dev.zeroinput.ime.ui.KeyboardAppearance? = null
@@ -465,6 +466,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        hardwareKeys.cancel()
         glideInput?.invalidate()
         invalidateAiRequest()
         handwritingCoordinator?.invalidate()
@@ -779,71 +781,61 @@ class ZeroInputService : InputMethodService() {
         mainHandler.removeCallbacksAndMessages(null)
         inputView?.release()
         inputView = null
+        hardwareKeys.clear()
         super.onDestroy()
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    private fun delegateCredentialKeys(): Boolean {
+        // A system credential window may still route a key through the old IME binding.
+        if (privateDraftToggle == null && !graph.securePaste.isAuthenticating && !clipboardCopy.isAuthenticating) {
+            return false
+        }
+        hardwareKeys.clear()
+        return true
+    }
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        // System credential windows can route a key through the old IME binding.
-        if (privateDraftToggle != null || graph.securePaste.isAuthenticating || clipboardCopy.isAuthenticating) {
-            return super.onKeyDown(keyCode, event)
+        if (delegateCredentialKeys()) return super.onKeyDown(keyCode, event)
+        val view = inputView?.takeIf { inputViewActive }
+        val visible = view != null && isInputViewShown
+        val isolated = view != null && (view.isPrivateDraftOpen || view.isTextStegoOpen ||
+            view.isShapeLookupOpen || view.isSearchEditing || view.isAiOpen)
+        val bound = (!isolated || visible) && activeSession?.connectionBinding?.resolve(currentInputConnection) != null
+        return hardwareKeys.down(event, bound, isolated, visible && view?.canNavigateBack == true) ||
+            super.onKeyDown(keyCode, event)
+    }
+
+    private fun dispatchHardwareAction(action: KeyboardAction) {
+        val session = activeSession ?: return
+        val view = inputView?.takeIf { inputViewActive && isInputViewShown }
+        if (view != null) {
+            view.dispatchKeyboardAction(action)
+            return
         }
-        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && isInputViewShown && inputView?.canNavigateBack == true) {
-            if (event.repeatCount == 0) event.startTracking()
-            return true
+        if (action is KeyboardAction.Text && !hardwareEngineDemand) {
+            hardwareEngineDemand = true
+            syncSessionPrivacy()
+            scheduleEngineWarmup(session)
         }
-        // Hardware keyboards deliver the same key path as touch keys. Keep
-        // repeat events in the composition so held backspace and key repeat
-        // remain useful instead of falling through to the system editor.
-        val session = activeSession
-        if (session?.connectionBinding?.resolve(currentInputConnection) != null &&
-            !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
-            val action = when (keyCode) {
-                android.view.KeyEvent.KEYCODE_DEL -> KeyboardAction.Backspace
-                android.view.KeyEvent.KEYCODE_ENTER -> KeyboardAction.Enter
-                android.view.KeyEvent.KEYCODE_SPACE -> KeyboardAction.Space
-                else -> event.unicodeChar.takeIf {
-                    Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF && !Character.isISOControl(it)
-                }?.let {
-                    val value = String(Character.toChars(it))
-                    if (value.length == 1 && value[0].isLetter()) KeyboardAction.Text(value)
-                    else KeyboardAction.LiteralText(value)
-                }
-            }
-            if (action != null) {
-                val view = inputView?.takeIf { inputViewActive && isInputViewShown }
-                if (view != null) {
-                    view.dispatchKeyboardAction(action)
-                } else {
-                    if (action is KeyboardAction.Text && !hardwareEngineDemand) {
-                        hardwareEngineDemand = true
-                        syncSessionPrivacy()
-                        scheduleEngineWarmup(session)
-                    }
-                    handleKeyboardAction(action)
-                }
-                return true
-            }
+        if (session.connectionBinding.resolve(currentInputConnection) != null && session === activeSession) {
+            handleKeyboardAction(action)
         }
-        if (inputViewActive && inputView?.let {
-                it.isPrivateDraftOpen || it.isTextStegoOpen || it.isShapeLookupOpen || it.isSearchEditing || it.isAiOpen
-            } == true &&
-            (event.isPrintingKey || keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-                keyCode == android.view.KeyEvent.KEYCODE_DEL || keyCode == android.view.KeyEvent.KEYCODE_FORWARD_DEL ||
-                keyCode == android.view.KeyEvent.KEYCODE_TAB)) return true
-        return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (privateDraftToggle != null || graph.securePaste.isAuthenticating || clipboardCopy.isAuthenticating) {
-            return super.onKeyUp(keyCode, event)
+        if (delegateCredentialKeys()) return super.onKeyUp(keyCode, event)
+        when (hardwareKeys.up(event)) {
+            HardwareKeyRouter.Release.DELEGATE -> return super.onKeyUp(keyCode, event)
+            HardwareKeyRouter.Release.CONSUME -> return true
+            HardwareKeyRouter.Release.BACK -> {
+                if (!inputViewActive || !isInputViewShown) return true
+                if (inputView?.isTextStegoOpen == true && textStego?.dismissOptions() == true) return true
+                inputView?.navigateBack()
+                return true
+            }
         }
-        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && isInputViewShown && event.isTracking && !event.isCanceled) {
-            if (inputView?.isTextStegoOpen == true && textStego?.dismissOptions() == true) return true
-            if (inputView?.navigateBack() == true) return true
-        }
-        return super.onKeyUp(keyCode, event)
     }
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
@@ -1030,6 +1022,7 @@ class ZeroInputService : InputMethodService() {
             syncSessionPrivacy()
         }
         view.onKeyboardAction = ::handleKeyboardAction
+        view.onCancelHardwareKeys = hardwareKeys::cancel
         view.onHideKeyboardRequested = { if (view === inputView && inputViewActive) requestHideSelf(0) }
         view.onCommitRecoveryRequested = recoverCommit@{ expected, action ->
             val session = activeSession ?: return@recoverCommit
@@ -2253,6 +2246,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun endInputSession(reset: Boolean) {
+        hardwareKeys.cancel()
         cancelLocalDictation()
         hardwareEngineDemand = false
         textStego?.close()

@@ -101,6 +101,8 @@ The focus-free composition view does not expose clipboard/text menus, save view
 text, or enable autofill/content capture. Stale input and invalid offsets are
 rejected; Backspace at offset zero cannot delete external editor text. Sensitive
 sessions expose no composition editing; AI/search drafts remain independent.
+Hardware key repeat stops when a draft closes or the editor restarts. Holding
+Backspace in search cannot continue deleting in the host editor after exit.
 
 Offline input additions retain the same boundary: glide uses only bounded current
 touches and public word lists, handwriting uses verified public stroke/OCR models,

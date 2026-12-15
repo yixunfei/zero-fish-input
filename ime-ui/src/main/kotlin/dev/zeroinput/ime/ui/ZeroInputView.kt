@@ -39,6 +39,7 @@ class ZeroInputView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
     var onKeyboardAction: (KeyboardAction) -> Unit = {}
+    var onCancelHardwareKeys: () -> Unit = {}
     var onCandidateSelected: (Int, String) -> Unit = { _, _ -> }
     var onCandidatePageChanged: (PageDirection) -> Unit = {}
     var onEmojiSelected: (EmojiEntry) -> Unit = {}
@@ -642,7 +643,10 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun applySentenceCase(enabled: Boolean) = keyboard.applySentenceCase(enabled && acceptsSentenceCase)
 
-    fun cancelPendingGestures() { keyboard.cancelPendingGestures() }
+    fun cancelPendingGestures() {
+        onCancelHardwareKeys()
+        keyboard.cancelPendingGestures()
+    }
 
     /** Retire both public bindings and callbacks before replacing the themed view. */
     fun release() {
@@ -659,6 +663,7 @@ class ZeroInputView @JvmOverloads constructor(
         enginePreparation.render(InputEngineStatus.HIDDEN)
         cancelPendingGestures()
         onKeyboardAction = {}
+        onCancelHardwareKeys = {}
         onCandidateSelected = { _, _ -> }
         onCandidatePageChanged = {}
         onEmojiSelected = {}
@@ -901,6 +906,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun clearAiSession(keepLocalPanel: Boolean = false) {
+        if (isAiOpen) onCancelHardwareKeys()
         ai.reset()
         aiSnapshot = EngineSnapshot.Empty
         aiCandidatesExpanded = false
@@ -1073,6 +1079,7 @@ class ZeroInputView @JvmOverloads constructor(
         emoji.onFavoriteRequested = { entry, selected -> onExpressionFavoriteRequested(entry, selected) }
         emoji.onManageRequested = { onExpressionManagementRequested(it) }
         emoji.onSearchModeChanged = { searchActive ->
+            onCancelHardwareKeys()
             searchCaret = null
             searchSnapshot = EngineSnapshot.Empty
             searchCandidatesExpanded = false
@@ -1147,10 +1154,8 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onRemoveAttachment = { onAiRemoveAttachment(it) }
         ai.onEditingChanged = {
             if (mode == PanelMode.AI) {
-                if (!it) {
-                    cancelPendingGestures()
-                    setAiCandidatesExpanded(false)
-                }
+                cancelPendingGestures()
+                if (!it) setAiCandidatesExpanded(false)
                 setPanelVisible(keyboardColumn, it && !aiCandidatesExpanded)
                 if (it) keyboard.startEditor(EditorInputOptions(), restarting = true)
                 updateKeyboardLayout()

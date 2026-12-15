@@ -1,11 +1,14 @@
 package dev.zeroinput.ime
 
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -26,9 +29,68 @@ import dev.zeroinput.ime.ui.R as UiR
 class InternalSearchInputTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun heldBackspaceCannotFollowSearchBackIntoTheHostEditor() = withEditor { activity ->
+        shell("input keyevent KEYCODE_1 KEYCODE_2")
+        await { activity.editor.text.toString() == "12" }
+        openExpressions()
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
+        await { panel()?.isSearchEditing == true }
+        shell("input keyevent KEYCODE_N KEYCODE_I KEYCODE_ENTER")
+        val search = UiR.string.expression_search_input
+        await { (labelled(search) as TextView).text.toString() == "ni" }
+        val start = SystemClock.uptimeMillis()
+        val key = KeyEvent.KEYCODE_DEL
+        val held = KeyEvent(start, start, KeyEvent.ACTION_DOWN, key, 0)
+        val service = onMain { inputService().also { assertTrue(it.onKeyDown(key, held)) } }
+        await { (labelled(search) as TextView).text.toString() == "n" }
+        onMain {
+            assertTrue(service.onKeyDown(key, KeyEvent.changeTimeRepeat(held, SystemClock.uptimeMillis(), 1)))
+            assertEquals(getSearchHint(), (labelled(search) as TextView).text.toString())
+            assertTrue(checkNotNull(panel()).navigateBack())
+        }
+        await { panel()?.isSearchEditing == false }
+        onMain {
+            assertTrue(service.onKeyDown(key, KeyEvent.changeTimeRepeat(held, SystemClock.uptimeMillis(), 2)))
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals("12", activity.editor.text.toString())
+            assertTrue(service.onKeyUp(key, KeyEvent.changeAction(held, KeyEvent.ACTION_UP)))
+        }
+        shell("input keyevent KEYCODE_DEL")
+        await { activity.editor.text.toString() == "1" }
+    }
+
+    @Test fun editorRestartEndsAHeldKeyEvenWhenTheSameFieldKeepsFocus() = withEditor { activity ->
+        val start = SystemClock.uptimeMillis()
+        val key = KeyEvent.KEYCODE_1
+        val held = KeyEvent(start, start, KeyEvent.ACTION_DOWN, key, 0)
+        val service = onMain { inputService().also { assertTrue(it.onKeyDown(key, held)) } }
+        await { activity.editor.text.toString() == "1" }
+        val previous = onMain {
+            val info = checkNotNull(service.currentInputEditorInfo)
+            activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
+            info
+        }
+        await { service.currentInputEditorInfo?.let { it !== previous } == true && panel() != null }
+        onMain {
+            assertTrue(service.onKeyDown(key, KeyEvent.changeTimeRepeat(held, SystemClock.uptimeMillis(), 1)))
+            assertTrue(service.onKeyUp(key, KeyEvent.changeAction(held, KeyEvent.ACTION_UP)))
+        }
+        shell("input keyevent KEYCODE_2")
+        await { activity.editor.text.toString() == "12" }
+    }
+
+    private fun inputService(): ZeroInputService {
+        var context = checkNotNull(panel()).context
+        while (context is ContextWrapper && context !is ZeroInputService) context = context.baseContext
+        return context as ZeroInputService
+    }
+
+    private fun getSearchHint() = checkNotNull(panel()).context.getString(UiR.string.expression_search_hint)
+
     @Test fun hardwareKeysEditOnlyTheSearchDraft() = withEditor { activity ->
-        openToolsIfNeeded()
-        onMain { assertTrue(labelled(UiR.string.expression_smileys).performClick()) }
+        openExpressions()
         DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
         await { panel()?.isSearchEditing == true }
         shell("input keyevent KEYCODE_N KEYCODE_I KEYCODE_ENTER")
@@ -39,8 +101,7 @@ class InternalSearchInputTest {
     }
 
     @Test fun realSearchConvertsChineseWithoutWritingIntoTheExternalEditorAndClearsOnSessionChange() = withEditor { activity ->
-        openToolsIfNeeded()
-        DeviceTouch.tap { labelled(UiR.string.expression_smileys) }
+        openExpressions()
         DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
         await { panel()?.isSearchEditing == true }
         val english = onMain { keys().filterIsInstance<TextView>().any { it.text.toString() == "En" } }
@@ -67,8 +128,7 @@ class InternalSearchInputTest {
         onMain { activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor) }
         await { panel()?.isSearchEditing == false }
         onMain { assertTrue(activity.editor.text.isEmpty()) }
-        openToolsIfNeeded()
-        DeviceTouch.tap { labelled(UiR.string.expression_smileys) }
+        openExpressions()
         DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
         await { panel()?.isSearchEditing == true }
         onMain {
@@ -134,6 +194,16 @@ class InternalSearchInputTest {
 
     private fun panel() = WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<ZeroInputView>().firstOrNull { it.isShown }
     private fun keys() = views(checkNotNull(panel())).filterIsInstance<KeyboardPanel>().flatMap(::views).filter { it.isShown }
+    private fun openExpressions() {
+        openToolsIfNeeded()
+        // The expanded tools row can be wider than the IME. Reveal the button before the real tap.
+        onMain {
+            val button = labelled(UiR.string.expression_smileys)
+            val scroll = (button.parent as View).parent as HorizontalScrollView
+            scroll.scrollTo((button.left + button.width / 2 - scroll.width / 2).coerceAtLeast(0), 0)
+        }
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_smileys) }
+    }
     private fun openToolsIfNeeded() {
         if (onMain { views(checkNotNull(panel())).any { it.isShown && it.contentDescription == it.context.getString(UiR.string.keyboard_tools) } }) {
             DeviceTouch.tapVisible { labelled(UiR.string.keyboard_tools) }
