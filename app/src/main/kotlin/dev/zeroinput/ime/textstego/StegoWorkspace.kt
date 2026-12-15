@@ -34,6 +34,7 @@ internal class StegoWorkspace(
     private val drafts = mutableMapOf<StegoField, LocalDraftInput>()
     private val states = mutableMapOf<StegoField, InputSessionState>()
     private val carets = mutableMapOf<StegoField, DraftCaretUi>()
+    private var renderedInputField: StegoField? = null
     private var field = StegoField.COVER
         set(value) {
             if (field != value) reveal = false
@@ -897,6 +898,12 @@ internal class StegoWorkspace(
 
     private fun render() {
         if (!gate.current() || !view.isTextStegoOpen) return
+        // The same keyboard serves all fields. A hold cannot cross a field change or a pause in editing.
+        val inputField = if (gate.phase == Phase.EDITING) field else null
+        if (renderedInputField != inputField) {
+            renderedInputField = inputField
+            view.cancelPendingGestures()
+        }
         val busy = gate.phase == Phase.WORKING
         val preview = gate.phase == Phase.PREVIEW
         val hasResult = gate.phase == Phase.RESULT
@@ -1029,6 +1036,7 @@ internal class StegoWorkspace(
 
     override fun close() {
         workspaceGeneration++
+        renderedInputField = null
         valid.set(false)
         selectedMapping = null
         mappingChoices = emptyList(); dictionaries = emptyList()

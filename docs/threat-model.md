@@ -294,8 +294,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   falls through to external editor deletion. Sensitive sessions expose no
   composition editing. AI and expression drafts keep separate controllers.
 
-- A held hardware key could keep deleting or typing after a search draft closed
-  or Android restarted the editor. The IME cancels the press on those changes
+- A held hardware key could keep deleting or typing after a search draft closed,
+  a steganography field changed or Android restarted the editor. A pending
+  keyboard touch could also type into public text after leaving a masked field.
+  The workspace cancels keyboard gestures when its editable target changes.
+  The IME retires held hardware keys on these transitions
   and consumes matching repeats and releases without dispatching another edit.
   A repeat without an owned press cannot start an edit. Up to 16 press records
   hold device ID, key code, down time and routing flags in memory. A matching

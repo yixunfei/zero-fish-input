@@ -4,6 +4,8 @@ import dev.zeroinput.ime.core.stego.LanguageMapping
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -146,6 +148,71 @@ class StegoKeyboardIntegrationTest {
         } finally {
             graph.secureClipboard.remove(id, dev.zeroinput.security.AuthenticationGrant.afterSuccessfulSystemAuthentication())
             Device.onMain { graph.stegoHandoff.close(); graph.settings.secureClipboardEnabled = enabled }
+        }
+    }
+
+    @Test fun heldHardwareKeyCannotFollowFieldChangesOrResumeOnReturn() = withEditor { activity ->
+        Device.onMain {
+            val view = keyboard()
+            val ime = service()
+            view.onTextStegoRequested()
+            view.textStegoPanel.onAction(StegoAction.SECRET)
+            val secret = textsWithHint(R.string.stego_secret_hint).single()
+            val cover = textsWithHint(R.string.stego_cover_hint).single()
+            val start = SystemClock.uptimeMillis()
+            val key = KeyEvent.KEYCODE_1
+            val held = KeyEvent(start, start, KeyEvent.ACTION_DOWN, key, 0)
+            fun repeatKey(count: Int) {
+                assertTrue(ime.onKeyDown(key, KeyEvent.changeTimeRepeat(held, SystemClock.uptimeMillis(), count)))
+            }
+
+            assertTrue(ime.onKeyDown(key, held))
+            repeatKey(1)
+            assertEquals(2, secret.length())
+            view.textStegoPanel.onAction(StegoAction.COVER)
+            repeatKey(2)
+            assertEquals(0, cover.length())
+            view.textStegoPanel.onAction(StegoAction.SECRET)
+            repeatKey(3)
+            assertTrue(ime.onKeyUp(key, KeyEvent.changeAction(held, KeyEvent.ACTION_UP)))
+            assertEquals(2, secret.length())
+
+            val now = SystemClock.uptimeMillis()
+            val fresh = KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0)
+            assertTrue(ime.onKeyDown(key, fresh))
+            assertTrue(ime.onKeyUp(key, KeyEvent.changeAction(fresh, KeyEvent.ACTION_UP)))
+            assertEquals(3, secret.length())
+            assertTrue(activity.editor.text.isEmpty())
+        }
+    }
+
+    @Test fun softKeyReleasedAfterChangingFieldsCannotTypeIntoTheNewField() = withEditor { activity ->
+        Device.onMain {
+            val view = keyboard()
+            view.onTextStegoRequested()
+            view.textStegoPanel.onAction(StegoAction.SECRET)
+        }
+        Device.instrumentation.waitForIdleSync()
+        Device.onMain {
+            val view = keyboard()
+            val space = views(view).single { it.isShown && it.contentDescription == view.context.getString(R.string.key_space) }
+            val cover = textsWithHint(R.string.stego_cover_hint).single()
+            fun touch(action: Int, down: Long) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, space.width / 2f, space.height / 2f, 0)
+                try { assertTrue(space.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+
+            val held = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, held)
+            assertTrue(space.isPressed)
+            view.textStegoPanel.onAction(StegoAction.COVER)
+            touch(MotionEvent.ACTION_UP, held)
+            assertEquals(0, cover.length())
+            val fresh = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, fresh)
+            touch(MotionEvent.ACTION_UP, fresh)
+            assertEquals(1, cover.length())
+            assertTrue(activity.editor.text.isEmpty())
         }
     }
 
