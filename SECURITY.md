@@ -4,6 +4,8 @@ Candidate learning requires a matching editor selection transition. When a
 cursor update omits the previous position, the IME can use the new position for
 later edits. It skips learning from the incomplete transition and does not
 inspect surrounding text to fill the gap.
+If the editor restarts input during an edit, the keyboard drops the old
+learning request and stops any remaining steps of that key press.
 
 Local dictation requires a continuous single-finger hold on Space. Sliding
 off the key or touching the keyboard with another finger cancels the hold.

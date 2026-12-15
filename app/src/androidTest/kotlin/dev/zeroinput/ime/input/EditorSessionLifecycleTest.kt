@@ -96,6 +96,66 @@ class EditorSessionLifecycleTest {
         assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
     }
 
+    @Test fun restartingDuringCommitKeepsTheNewPreeditEditable() {
+        var restart: (() -> Unit)? = null
+        var attempts = 0
+        withEditor(2, 2, wrap = { connection ->
+            object : InputConnectionWrapper(connection, false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    attempts++
+                    val accepted = super.commitText(text, newCursorPosition)
+                    val callback = restart
+                    restart = null
+                    callback?.invoke()
+                    return accepted
+                }
+            }
+        }) { editor, info, _, input ->
+            input.handle(InputCommand.Text("n"))
+            input.handle(InputCommand.Text("i"))
+            val first = input.state.snapshot.candidates.first().text
+            restart = {
+                input.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
+                input.handle(InputCommand.Text("m"))
+            }
+            input.handle(InputCommand.PairedText("(", ")"))
+            assertEquals(1, attempts)
+            assertTrue(input.state.snapshot.rawInput == "m")
+            assertTrue(editor.text.toString() == "前缀${first}m选中词后缀")
+            input.reset()
+            assertTrue(editor.text.toString() == "前缀${first}选中词后缀")
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+        }
+    }
+
+    @Test fun restartingDuringClearCannotFinishTheNewComposingSpan() {
+        var restart: (() -> Unit)? = null
+        withEditor(2, 2, wrap = { connection ->
+            object : InputConnectionWrapper(connection, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    val accepted = super.setComposingText(text, newCursorPosition)
+                    if (text.isNullOrEmpty()) {
+                        val callback = restart
+                        restart = null
+                        callback?.invoke()
+                    }
+                    return accepted
+                }
+            }
+        }) { editor, info, _, input ->
+            input.handle(InputCommand.Text("n"))
+            restart = {
+                input.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
+                input.handle(InputCommand.Text("m"))
+            }
+            input.reset()
+            assertTrue(input.state.snapshot.rawInput == "m")
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
+            input.reset()
+            assertSelection(editor, 2, 2)
+        }
+    }
+
     @Test fun rejectedFlushAfterEngineClearKeepsTheEditorSpanUntilRetryOrCancel() {
         for (retry in listOf(false, true)) {
             var attempts = 0

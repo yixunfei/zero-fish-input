@@ -55,6 +55,13 @@ language-pack -> engine-dictionary
 Panel insertions share the bound editor's selection tracking. Private panel
 content is excluded from ranking, automatic announcements and reconversion.
 
+An editor can synchronously restart input before a write returns. The controller
+tracks edits separately from candidate rendering. A superseded operation stops
+before it can publish a snapshot, continue a compound key or record learning.
+After close, only an explicit start can open the controller again. The Android
+adapter independently checks its edit revision between composing calls, even
+when the editor reuses the same connection.
+
 Rejected engine commits are owned by one bounded, session-local PendingEngineCommit.
 It retains the immutable EngineUpdate and the prior visible composition while the
 already-advanced engine is frozen. Candidate/Space/Enter explicitly retry the same
@@ -167,6 +174,8 @@ Composition editing and candidate continuation are described in
 The optional engine editing port keeps segment selection/undo in engines;
 canonical commit readings flow through the existing encrypted learning port.
 The core owns a six-page candidate window and one bounded recent-word draft.
+It consumes and clears that draft before calling the editor, so a word committed
+during the callback remains available for the next request.
 Only the Android adapter verifies and reopens an editor composing region.
 It consumes the verified range once and checks that the same request and
 connection are still active across batch callbacks. It always closes an opened

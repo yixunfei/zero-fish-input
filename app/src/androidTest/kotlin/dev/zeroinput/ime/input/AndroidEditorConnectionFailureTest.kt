@@ -394,6 +394,25 @@ class AndroidEditorConnectionFailureTest {
         assertFalse(adapter.reopenCommittedText("fixture"))
     }
 
+    @Test fun supersededCommitCannotAnnounceItsResultOrDiscardTheNextSpan() {
+        for (result in listOf(true, false, null)) {
+            lateinit var editor: AndroidEditorConnection
+            var notifications = 0
+            val connection = object : Fixture("") {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    editor.setComposingText("m")
+                    return result ?: throw IllegalStateException("Superseded edit")
+                }
+            }
+            editor = AndroidEditorConnection(0, 0, onCommitted = { notifications++ }) { connection }
+            val expected = if (result == true) CommitTextResult.ACCEPTED else CommitTextResult.UNKNOWN
+            assertEquals(expected, editor.commitTextResult("x"))
+            assertEquals(0, notifications)
+            assertTrue(editor.clearComposingText())
+            assertFalse(editor.clearComposingText())
+        }
+    }
+
     @Test fun editorActionExceptionOrRebindIsNotAnExplicitRejection() {
         val throwing = Fixture("action")
         assertEquals(CommitTextResult.UNKNOWN, AndroidEditorConnection { throwing }.performEditorActionResult(1))

@@ -58,6 +58,9 @@ class AndroidEditorConnection(
 
     override fun setComposingText(text: String) {
         cancelPendingEditorWork()
+        val revision = editRevision
+        val previousSpan = canClearPreedit
+        canClearPreedit = false
         if (unconfirmedCommit) composingAfterCommit = text.length
         committedConnection = null
         // Register the expected cursor/span before crossing the Binder call.
@@ -67,11 +70,12 @@ class AndroidEditorConnection(
         selection.replaced(text.length, composing = true)
         val connection = current()
         val result = platformCall { connection?.setComposingText(text, 1) }
+        if (editRevision != revision) return
         if (result == true && current() === connection) {
             canClearPreedit = selection.expectsPreedit()
         } else {
             // Explicit rejection leaves an earlier accepted span in place.
-            if (result != false || current() !== connection) canClearPreedit = false
+            canClearPreedit = previousSpan && result == false && current() === connection
             composingAfterCommit = 0
             selection.unknown()
             onContextInvalidated()
@@ -80,28 +84,34 @@ class AndroidEditorConnection(
 
     override fun finishComposingText() {
         cancelPendingEditorWork()
+        val revision = editRevision
         canClearPreedit = false
         composingAfterCommit = 0
         selection.finishComposition()
-        if (platformCall { current()?.finishComposingText() } != true) invalidateContext()
+        if (platformCall { current()?.finishComposingText() } != true && revision == editRevision) invalidateContext()
     }
 
     override fun clearComposingText(): Boolean {
         cancelPendingEditorWork()
         // Without our own span Android replaces the host's selection. Consume before reentry.
         if (!canClearPreedit) return false
+        val revision = editRevision
         canClearPreedit = false
         composingAfterCommit = 0
         val connection = current() ?: run { invalidateContext(); return false }
         committedConnection = null
         selection.replaced(0, composing = true)
-        if (platformCall { connection.setComposingText("", 1) } != true || current() !== connection) {
+        val cleared = platformCall { connection.setComposingText("", 1) }
+        if (revision != editRevision) return false
+        if (cleared != true || current() !== connection) {
             selection.unknown()
             onContextInvalidated()
             return false
         }
         selection.finishComposition()
-        if (platformCall { connection.finishComposingText() } == true && current() === connection) return true
+        val finished = platformCall { connection.finishComposingText() }
+        if (revision != editRevision) return false
+        if (finished == true && current() === connection) return true
         selection.unknown()
         onContextInvalidated()
         return false
@@ -139,9 +149,20 @@ class AndroidEditorConnection(
         // platform callback can arrive.  A rejected commit invalidates the
         // prediction and forces the next interaction to re-anchor.
         selection.replaced(text.length, composing = false)
-        val result = platformCall { connection.commitText(text, 1) }
+        // A synchronous restart must not clear the new selection using the previous span.
+        val previousSpan = canClearPreedit
+        canClearPreedit = false
+        val revision = editRevision
+        // Invalidate a failed dispatch below, after distinguishing it from a nested edit.
+        val result = try {
+            connection.commitText(text, 1)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (revision != editRevision) {
+            return if (result == true) CommitTextResult.ACCEPTED else CommitTextResult.UNKNOWN
+        }
         if (result == true) {
-            canClearPreedit = false
             // Dispatch succeeded even if a synchronous callback ended this session.
             // Never replay the edit or publish its text to the next session.
             if (current() !== connection) {
@@ -156,16 +177,16 @@ class AndroidEditorConnection(
                 pending.dispatched = true
                 completeConfirmation(pending)
             }
-            if (pairStart != null && pairOffset != null) {
+            if (pairStart != null && pairOffset != null && revision == editRevision) {
                 positionPairCaret(connection, pairStart, text.length, pairOffset)
             }
             return CommitTextResult.ACCEPTED
         }
         val rejected = result == false && connection === current()
-        if (!rejected) canClearPreedit = false
+        canClearPreedit = previousSpan && rejected
         if (rejected && !earlierCommitUnconfirmed) unconfirmedCommit = false
-        invalidateContext(if (rejected && trackContext && pairOffset == null) onTextRejected else onContextInvalidated)
-        if (trackContext) onCommitted(null)
+        val failure = invalidateContext(if (rejected && trackContext && pairOffset == null) onTextRejected else onContextInvalidated)
+        if (trackContext && failure == editRevision) onCommitted(null)
         return if (rejected) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }
 

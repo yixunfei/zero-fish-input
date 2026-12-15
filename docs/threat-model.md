@@ -196,6 +196,12 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 
 ## Enforced controls
 
+- A callback can restart input during a commit or preedit update. The controller
+  discards superseded results and learning callbacks. A closed controller
+  rejects late keys and releases incoming prepared engines. The adapter gives
+  up the previous composing span before dispatch. A definite rejection in
+  the same edit can restore it. An older cleanup cannot finish a newer span.
+
 - Engine selection can advance before an editor rejects its commit. One session-local
   pending update freezes engine operations and candidate routing until explicit
   retry or cancellation when the adapter receives an explicit rejection. Android

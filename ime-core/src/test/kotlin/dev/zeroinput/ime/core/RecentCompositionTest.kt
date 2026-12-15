@@ -29,6 +29,17 @@ class RecentCompositionTest {
         assertFalse(draft.available)
     }
 
+    @Test fun reopeningConsumesTheOldDraftBeforeCallbacksAndKeepsANewerCommit() {
+        val draft = RecentComposition()
+        draft.remember("ni", "你")
+        draft.consume { _, _ ->
+            assertFalse(draft.available)
+            draft.remember("ma", "吗")
+        }
+        assertTrue(draft.consume { reading, text -> reading == "ma" && text == "吗" } == true)
+        assertFalse(draft.available)
+    }
+
     @Test fun `literal punctuation unknown readings and oversized words are not retained`() {
         val draft = RecentComposition()
         for ((input, value) in listOf("nihao" to "你好!", "hello" to "hello", "" to "你好",

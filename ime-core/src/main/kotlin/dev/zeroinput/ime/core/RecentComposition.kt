@@ -18,7 +18,11 @@ internal class RecentComposition {
 
     fun <T> consume(action: (String, String) -> T): T? {
         if (!available) return null
-        return try { action(String(input), String(text)) } finally { clear() }
+        val reading = String(input)
+        val committed = String(text)
+        // Reopening can synchronously commit another word. Only consume this draft.
+        clear()
+        return action(reading, committed)
     }
 
     fun clear() {

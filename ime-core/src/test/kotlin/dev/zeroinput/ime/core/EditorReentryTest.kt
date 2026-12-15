@@ -1,0 +1,180 @@
+package dev.zeroinput.ime.core
+
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import dev.zeroinput.engine.api.*
+import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
+import org.junit.Assert.*
+import org.junit.Test
+
+class EditorReentryTest {
+    @Test fun candidateDispatchCannotPublishOrLearnIntoARestartedSession() {
+        for (result in CommitTextResult.entries) {
+            val editor = Editor().apply { outcome = result }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("ni"))
+                editor.duringCommit = { restartWithNewInput(controller) }
+                controller.handle(InputCommand.SelectCandidate(0))
+                assertEquals(1, editor.commits)
+                assertEquals(0, editor.learning)
+                assertNull(controller.state.commitFailure)
+                assertEquals("ma", controller.state.snapshot.rawInput)
+                controller.handle(InputCommand.SelectCandidate(0))
+                assertEquals(2, editor.commits)
+            }
+        }
+    }
+
+    @Test fun closingDuringTheFirstWriteStopsTheRestOfACompoundKey() {
+        for (command in listOf(InputCommand.PairedText("(", ")"), InputCommand.LiteralText("!"),
+            InputCommand.Text("4"), InputCommand.Backspace)) {
+            val editor = Editor()
+            val controller = input(editor)
+            controller.handle(InputCommand.Text("ni"))
+            editor.duringCommit = controller::close
+            controller.handle(command)
+            assertEquals(1, editor.commits)
+            assertEquals(0, editor.deletes)
+            assertFalse(controller.state.snapshot.isComposing)
+        }
+    }
+
+    @Test fun restartingDuringPreeditCannotBringBackOldCandidates() {
+        val editor = Editor()
+        input(editor).use { controller ->
+            editor.duringPreedit = { restartWithNewInput(controller) }
+            controller.handle(InputCommand.Text("ni"))
+            assertEquals("ma", controller.state.snapshot.rawInput)
+            assertEquals("ma", controller.state.snapshot.candidates.single().id)
+        }
+    }
+
+    @Test fun delayedLearningRequiresTheSameEditButAllowsCandidateRefresh() {
+        for (invalidate in listOf("refresh", "restart", "key", "privacy", "close")) {
+            val editor = object : Editor(), CommitConfirmingEditorConnection {
+                var confirmation: (() -> Unit)? = null
+                override fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit): CommitTextResult {
+                    confirmation = onConfirmed
+                    return commitTextResult(text)
+                }
+                override fun cancelPendingEditorWork() = Unit
+            }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("ni"))
+                editor.duringCommit = controller::refreshPersonalization
+                controller.handle(InputCommand.SelectCandidate(0))
+                assertFalse(controller.state.snapshot.isComposing)
+                val confirm = checkNotNull(editor.confirmation)
+                when (invalidate) {
+                    "refresh" -> controller.refreshPersonalization()
+                    "restart" -> restartWithNewInput(controller)
+                    "key" -> controller.handle(InputCommand.Text("ma"))
+                    "privacy" -> controller.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
+                    "close" -> controller.close()
+                }
+                confirm()
+                assertEquals(if (invalidate == "refresh") 1 else 0, editor.learning)
+            }
+        }
+    }
+
+    @Test fun rejectedEditorActionAfterRebindingCannotSendEnterToTheNewField() {
+        val editor = Editor()
+        input(editor).use { controller ->
+            editor.duringAction = { restartWithNewInput(controller) }
+            controller.handle(InputCommand.Enter)
+            assertEquals(1, editor.actions)
+            assertEquals(0, editor.enters)
+            assertEquals("ma", controller.state.snapshot.rawInput)
+        }
+    }
+
+    @Test fun lateKeysPrivacyAndWarmupCannotReviveAClosedController() {
+        val editor = Editor()
+        val controller = input(editor)
+        val late = Engine()
+        val prepared = PreparedInputEngine(InputLanguage.CHINESE, null, null,
+            controller.state.privacy, EngineSnapshot.Empty, late)
+        controller.close()
+        val closed = controller.state
+        controller.handle(InputCommand.Text("x"))
+        controller.handle(InputCommand.Backspace)
+        controller.switchLanguage()
+        assertEquals(0, editor.commits)
+        assertEquals(0, editor.deletes)
+        assertFalse(controller.updatePrivacy(PrivacyConfiguration()))
+        assertFalse(controller.reloadEngineIfIdle())
+        assertFalse(controller.adoptPreparedEngine(prepared))
+        assertTrue(late.closed)
+        assertSame(closed, controller.state)
+        restartWithNewInput(controller)
+        assertEquals("ma", controller.state.snapshot.rawInput)
+        controller.close()
+    }
+
+    private fun restartWithNewInput(controller: InputSessionController) {
+        controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+        controller.handle(InputCommand.Text("ma"))
+    }
+
+    private fun info() = EditorInfo().apply {
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH
+    }
+
+    private fun input(editor: Editor) = InputSessionController(editor, { Engine() }, editor).apply {
+        start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+    }
+
+    private class Engine : InputEngine {
+        override val descriptor = EngineDescriptor("fixture", "Fixture", "1", setOf(InputLanguage.CHINESE))
+        override var snapshot = EngineSnapshot.Empty
+        var closed = false
+        override fun start(context: EditorContext) = reset()
+        override fun handle(key: EngineKey): EngineUpdate {
+            if (key !is EngineKey.Character || key.text == "4") return EngineUpdate(snapshot, consumed = false)
+            snapshot = EngineSnapshot(key.text, key.text, listOf(Candidate(key.text, "字")))
+            return EngineUpdate(snapshot)
+        }
+        override fun selectCandidate(index: Int) = EngineUpdate(reset(), committedText = "字")
+        override fun changePage(direction: PageDirection) = EngineUpdate(snapshot, consumed = false)
+        override fun reset(): EngineSnapshot { snapshot = EngineSnapshot.Empty; return snapshot }
+        override fun close() { closed = true }
+    }
+
+    private open class Editor : EditorConnection, PersonalizationStore {
+        var duringCommit: (() -> Unit)? = null
+        var duringPreedit: (() -> Unit)? = null
+        var duringAction: (() -> Unit)? = null
+        var outcome = CommitTextResult.ACCEPTED
+        var commits = 0
+        var deletes = 0
+        var learning = 0
+        var actions = 0
+        var enters = 0
+        override fun setComposingText(text: String) {
+            val action = duringPreedit
+            duringPreedit = null
+            action?.invoke()
+        }
+        override fun finishComposingText() = Unit
+        override fun commitText(text: String) = commitTextResult(text) == CommitTextResult.ACCEPTED
+        override fun commitTextResult(text: String): CommitTextResult {
+            commits++
+            val action = duringCommit
+            duringCommit = null
+            action?.invoke()
+            return outcome
+        }
+        override fun deleteBeforeCursor() { deletes++ }
+        override fun performEditorAction(actionId: Int): Boolean {
+            actions++
+            duringAction?.invoke()
+            return false
+        }
+        override fun sendEnterKey() { enters++ }
+        override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
+        override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) { learning++ }
+        override fun recordUse(id: String, learningAllowed: Boolean) { learning++ }
+    }
+}
