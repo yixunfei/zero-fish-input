@@ -63,7 +63,15 @@ class KeyboardEditorIntegrationTest {
             await { hasLetter("q") }
             onMain { fixture.editor.setSelection(6) }
             await { hasLetter("Q") }
-            onMain { key(panel(), "Q").performClick() }
+            onMain {
+                // Delayed reports from another editor must not change the next key's case.
+                val service = panel().imeService()
+                service.onUpdateSelection(40, 40, 41, 43, -1, -1)
+                assertTrue(hasLetter("Q"))
+                service.onUpdateSelection(43, 43, 44, 44, -1, -1)
+                assertTrue(hasLetter("Q"))
+                key(panel(), "Q").performClick()
+            }
             await { fixture.editor.text.toString() == "Word. Q" && hasLetter("q") }
         } finally {
             onMain {

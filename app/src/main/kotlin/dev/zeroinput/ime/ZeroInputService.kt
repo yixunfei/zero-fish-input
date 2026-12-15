@@ -27,6 +27,7 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionController
 import dev.zeroinput.ime.input.AndroidEditorConnection
+import dev.zeroinput.ime.input.CursorUpdate
 import dev.zeroinput.ime.input.languageForSubtype
 import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.settings.SecureClipboardManagerActivity
@@ -851,9 +852,9 @@ class ZeroInputService : InputMethodService() {
         if (!isSessionActive(session, connection)) return
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (!isSessionActive(session, connection) || editorConnection !== editor) return
-        if (editor.updateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd,
-                oldSelStart, oldSelEnd)) {
-            if (!isSessionActive(session, connection) || editorConnection !== editor) return
+        val update = editor.updateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd, oldSelStart, oldSelEnd)
+        if (update == CursorUpdate.IGNORED || !isSessionActive(session, connection) || editorConnection !== editor) return
+        if (update == CursorUpdate.MOVED) {
             cancelLocalDictation()
             handwritingCoordinator?.invalidate()
             inputView?.clearHandwriting()
@@ -877,7 +878,8 @@ class ZeroInputService : InputMethodService() {
             graph.stegoHandoff.cancelPaste()
             controller?.clearModelRanking()
             controller?.finishCompositionForCursorMove()
-            controller?.invalidateReconversion()
+            if (!isSessionActive(session, connection) || editorConnection !== editor) return
+            session.controller.invalidateReconversion()
         }
         if (newSelStart >= 0 && newSelStart == newSelEnd && candidatesStart < 0 && candidatesEnd < 0) {
             refreshSentenceCase()

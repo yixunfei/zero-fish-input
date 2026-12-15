@@ -15,6 +15,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.ime.input.AndroidEditorConnection
+import dev.zeroinput.ime.input.CursorUpdate
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -78,12 +79,12 @@ class ModelIntegrationTest {
         }
         val adapter = AndroidEditorConnection(0, 0, { committed += it }, { invalidations++ }) { connection }
         assertTrue(adapter.commitText("知识"))
-        assertFalse(adapter.updateSelection(2, 2))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, adapter.updateSelection(2, 2))
         assertEquals(0, invalidations)
         succeeds = false
         assertFalse(adapter.commitText("芝士"))
         assertEquals(listOf("知识", null), committed)
-        assertTrue(adapter.updateSelection(0, 0))
+        assertEquals(CursorUpdate.MOVED, adapter.updateSelection(0, 0))
         adapter.deleteBeforeCursor()
         adapter.reopenCommittedText("知识")
         assertEquals("A failed commit, cursor update, deletion, and reconversion each invalidate the editor context",

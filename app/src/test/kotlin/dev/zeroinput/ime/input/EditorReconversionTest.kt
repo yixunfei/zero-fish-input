@@ -55,7 +55,7 @@ class EditorReconversionTest {
         lateinit var editor: AndroidEditorConnection
         val host = object : Host() {
             override fun setComposingRegion(start: Int, end: Int): Boolean {
-                assertFalse(editor.updateSelection(end, end, start, end, end, end))
+                assertEquals(CursorUpdate.ACKNOWLEDGED, editor.updateSelection(end, end, start, end, end, end))
                 return super.setComposingRegion(start, end)
             }
         }

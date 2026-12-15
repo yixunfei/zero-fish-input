@@ -1,10 +1,11 @@
 package dev.zeroinput.ime.input
 
+internal enum class CursorUpdate { ACKNOWLEDGED, IGNORED, MOVED }
+
 /** Tracks acknowledgements of our own edits; unexpected cursor updates revoke the anchor. */
 internal class EditorSelectionState(start: Int, end: Int) {
     data class Selection(val start: Int, val end: Int, val composingStart: Int = -1, val composingEnd: Int = -1)
     data class CommitRange(val start: Int, val end: Int)
-    private enum class CursorUpdate { ACKNOWLEDGED, IGNORED, MOVED }
 
     private var predicted = Selection(start, end)
     private var observed = predicted
@@ -37,7 +38,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
     }
 
     fun updated(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
-        previousStart: Int = -1, previousEnd: Int = -1): Boolean {
+        previousStart: Int = -1, previousEnd: Int = -1): CursorUpdate {
         val next = Selection(start, end, composingStart, composingEnd)
         val update = updateCursor(next, previousStart, previousEnd)
         if (update != CursorUpdate.IGNORED && start >= 0 && end >= 0) mayHaveSelection = start != end
@@ -47,7 +48,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         val continuesReport = previousStart >= 0 && previousEnd >= 0 &&
             reported.start == previousStart && reported.end == previousEnd
         if (continuesReport || update != CursorUpdate.IGNORED) reported = next
-        return update == CursorUpdate.MOVED
+        return update
     }
 
     private fun updateCursor(next: Selection, previousStart: Int, previousEnd: Int): CursorUpdate {
@@ -75,10 +76,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         if (observed == predicted) return CursorUpdate.ACKNOWLEDGED
         predicted = observed
         composingStart = null
-        pending.clear()
-        acknowledged.clear()
-        discardedCompositions.clear()
-        committed = null
+        discardExpectations()
         return CursorUpdate.MOVED
     }
 
@@ -179,15 +177,20 @@ internal class EditorSelectionState(start: Int, end: Int) {
     }
     fun invalidate() { committed = null }
     fun unknown() {
-        committed = null
+        discardExpectations()
         composingStart = null
-        pending.clear()
-        acknowledged.clear()
-        discardedCompositions.clear()
-        unanchored.clear()
         predicted = Selection(-1, -1)
         observed = predicted
         reported = observed
+    }
+
+    private fun discardExpectations() {
+        committed = null
+        pending.clear()
+        acknowledged.clear()
+        discardedCompositions.clear()
+        // A move also retires edits sent before the host supplied its first cursor.
+        unanchored.clear()
     }
 
     private fun anchorUnknownSelection(): Boolean {

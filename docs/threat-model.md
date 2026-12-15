@@ -1132,8 +1132,11 @@ copies and never submits its draft array as provider-owned storage.
 
 The IME verifies the active `InputConnection` before processing selection callbacks
 and rejects callbacks whose previous selection cannot belong to the current anchor.
-A callback arriving after `onStartInput` is ignored without changing the new editor
-state.
+An unrelated previous selection cannot trigger a new caps query or cancel
+the current hint. An external move also retires pending edits sent before
+the first known cursor, so they cannot mask a later move. Android supplies
+no session token in a selection callback. Matching offsets alone cannot
+distinguish two editors with identical selection histories.
 
 Dictionary updates and personal data clearing can post an editor reset just
 before input restarts. The reset is bound to the session active at notification

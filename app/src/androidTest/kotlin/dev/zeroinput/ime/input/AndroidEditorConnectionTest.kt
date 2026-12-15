@@ -15,6 +15,24 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun movingFromASelectionAfterAnUnanchoredCommitInvalidatesEachOldTarget() = onMain {
+        val editor = editor("abcdef")
+        editor.setSelection(6)
+        val connection = checkNotNull(editor.onCreateInputConnection(EditorInfo()))
+        var invalidations = 0
+        val adapter = AndroidEditorConnection(onContextInvalidated = { invalidations++ }) { connection }
+        assertTrue(adapter.commitText("x"))
+        editor.setSelection(5, 2)
+        adapter.updateSelection(editor.selectionStart, editor.selectionEnd)
+        assertEquals(3, adapter.selectedLength())
+        editor.setSelection(1)
+        adapter.updateSelection(editor.selectionStart, editor.selectionEnd, previousStart = 5, previousEnd = 2)
+        assertEquals(2, invalidations)
+        assertNull(adapter.selectedLength())
+        adapter.deleteBeforeCursor()
+        assertTrue(editor.text.toString() == "bcdefx")
+    }
+
     @Test fun acceptedSelectionDeletionCannotForgetANewSelectionReportedDuringTheEdit() = onMain {
         val editor = editor("abcdef")
         editor.setSelection(1, 3)
@@ -195,7 +213,7 @@ class AndroidEditorConnectionTest {
         val adapter = AndroidEditorConnection(7, 7, onCommitted = { error("Panel text reached context consumers") }) { connection }
         org.junit.Assert.assertTrue(adapter.commitPanelText("fixture "))
         assertEquals("before fixture after", editor.text.toString())
-        org.junit.Assert.assertFalse(adapter.updateSelection(15, 15, previousStart = 7, previousEnd = 7))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, adapter.updateSelection(15, 15, previousStart = 7, previousEnd = 7))
         org.junit.Assert.assertFalse(adapter.reopenCommittedText("fixture "))
     }
 

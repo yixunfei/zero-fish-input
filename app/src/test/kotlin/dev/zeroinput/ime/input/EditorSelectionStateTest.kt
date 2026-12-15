@@ -6,6 +6,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun `selection after an unanchored commit retires the old cursor expectation`() {
+        for ((start, end) in listOf(2 to 5, 5 to 2)) {
+            val state = EditorSelectionState(-1, -1)
+            state.replaced(1, composing = false)
+            assertEquals(CursorUpdate.MOVED, state.updated(start, end))
+            assertEquals(CursorUpdate.MOVED, state.updated(6, 6, previousStart = start, previousEnd = end))
+            assertEquals(6, state.acknowledgedCursor())
+        }
+    }
+
+    @Test fun `an old unanchored preedit cannot replace the next confirmed range`() {
+        val state = EditorSelectionState(-1, -1)
+        state.replaced(1, composing = true)
+        state.replaced(2, composing = false)
+        assertEquals(CursorUpdate.MOVED, state.updated(5, 2))
+        state.replaced(1, composing = false)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(3, 3, previousStart = 5, previousEnd = 2))
+        assertEquals(EditorSelectionState.CommitRange(2, 3), state.verifiedRange(1))
+    }
+
+    @Test fun `moving away from an unknown preedit revokes its replacement origin`() {
+        val state = EditorSelectionState(-1, -1)
+        state.replaced(2, composing = true)
+        assertEquals(CursorUpdate.MOVED, state.updated(8, 8))
+        assertFalse(state.expectsPreedit())
+        assertEquals(CursorUpdate.MOVED, state.updated(6, 6, 4, 6, previousStart = 8, previousEnd = 8))
+    }
+
     @Test fun `a pending replacement protects adjacent text without authorizing selection reads`() {
         val state = EditorSelectionState(5, 1)
         state.replaced(1, composing = false)
@@ -37,7 +65,7 @@ class EditorSelectionStateTest {
             val before = state.reportedSelection()
             val oldRange = checkNotNull(state.expectedCommitRange(2))
             state.replaced(2, composing = false)
-            assertFalse(state.updated(2, 2, previousStart = oldStart, previousEnd = oldEnd))
+            assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2, previousStart = oldStart, previousEnd = oldEnd))
             assertFalse(state.confirmsCommit(oldRange, before, oldStart, oldEnd))
             assertEquals(EditorSelectionState.CommitRange(2, 4), state.expectedCommitRange(2))
         }
@@ -47,8 +75,8 @@ class EditorSelectionStateTest {
         val state = EditorSelectionState(0, 0)
         state.replaced(4, composing = true)
         state.replaced(2, composing = false)
-        assertFalse(state.updated(2, 2, previousStart = 0, previousEnd = 0))
-        assertFalse(state.updated(4, 4, 0, 4))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.IGNORED, state.updated(4, 4, 0, 4))
         assertEquals(EditorSelectionState.Selection(2, 2), state.reportedSelection())
         assertEquals(EditorSelectionState.CommitRange(2, 3), state.expectedCommitRange(1))
         assertEquals(2, state.acknowledgedCursor())
@@ -58,9 +86,9 @@ class EditorSelectionStateTest {
         val state = EditorSelectionState(3, 3)
         state.replaced(1, composing = true)
         // The typing cursor ignores this reset to keep the current preedit responsive.
-        assertFalse(state.updated(0, 0, previousStart = 3, previousEnd = 3))
+        assertEquals(CursorUpdate.IGNORED, state.updated(0, 0, previousStart = 3, previousEnd = 3))
         assertEquals(3, state.insertionStart())
-        assertFalse(state.updated(2, 2, 0, 2, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.IGNORED, state.updated(2, 2, 0, 2, previousStart = 0, previousEnd = 0))
         val before = state.reportedSelection()
         val range = checkNotNull(state.expectedCommitRange(1))
         assertEquals(EditorSelectionState.CommitRange(0, 1), range)
@@ -84,17 +112,17 @@ class EditorSelectionStateTest {
 
     @Test fun `revoked connection ignores late selection without mutating its anchor`() {
         val adapter = AndroidEditorConnection(4, 4, current = { null })
-        assertFalse(adapter.updateSelection(1, 3, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.IGNORED, adapter.updateSelection(1, 3, previousStart = 0, previousEnd = 0))
         assertNull(adapter.selectedLength())
     }
 
     @Test fun `selection from an unrelated previous anchor cannot corrupt a new session`() {
         val state = EditorSelectionState(10, 10)
         state.replaced(2, composing = true)
-        assertFalse(state.updated(2, 2, 0, 2, previousStart = 1, previousEnd = 1))
+        assertEquals(CursorUpdate.IGNORED, state.updated(2, 2, 0, 2, previousStart = 1, previousEnd = 1))
         assertEquals(10, state.insertionStart())
-        assertFalse(state.updated(12, 12, 10, 12, previousStart = 10, previousEnd = 10))
-        assertTrue(state.updated(8, 8, previousStart = 12, previousEnd = 12))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(12, 12, 10, 12, previousStart = 10, previousEnd = 10))
+        assertEquals(CursorUpdate.MOVED, state.updated(8, 8, previousStart = 12, previousEnd = 12))
     }
 
     @Test fun `synchronous editor acknowledgements do not invalidate successive preedits or commit`() {
@@ -137,19 +165,19 @@ class EditorSelectionStateTest {
     @Test fun `finishing and reopening composition acknowledge span changes at the same cursor`() {
         val state = EditorSelectionState(0, 0)
         state.replaced(2, composing = true)
-        assertFalse(state.updated(2, 2, 0, 2))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2, 0, 2))
         state.finishComposition()
-        assertFalse(state.updated(2, 2))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2))
         state.reopened(EditorSelectionState.CommitRange(0, 2))
-        assertFalse(state.updated(2, 2, 0, 2))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2, 0, 2))
     }
 
     @Test fun `long burst with coalesced callbacks preserves the composing origin`() {
         val state = EditorSelectionState(4, 4)
         repeat(64) { state.replaced(it + 1, composing = true) }
-        assertFalse(state.updated(68, 68, 4, 68))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(68, 68, 4, 68))
         state.replaced(2, composing = false)
-        assertFalse(state.updated(6, 6))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(6, 6))
         assertEquals(EditorSelectionState.CommitRange(4, 6), state.verifiedRange(2))
     }
 
@@ -158,10 +186,10 @@ class EditorSelectionStateTest {
         repeat(40) { state.replaced(it + 1, composing = true) }
         state.replaced(40, composing = false)
 
-        assertFalse(state.updated(1, 1, 0, 1, previousStart = 0, previousEnd = 0))
-        assertFalse(state.updated(40, 40, previousStart = 40, previousEnd = 40))
+        assertEquals(CursorUpdate.IGNORED, state.updated(1, 1, 0, 1, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(40, 40, previousStart = 40, previousEnd = 40))
         assertEquals(EditorSelectionState.CommitRange(0, 40), state.verifiedRange(40))
-        assertTrue(state.updated(10, 10, previousStart = 40, previousEnd = 40))
+        assertEquals(CursorUpdate.MOVED, state.updated(10, 10, previousStart = 40, previousEnd = 40))
     }
 
     @Test fun `delayed acknowledgement from an earlier word does not end the next composition`() {
@@ -170,27 +198,27 @@ class EditorSelectionStateTest {
         state.replaced(40, composing = false)
         state.replaced(1, composing = true)
 
-        assertFalse(state.updated(1, 1, 0, 1, previousStart = 0, previousEnd = 0))
-        assertFalse(state.updated(41, 41, 40, 41, previousStart = 40, previousEnd = 40))
+        assertEquals(CursorUpdate.IGNORED, state.updated(1, 1, 0, 1, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(41, 41, 40, 41, previousStart = 40, previousEnd = 40))
     }
 
     @Test fun `delayed cursor move from before a new composition does not cancel it`() {
         val state = EditorSelectionState(2, 2)
         state.replaced(1, composing = true)
 
-        assertFalse(state.updated(0, 0, previousStart = 2, previousEnd = 2))
-        assertTrue(state.updated(0, 0, previousStart = 3, previousEnd = 3))
+        assertEquals(CursorUpdate.IGNORED, state.updated(0, 0, previousStart = 2, previousEnd = 2))
+        assertEquals(CursorUpdate.MOVED, state.updated(0, 0, previousStart = 3, previousEnd = 3))
     }
 
     @Test fun `unknown initial cursor anchors on the first composing span without dropping rapid input`() {
         val state = EditorSelectionState(-1, -1)
         state.replaced(1, composing = true)
         state.replaced(2, composing = true)
-        assertFalse(state.updated(7, 7, 5, 7))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(7, 7, 5, 7))
         state.replaced(2, composing = false)
-        assertFalse(state.updated(6, 6, 5, 6))
-        assertFalse(state.updated(7, 7, 5, 7))
-        assertFalse(state.updated(7, 7))
+        assertEquals(CursorUpdate.IGNORED, state.updated(6, 6, 5, 6))
+        assertEquals(CursorUpdate.IGNORED, state.updated(7, 7, 5, 7))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(7, 7))
         assertEquals(EditorSelectionState.CommitRange(5, 7), state.verifiedRange(2))
     }
 
@@ -198,15 +226,15 @@ class EditorSelectionStateTest {
         val state = EditorSelectionState(-1, -1)
         state.replaced(2, composing = true)
         state.replaced(2, composing = false)
-        assertFalse(state.updated(7, 7))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(7, 7))
         assertNull(state.verifiedRange(2))
-        assertTrue(state.updated(3, 3))
+        assertEquals(CursorUpdate.MOVED, state.updated(3, 3))
     }
 
     @Test fun `unknown composing state still rejects an external cursor move`() {
         val state = EditorSelectionState(-1, -1)
         state.replaced(2, composing = true)
-        assertTrue(state.updated(8, 8))
+        assertEquals(CursorUpdate.MOVED, state.updated(8, 8))
     }
     @Test fun `commit replaces the complete composition and waits for cursor acknowledgement`() {
         val state = EditorSelectionState(4, 4)
@@ -225,7 +253,7 @@ class EditorSelectionStateTest {
         state.replaced(2, composing = true)
         state.replaced(5, composing = true)
         state.replaced(2, composing = false)
-        assertFalse(state.updated(2, 2))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2))
         assertEquals(EditorSelectionState.CommitRange(0, 2), state.verifiedRange(2))
     }
 
@@ -234,7 +262,7 @@ class EditorSelectionStateTest {
         state.replaced(2, composing = false)
         state.updated(2, 2)
         assertNotNull(state.verifiedRange(2))
-        assertTrue(state.updated(0, 0))
+        assertEquals(CursorUpdate.MOVED, state.updated(0, 0))
         state.updated(2, 2)
         assertNull(state.verifiedRange(2))
         val unknown = EditorSelectionState(-1, -1)
@@ -245,12 +273,12 @@ class EditorSelectionStateTest {
     @Test fun `moving cursor to an acknowledged position invalidates the active composition`() {
         val state = EditorSelectionState(0, 0)
         state.replaced(1, composing = false)
-        assertFalse(state.updated(1, 1, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(1, 1, previousStart = 0, previousEnd = 0))
         state.replaced(1, composing = true)
-        assertFalse(state.updated(2, 2, 1, 2, previousStart = 1, previousEnd = 1))
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(2, 2, 1, 2, previousStart = 1, previousEnd = 1))
 
-        assertFalse(state.updated(1, 1, previousStart = 0, previousEnd = 0))
-        assertTrue(state.updated(1, 1, previousStart = 2, previousEnd = 2))
+        assertEquals(CursorUpdate.IGNORED, state.updated(1, 1, previousStart = 0, previousEnd = 0))
+        assertEquals(CursorUpdate.MOVED, state.updated(1, 1, previousStart = 2, previousEnd = 2))
         assertNull(state.verifiedRange(2))
     }
 

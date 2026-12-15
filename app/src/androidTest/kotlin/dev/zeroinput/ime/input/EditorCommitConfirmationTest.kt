@@ -19,11 +19,11 @@ class EditorCommitConfirmationTest {
         val input = connection()
         val editor = AndroidEditorConnection(0, 0) { input }
         var confirmed = 0
-        assertEquals(true, editor.updateSelection(7, 7))
+        assertEquals(CursorUpdate.MOVED, editor.updateSelection(7, 7))
         assertEquals(CommitTextResult.ACCEPTED, editor.commitTextWithConfirmation("你好") { confirmed++ })
-        editor.updateSelection(2, 2, previousStart = 0, previousEnd = 0)
+        assertEquals(CursorUpdate.IGNORED, editor.updateSelection(2, 2, previousStart = 0, previousEnd = 0))
         assertEquals(0, confirmed)
-        editor.updateSelection(9, 9, previousStart = 7, previousEnd = 7)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, editor.updateSelection(9, 9, previousStart = 7, previousEnd = 7))
         assertEquals(1, confirmed)
     }
 

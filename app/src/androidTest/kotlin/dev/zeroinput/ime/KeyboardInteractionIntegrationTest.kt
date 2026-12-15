@@ -29,6 +29,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import dev.zeroinput.ime.ui.R as UiR
 
+internal fun ZeroInputView.imeService(): ZeroInputService {
+    var current = context
+    while (current is ContextWrapper && current !is ZeroInputService) current = current.baseContext
+    return current as ZeroInputService
+}
+
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 30)
 class KeyboardInteractionIntegrationTest {
@@ -105,12 +111,6 @@ class KeyboardInteractionIntegrationTest {
                 ime.restartInput(original, info)
             }
         }
-    }
-
-    private fun ZeroInputView.imeService(): ZeroInputService {
-        var current = context
-        while (current is ContextWrapper && current !is ZeroInputService) current = current.baseContext
-        return current as ZeroInputService
     }
 
     @Test fun dictionaryNotificationCannotResetInputStartedAfterItWasQueued() =

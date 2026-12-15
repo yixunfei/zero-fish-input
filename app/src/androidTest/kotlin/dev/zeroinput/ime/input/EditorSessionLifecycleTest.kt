@@ -218,10 +218,10 @@ class EditorSessionLifecycleTest {
     @Test fun reportedExternalSelectionSurvivesResetBeforeCursorHandlingCompletes() =
         withEditor(2, 2) { editor, _, adapter, input ->
             input.handle(InputCommand.Text("n"))
-            assertFalse(adapter.updateSelection(3, 3, 2, 3, 2, 2))
+            assertEquals(CursorUpdate.ACKNOWLEDGED, adapter.updateSelection(3, 3, 2, 3, 2, 2))
             BaseInputConnection.removeComposingSpans(editor.text)
             editor.setSelection(3, 6)
-            assertTrue(adapter.updateSelection(3, 6, previousStart = 3, previousEnd = 3))
+            assertEquals(CursorUpdate.MOVED, adapter.updateSelection(3, 6, previousStart = 3, previousEnd = 3))
             input.reset()
             assertEquals("前缀n选中词后缀", editor.text.toString())
             assertEquals(3, editor.selectionStart)

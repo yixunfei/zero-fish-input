@@ -34,16 +34,17 @@ class AndroidEditorConnection(
 
     fun selectedLength(): Int? = selection.selectedLength()
 
-    fun updateSelection(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
-        previousStart: Int = -1, previousEnd: Int = -1): Boolean {
+    internal fun updateSelection(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
+        previousStart: Int = -1, previousEnd: Int = -1): CursorUpdate {
         val connection = current()
-        if (connection == null) { cancelPendingEditorWork(); return false }
+        if (connection == null) { cancelPendingEditorWork(); return CursorUpdate.IGNORED }
         val pending = pendingConfirmation
         if (pending != null && (pending.connection !== connection || pending.generation != confirmationGeneration())) {
             cancelPendingEditorWork()
         }
         val before = if (unconfirmedCommit) selection.reportedSelection() else null
-        val moved = selection.updated(start, end, composingStart, composingEnd, previousStart, previousEnd)
+        val update = selection.updated(start, end, composingStart, composingEnd, previousStart, previousEnd)
+        val moved = update == CursorUpdate.MOVED
         if (moved) canClearPreedit = false
         val confirmed = before != null && observeEdit(before, previousStart, previousEnd)
         if (confirmed && pending != null) {
@@ -53,7 +54,7 @@ class AndroidEditorConnection(
             cancelPendingEditorWork()
         }
         if (moved) onContextInvalidated()
-        return moved
+        return update
     }
 
     override fun setComposingText(text: String) {

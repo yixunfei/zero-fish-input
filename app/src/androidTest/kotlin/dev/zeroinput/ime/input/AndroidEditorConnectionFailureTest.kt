@@ -328,7 +328,7 @@ class AndroidEditorConnectionFailureTest {
         val input = object : Fixture("") {
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 writes++
-                assertTrue(adapter.updateSelection(2, 5, previousStart = 0, previousEnd = 0))
+                assertEquals(CursorUpdate.MOVED, adapter.updateSelection(2, 5, previousStart = 0, previousEnd = 0))
                 return true
             }
         }
