@@ -207,6 +207,50 @@ class AiWorkbenchControllerTest {
         assertNull(f.controller.consumeResult { error("duplicate commit") })
     }
 
+    @Test fun rejectedInsertCannotRestoreAnAnswerAfterAConfigurationChangeDuringCommit() {
+        val f = Fixture(save = false)
+        f.controller.submit(AiAction.ASK, "question", null)
+        f.provider.emit(AiStreamEvent.Completed("answer"))
+        f.flush()
+        val original = f.profile
+        assertNull(f.controller.consumeResult {
+            f.profile = original.copy(selectedModel = "other", models = listOf("other"))
+            false
+        })
+        assertEquals(AiStreamEvent.Cancelled, f.events.last())
+        f.profile = original
+        assertNull(f.controller.consumeResult { error("Revoked result was restored") })
+    }
+
+    @Test fun resetDuringInsertCannotCommitAnOldAnswerOrCancelItsReplacement() {
+        val f = Fixture(save = false)
+        f.controller.submit(AiAction.ASK, "question", null)
+        f.provider.emit(AiStreamEvent.Completed("answer"))
+        f.flush()
+        assertNull(f.controller.consumeResult(prepareCommit = {
+            assertNull(f.controller.consumeResult { error("Reentrant insert") })
+            f.controller.newConversation()
+            f.controller.submit(AiAction.ASK, "next", null)
+            f.provider.emit(AiStreamEvent.Completed("replacement"))
+            f.flush()
+        }) { error("Old answer reached the editor") })
+        assertEquals("replacement", f.controller.consumeResult { true })
+    }
+
+    @Test fun losingEligibilityDuringPreparationRevokesThePreviewEvenIfAccessReturns() {
+        for (revoke in listOf<Fixture.() -> Unit>({ allowed = false }, { contextCurrent = false }, { generation.invalidate() })) {
+            val f = Fixture(save = false)
+            f.controller.submit(AiAction.ASK, "question", null)
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.flush()
+            assertNull(f.controller.consumeResult(prepareCommit = { f.revoke() }) { error("Invalidated before commit") })
+            assertEquals(AiStreamEvent.Cancelled, f.events.last())
+            f.allowed = true
+            f.contextCurrent = true
+            assertNull(f.controller.consumeResult { error("Old preview became insertable") })
+        }
+    }
+
     @Test fun reasoningIsRenderedSeparatelyAndCannotBeConsumedForInsertion() {
         val f = Fixture(save = false)
         f.controller.submit(AiAction.ASK, "public question", null)

@@ -405,6 +405,25 @@ class LocalModelUiPlatformTest {
         }
     }
 
+    @Test fun keyboardRejectsPreviewAsSoonAsModelRemovalBegins() = withSmallQwen { entry ->
+        withOfflineKeyboard(entry) { editor ->
+            runKeyboardPrompt(entry.name, "remove_before_insert", "中国的首都是哪里？")
+            val removed = java.util.concurrent.CompletableFuture<Boolean>()
+            onMain {
+                val insert = keyboard().findViewById<View>(UiR.id.ai_insert_result)
+                graph.localModels.remove(entry.release.id) { removed.complete(it) }
+                // Click in the same main-loop turn, before the IME receives its posted model refresh.
+                assertTrue(!graph.localModels.isInstalled(entry.release.id) && insert.isEnabled)
+                assertTrue(insert.performClick())
+                assertTrue("Removal must revoke the preview before the observer runs", keyboard().isAiOpen && !insert.isEnabled)
+                assertTrue(keyboard().findViewById<TextView>(UiR.id.ai_result_text).text.isEmpty())
+            }
+            assertTrue(removed.get(15, TimeUnit.SECONDS))
+            instrumentation.waitForIdleSync()
+            onMain { assertTrue(editor.editor.text.isEmpty()) }
+        }
+    }
+
     @Test fun keyboardContinuesPastLocalContextAndTranscriptLimits() = withSmallQwen { entry ->
         withOfflineKeyboard(entry) { editor ->
             val panel = onMain { keyboard() }

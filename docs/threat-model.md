@@ -155,8 +155,13 @@ the draft and result and may leave the empty local panel visible only within
 the same eligible editor. A new binding still invalidates the workspace.
 
 Local generation sees bounded drafts and user-selected history from its own
-route. The app rechecks authorization after worker completion. Explicit IME
-insertion checks the active editor binding. The app uses the existing remote
+route. The app rechecks authorization after worker completion. A model can
+become unavailable before the keyboard processes its posted refresh. The
+workbench rechecks the selected model, configuration, context and session
+when insertion starts and again after resetting composition, which can
+trigger synchronous editor callbacks. The IME checks the original binding
+before writing. A rejected edit can restore the preview for a manual retry
+only while the same request remains eligible. The app uses the existing remote
 provider for requests only after switching to the remote route and authorizing
 it. Models carry no tool calls or executable libraries. Native parsers still
 share the application process and require updates if upstream fixes parsing or

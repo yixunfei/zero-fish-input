@@ -1763,13 +1763,12 @@ class ZeroInputService : InputMethodService() {
             inputView?.returnToKeyboard()
             return
         }
-        if (!aiAllowed() || !aiPages.ensureCurrent()) return
-        val inserted = aiWorkbench.consumeResult(includeThinking, displayedResult, sections) { text ->
-            if (!isSessionActive(session, connection)) return@consumeResult false
+        if (!aiAllowed() || !aiPages.ensureCurrent() || !isSessionActive(session, connection)) return
+        val inserted = aiWorkbench.consumeResult(includeThinking, displayedResult, sections, prepareCommit = {
             registerInteraction()
             session.controller.reset()
-            if (!isSessionActive(session, connection)) return@consumeResult false
-            editorConnection?.commitPanelText(text) == true
+        }) { text ->
+            isSessionActive(session, connection) && editorConnection?.commitPanelText(text) == true
         }
         if (activeSession !== session || inputView?.isAiOpen != true) return
         if (inserted != null) inputView?.returnToKeyboard()

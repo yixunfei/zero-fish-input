@@ -440,27 +440,34 @@ internal class AiWorkbenchController(
         includeThinking: Boolean = false,
         displayedResult: String? = null,
         selectedSections: List<Int>? = null,
+        prepareCommit: () -> Unit = {},
         commit: (String) -> Boolean,
     ): String? {
-        reconcilePersistence()
-        if (!allowed() || !contextCurrent() || !dataGeneration.isCurrent(resultDataGeneration)) return null
-        if (displayedResult != null && displayedResult != result) return null
+        val source = result ?: return null
+        val token = generation.get()
+        if (!insertionCurrent(token)) return null
+        if (displayedResult != null && displayedResult != source) return null
         if (selectedSections != null && selectedSections.isEmpty()) return null
         // Reasoning is presentation-only and can never be inserted.
-        val source = result
-        val insertable = when {
-            source == null -> null
-            selectedSections == null -> source
-            else -> AiResultSections.select(source, selectedSections)
-        } ?: return null
-        val token = generation.get()
-        // Reserve the result during the editor callback, including reentrant callbacks.
+        val insertable = if (selectedSections == null) source else AiResultSections.select(source, selectedSections) ?: return null
+        // Resetting composition can reenter the workbench before the actual editor write.
         result = null
+        prepareCommit()
+        if (!insertionCurrent(token)) return null
         if (commit(insertable)) return insertable
-        if (generation.get() == token && dataGeneration.isCurrent(resultDataGeneration) && allowed() && contextCurrent()) {
-            result = source
-        }
+        if (insertionCurrent(token)) result = source
         return null
+    }
+
+    private fun insertionCurrent(token: Long): Boolean {
+        if (generation.get() != token) return false
+        reconcilePersistence()
+        if (generation.get() != token) return false
+        // Model removal revokes availability before the main thread receives its refresh.
+        if (dataGeneration.isCurrent(resultDataGeneration) && allowed() && contextCurrent() &&
+            (!localMode || canSubmitLocal)) return true
+        stop()
+        return false
     }
 
     private fun complete(input: String, previous: AiConversation?, text: String,
