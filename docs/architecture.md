@@ -433,8 +433,11 @@ target can cancel it. `ZeroInputView` signals panel and draft transitions, and
 target while editing is paused. When this target changes, it cancels held
 keys and keyboard touches through the same view. Rendering another update
 for the same editable field leaves repeat intact.
-Only a fresh press can start editing a new target. The service keeps the
-existing Android handling for system credential prompts.
+Only a fresh press can start editing a new target. Main and numeric keypad
+Enter use the same action but retain distinct physical press records.
+Isolated drafts consume unsupported editing keys, including Insert, Clear
+and dedicated Cut, Copy and Paste keys. Outside drafts these shortcuts stay
+with the host. System credential prompts retain Android's key handling.
 
 Expression search labels are explicit internal edit targets. `app/input/LocalDraftInput`
 owns an independent bounded conversion session, shared as an implementation with

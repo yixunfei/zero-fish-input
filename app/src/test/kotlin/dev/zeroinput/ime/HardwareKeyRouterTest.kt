@@ -102,6 +102,43 @@ class HardwareKeyRouterTest {
         assertTrue(actions.isEmpty())
     }
 
+    @Test fun keypadEnterFollowsEnterPolicyAndCannotRepeatIntoAnotherEditor() {
+        val enter = key(KeyEvent.KEYCODE_NUMPAD_ENTER)
+        assertTrue(down(enter, isolated = true))
+        assertEquals(listOf(KeyboardAction.Enter), actions)
+        router.cancel()
+        assertTrue(down(repeat(enter)))
+        assertEquals(Release.CONSUME, up(enter))
+        assertEquals(1, actions.size)
+        assertTrue(down(enter))
+        assertEquals(Release.CONSUME, up(enter))
+        assertEquals(listOf(KeyboardAction.Enter, KeyboardAction.Enter), actions)
+        assertFalse(down(enter, bound = false))
+        assertTrue(down(enter, bound = false, isolated = true))
+        assertEquals(Release.CONSUME, up(enter))
+        assertEquals(2, actions.size)
+    }
+
+    @Test fun editingShortcutsStayInTheDraftWithoutTriggeringActionsOrLeakingRepeats() {
+        val shortcuts = listOf(
+            key(KeyEvent.KEYCODE_CUT), key(KeyEvent.KEYCODE_COPY), key(KeyEvent.KEYCODE_PASTE),
+            key(KeyEvent.KEYCODE_CLEAR), key(KeyEvent.KEYCODE_INSERT, meta = KeyEvent.META_SHIFT_ON),
+            key(KeyEvent.KEYCODE_INSERT, meta = KeyEvent.META_CTRL_ON),
+            key(KeyEvent.KEYCODE_NUMPAD_ENTER, meta = KeyEvent.META_CTRL_ON),
+        )
+        for (shortcut in shortcuts) {
+            assertFalse(down(shortcut))
+            assertEquals(Release.DELEGATE, up(shortcut))
+            for (bound in listOf(true, false)) {
+                assertTrue(down(shortcut, bound = bound, isolated = true))
+                router.cancel()
+                assertTrue(down(repeat(shortcut)))
+                assertEquals(Release.CONSUME, up(shortcut))
+            }
+        }
+        assertTrue(actions.isEmpty())
+    }
+
     @Test fun backRequiresActiveTrackedUncancelledReleaseInTheOriginalPanel() {
         val back = key(KeyEvent.KEYCODE_BACK)
         assertFalse(down(back))

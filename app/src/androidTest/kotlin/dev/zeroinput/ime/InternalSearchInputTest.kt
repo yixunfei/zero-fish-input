@@ -169,6 +169,45 @@ class InternalSearchInputTest {
 
     private fun getSearchHint() = checkNotNull(panel()).context.getString(UiR.string.expression_search_hint)
 
+    @Test fun keypadEnterCommitsTheSearchSpellingWithoutReachingTheHost() = withEditor { activity ->
+        openExpressions()
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
+        await { panel()?.isSearchEditing == true }
+        var hostKeys = 0
+        onMain {
+            activity.editor.setOnKeyListener { _, code, _ ->
+                if (code == KeyEvent.KEYCODE_NUMPAD_ENTER) hostKeys++
+                false
+            }
+        }
+        shell("input keyevent KEYCODE_N KEYCODE_I KEYCODE_NUMPAD_ENTER")
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, hostKeys)
+            assertTrue(activity.editorActions.isEmpty())
+            assertTrue(activity.editor.text.isEmpty())
+            assertEquals("ni", (labelled(UiR.string.expression_search_input) as TextView).text.toString())
+        }
+    }
+
+    @Test fun dedicatedEditingKeysAreConsumedInSearchEvenAcrossExit() = withEditor { activity ->
+        openExpressions()
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
+        await { panel()?.isSearchEditing == true }
+        onMain {
+            val ime = inputService()
+            val presses = listOf(KeyEvent.KEYCODE_CUT, KeyEvent.KEYCODE_COPY, KeyEvent.KEYCODE_PASTE,
+                KeyEvent.KEYCODE_CLEAR, KeyEvent.KEYCODE_INSERT).map(::physicalKey)
+            for (press in presses) assertTrue(ime.onKeyDown(press.keyCode, press))
+            assertTrue(checkNotNull(panel()).navigateBack())
+            for (press in presses) {
+                assertTrue(ime.onKeyDown(press.keyCode, KeyEvent.changeTimeRepeat(press, SystemClock.uptimeMillis(), 1)))
+                assertTrue(ime.onKeyUp(press.keyCode, KeyEvent.changeAction(press, KeyEvent.ACTION_UP)))
+            }
+            assertTrue(activity.editor.text.isEmpty())
+        }
+    }
+
     @Test fun hardwareKeysEditOnlyTheSearchDraft() = withEditor { activity ->
         openExpressions()
         DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }

@@ -308,7 +308,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   The workspace cancels keyboard gestures when its editable target changes.
   The IME retires held hardware keys on these transitions
   and consumes matching repeats and releases without dispatching another edit.
-  A repeat without an owned press cannot start an edit. Up to 16 press records
+  A repeat without an owned press cannot start an edit. A numeric keypad
+  Enter routed to the host could submit the underlying form during draft input.
+  It follows the same draft routing as the main Enter key. Isolated drafts
+  consume dedicated editing shortcuts even when the connection is missing,
+  without reading or writing the clipboard. Up to 16 press records
   hold device ID, key code, down time and routing flags in memory. A matching
   release or replacement down removes the record. Lost releases cannot grow
   the list beyond its limit. The router keeps no text, event objects, views or

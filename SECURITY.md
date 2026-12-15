@@ -126,6 +126,8 @@ rejected; Backspace at offset zero cannot delete external editor text. Sensitive
 sessions expose no composition editing; AI/search drafts remain independent.
 Hardware key repeat stops when a draft closes or the editor restarts. Holding
 Backspace in search cannot continue deleting in the host editor after exit.
+During draft editing, both Enter keys target the draft. The IME consumes
+dedicated Cut, Copy and Paste keys without accessing the clipboard.
 Switching fields in the steganography panel also cancels held keys and pending
 keyboard touches so they cannot type into the public text field.
 

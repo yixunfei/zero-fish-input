@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -123,6 +124,22 @@ class ChineseInputAvailabilityTest {
             await { candidate() != null }
             onMain { checkNotNull(candidate()).performClick() }
             await { activity.editor.text.toString() == "你好" }
+        }
+    }
+
+    @Test fun keypadEnterCommitsTheRawSpellingBeforeSendingANewline() {
+        withEditor(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE) { activity ->
+            typePinyin()
+            await { BaseInputConnection.getComposingSpanStart(activity.editor.text) == 0 }
+            shell("input keyevent KEYCODE_NUMPAD_ENTER")
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertTrue(activity.editor.text.toString() == "nihao")
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(activity.editor.text))
+                assertTrue(activity.editorActions.isEmpty())
+            }
+            shell("input keyevent KEYCODE_NUMPAD_ENTER")
+            await { activity.editor.text.toString() == "nihao\n" }
         }
     }
 

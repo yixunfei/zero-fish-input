@@ -77,14 +77,16 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
     }
 
     private fun isEditingKey(event: KeyEvent) = when (event.keyCode) {
-        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL,
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_CLEAR,
+        KeyEvent.KEYCODE_CUT, KeyEvent.KEYCODE_COPY, KeyEvent.KEYCODE_PASTE, KeyEvent.KEYCODE_INSERT,
         KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_SPACE -> true
         else -> event.isPrintingKey
     }
 
     private fun actionFor(event: KeyEvent): KeyboardAction? = when (event.keyCode) {
         KeyEvent.KEYCODE_DEL -> KeyboardAction.Backspace
-        KeyEvent.KEYCODE_ENTER -> KeyboardAction.Enter
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> KeyboardAction.Enter
         KeyEvent.KEYCODE_SPACE -> KeyboardAction.Space
         else -> event.unicodeChar.takeIf {
             Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF && !Character.isISOControl(it)
