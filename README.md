@@ -175,7 +175,7 @@ python -B tools/prepare-handwriting-stroke-model.py
 
 测试包输出至 `app/build/outputs/test-apk/`。设备验收用法见 [贡献指南](CONTRIBUTING.md)。如需自行构建轻量版，参阅 [公开资源与 full/lite 包](tools/resources/README.md)。本地 Release 构建需要 `-PrequireRime=true`，默认保持未签名。
 
-需要更小的 Release APK 时，可在签名前按需重压缩。ARM64 轻量包运行 `./tools/package-compact-release.ps1 -Bundle lite`。完整包的实测大小、限额参数和两种包的验证方式见 [包体专项分析](docs/apk-size-optimization.md)。
+如需在签名前缩小 ARM64 Release 包，可运行 `./tools/package-compact-release.ps1 -Bundle full`，轻量包将 `full` 换成 `lite`。脚本会检查重压缩后的包名、测试和调试标记、资源内容、对齐与大小。输出仍需正式签名。实测大小和限额参数见[包体专项分析](docs/apk-size-optimization.md)。
 
 ## 项目资料
 

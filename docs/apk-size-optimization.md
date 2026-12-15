@@ -1,8 +1,33 @@
 # APK size optimization
 
+## Compact ARM64 Release, 2026-12-16
+
+The compact build now passes `-Pandroid.injected.testOnly=false` alongside
+the ABI selection. Earlier single-ABI builds could carry `android:testOnly="true"`
+even for Release. Recompression preserved that flag along with the rest of the
+manifest. Rebuild those APKs before signing.
+
+The script uses Build Tools 36.0.0 `aapt2` to check the final manifest for the
+`dev.zeroinput.ime` application. Both `testOnly` and `debuggable` must be
+absent or explicitly false. The alignment, content and physical size checks
+still run before the script returns the unsigned APK path.
+
+Both 0.8.0 builds below used ARM64 alone with native Rime required.
+The full package has 416,607 bytes left under the 80,000,000-byte target
+before signing. Measure the signed APK again before distribution.
+
+| ARM64 Release | Gradle bytes | Repacked bytes | Bytes saved | Entries compared |
+| --- | ---: | ---: | ---: | ---: |
+| Full | 80,401,709 | 79,583,393 | 818,316 | 4,912 |
+| Lite | 68,381,676 | 67,852,448 | 529,228 | 4,910 |
+
+Each comparison checked entry order, names, storage methods, uncompressed
+lengths and SHA-256 digests. All 36 bundled license and source notices
+matched the repository files in both APKs.
+
 ## Optional local models, 2026-12-14
 
-The full ARM64 unsigned Release measures **79,577,345 bytes** after
+The full ARM64 unsigned Release measured **79,577,345 bytes** after
 recompression, 422,655 bytes below the 80,000,000-byte target.
 Run the following command from the repository root before signing.
 

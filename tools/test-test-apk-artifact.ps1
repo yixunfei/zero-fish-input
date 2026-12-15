@@ -22,6 +22,21 @@ function Assert-Rejected([scriptblock]$Action) {
 }
 
 try {
+    $package = '    A: package="dev.zeroinput.ime" (Raw: "dev.zeroinput.ime")'
+    $application = '      E: application (line=57)'
+    $manifest = @($package, $application)
+    Assert-ReleaseApkManifest $manifest
+    Assert-Rejected { Assert-ReleaseApkManifest @($package) }
+    Assert-Rejected { Assert-ReleaseApkManifest @('A: package="dev.zeroinput.ime.debug"', $application) }
+    foreach ($flag in @('testOnly(0x01010272)', 'debuggable(0x0101000f)')) {
+        $prefix = "        A: http://schemas.android.com/apk/res/android:$flag="
+        Assert-ReleaseApkManifest ($manifest + "${prefix}false")
+        Assert-Rejected { Assert-ReleaseApkManifest ($manifest + "${prefix}true") }
+        Assert-Rejected { Assert-ReleaseApkManifest ($manifest + "${prefix}@0x7f010001") }
+        Assert-Rejected { Assert-ReleaseApkManifest ($manifest + "${prefix}false" + "${prefix}true") }
+    }
+    Write-Output 'PASS: release package identity and packaged testOnly/debuggable flags checked.'
+
     $element = @{ filters = @(@{ filterType = 'ABI'; value = 'arm64-v8a' }); outputFile = 'app.apk' }
     Write-FixtureMetadata $oldDirectory @($element)
     Set-Content (Join-Path $oldDirectory 'app.apk') 'stale'

@@ -13,11 +13,14 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $SdkRoot) { $SdkRoot = $env:ANDROID_HOME }
 if (-not $SdkRoot) { throw 'Specify the Android SDK with -SdkRoot or ANDROID_SDK_ROOT.' }
 $zipalign = Join-Path $SdkRoot 'build-tools/36.0.0/zipalign.exe'
+$aapt2 = Join-Path $SdkRoot 'build-tools/36.0.0/aapt2.exe'
 if (-not (Test-Path -LiteralPath $zipalign -PathType Leaf)) { throw "Missing $zipalign" }
+if (-not (Test-Path -LiteralPath $aapt2 -PathType Leaf)) { throw "Missing $aapt2" }
 
 Push-Location $root
 try {
-    & ./gradlew.bat :app:assembleRelease --no-parallel -PrequireRime=true "-PresourceBundle=$Bundle" "-Pandroid.injected.build.abi=$Abi"
+    & ./gradlew.bat :app:assembleRelease --no-parallel -PrequireRime=true "-PresourceBundle=$Bundle" `
+        "-Pandroid.injected.build.abi=$Abi" "-Pandroid.injected.testOnly=false"
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     $artifact = Resolve-TestApkArtifact -RepositoryRoot $root -Abi $Abi -Variant release
     if (-not $artifact.Path.EndsWith('-unsigned.apk')) { throw 'Expected the unsigned Gradle release output.' }
@@ -28,6 +31,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'APK recompression failed.' }
     & $zipalign -c -P 16 4 $apk
     if ($LASTEXITCODE -ne 0) { throw 'APK alignment failed.' }
+    $manifestTree = @(& $aapt2 dump xmltree --file AndroidManifest.xml $apk)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read the repacked AndroidManifest.xml.' }
+    Assert-ReleaseApkManifest -ManifestTree $manifestTree
     & python tools/resources/verify-apk.py $Bundle $apk --abis $Abi --same-payload-as $artifact.Path
     if ($LASTEXITCODE -ne 0) { throw 'Repacked APK contents failed verification.' }
     & python tools/resources/apk_size.py $apk --max-bytes $MaxApkBytes --report (Join-Path $run.FullName 'APK-SIZE.json')

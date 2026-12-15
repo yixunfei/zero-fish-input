@@ -1,5 +1,23 @@
 Set-StrictMode -Version Latest
 
+function Assert-ReleaseApkManifest {
+    param([Parameter(Mandatory = $true)][string[]]$ManifestTree)
+
+    # Check the packaged manifest, since ABI injection can change it after merging.
+    $packages = @($ManifestTree -cmatch '^\s*A: package=')
+    $applications = @($ManifestTree -cmatch '^\s*E: application\s')
+    if ($packages.Count -ne 1 -or $packages[0] -cnotmatch '^\s*A: package="dev\.zeroinput\.ime"(?:\s|$)' -or
+        $applications.Count -ne 1) {
+        throw 'Expected the ZeroInput release application in the APK manifest.'
+    }
+    foreach ($attribute in @('testOnly', 'debuggable')) {
+        $flags = @($ManifestTree -cmatch "^\s*A: [^\s=]+:${attribute}\b")
+        if ($flags.Count -gt 1 -or ($flags.Count -eq 1 -and $flags[0] -cnotmatch '=false\s*$')) {
+            throw "Release APK must omit android:$attribute or set it to false."
+        }
+    }
+}
+
 function Reset-TestApkPackaging {
     param([Parameter(Mandatory = $true)][string]$RepositoryRoot)
 
