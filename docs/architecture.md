@@ -877,10 +877,13 @@ Literal digits from the symbols page finish composition before direct
 commit, so they cannot accidentally become nine-key spelling codes.
 When a symbol follows a highlighted candidate, the controller verifies its
 page and identity before calling `InputEngine.selectCandidateBeforeSymbol`.
-The built-in English engine omits its automatic word space in this path.
-An explicit selection still adds a space. Other engines use their ordinary
-selection behavior. A rejected word stops the symbol and freezes only the
-word for recovery.
+English keeps the exact spelling highlighted ahead of ranked completions
+and personal shortcuts. If paging evicts the original row, the controller
+offers the spelling without revisiting the evicted page. Space commits the
+typed spelling and a space. Punctuation preserves the spelling without
+adding a space. Only an explicit selection expands a completion or shortcut,
+including those in English language packs. Selecting a built-in English
+word still adds a space. A rejected word stops the following symbol.
 
 Keyboard rows allocate cumulative pixel boundaries across the full available
 width. Rectangular keys dispatch on release in the current event, support
@@ -897,8 +900,8 @@ privacy decisions. The controller and UI use the same Enter policy, including
 continues to decide whether suggestions and personalization are allowed.
 When a Chinese or English composition is active, Enter commits its raw input
 without performing the editor action. Only Enter with no active composition
-sends a newline or performs the editor action. Space and explicit candidate
-selection retain candidate conversion. The editor adapter registers expected
+sends a newline or performs the editor action. Chinese Space and explicit
+candidate selection retain candidate conversion. The editor adapter registers expected
 selection and composing-span updates before platform calls, so synchronous
 callbacks and delayed acknowledgements cannot discard a subsequent key.
 

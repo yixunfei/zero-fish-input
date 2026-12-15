@@ -45,6 +45,7 @@ private class LanguagePackInputEngine(
     private var input = ""
     private var currentSnapshot = EngineSnapshot.Empty
     private var candidatesAllowed = true
+    private val english = InputLanguage.ENGLISH in descriptor.languages
 
     override val snapshot: EngineSnapshot
         get() = currentSnapshot
@@ -109,7 +110,7 @@ private class LanguagePackInputEngine(
     }
 
     private fun commitBest(suffix: String): EngineUpdate {
-        val value = currentSnapshot.candidates.firstOrNull()?.text ?: input
+        val value = if (english) input else currentSnapshot.candidates.firstOrNull()?.text ?: input
         input = ""
         currentSnapshot = EngineSnapshot.Empty
         return EngineUpdate(currentSnapshot, committedText = value + suffix)
@@ -118,9 +119,12 @@ private class LanguagePackInputEngine(
     private fun createSnapshot(): EngineSnapshot {
         if (input.isEmpty()) return EngineSnapshot.Empty
         if (!candidatesAllowed) return EngineSnapshot(rawInput = input, composition = input)
-        val candidates = dictionary.find(input.lowercase())
-            .mapIndexed { index, value -> Candidate("pack:$index:$value", value) }
-            .toList()
+        val candidates = buildList {
+            if (english) add(Candidate("pack:literal:$input", input))
+            dictionary.find(input.lowercase()).forEachIndexed { index, value ->
+                if (!english || value != input) add(Candidate("pack:$index:$value", value))
+            }
+        }
         return EngineSnapshot(input, input, candidates)
     }
 

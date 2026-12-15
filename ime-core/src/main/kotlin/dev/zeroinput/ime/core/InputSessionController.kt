@@ -188,7 +188,8 @@ class InputSessionController(
                         commitUnconsumedKey(activeEngine, state.snapshot, state.snapshot, " ")
                         return
                     }
-                    if (state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() &&
+                    // English Space finishes the spelling, even when browsing a later page.
+                    if (language != InputLanguage.ENGLISH && state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() &&
                         (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight())) {
                         selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = implicitLearningAllowed())
                     } else handleKey(activeEngine, EngineKey.Space, allowLearning = implicitLearningAllowed())
@@ -929,6 +930,12 @@ class InputSessionController(
     ): Boolean {
         val revision = editRevision
         when (val route = routes.getOrNull(visibleIndex)) {
+            CandidateRoute.EnglishSpelling -> {
+                // The original engine page was evicted. Never select its former index on another page.
+                if (beforeSymbol) {
+                    if (!handleEnter(activeEngine, allowLearning = learn)) return false
+                } else handleKey(activeEngine, EngineKey.Space, allowLearning = learn)
+            }
             is CandidateRoute.Engine -> {
                 // Use the last published state rather than the adapter's
                 // mutable property; native adapters may expose a stale
@@ -1042,7 +1049,10 @@ class InputSessionController(
         if (composed.isComposing) associations.hide()
         val associated = if (!composed.isComposing && composed.candidates.isEmpty() && associations.candidates.isNotEmpty())
             composed.copy(candidates = associations.candidates) else composed
-        val unranked = withKaomoji(associated)
+        val unranked = when (language) {
+            InputLanguage.ENGLISH -> withEnglishSpelling(associated)
+            InputLanguage.CHINESE -> withKaomoji(associated)
+        }
         // Only a personal-data refresh may retain a model winner. New personal
         // priority, dictionary edits, browsing or privacy restrictions take precedence.
         val winner = state.snapshot.candidates.firstOrNull()?.id?.takeIf {
@@ -1069,8 +1079,20 @@ class InputSessionController(
         recoverable { onStateChanged(state) }
     }
 
+    private fun withEnglishSpelling(snapshot: EngineSnapshot): EngineSnapshot {
+        if (!privacy.predictionsAllowed || snapshot.rawInput.isEmpty() || snapshot.candidates.isEmpty()) return snapshot
+        val typed = snapshot.rawInput
+        val literal = snapshot.candidates.firstOrNull { it.text == typed && candidateWindow.route(it.id) != null }
+        if (literal === snapshot.candidates.first() && snapshot.highlightedIndex == 0) return snapshot
+        val rows = buildList {
+            add(literal ?: Candidate("spelling:$typed", typed))
+            snapshot.candidates.filterTo(this) { it.text != typed }
+        }
+        return snapshot.copy(candidates = rows, highlightedIndex = 0)
+    }
+
     private fun withKaomoji(snapshot: EngineSnapshot): EngineSnapshot {
-        if (language != InputLanguage.CHINESE || languagePackKey != null || !snapshot.isComposing ||
+        if (languagePackKey != null || !snapshot.isComposing ||
             !privacy.suggestionsAllowed || engine?.descriptor?.id != "rime.luna-pinyin") return snapshot
         val input = snapshot.rawInput
         if (input.length !in 2..32 || input.any { it !in 'a'..'z' }) return snapshot
@@ -1148,7 +1170,9 @@ class InputSessionController(
 
     private fun rebuildRoutes(snapshot: EngineSnapshot) {
         routes = snapshot.candidates.map { candidate ->
-            if (candidate.kind == CandidateKind.NEXT_WORD) {
+            if (language == InputLanguage.ENGLISH && candidate.id.startsWith("spelling:")) {
+                CandidateRoute.EnglishSpelling
+            } else if (candidate.kind == CandidateKind.NEXT_WORD) {
                 CandidateRoute.Association(candidate.id)
             } else if (candidate.id.startsWith("kaomoji:")) {
                 val id = candidate.id.removePrefix("kaomoji:")
@@ -1227,6 +1251,7 @@ class InputSessionController(
     }
 
     private sealed interface CandidateRoute {
+        data object EnglishSpelling : CandidateRoute
         data class Engine(val reference: CandidateWindow.Route) : CandidateRoute
 
         data class Personal(val id: String, val text: String, val input: String) : CandidateRoute

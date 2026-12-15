@@ -27,7 +27,34 @@ class LanguagePackEngineTest {
                     }
                     assertEquals(shortcut, engine.snapshot.composition)
                     assertFalse(engine.acceptsCompositionCharacter('!'))
-                    assertEquals(candidate + "!", engine.handle(EngineKey.Character("!")).committedText)
+                    assertEquals(shortcut + "!", engine.handle(EngineKey.Character("!")).committedText)
+                    shortcut.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    val row = engine.snapshot.candidates.indexOfFirst { it.text == candidate }
+                    assertTrue(row > 0)
+                    assertEquals(candidate, engine.selectCandidate(row).committedText)
+                }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun englishPackKeepsOriginalCaseAndExpandsOnlyExplicitSelections() {
+        val directory = Files.createTempDirectory("pack-english").toFile()
+        try {
+            val file = File(directory, "test.txt").apply { writeText("hel\thello\nhel\thel\n") }
+            val manifest = LanguagePackManifest(1, "english", "English", "en-US", "1", "english",
+                listOf(LanguagePackFile(file.name, sha256(file), file.length())))
+            LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.ENGLISH, false, false, null))
+                for (typed in listOf("Hel", "HEL", "hel")) {
+                    fun type() = typed.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    type()
+                    assertEquals(typed, engine.snapshot.candidates.first().text)
+                    assertEquals(1, engine.snapshot.candidates.count { it.text == typed })
+                    assertEquals("$typed ", engine.handle(EngineKey.Space).committedText)
+                    type()
+                    assertEquals("$typed.", engine.handle(EngineKey.Character(".")).committedText)
+                    type()
+                    assertEquals("hello", engine.selectCandidate(1).committedText)
                 }
             }
         } finally { directory.deleteRecursively() }
