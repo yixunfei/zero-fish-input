@@ -78,6 +78,23 @@ class RgiEmojiTest {
         assertEquals(2, dev.zeroinput.ime.input.UnicodeDeletionBoundary.precedingLength("🇨🇳 🇨"))
     }
 
+    @Test fun replacementSpansCannotSplitAnyBundledEmojiBeforeALabel() {
+        val drawable = android.graphics.drawable.ColorDrawable(Color.BLUE)
+        for (entry in EmojiCatalog.entries) {
+            if (entry.artworkKey == null || entry.isComponent) continue
+            val value = entry.value
+            var offset = Character.charCount(value.codePointAt(0))
+            while (offset < value.length) {
+                val text = android.text.SpannableString("前$value[笑]")
+                text.setSpan(android.text.style.ImageSpan(drawable), 1 + offset, text.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                assertNull("Unsafe boundary in public emoji ${entry.artworkKey} at $offset",
+                    dev.zeroinput.ime.input.UnicodeDeletionBoundary.editorDeletion(text, text.length))
+                offset += Character.charCount(value.codePointAt(offset))
+            }
+        }
+    }
+
     @Test fun preparedPublicCatalogHasEveryRgiSequenceAndComponent() {
         assertTrue(EmojiCatalog.isReady)
         assertEquals("18.0", EmojiCatalog.unicodeVersion)

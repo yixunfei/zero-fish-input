@@ -603,6 +603,9 @@ authorize deletion of multiple characters. The keyboard delegates one Delete
 gesture to the editor if it receives no text, an oversized reply, or a character
 it detects was cut at the deletion boundary. It skips the contents of oversized
 replies. A short response alone cannot establish where a replacement span begins.
+If a span splits a detected character or the visible text cannot establish
+flag pairing at its start, the keyboard leaves deletion to the editor.
+It does not retry a rejected gesture with a guessed character count.
 Editors that omit boundaries or ignore Delete may still require another press.
 Cursor text is never retained or used for learning.
 

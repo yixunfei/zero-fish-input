@@ -1977,6 +1977,10 @@ boundary splits a surrogate pair or the visible suffix lacks its base character.
 An editor reply longer than the acknowledged cursor offset is rejected before
 copying the text. A clipped joiner with no preceding base cannot authorize
 deletion of just the final pictograph of a compound emoji.
+A replacement span that starts inside a grapheme or a bundled emoji sequence
+cannot authorize partial deletion. The same applies if a clipped run of
+regional indicators leaves flag pairing unknown at the start of the span.
+In both cases the editor receives one Delete gesture without a guessed retry.
 A host can truncate even a short result. A replacement
 span at its left edge requires a window shorter than the limit and an acknowledged
 cursor position equal to its length before it can expand deletion. No cursor

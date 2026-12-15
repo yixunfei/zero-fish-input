@@ -218,6 +218,34 @@ class AndroidEditorConnectionTest {
         org.junit.Assert.assertFalse(adapter.reopenCommittedText("fixture "))
     }
 
+    @Test fun partialImageSpanDelegatesOneGestureWithoutGuessingADeletionLength() = onMain {
+        for ((left, right) in listOf("e" to "\u0301", "👩‍" to "🚀", "👍" to "🏽[笑]", "🇨" to "🇳")) {
+            for (accept in listOf(true, false)) {
+                val prefix = "前$left"
+                val value = prefix + right + "后"
+                val editor = editor(value)
+                val cursor = value.length - 1
+                val drawable = android.graphics.drawable.ColorDrawable(android.graphics.Color.BLUE)
+                editor.text.setSpan(android.text.style.ImageSpan(drawable), prefix.length, cursor,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                editor.setSelection(cursor)
+                val keys = mutableListOf<Int>()
+                val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+                    override fun sendKeyEvent(event: KeyEvent): Boolean {
+                        assertEquals(KeyEvent.KEYCODE_DEL, event.keyCode)
+                        keys += event.action
+                        return accept
+                    }
+                }
+                AndroidEditorConnection(cursor, cursor) { connection }.deleteBeforeCursor()
+                assertEquals(value, editor.text.toString())
+                assertEquals(cursor, editor.selectionStart)
+                val expected = if (accept) listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP) else listOf(KeyEvent.ACTION_DOWN)
+                assertEquals(expected, keys)
+            }
+        }
+    }
+
     @Test fun backspaceDeletesAnEditorProvidedImageSpanAsOneUnit() = onMain {
         val drawable = android.graphics.drawable.ColorDrawable(android.graphics.Color.BLUE).apply { setBounds(0, 0, 20, 20) }
         for (prefix in listOf("", "a")) {

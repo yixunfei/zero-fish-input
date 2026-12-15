@@ -1628,8 +1628,13 @@ Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
 replacement spans with a known left boundary can be deleted as one unit. A span
 starting at offset zero needs a short window whose length matches the acknowledged
 cursor position. The adapter examines at most 64 overlapping replacement spans.
-Beyond that limit it uses the ordinary grapheme boundary. A label-like suffix
-can request a host Delete key with a one-character fallback on explicit rejection.
+Beyond that limit it uses the ordinary grapheme boundary.
+The chosen span must begin at a grapheme boundary. For newer emoji, the
+bundled suffix matcher also checks sequences crossing the span start, even
+when the span includes a trailing label. A split character or uncertain flag
+pairing delegates one Delete gesture to the editor without a length fallback.
+A label-like suffix can request a host Delete key with a one-character fallback
+on explicit rejection.
 For missing, empty or oversized responses, a split surrogate pair or an exposed
 combining mark with a missing base, only the host may determine what to delete.
 The same applies when the response exceeds the acknowledged cursor offset or

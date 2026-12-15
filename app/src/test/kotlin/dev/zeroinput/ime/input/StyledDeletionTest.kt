@@ -15,6 +15,34 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StyledDeletionTest {
+    @Test fun replacementCannotStartInsideAGraphemeEvenWhenItCoversMoreText() {
+        for ((left, right) in listOf("e" to "\u0301", "👍" to "🏽", "👩‍" to "🚀",
+            "❤" to "\uFE0F", "1" to "\u20E3", "🇨" to "🇳", "\r" to "\n")) {
+            for (tail in listOf("", "[笑]")) {
+                val prefix = "前$left"
+                val text = SpannableString(prefix + right + tail)
+                text.setSpan(icon(), prefix.length, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, text.length))
+            }
+        }
+    }
+
+    @Test fun completeReplacementCanFollowAnotherEmojiOrACompleteFlag() {
+        for ((prefix, label) in listOf("前👩‍🚀" to "👍🏽", "前🇨🇳" to "🇨🇳", "e\u0301" to "[笑]")) {
+            val text = SpannableString(prefix + label)
+            text.setSpan(icon(), prefix.length, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            assertEquals(label.length, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+        }
+    }
+
+    @Test fun truncatedFlagRunDoesNotEstablishAReplacementBoundary() {
+        val text = SpannableString("🇨🇳🇨🇳")
+        text.setSpan(icon(), 4, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, text.length + 2))
+        assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, null))
+        assertEquals(4, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+    }
+
     @Test fun overlappingReplacementsCannotForceAnUnboundedScanOrSplitAnEmoji() {
         val text = SpannableString("a🙂")
         repeat(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT + 1) {

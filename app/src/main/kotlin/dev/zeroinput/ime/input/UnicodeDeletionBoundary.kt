@@ -4,6 +4,7 @@ import android.icu.text.BreakIterator
 import android.text.Spanned
 import android.text.style.ReplacementSpan
 import dev.zeroinput.ime.ui.EmojiCatalog
+import java.nio.CharBuffer
 import java.util.Locale
 
 /** Bounded cursor-local grapheme deletion; the bundled RGI trie covers newer emoji than system ICU. */
@@ -53,6 +54,7 @@ internal object UnicodeDeletionBoundary {
         }
     }
 
+    /** Zero means a replacement span has no safe deletion boundary. */
     fun precedingLength(value: CharSequence, mayBeTruncated: Boolean = false): Int =
         precedingLength(value, value.toString(), mayBeTruncated)
 
@@ -71,9 +73,34 @@ internal object UnicodeDeletionBoundary {
         return if (earliest < end) end - earliest else null
     }
 
+    private fun isReplacementBoundary(text: String, start: Int, mayBeTruncated: Boolean): Boolean {
+        if (start == 0) return true
+        if (text[start].isLowSurrogate()) return false
+        val first = text.codePointAt(start)
+        if (mayBeTruncated && isRegionalIndicator(first) && startsWithIndicatorRun(text, start)) return false
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+        iterator.setText(text)
+        if (!iterator.isBoundary(start)) return false
+        // Older ICU versions can split newer joined or skin-tone sequences. Check
+        // possible emoji endings even when a label follows inside the same span.
+        if (text[start - 1] == '\u200D' || continuesCluster(first)) {
+            val prefix = CharBuffer.wrap(text)
+            val limit = minOf(text.length, start + EmojiCatalog.maximumEmojiUtf16Length - 1)
+            var end = start
+            while (end < limit) {
+                end += Character.charCount(text.codePointAt(end))
+                prefix.limit(end)
+                if (EmojiCatalog.longestEmojiSuffixLength(prefix) > end - start) return false
+            }
+        }
+        return true
+    }
+
     private fun precedingLength(value: CharSequence, text: String, mayBeTruncated: Boolean): Int {
         if (text.isEmpty()) return 1
-        if (value is Spanned) replacementLength(value, text.length, mayBeTruncated)?.let { return it }
+        if (value is Spanned) replacementLength(value, text.length, mayBeTruncated)?.let {
+            return if (isReplacementBoundary(text, text.length - it, mayBeTruncated)) it else 0
+        }
         val last = text.last()
         if (last.code in 0x20..0x7e && (text.length < 2 || text[text.lastIndex - 1] != '\r')) return 1
         val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
@@ -85,12 +112,20 @@ internal object UnicodeDeletionBoundary {
         if (isRegionalIndicator(text.codePointBefore(text.length))) {
             // The host can end the window inside a run or inside its first surrogate pair.
             // In that case at most one code point can be removed without risking the previous flag.
-            val start = if (text[0] in '\uDDE6'..'\uDDFF') 1 else 0
-            if (mayBeTruncated && text.codePoints().skip(start.toLong()).allMatch(::isRegionalIndicator)) return 2
+            if (mayBeTruncated && startsWithIndicatorRun(text, text.length)) return 2
             return platformLength.coerceAtLeast(1)
         }
         val emojiLength = EmojiCatalog.longestEmojiSuffixLength(text)
         return maxOf(platformLength, emojiLength, 1).coerceAtMost(text.length)
+    }
+
+    private fun startsWithIndicatorRun(text: String, end: Int): Boolean {
+        var index = if (text[0] in '\uDDE6'..'\uDDFF') 1 else 0
+        while (index < end) {
+            if (!isRegionalIndicator(text.codePointAt(index))) return false
+            index += 2
+        }
+        return true
     }
 
     private fun isRegionalIndicator(codePoint: Int): Boolean = codePoint in 0x1F1E6..0x1F1FF
