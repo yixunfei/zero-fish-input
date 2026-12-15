@@ -131,6 +131,9 @@ The focus-free composition view does not expose clipboard/text menus, save view
 text, or enable autofill/content capture. Stale input and invalid offsets are
 rejected; Backspace at offset zero cannot delete external editor text. Sensitive
 sessions expose no composition editing; AI/search drafts remain independent.
+If the contents of an isolated draft change during submission, the keyboard
+stops that submission. Hiding a private draft also cancels any tap that is
+still waiting for conversion to finish.
 Hardware key repeat stops when a draft closes or the editor restarts. Holding
 Backspace in search cannot continue deleting in the host editor after exit.
 During draft editing, both Enter keys target the draft. The IME consumes

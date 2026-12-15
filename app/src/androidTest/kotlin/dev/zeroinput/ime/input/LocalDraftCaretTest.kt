@@ -9,6 +9,59 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalDraftCaretTest {
+    @Test fun tapCannotMoveTheCaretIntoTextReplacedWhileFinishingPinyin() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        var cursor = DraftCaretUi(0, 0)
+        var replace = false
+        lateinit var draft: LocalDraftInput
+        draft = LocalDraftInput({ graph }, { false }, {}, { _, _, _ -> }, maxChars = 32,
+            renderCaret = {
+                cursor = it
+                if (replace) {
+                    replace = false
+                    draft.replaceCommittedText("new")
+                }
+            })
+        draft.use {
+            draft.start(InputLanguage.CHINESE)
+            draft.appendImported("tail")
+            "nihao".forEach { draft.handle(KeyboardAction.Text(it.toString())) }
+            replace = true
+            draft.handle(KeyboardAction.MoveDraftCaret(1, cursor.revision))
+            assertEquals(3, cursor.offset)
+            draft.handle(KeyboardAction.LiteralText("!"))
+            assertEquals("new!", draft.committedText())
+            draft.handle(KeyboardAction.MoveDraftCaret(1, cursor.revision))
+            draft.handle(KeyboardAction.LiteralText("-"))
+            assertEquals("n-ew!", draft.committedText())
+        }
+    }
+
+    @Test fun remaskingDuringPositioningCannotLeaveTheCaretInTheHiddenPrefix() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        var cursor = DraftCaretUi(0, 0)
+        var hide = false
+        lateinit var draft: LocalDraftInput
+        draft = LocalDraftInput({ graph }, { false }, {}, { _, _, _ ->
+            if (hide) {
+                hide = false
+                draft.togglePrivateDraftVisibility()
+            }
+        }, maxChars = 64, maskCommitted = true, renderCaret = { cursor = it })
+        draft.use {
+            draft.start(InputLanguage.ENGLISH)
+            val fixture = "abcd".repeat(10)
+            draft.appendImported(fixture)
+            draft.togglePrivateDraftVisibility()
+            hide = true
+            draft.handle(KeyboardAction.MoveDraftCaret(2, cursor.revision))
+            assertFalse(draft.showFullPrivateDraft)
+            assertEquals(32, cursor.offset)
+            draft.handle(KeyboardAction.LiteralText("!"))
+            assertTrue(draft.committedText() == fixture + "!")
+        }
+    }
+
     @Test fun literalDigitDoesNotLoseTheLastSlotToAnAutomaticWordSpace() = onMain {
         withDraft(maxChars = 4) { draft, cursor ->
             draft.start(InputLanguage.ENGLISH)

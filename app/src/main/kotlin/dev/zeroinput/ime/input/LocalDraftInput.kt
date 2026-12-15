@@ -33,6 +33,9 @@ internal class LocalDraftInput(
     private val text = StringBuilder(if (maskCommitted) maxChars else 16)
     private var caret = 0
     private var caretRevision = 0L
+    // Conversion renders several times. Only a new edit or masking change supersedes
+    // the operation that requested conversion, even when the controller is reused.
+    private var editRevision = 0L
     private var hiddenPrefix = 0
     private var displayedPrefix = 0
     private var lengthLimitReached = false
@@ -85,6 +88,7 @@ internal class LocalDraftInput(
 
     fun handle(action: KeyboardAction) {
         val input = controller ?: return
+        val revision = ++editRevision
         if (cancelRejectedDirectInput(action == KeyboardAction.Backspace)) return
         val recovering = input.state.commitFailure != null
         when (action) {
@@ -97,10 +101,11 @@ internal class LocalDraftInput(
             KeyboardAction.SelectSyllable -> input.handle(InputCommand.SelectSyllable)
             KeyboardAction.Space -> input.handle(InputCommand.Space)
             KeyboardAction.Enter -> input.handle(InputCommand.Enter)
-            KeyboardAction.SwitchLanguage -> { input.switchLanguage(); prepare() }
+            KeyboardAction.SwitchLanguage -> input.switchLanguage()
             else -> Unit
         }
-        if (controller !== input) return
+        if (revision != editRevision) return
+        if (action == KeyboardAction.SwitchLanguage) prepare()
         if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
         // Editor fallbacks (notably deleting committed text) run after the
         // controller publishes its engine snapshot. Publish the final draft too.
@@ -109,11 +114,12 @@ internal class LocalDraftInput(
     }
 
     fun command(command: InputCommand) {
-        if (cancelRejectedDirectInput(command == InputCommand.Backspace)) return
         val input = controller ?: return
+        val revision = ++editRevision
+        if (cancelRejectedDirectInput(command == InputCommand.Backspace)) return
         val recovering = input.state.commitFailure != null
         input.handle(command)
-        if (controller !== input) return
+        if (revision != editRevision) return
         if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
         emit(input.state)
         resumePreparation()
@@ -151,8 +157,11 @@ internal class LocalDraftInput(
     fun clearComposition(): Boolean {
         val input = controller ?: return false
         val composing = input.state.snapshot.isComposing
-        if (composing) input.reset()
-        if (composing) lengthLimitReached = false
+        if (composing) {
+            editRevision++
+            lengthLimitReached = false
+            input.reset()
+        }
         resumePreparation()
         return composing
     }
@@ -182,6 +191,7 @@ internal class LocalDraftInput(
         }
 
     fun togglePrivateDraftVisibility() {
+        editRevision++
         showFullPrivateDraft = !showFullPrivateDraft
         refreshDisplay()
     }
@@ -192,6 +202,7 @@ internal class LocalDraftInput(
 
     private fun finishComposition(): Boolean {
         val input = controller ?: return false
+        val revision = editRevision
         // Some engines select one syllable at a time. Bound conversion by the
         // draft budget and stop if an engine fails to advance its preedit.
         var remaining = maxChars
@@ -199,17 +210,18 @@ internal class LocalDraftInput(
             val before = input.state.snapshot
             if (before.candidates.isEmpty()) input.handle(InputCommand.Enter)
             else input.handle(InputCommand.SelectCandidate(before.highlightedIndex.coerceIn(before.candidates.indices)))
-            if (controller !== input) return false
+            if (revision != editRevision) return false
             if (lengthLimitReached) break
             if (input.state.snapshot == before) {
                 input.handle(InputCommand.Enter)
                 break
             }
         }
-        if (controller !== input) return false
+        if (revision != editRevision) return false
         emit(input.state)
+        if (revision != editRevision) return false
         resumePreparation()
-        return controller === input && submissionBlockReason == null
+        return revision == editRevision && submissionBlockReason == null
     }
 
     fun committedText(): String = text.toString()
@@ -220,21 +232,26 @@ internal class LocalDraftInput(
         val input = controller ?: return false
         if (value.length > maxChars || !withinByteBudget(value)) return false
         wipeText()
+        val revision = editRevision
         text.append(value)
         caret = text.length
-        input.reset()
-        resumePreparation()
-        return controller === input
+        return resetAfterInsertion(input, revision)
     }
 
     fun appendImported(value: String): Boolean {
         val input = controller ?: return false
         if (value.length > maxChars - text.length || !withinByteBudget(value, text)) return false
+        val revision = ++editRevision
         text.insert(caret, value)
         caret += value.length
+        return resetAfterInsertion(input, revision)
+    }
+
+    private fun resetAfterInsertion(input: InputSessionController, revision: Long): Boolean {
         input.reset()
+        if (revision != editRevision) return false
         resumePreparation()
-        return controller === input
+        return revision == editRevision
     }
 
     /**
@@ -250,16 +267,17 @@ internal class LocalDraftInput(
         val input = controller ?: return false
         if (!dev.zeroinput.ime.core.ChinesePreeditCode.accepts(value)) return appendImported(value)
         if (value.length > maxChars - text.length) return false
+        val revision = ++editRevision
         val accepted = runCatching {
             for (key in value) {
                 input.handle(InputCommand.Text(key.toString()))
-                if (controller !== input || lengthLimitReached) return false
+                if (revision != editRevision || lengthLimitReached) return false
             }
             emit(input.state)
-            controller === input
+            revision == editRevision
         }.getOrDefault(false)
-        resumePreparation()
-        return accepted
+        if (revision == editRevision) resumePreparation()
+        return accepted && revision == editRevision
     }
 
     /** Committed text only; the unfinished code is a separate pre-edit. */
@@ -399,6 +417,7 @@ internal class LocalDraftInput(
     }
 
     private fun wipeText() {
+        editRevision++
         for (index in 0 until text.length) text.setCharAt(index, '\u0000')
         text.setLength(0)
         caret = 0
