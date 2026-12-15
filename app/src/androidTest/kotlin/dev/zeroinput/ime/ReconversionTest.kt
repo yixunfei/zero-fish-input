@@ -122,6 +122,54 @@ class ReconversionTest {
         }
     }
 
+    @Test fun backspaceUndoesInterleavedSegmentsAndTypingInReverseOrder() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val engine = graph.engineExecutor.submit<InputEngine> {
+            check(graph.rime.warmUp())
+            checkNotNull(graph.rime.createNativeOrNull())
+        }.get(60, TimeUnit.SECONDS)
+        onMain {
+            val editor = editor("前缀后缀").apply { setSelection(2) }
+            val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+            val connection = checkNotNull(editor.onCreateInputConnection(info))
+            val adapter = AndroidEditorConnection(2, 2) { connection }
+            InputSessionController(adapter, { engine }, EmptyPersonalization).use { controller ->
+                controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
+                fun choose(text: String) {
+                    controller.handle(InputCommand.SelectSyllable)
+                    val index = controller.state.snapshot.candidates.indexOfFirst { it.text == text }
+                    assertTrue(index >= 0)
+                    controller.handle(InputCommand.SelectCandidate(index))
+                }
+                fun checkPreedit(raw: String, visible: String, fixed: Boolean) {
+                    val snapshot = controller.state.snapshot
+                    assertEquals(raw, snapshot.rawInput)
+                    assertEquals(fixed, snapshot.canUndoSelection)
+                    assertEquals(visible, snapshot.composition.filterNot { it == ' ' || it == '\'' })
+                    assertEquals("前缀" + snapshot.composition + "后缀", editor.text.toString())
+                    assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
+                    assertEquals(2 + snapshot.composition.length, BaseInputConnection.getComposingSpanEnd(editor.text))
+                }
+                "nihao".forEach { controller.handle(InputCommand.Text(it.toString())) }
+                choose("你")
+                "ma".forEach { controller.handle(InputCommand.Text(it.toString())) }
+                choose("好")
+                checkPreedit("nihaoma", "你好ma", true)
+                controller.handle(InputCommand.Backspace)
+                checkPreedit("nihaoma", "你haoma", true)
+                controller.handle(InputCommand.Backspace)
+                checkPreedit("nihaom", "你haom", true)
+                controller.handle(InputCommand.Backspace)
+                checkPreedit("nihao", "你hao", true)
+                controller.handle(InputCommand.Backspace)
+                checkPreedit("nihao", "nihao", false)
+                controller.handle(InputCommand.Space)
+                assertEquals("前缀你好后缀", editor.text.toString())
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+            }
+        }
+    }
+
     @Test fun changedTextCursorAndConnectionRejectReopening() = onMain {
         for (mutation in 0..2) {
             val editor = editor("")

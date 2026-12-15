@@ -35,7 +35,6 @@ internal class RimeInputEngine(
     private var hasFixedSelection = false
     private val readingHistory = ArrayDeque<Pair<String, String>>()
     private val selectedIndices = mutableListOf<SelectedSegment>()
-    private var selectedInput = ""
     private var pageNumber = 0
     private var caretPosition = 0
     private var selectingSyllable = false
@@ -87,8 +86,9 @@ internal class RimeInputEngine(
         }) {
             return EngineUpdate(currentSnapshot, consumed = false)
         }
-        if (key == EngineKey.Backspace && selectedIndices.isNotEmpty() && input == selectedInput) return undoSelection()
         if (key == EngineKey.Backspace) {
+            // A later selection may have followed more typing. Undo only at this segment's boundary.
+            if (selectedIndices.lastOrNull()?.inputLength == input.length) return undoSelection()
             val previous = readingHistory.lastOrNull()
             if (previous != null && currentSnapshot.rawInput == previous.second) {
                 val consumed = NativeRimeBridge.nativeSetInput(sessionId, previous.first)
@@ -113,13 +113,12 @@ internal class RimeInputEngine(
         val absoluteIndex = pageNumber * options.candidatePageSize + index
         val reading = committedReading(index)
         val learningInput = learningInput(input, index)
-        val segment = SelectedSegment(absoluteIndex, caretPosition, currentSnapshot.candidates[index].comment)
+        val segment = SelectedSegment(absoluteIndex, caretPosition, input.length, currentSnapshot.candidates[index].comment)
         val consumed = NativeRimeBridge.nativeSelectAbsoluteCandidate(sessionId, absoluteIndex)
         if (consumed) {
             selectingSyllable = false
             hasFixedSelection = true
             readingHistory.clear()
-            selectedInput = input
             if (selectedIndices.size < 64) selectedIndices += segment else clearSelectionHistory()
         }
         val update = readUpdate(consumed)
@@ -179,6 +178,11 @@ internal class RimeInputEngine(
             }
         }
         hasFixedSelection = selectedIndices.isNotEmpty()
+        if (hasFixedSelection && selectedIndices.last().inputLength < input.length) {
+            // End also tells Rime that editing followed this selection. Setting the caret
+            // alone lets the next Backspace reopen it instead of deleting the suffix.
+            NativeRimeBridge.nativeProcessKey(sessionId, KEY_END, 0)
+        }
         selectingSyllable = false
         readingHistory.clear()
         readUpdate(true)
@@ -208,9 +212,9 @@ internal class RimeInputEngine(
     private fun canonicalReading(value: String): String = value.filterNot { it == ' ' || it == '\'' }
         .takeIf { it.isNotEmpty() && it.length <= 128 && it.all { ch -> ch in 'a'..'z' } }.orEmpty()
 
-    private data class SelectedSegment(val index: Int, val caret: Int, val reading: String)
+    private data class SelectedSegment(val index: Int, val caret: Int, val inputLength: Int, val reading: String)
 
-    private fun clearSelectionHistory() { selectedIndices.clear(); selectedInput = "" }
+    private fun clearSelectionHistory() = selectedIndices.clear()
 
     override fun selectReading(index: Int): EngineUpdate = nativeCall {
         val reading = currentSnapshot.readings.getOrNull(index) ?: return EngineUpdate(currentSnapshot, consumed = false)

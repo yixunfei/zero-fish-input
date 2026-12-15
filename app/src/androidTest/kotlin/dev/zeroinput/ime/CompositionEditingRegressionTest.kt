@@ -10,6 +10,27 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class CompositionEditingRegressionTest {
+    @Test fun undoAfterAppendingToAPartialCandidateLeavesTypingAtTheEnd() = withEngine { engine ->
+        val editing = engine as CompositionEditingEngine
+        editing.restoreComposition("nihao")
+        val first = engine.snapshot.candidates.indexOfFirst { it.text == "你" }
+        assertTrue(first >= 0)
+        assertTrue(engine.selectCandidate(first).snapshot.canUndoSelection)
+        "ma".forEach { engine.handle(EngineKey.Character(it.toString())) }
+        editing.selectSyllable()
+        val second = engine.snapshot.candidates.indexOfFirst { it.text == "好" }
+        assertTrue(second >= 0)
+        assertTrue(engine.selectCandidate(second).snapshot.composition.startsWith("你好"))
+        val undone = editing.undoSelection()
+        assertTrue(undone.consumed)
+        assertTrue(undone.committedText.isEmpty())
+        assertEquals("nihaoma", undone.snapshot.rawInput)
+        val next = engine.handle(EngineKey.Character("n"))
+        assertEquals("nihaoman", next.snapshot.rawInput)
+        assertTrue(next.snapshot.composition.startsWith("你"))
+        assertTrue(next.committedText.isEmpty())
+    }
+
     @Test fun aSeparatorTypedAfterAnInitialKeepsTheFollowingInitialInAnotherSyllable() = withEngine { engine ->
         for (ch in "c'h") {
             val update = engine.handle(EngineKey.Character(ch.toString()))

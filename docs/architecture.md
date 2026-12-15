@@ -194,6 +194,10 @@ Composition editing and candidate continuation are described in
 [ADR 0010](adr/0010-composition-editing-and-candidate-continuation.md).
 The optional engine editing port keeps segment selection/undo in engines;
 canonical commit readings flow through the existing encrypted learning port.
+Each selected segment records the input length at selection. Backspace removes
+later typing before undoing that selection, even when typing and selection
+alternate. Rime replays earlier selections at their original candidate carets
+and resumes editing at the end of the current input.
 The core owns a six-page candidate window and one bounded recent-word draft.
 It consumes and clears that draft before calling the editor, so a word committed
 during the callback remains available for the next request.
