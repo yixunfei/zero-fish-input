@@ -1,19 +1,30 @@
 package dev.zeroinput.ime
 
 import android.content.ContextWrapper
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.EngineKey
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.concurrency.BoundedExecutors
+import dev.zeroinput.ime.core.EditorConnection
+import dev.zeroinput.ime.core.InputCommand
+import dev.zeroinput.ime.core.InputSessionController
+import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
 import dev.zeroinput.languagepack.LanguagePackEngineFactory
 import dev.zeroinput.languagepack.LanguagePackFile
 import dev.zeroinput.languagepack.LanguagePackInstaller
+import dev.zeroinput.languagepack.LanguagePackRegistry
 import dev.zeroinput.languagepack.PublicResourceCatalog
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
@@ -35,6 +46,86 @@ class LanguagePackJsonPlatformTest {
         val fractional = formatField.replace(catalog) { it.value + ".00000000000000001" }
         assertTrue(catalog != fractional)
         assertThrows(IllegalArgumentException::class.java) { PublicResourceCatalog.parse(fractional) }
+    }
+
+    @Test fun replacingOnlyTheDictionaryInvalidatesTheOldWarmupInTheSameEditor() = withInstaller { installer ->
+        val pack = install(installer, manifest())
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        val editor = PackEditor()
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            InputSessionController(editor, graph::createImmediateEngine,
+                graph.personalization, deferHeavyEngineCreation = true).use { input ->
+                input.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, InputLanguage.CHINESE,
+                    PrivacyConfiguration(learningEnabled = false), pack.key)
+                val session = InputSession(1, input, SessionConnectionBinding(null), null, null, registry)
+                verifyReplacement(installer, registry, session, editor)
+            }
+        }
+    }
+
+    private fun verifyReplacement(installer: LanguagePackInstaller, registry: LanguagePackRegistry,
+        session: InputSession, editor: PackEditor) {
+        val input = session.controller
+        val options = ChineseInputOptions()
+        val callbacks = ArrayBlockingQueue<Runnable>(1)
+        val worker = BoundedExecutors.singleThread("pack-test", 1)
+        try {
+            EditorEngineWarmup(worker, prepare = { registry.create(it.languagePackKey) },
+                post = callbacks::offer, removePosted = { callbacks.remove(it) },
+                matches = { session.matchesWarmup(it, options, false) }, canAdopt = { true },
+                beforeAdoption = {}, adopt = input::adoptPreparedEngine, render = {}).use { owner ->
+                fun loadPack(): EngineWarmupRequest {
+                    assertTrue(owner.needsRequest(input.state, false))
+                    val request = session.warmupRequest(options, false)
+                    owner.request(request)
+                    checkNotNull(callbacks.poll(5, TimeUnit.SECONDS)).run()
+                    assertFalse(owner.needsRequest(input.state, true))
+                    return request
+                }
+
+                val original = loadPack()
+                registry.refresh()
+                assertTrue(session.matchesWarmup(original, options, false))
+                assertFalse(owner.needsRequest(input.state, true))
+                "ni".forEach { input.handle(InputCommand.Text(it.toString())) }
+                assertTrue(input.state.snapshot.candidates.single().text == "你")
+
+                val updated = "ni\t妮\n".toByteArray()
+                val replacement = archive(manifest(updated), updated).inputStream().use(installer::install)
+                assertEquals(original.languagePackKey, replacement.key)
+                registry.refresh()
+                assertFalse(session.matchesWarmup(original, options, false))
+                assertFalse(owner.needsRequest(input.state, false))
+                assertTrue(owner.retryWhenIdle)
+                input.handle(InputCommand.SelectCandidate(0))
+                assertTrue(editor.commits == listOf("你"))
+
+                val current = loadPack()
+                "ni".forEach { input.handle(InputCommand.Text(it.toString())) }
+                assertTrue(input.state.snapshot.candidates.single().text == "妮")
+                input.handle(InputCommand.SelectCandidate(0))
+                assertTrue(editor.commits == listOf("你", "妮"))
+                assertTrue(installer.setEnabled(replacement, false))
+                registry.refresh()
+                assertFalse(session.matchesWarmup(current, options, false))
+                assertTrue(installer.setEnabled(replacement, true))
+                registry.refresh()
+                assertFalse(session.matchesWarmup(current, options, false))
+            }
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    private class PackEditor : EditorConnection {
+        val commits = mutableListOf<String>()
+        override fun setComposingText(text: String) = Unit
+        override fun finishComposingText() = Unit
+        override fun commitText(text: String) = commits.add(text)
+        override fun deleteBeforeCursor() = Unit
+        override fun performEditorAction(actionId: Int) = false
+        override fun sendEnterKey() = Unit
     }
 
     @Test fun queuedToggleCannotDisableAReplacementWithTheSameKey() = withInstaller { installer ->
@@ -238,27 +329,27 @@ class LanguagePackJsonPlatformTest {
     private fun install(installer: LanguagePackInstaller, document: String) =
         archive(document).inputStream().use(installer::install)
 
-    private fun archive(document: String): ByteArray {
+    private fun archive(document: String, dictionary: ByteArray = DICTIONARY): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(document.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             zip.putNextEntry(ZipEntry(DICTIONARY_PATH))
-            zip.write(DICTIONARY)
+            zip.write(dictionary)
             zip.closeEntry()
         }
         return bytes.toByteArray()
     }
 
-    private fun manifest(): String {
-        val sha256 = MessageDigest.getInstance("SHA-256").digest(DICTIONARY)
+    private fun manifest(dictionary: ByteArray = DICTIONARY): String {
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(dictionary)
             .joinToString("") { "%02x".format(it) }
         return """
             {
               "formatVersion":1,"id":"fixture","displayName":"Fixture","languageTag":"zh",
               "version":"1","engineId":"fixture",
-              "files":[{"path":"$DICTIONARY_PATH","sha256":"$sha256","size":${DICTIONARY.size}}]
+              "files":[{"path":"$DICTIONARY_PATH","sha256":"$sha256","size":${dictionary.size}}]
             }
         """.trimIndent()
     }

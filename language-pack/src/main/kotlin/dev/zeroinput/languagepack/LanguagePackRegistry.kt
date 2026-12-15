@@ -7,30 +7,41 @@ import dev.zeroinput.engine.api.EngineDescriptor
 class LanguagePackRegistry(
     private val installer: LanguagePackInstaller,
 ) : AutoCloseable {
+    private data class Registration(val factory: LanguagePackEngineFactory, val revision: Long)
+    private var lastRevision = 0L
+
     @Volatile
-    private var factories: Map<String, LanguagePackEngineFactory> = emptyMap()
+    private var registrations: Map<String, Registration> = emptyMap()
 
     @Synchronized
     fun refresh() {
+        val previous = registrations
         val refreshed = buildMap {
             installer.refreshInstalled().filter(InstalledLanguagePack::enabled).forEach { pack ->
                 recoverable { LanguagePackEngineFactory(pack) }
                     .getOrNull()
                     ?.takeIf { recoverable { it.isAvailable() }.getOrDefault(false) }
-                    ?.let { put(pack.key, it) }
+                    ?.let { factory ->
+                        // Compare verified file hashes on the worker, never on a keystroke.
+                        val existing = previous[pack.key]?.takeIf { it.factory.pack.manifest == pack.manifest }
+                        put(pack.key, existing ?: Registration(factory, ++lastRevision))
+                    }
             }
         }
-        factories = refreshed
+        registrations = refreshed
     }
 
-    fun contains(packKey: String?): Boolean = packKey != null && factories.containsKey(packKey)
+    /** Registry-local identity of the active contents. Zero means no active pack. */
+    fun revision(packKey: String?): Long = if (packKey == null) 0L else registrations[packKey]?.revision ?: 0L
+
+    fun contains(packKey: String?): Boolean = revision(packKey) != 0L
 
     fun create(packKey: String?): InputEngine? = packKey?.let { key ->
-        recoverable { factories[key]?.create() }.getOrNull()
+        recoverable { registrations[key]?.factory?.create() }.getOrNull()
     }
 
-    fun descriptors(): List<EngineDescriptor> = factories.values
-        .map(LanguagePackEngineFactory::descriptor)
+    fun descriptors(): List<EngineDescriptor> = registrations.values
+        .map { it.factory.descriptor }
         .sortedBy(EngineDescriptor::id)
 
     fun installed(): List<InstalledLanguagePack> = installer.listInstalled()
@@ -38,6 +49,6 @@ class LanguagePackRegistry(
     fun available(): List<InstalledLanguagePack> = installer.enabled().filter { contains(it.key) }
 
     override fun close() {
-        factories = emptyMap()
+        registrations = emptyMap()
     }
 }

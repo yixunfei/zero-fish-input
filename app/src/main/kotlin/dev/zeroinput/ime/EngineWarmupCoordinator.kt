@@ -21,6 +21,7 @@ internal data class EngineWarmupRequest(
     val privacy: SessionPrivacy,
     val chineseOptions: ChineseInputOptions = ChineseInputOptions(),
     val retryInitialization: Boolean = false,
+    val languagePackRevision: Long = 0L,
 )
 
 internal sealed interface EngineWarmupResult {

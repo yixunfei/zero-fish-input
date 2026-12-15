@@ -20,6 +20,8 @@ Privacy changes and deletion can revoke learning while the repository is encrypt
 
 Language pack enablement reads strictly bounded UTF-8 JSON. A damaged state file, including a directory in its place, permits only previously verified flags. The parser keeps exact decimal values for manifest integer checks on supported Android versions. Pack names reject supplementary Unicode formatting controls. Document approval views escape those controls in provider-supplied names and search terms.
 
+A replacement dictionary can reuse a pack ID and version. The registry assigns a new in-memory revision when the verified manifest or file hashes change, or when a disabled pack returns. The editor checks that revision before accepting a prepared engine and closes stale results. An existing composition can finish with the previous engine.
+
 E6 (ADR 0035) addresses accidental main-screen mirroring, foreign-app fallback
 and stale display resources. Private OWN_CONTENT_ONLY flags, a fixed public
 Presentation, no launch/input port and bounded lifecycle cleanup isolate the

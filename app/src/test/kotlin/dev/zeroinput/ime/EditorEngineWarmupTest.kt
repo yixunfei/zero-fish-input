@@ -26,6 +26,39 @@ class EditorEngineWarmupTest {
         assertTrue(needsRequest())
     }
 
+    @Test fun replacementPackWaitsForTheCurrentWordAndDoesNotStartWorkOnEveryKey() = withFixture {
+        current = current.copy(languagePackKey = "fixture@1", languagePackRevision = 1)
+        start()
+        finish()
+        assertFalse(needsRequest(force = true))
+        current = current.copy(languagePackRevision = 2)
+        val composing = InputSessionState(languagePackKey = current.languagePackKey, privacy = current.privacy,
+            snapshot = EngineSnapshot(rawInput = "ni", composition = "ni"), engineDescriptor = engines.single().descriptor)
+        repeat(10) { assertFalse(owner.needsRequest(composing, force = true)) }
+        assertTrue(owner.retryWhenIdle)
+        assertTrue(worker.tasks.isEmpty())
+        assertEquals(1, adoptions)
+        start()
+        finish()
+        assertEquals(2, adoptions)
+        assertFalse(owner.retryWhenIdle)
+        assertFalse(needsRequest())
+    }
+
+    @Test fun packReplacementDisposesAnAlreadyPostedResultForTheSameKey() = withFixture {
+        current = current.copy(languagePackKey = "fixture@1", languagePackRevision = 1)
+        start()
+        worker.runNext()
+        current = current.copy(languagePackRevision = 2)
+        main.removeFirst().run()
+        assertEquals(0, adoptions)
+        assertEquals(1, engines.single().closes)
+        start()
+        finish()
+        assertEquals(1, adoptions)
+        assertFalse(needsRequest())
+    }
+
     @Test fun replacingTheEngineInvalidatesReadinessEvenWhenTheLanguageQuicklyReturns() = withFixture {
         start()
         finish()
@@ -168,6 +201,7 @@ class EditorEngineWarmupTest {
         private val descriptor = TrackingEngine().descriptor
         private val state get() = InputSessionState(
             language = current.language, privacy = current.privacy, engineDescriptor = descriptor,
+            languagePackKey = current.languagePackKey,
         )
         val owner = EditorEngineWarmup(
             worker, prepare = { TrackingEngine().also(engines::add) },

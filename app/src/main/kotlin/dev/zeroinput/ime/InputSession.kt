@@ -4,6 +4,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodSubtype
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.ime.core.InputSessionController
+import dev.zeroinput.languagepack.LanguagePackRegistry
 
 /** IME thread only. Workers receive the immutable warm-up request, never this editor binding. */
 internal class InputSession(
@@ -12,11 +13,13 @@ internal class InputSession(
     val connectionBinding: SessionConnectionBinding,
     val packageName: String?,
     var subtype: InputMethodSubtype?,
+    private val languagePacks: LanguagePackRegistry,
 ) {
     fun matchesWarmup(request: EngineWarmupRequest, options: ChineseInputOptions, retry: Boolean): Boolean {
         val state = controller.state
         return request.sessionToken == token && request.packageName == packageName &&
             request.language == state.language && request.languagePackKey == state.languagePackKey &&
+            request.languagePackRevision == languagePacks.revision(state.languagePackKey) &&
             request.privacy == state.privacy && request.chineseOptions == options && request.retryInitialization == retry
     }
 
@@ -24,6 +27,7 @@ internal class InputSession(
         sessionToken = token,
         language = controller.state.language,
         languagePackKey = controller.state.languagePackKey,
+        languagePackRevision = languagePacks.revision(controller.state.languagePackKey),
         packageName = packageName,
         privacy = controller.state.privacy,
         chineseOptions = options,

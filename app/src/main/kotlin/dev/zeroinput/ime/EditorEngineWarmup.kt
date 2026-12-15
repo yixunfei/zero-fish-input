@@ -38,7 +38,13 @@ internal class EditorEngineWarmup(
         }
         if (state.engineDescriptor != null && installed?.let(matches) == true) return false
         if (!force && unavailable?.let(matches) == true) return false
-        return pending?.let(matches) != true
+        if (pending?.let(matches) == true) return false
+        // A pack cannot transfer its preedit. Keep the current word and retry once it ends.
+        if (state.languagePackKey != null && state.snapshot.isComposing && (installed != null || retryWhenIdle)) {
+            retryWhenIdle = true
+            return false
+        }
+        return true
     }
 
     fun request(request: EngineWarmupRequest) {

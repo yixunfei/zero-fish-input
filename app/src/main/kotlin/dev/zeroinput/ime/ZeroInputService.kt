@@ -577,7 +577,8 @@ class ZeroInputService : InputMethodService() {
             personalPromotionThreshold = { graph.settings.personalPromotionThreshold },
             learnFromCommittedText = { graph.settings.learnFromCommittedText },
         )
-        val session = InputSession(token, newController, connectionBinding, attribute.packageName, currentSubtype)
+        val session = InputSession(token, newController, connectionBinding, attribute.packageName, currentSubtype,
+            graph.languagePackRegistry)
         activeSession = session
         controller = newController
         inputView?.startEditor(dev.zeroinput.ime.core.EditorInputOptions.from(attribute), restarting = preserveKeyboardPage)
