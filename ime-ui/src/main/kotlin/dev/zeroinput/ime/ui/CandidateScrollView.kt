@@ -12,9 +12,11 @@ import dev.zeroinput.engine.api.PageDirection
 
 /** Uses native drag/fling; loading extends the content without consuming the gesture. */
 internal class CandidateScrollView(context: Context) : HorizontalScrollView(context) {
-    var onNearEdge: (PageDirection) -> Unit = {}
-    var onBrowseStarted: () -> Unit = {}
+    var onPageChanged: (PageDirection) -> Unit = {}
     var canLoad: (PageDirection) -> Boolean = { false }
+    private var attempted: PageDirection? = null
+    private var pending: Runnable? = null
+    private var cancelled = false
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -35,7 +37,7 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) onBrowseStarted()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) beginBrowse()
         val consumed = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             checkEdge(PageDirection.NEXT)
@@ -44,6 +46,31 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
         return consumed
     }
 
+
+    private fun beginBrowse() {
+        cancelled = false
+        attempted = null
+    }
+
+    /** Call only when the snapshot changes, so an identical render preserves queued paging. */
+    fun resetPaging() {
+        pending?.let(::removeCallbacks)
+        pending = null
+        beginBrowse()
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        resetPaging()
+        // A trailing UP or layout must not requeue the cancelled request.
+        cancelled = true
+        smoothScrollBy(0, 0)
+    }
+
+    override fun onDetachedFromWindow() {
+        resetPaging()
+        super.onDetachedFromWindow()
+    }
 
     fun resetToStart() {
         scrollTo(0, 0)
@@ -57,19 +84,33 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
         val margin = (96 * resources.displayMetrics.density).toInt()
         val near = if (direction == PageDirection.NEXT) (getChildAt(0)?.width ?: 0) - width - scrollX <= margin
             else scrollX <= margin
-        if (near) onNearEdge(direction)
+        if (near) requestPage(direction)
+    }
+
+    private fun requestPage(direction: PageDirection) {
+        if (cancelled || pending != null || attempted == direction) return
+        val task = object : Runnable {
+            override fun run() {
+                if (pending !== this) return
+                pending = null
+                if (isShown && canLoad(direction)) onPageChanged(direction) else attempted = null
+            }
+        }
+        pending = task
+        attempted = direction
+        if (!post(task)) resetPaging()
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-        if (super.performAccessibilityAction(action, arguments)) return true
         val direction = when (action) {
             AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD -> PageDirection.NEXT
             AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD -> PageDirection.PREVIOUS
-            else -> return false
+            else -> return super.performAccessibilityAction(action, arguments)
         }
+        beginBrowse()
+        if (super.performAccessibilityAction(action, arguments)) return true
         if (!canLoad(direction)) return false
-        onBrowseStarted()
-        onNearEdge(direction)
+        requestPage(direction)
         return true
     }
 }

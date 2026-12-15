@@ -361,6 +361,9 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun setCandidatesExpanded(value: Boolean) = candidates.setExpanded(value)
 
+    // The draft row can be hosted outside this panel in a compact window.
+    internal fun cancelCandidateGestures() = candidates.cancelPendingInputEvents()
+
     internal fun setKeyboardInputHost(host: WorkPanelInputView?) {
         val previous = inputHost
         if (previous === host) return

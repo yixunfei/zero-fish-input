@@ -13,8 +13,6 @@ internal class AiCandidateSuggestionsView(context: Context) : LinearLayout(conte
     var onPageChanged: (PageDirection) -> Unit = {}
     var onExpandRequested: () -> Unit = {}
     private var snapshot = EngineSnapshot.Empty
-    private var attempted: Pair<EngineSnapshot, PageDirection>? = null
-    private var pendingPage: Runnable? = null
     private var fillAllowed = true
     private var pendingAnchor: Pair<String, Int>? = null
     private val row = LinearLayout(context).apply { orientation = HORIZONTAL }
@@ -23,8 +21,7 @@ internal class AiCandidateSuggestionsView(context: Context) : LinearLayout(conte
         canLoad = { direction ->
             if (direction == PageDirection.NEXT) snapshot.hasNextPage else snapshot.hasPreviousPage
         }
-        onNearEdge = ::requestPage
-        onBrowseStarted = { attempted = null }
+        onPageChanged = { this@AiCandidateSuggestionsView.onPageChanged(it) }
         addView(row)
     }
     private val expand = panelIconButton(context, R.drawable.ic_panel_expand, R.string.expand_candidates) {
@@ -49,9 +46,7 @@ internal class AiCandidateSuggestionsView(context: Context) : LinearLayout(conte
         pendingAnchor = if (changedInput) null else pendingAnchor ?: oldCandidates.getOrNull(anchorIndex)?.let {
             it.id to (buttons[anchorIndex].left - scroll.scrollX)
         }
-        pendingPage?.let(::removeCallbacks)
-        pendingPage = null
-        attempted = null
+        scroll.resetPaging()
         snapshot = value
         while (buttons.size < value.candidates.size) {
             buttons += CandidateItemView(context).also { button ->
@@ -94,20 +89,8 @@ internal class AiCandidateSuggestionsView(context: Context) : LinearLayout(conte
         onCandidateSelected(index, candidate.id)
     }
 
-    private fun requestPage(direction: PageDirection) {
-        val available = if (direction == PageDirection.NEXT) snapshot.hasNextPage else snapshot.hasPreviousPage
-        if (!available || attempted == (snapshot to direction) || pendingPage != null) return
-        attempted = snapshot to direction
-        val expected = snapshot
-        val task = Runnable {
-            pendingPage = null
-            if (snapshot == expected && isShown) onPageChanged(direction)
-        }
-        pendingPage = task
-        post(task)
-    }
-
     fun setExpanded(value: Boolean) {
+        if (value) cancelPendingInputEvents()
         expand.rotation = if (value) 0f else 180f
         expand.contentDescription = context.getString(
             if (value) R.string.collapse_candidates else R.string.expand_candidates,
@@ -115,17 +98,12 @@ internal class AiCandidateSuggestionsView(context: Context) : LinearLayout(conte
     }
 
     fun clear() {
-        pendingPage?.let(::removeCallbacks)
-        pendingPage = null
-        attempted = null
+        scroll.resetPaging()
         pendingAnchor = null
         render(EngineSnapshot.Empty)
     }
 
     override fun onDetachedFromWindow() {
-        pendingPage?.let(::removeCallbacks)
-        pendingPage = null
-        attempted = null
         pendingAnchor = null
         super.onDetachedFromWindow()
     }

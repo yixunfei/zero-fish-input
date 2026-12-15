@@ -632,8 +632,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   multi-pointer streams; empty private-expression states do not expose data.
   Candidate presses check batched movement as well as the release position.
   Hiding the row, cancelling pending input or receiving a cancelled lift
-  ends the press even if the same candidate reappears. The strip and grid
-  retain only the direction of the last page attempt for the current snapshot.
+  ends the press even if the same candidate reappears. Cancellation also
+  revokes queued paging and grid prefetch. It reaches the AI draft row even
+  when the keyboard hosts that row outside the workbench. A new accessibility
+  scroll can request the same page without reusing a cancelled callback.
   Recycled expression cells reject earlier presses. Switching panels cancels
   pending clicks and invalidates menu callbacks even if the same panel opens
   again before Android delivers a click.

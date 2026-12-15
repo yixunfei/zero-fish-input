@@ -48,11 +48,12 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
     private var pending: PageDirection? = null
     private var dispatchTask: Runnable? = null
     private var attempted: PageDirection? = null
+    private var pagingCancelled = false
     private var browseDirection = PageDirection.NEXT
     private val prefetch = Runnable { prefetch(browseDirection) }
     private val scroll = object : RecyclerView(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) attempted = null
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) beginBrowse()
             val touchRevision = revision
             val consumed = super.dispatchTouchEvent(event)
             if (consumed && event.actionMasked == MotionEvent.ACTION_UP && touchRevision == revision) {
@@ -62,15 +63,15 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         }
 
         override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-            if (super.performAccessibilityAction(action, arguments)) return true
             val direction = when (action) {
                 AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD -> PageDirection.NEXT
                 AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD -> PageDirection.PREVIOUS
-                else -> return false
+                else -> return super.performAccessibilityAction(action, arguments)
             }
+            beginBrowse()
+            if (super.performAccessibilityAction(action, arguments)) return true
             val available = if (direction == PageDirection.NEXT) lastSnapshot.hasNextPage else lastSnapshot.hasPreviousPage
             if (!available) return false
-            attempted = null
             browseDirection = direction
             requestPage(direction)
             return true
@@ -135,7 +136,7 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         // An unchanged personalization/status delivery must not cancel an edge
         // request already posted by the current drag or fling.
         if (snapshot == lastSnapshot) return
-        attempted = null
+        beginBrowse()
         dispatchTask?.let(::removeCallbacks)
         dispatchTask = null
         val request = pending
@@ -202,7 +203,7 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
     }
 
     private fun prefetch(direction: PageDirection) {
-        if (!isShown || scroll.height == 0 || adapter.itemCount == 0) return
+        if (pagingCancelled || !isShown || scroll.height == 0 || adapter.itemCount == 0) return
         if (scroll.isLayoutRequested) { schedulePrefetch(); return }
         val first = layout.findFirstVisibleItemPosition()
         val last = layout.findLastVisibleItemPosition()
@@ -223,35 +224,46 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         val expected = revision
         // Never mutate the adapter from RecyclerView's layout/scroll callback.
         val dispatch = Runnable {
+            if (revision != expected) return@Runnable
             dispatchTask = null
-            if (revision == expected && isShown) onPageChanged(direction)
+            if (isShown) onPageChanged(direction)
             if (revision == expected) pending = null
         }
         dispatchTask = dispatch
-        post(dispatch)
+        if (!post(dispatch)) cancelPaging()
     }
 
-    fun clear() {
+    private fun beginBrowse() {
+        pagingCancelled = false
+        attempted = null
+    }
+
+    private fun cancelPaging() {
+        pagingCancelled = true
         removeCallbacks(prefetch)
         dispatchTask?.let(::removeCallbacks)
         dispatchTask = null
-        scroll.stopScroll()
         revision++
         pending = null
-        pendingAnchor = null
         attempted = null
+        scroll.stopScroll()
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelPaging()
+    }
+
+    fun clear() {
+        cancelPaging()
+        pendingAnchor = null
         render(EngineSnapshot.Empty)
         for (index in 0 until scroll.childCount) (scroll.getChildAt(index) as? CandidateItemView)?.clear()
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(prefetch)
-        dispatchTask?.let(::removeCallbacks)
-        dispatchTask = null
-        pending = null
+        cancelPaging()
         pendingAnchor = null
-        attempted = null
-        revision++
         super.onDetachedFromWindow()
     }
 

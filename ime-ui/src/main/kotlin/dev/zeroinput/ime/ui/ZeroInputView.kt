@@ -655,6 +655,7 @@ class ZeroInputView @JvmOverloads constructor(
         onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
         candidateStrip.cancelPendingInputEvents()
+        if (mode == PanelMode.AI) ai.cancelCandidateGestures()
         expandedCandidates.cancelPendingInputEvents()
         readings.cancelPendingInputEvents()
         if (commitRecovery.hasPendingEdit) commitRecovery.cancelPendingInputEvents()

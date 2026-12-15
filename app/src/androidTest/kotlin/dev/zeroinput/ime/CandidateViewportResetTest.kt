@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +23,36 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CandidateViewportResetTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun cancellingTheStripDropsItsQueuedPageButAllowsAFreshRequest() = checkCancelledPage(false)
+
+    @Test fun cancellingTheGridDropsItsQueuedPageButAllowsAFreshRequest() = checkCancelledPage(true)
+
+    private fun checkCancelledPage(expanded: Boolean) = withPanel { panel ->
+        val requests = mutableListOf<PageDirection>()
+        val before = state("ni")
+        onMain {
+            panel.onCandidatePageChanged = { requests += it }
+            panel.renderSession(before.copy(snapshot = before.snapshot.copy(hasPreviousPage = true)))
+            if (expanded) panel.setCandidatesExpanded(true)
+        }
+        instrumentation.waitForIdleSync()
+        fun previousPage() {
+            val viewport = if (expanded) grid(panel) else strip(panel)
+            assertTrue(viewport.performAccessibilityAction(AccessibilityActionCompat.ACTION_SCROLL_BACKWARD.id, null))
+        }
+        onMain {
+            previousPage()
+            panel.cancelPendingGestures()
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertTrue(requests.isEmpty())
+            previousPage()
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(listOf(PageDirection.PREVIOUS), requests) }
+    }
 
     @Test fun retypingTheSameInputCanPrefetchAgainInTheStrip() = checkRepeatedPrefetch(expanded = false)
 

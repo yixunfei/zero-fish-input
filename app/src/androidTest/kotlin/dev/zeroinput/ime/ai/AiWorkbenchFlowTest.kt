@@ -7,13 +7,16 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.TextView
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.engine.api.PageDirection
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.core.InputCommand
@@ -166,11 +169,50 @@ class AiWorkbenchFlowTest {
             render("ni")
             touch(MotionEvent.ACTION_UP)
             assertTrue(aiSelections.isEmpty())
+            touch(MotionEvent.ACTION_DOWN)
+            f.panel.cancelPendingGestures()
+            touch(MotionEvent.ACTION_UP)
+            assertTrue(aiSelections.isEmpty())
         }
         DeviceTouch.tap { candidate }
         onMain {
             assertEquals(listOf("ai-candidate"), aiSelections)
             assertTrue(hostSelections.isEmpty())
+        }
+    }
+
+    @Test fun cancelledDraftPagingDoesNotReachEitherControllerAndFreshPagingStaysLocal() = withFixture { f ->
+        val draft = mutableListOf<PageDirection>()
+        val host = mutableListOf<PageDirection>()
+        DeviceTouch.tap { f.labelled(UiR.string.ai_open) }
+        onMain {
+            f.panel.onAiCandidatePageChanged = { draft += it }
+            f.panel.onCandidatePageChanged = { host += it }
+            f.panel.renderAiDraft("", ready.copy(snapshot = EngineSnapshot(
+                rawInput = "ni", candidates = listOf(Candidate("fixture", "你")), hasPreviousPage = true,
+            )))
+        }
+        instrumentation.waitForIdleSync()
+        fun previousPage() {
+            val description = f.panel.context.getString(UiR.string.candidate_description, "你")
+            val strip = visible(f.panel).filterIsInstance<HorizontalScrollView>().single { view ->
+                visible(view).any { it.contentDescription == description }
+            }
+            assertTrue(strip.performAccessibilityAction(AccessibilityActionCompat.ACTION_SCROLL_BACKWARD.id, null))
+        }
+        onMain {
+            previousPage()
+            f.panel.cancelPendingGestures()
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertTrue(draft.isEmpty())
+            previousPage()
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(listOf(PageDirection.PREVIOUS), draft)
+            assertTrue(host.isEmpty())
         }
     }
 

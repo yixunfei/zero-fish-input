@@ -36,15 +36,15 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleSmall)
     private val candidates = LinearLayout(context).apply { orientation = HORIZONTAL }
     private val scroll = CandidateScrollView(context).apply {
-        canLoad = { if (it == PageDirection.NEXT) previousSnapshot?.hasNextPage == true else previousSnapshot?.hasPreviousPage == true }
-        onNearEdge = ::requestMore
-        onBrowseStarted = { attempted = null }
+        canLoad = { direction ->
+            !expanded && !restoringScroll && (if (direction == PageDirection.NEXT)
+                previousSnapshot?.hasNextPage == true else previousSnapshot?.hasPreviousPage == true)
+        }
+        onPageChanged = { this@CandidateStripView.onPageChanged(it) }
         addView(candidates)
     }
     private val expand = panelIconButton(context, R.drawable.ic_panel_expand, R.string.expand_candidates) { onExpandRequested() }
         .apply { rotation = 180f }
-    private var attempted: PageDirection? = null
-    private var loadTask: Runnable? = null
     private var fillAllowed = true
     private var restoringScroll = false
     private val tools = panelIconButton(context, R.drawable.ic_keyboard_tools, R.string.keyboard_tools) { onToolsRequested() }
@@ -101,10 +101,8 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
     fun render(snapshot: EngineSnapshot) {
         if (snapshot == previousSnapshot) return
         // A later edit can produce the same first page. Only deduplicate within this render.
-        attempted = null
+        scroll.resetPaging()
         val oldCandidates = previousSnapshot?.candidates.orEmpty()
-        loadTask?.let(::removeCallbacks)
-        loadTask = null
         val changedInput = snapshot.rawInput != previousSnapshot?.rawInput ||
             snapshot.composition != previousSnapshot?.composition
         val anchorIndex = buttons.indexOfFirst { it.isVisible && it.right > scroll.scrollX }
@@ -164,37 +162,15 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         if (fillAllowed) scroll.checkEdge(PageDirection.NEXT)
     }
 
-    private fun requestMore(direction: PageDirection) {
-        val snapshot = previousSnapshot ?: return
-        if (expanded || restoringScroll || loadTask != null || attempted == direction) return
-        attempted = direction
-        val task = Runnable {
-            loadTask = null
-            if (!expanded && isShown && previousSnapshot == snapshot) onPageChanged(direction)
-        }
-        loadTask = task
-        post(task)
-    }
-
     private fun restoreScroll(position: Int) {
         restoringScroll = true
         try { scroll.scrollTo(position, 0) } finally { restoringScroll = false }
     }
 
-    override fun onDetachedFromWindow() {
-        loadTask?.let(::removeCallbacks)
-        loadTask = null
-        attempted = null
-        super.onDetachedFromWindow()
-    }
-
     fun setExpanded(value: Boolean) {
         if (expanded == value) return
         expanded = value
-        if (value) {
-            loadTask?.let(::removeCallbacks)
-            loadTask = null
-        }
+        scroll.resetPaging()
         expand.rotation = if (value) 0f else 180f
         expand.contentDescription = context.getString(if (value) R.string.collapse_candidates else R.string.expand_candidates)
     }

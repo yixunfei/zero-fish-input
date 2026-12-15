@@ -384,7 +384,10 @@ Prefetch follows the current direction after layout in both directions and uses
 actual packed rows for its edge distance. Drag/fling continuation survives window
 eviction, while idle filling stops at eviction within the same composition.
 The horizontal strip yields page loading to the expanded viewport, preventing
-competing edge requests.
+competing edge requests. The editor and AI draft strips each use a separate
+`CandidateScrollView` to own queued page requests. Cancelling gestures
+removes queued requests and stops scrolling in the strips and the expanded
+grid. A fresh touch, accessibility scroll or new snapshot can resume paging.
 Public engine pages and personal pages each retain at most six pages. Personal
 pages append after native exhaustion, clear on revision/privacy changes, and keep
 existing candidate identity/selection verification. Continuous native scrolling
