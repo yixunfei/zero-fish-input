@@ -5,6 +5,7 @@ import android.graphics.drawable.StateListDrawable
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatTextView
 
 /** Immediate, rectangular touch target; Android splits different pointers between keys. */
@@ -28,7 +29,11 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
             if (action == KeyboardAction.Space) {
                 contentDescription = context.getString(if (value != null) R.string.dictation_hold else R.string.key_space)
             }
-            val mic = value?.let { context.getDrawable(R.drawable.ic_dictation_mic)?.mutate()?.apply { setTint(currentTextColor) } }
+            val mic = value?.let {
+                AppCompatResources.getDrawable(context, R.drawable.ic_dictation_mic)?.mutate()?.apply {
+                    setTint(currentTextColor)
+                }
+            }
             setCompoundDrawablesWithIntrinsicBounds(null, null, null, mic)
         }
     private val longPress = Runnable {

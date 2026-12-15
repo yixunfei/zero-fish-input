@@ -287,7 +287,9 @@ class ZeroInputView @JvmOverloads constructor(
     private val aiButton = aiEntryButton(context, ::requestAi)
         .apply { layoutParams = LayoutParams(dp(48), dp(48)) }
     private val dictationTouch = DictationTouch({ onDictationPress() }, { onDictationRelease(it) })
-    private val dictationStatus = DictationStatus(context) { onDictationRelease(false) }
+    private val dictationStatus = DictationStatus(context).apply {
+        onCancel = { onDictationRelease(false) }
+    }
     private var dictationEnabled = false
     val dictationSurfaceAvailable: Boolean get() = mode == PanelMode.KEYBOARD && keyboard.isShown && keyboard.spaceDictation != null
     private val secondaryTools = mutableListOf<View>()

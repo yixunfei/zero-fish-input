@@ -15,7 +15,8 @@ import com.google.android.material.R as MaterialR
 internal class DictationTouch(val begin: () -> Unit, val end: (Boolean) -> Unit)
 
 /** Occupies the existing toolbar, keeping the held key stationary. */
-internal class DictationStatus(context: Context, cancel: () -> Unit) : LinearLayout(context) {
+internal class DictationStatus(context: Context) : LinearLayout(context) {
+    var onCancel: () -> Unit = {}
     private val accent = MaterialColors.getColor(this, MaterialR.attr.colorPrimary, 0xff256057.toInt())
     private val ink = MaterialColors.getColor(this, MaterialR.attr.colorOnSurface, 0xff202020.toInt())
     private val progress = ProgressBar(context)
@@ -37,7 +38,7 @@ internal class DictationStatus(context: Context, cancel: () -> Unit) : LinearLay
         gravity = Gravity.CENTER
         minimumWidth = dp(56)
         isFocusable = true
-        setOnClickListener { cancel() }
+        setOnClickListener { onCancel() }
     }
 
     init {
