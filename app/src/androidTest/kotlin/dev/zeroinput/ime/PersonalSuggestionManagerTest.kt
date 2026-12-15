@@ -52,18 +52,24 @@ class PersonalSuggestionManagerTest {
             queue.invalidatePendingWrites()
             awaitCandidate(original.value)
             val before = page().revision
+            assertTrue(queue.canSelectSuggestion(before))
             val lateUse = queue.prepareUsageRecord(original.id)
             discardCompletion { current ->
                 repository.updatePhrase(original, code, "公开乙", language, 7, isCurrent = current)
             }
             val edited = repository.search(code).single()
             assertTrue(edited.value == "公开乙")
+            assertFalse(queue.canSelectSuggestion(before))
             assertTrue(page().revision != before && page().items.none { it.text == original.value })
             lateUse()
             awaitCandidate(edited.value)
+            val after = page().revision
+            assertTrue(queue.canSelectSuggestion(after))
+            assertFalse(queue.canSelectSuggestion(before))
             assertEquals(7, repository.search(code).single().frequency)
             discardCompletion { current -> repository.remove(edited, isCurrent = current) }
             assertTrue(repository.search(code).isEmpty())
+            assertFalse(queue.canSelectSuggestion(after))
             assertTrue(page().items.isEmpty())
         } finally {
             tasks.close()

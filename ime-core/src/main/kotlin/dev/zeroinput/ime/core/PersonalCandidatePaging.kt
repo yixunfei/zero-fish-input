@@ -22,6 +22,12 @@ internal class PersonalCandidatePaging {
         private set
     val isBrowsing: Boolean get() = offset > 0
 
+    fun canSelect(store: PersonalizationStore): Boolean {
+        val displayed = revision ?: return false
+        if (store !is PagedPersonalizationStore) return true
+        return recoverable { store.canSelectSuggestion(displayed) }.getOrDefault(false)
+    }
+
     fun clear() {
         editsApplied = false
         editsPending = false

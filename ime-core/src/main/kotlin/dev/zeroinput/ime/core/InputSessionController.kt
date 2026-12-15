@@ -940,6 +940,11 @@ class InputSessionController(
                 val record = if (learn && canPersonalizeCandidates()) {
                     learnOnConfirmation { personalization.prepareUsageRecord(route.id) }
                 } else null
+                if (!personalPaging.canSelect(personalization)) {
+                    personalPaging.clear()
+                    publish(rawEngineSnapshot)
+                    return false
+                }
                 if (!commitLocalCandidate(activeEngine, route.text, record)) return false
                 if (language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine &&
                     connection is ReconversionEditorConnection) recentComposition.remember(reading, route.text)

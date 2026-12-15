@@ -117,6 +117,9 @@ Committed phrase management changes invalidate prepared candidates, frequencies
 and pending learning even if the settings page has already closed. The change
 notification carries no phrase data. Delayed candidate refreshes and dictionary
 resets check the original session token even when Android reuses the editor connection.
+Before committing a personal candidate, the keyboard checks that its page
+is still valid. If an edit or clear has revoked it, the keyboard keeps the
+typed spelling and refreshes the choices without recording a use.
 Model scoring cannot override a personal priority after native-route
 deduplication. Overlay ranking remains worker-bound and preserves query limits,
 disabled-dictionary filtering and deletion markers before pagination.

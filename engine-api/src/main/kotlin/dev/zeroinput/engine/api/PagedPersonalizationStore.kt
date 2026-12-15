@@ -17,4 +17,7 @@ data class PersonalSuggestionPage(
 /** Offset is relative to one stable, deterministically ranked query revision. */
 interface PagedPersonalizationStore : PersonalizationStore {
     fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int): PersonalSuggestionPage
+
+    /** Non-blocking check for removed or replaced rows before a refresh reaches the editor. */
+    fun canSelectSuggestion(revision: Long): Boolean = true
 }

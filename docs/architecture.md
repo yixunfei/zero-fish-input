@@ -400,7 +400,13 @@ the previous touch even when the displayed text stays the same. The view uses
 only its current binding for comparison and clears it on reuse.
 Public engine pages and personal pages each retain at most six pages. Personal
 pages append after native exhaustion, clear on revision/privacy changes, and keep
-existing candidate identity/selection verification. Continuous native scrolling
+existing candidate identity/selection verification. Before committing a personal
+row, the controller checks its page revision against the queue's in-memory
+selection cutoff. Management edits, clearing and prepared-data invalidation
+advance the cutoff. Frequency updates can reorder the next page without
+revoking a choice the user can still see. A stale choice refreshes the list
+and keeps the composition editable without selecting a replacement.
+Continuous native scrolling
 and accessibility scroll actions replace visible page buttons. The horizontal
 strip prefetches at its edge and retains candidate/pixel anchors without a
 separate edge-swipe gesture. The stacked header reserves a stable 48 dp pinyin

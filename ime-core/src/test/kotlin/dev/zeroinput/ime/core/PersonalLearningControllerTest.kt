@@ -8,6 +8,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalLearningControllerTest {
+    @Test fun revokedPersonalRowsCannotCommitOrLearnBeforeTheRefreshCallback() {
+        for (command in listOf(InputCommand.SelectCandidate(0), InputCommand.Space, InputCommand.Text(","),
+            InputCommand.LiteralText("。"), InputCommand.PairedText("（", "）"))) {
+            val data = Store().apply { count = 4; personalOnly = true }
+            val pages = object : PagedPersonalizationStore, PersonalizationStore by data {
+                var current = 1L
+                override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                    PersonalSuggestionPage(if (current == 1L) data.suggestionsFor(prefix, language, limit)
+                        else emptyList(), revision = current)
+                override fun canSelectSuggestion(revision: Long) = revision == current
+            }
+            val attempts = mutableListOf<String>()
+            controller(pages, optIn = true, attempts = attempts).use { input ->
+                input.handle(InputCommand.Text("cs"))
+                assertEquals("私有词", input.state.snapshot.candidates.first().text)
+                pages.current++
+                input.handle(command)
+                assertTrue(attempts.isEmpty())
+                assertEquals(0, data.writes)
+                assertEquals("cs", input.state.snapshot.rawInput)
+                assertEquals("产生", input.state.snapshot.candidates.first().text)
+                input.handle(InputCommand.SelectCandidate(0))
+                assertEquals(listOf("产生"), attempts)
+            }
+        }
+    }
+
     @Test fun `suggestion and completion flags permit explicit Chinese learning without other personalization`() {
         for (type in conversionEditorTypes()) {
             val store = Store()
@@ -294,7 +321,7 @@ class PersonalLearningControllerTest {
         }
     }
 
-    private fun controller(store: Store, optIn: Boolean = false, accepted: Boolean = true,
+    private fun controller(store: PersonalizationStore, optIn: Boolean = false, accepted: Boolean = true,
         threshold: Int = 1, attempts: MutableList<String>? = null): InputSessionController {
         val connection = object : EditorConnection {
             override fun setComposingText(text: String) = Unit

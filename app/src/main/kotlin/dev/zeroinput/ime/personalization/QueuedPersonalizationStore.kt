@@ -33,6 +33,7 @@ internal class QueuedPersonalizationStore(
     private val generation = AtomicLong(0L)
     private val dataRevision = AtomicLong(0L)
     private val viewRevision = AtomicLong(0L)
+    @Volatile private var minimumSelectableRevision = 0L
     private val frequencyRevision = AtomicLong(0L)
     private val preparationRevision = AtomicLong(0L)
     private val clearRevision = AtomicLong(0L)
@@ -92,6 +93,9 @@ internal class QueuedPersonalizationStore(
         scheduleSuggestionQuery(key, dataRevision.get())
         return unavailablePage(revision, language)
     }
+
+    override fun canSelectSuggestion(revision: Long): Boolean =
+        !closed.get() && !clearBlocked && ready && revision >= minimumSelectableRevision
 
     private fun unavailablePage(revision: Long, language: InputLanguage): PersonalSuggestionPage =
         if (language == InputLanguage.CHINESE && delegate is DictionaryPersonalizationStore) delegate.pendingPage(revision)
@@ -153,7 +157,7 @@ internal class QueuedPersonalizationStore(
         schedulePreload()
         // A query waiting behind the write may retain an old pending marker.
         // Its generation checks still prevent stale publication after this reset.
-        invalidateSuggestionCache(clearPending = true)
+        invalidateSuggestionCache()
         enqueue {
             if (!isGenerationCurrent(operationGeneration)) return@enqueue
             val result = recoverable {
@@ -175,7 +179,7 @@ internal class QueuedPersonalizationStore(
                 if (!isGenerationCurrent(operationGeneration)) return@onSuccess
                 publishFrequencyLookup(operationGeneration, operationFrequencyRevision, snapshot)
                 dataRevision.incrementAndGet()
-                invalidateSuggestionCache(clearPending = true)
+                invalidateSuggestionCache()
             }
         }
     }
@@ -206,7 +210,7 @@ internal class QueuedPersonalizationStore(
         (delegate as? DictionaryPersonalizationStore)?.invalidate()
         ready = false
         dataRevision.incrementAndGet()
-        invalidateSuggestionCache(clearPending = true)
+        invalidateSuggestionCache(revokeSelections = true)
     }
 
     override fun clear() {
@@ -283,7 +287,7 @@ internal class QueuedPersonalizationStore(
         // Hide the old in-memory view immediately.  The encrypted delegate is
         // cleared on the worker, but callers must not continue seeing stale
         // personal candidates during that interval.
-        invalidateSuggestionCache(clearPending = true)
+        invalidateSuggestionCache(revokeSelections = true)
         // A clear operation also serves as the initialization barrier when
         // no preload has been requested yet.  This prevents a later key event
         // from scheduling a preload that could re-expose data before clearing.
@@ -502,11 +506,14 @@ internal class QueuedPersonalizationStore(
 
     private inline fun <T> withDelegate(block: () -> T): T = synchronized(delegateLock) { block() }
 
-    private fun invalidateSuggestionCache(clearPending: Boolean = false) {
+    private fun invalidateSuggestionCache(revokeSelections: Boolean = false) {
         synchronized(stateLock) {
-            viewRevision.incrementAndGet()
+            val revision = viewRevision.incrementAndGet()
+            // Learning reorders rows without changing their identity. Management edits and
+            // clearing also revoke taps on previously published pages, even after preload.
+            if (revokeSelections) minimumSelectableRevision = revision
             suggestionCache.clear()
-            if (clearPending) pendingQueries.clear()
+            pendingQueries.clear()
         }
         notifyChanges()
     }
