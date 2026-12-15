@@ -766,6 +766,8 @@ class InputSessionControllerTest {
         val controller = controller(connection, RecordingPersonalization())
         val configuration = PrivacyConfiguration(learningEnabled = true, incognitoMode = false)
         controller.start(textEditor(), InputLanguage.CHINESE, configuration)
+        controller.handle(InputCommand.Text("n"))
+        assertTrue(controller.state.snapshot.isComposing)
         connection.compositionUpdates = 0
 
         // Same configuration: no re-evaluation, so the editor is untouched.

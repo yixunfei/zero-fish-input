@@ -11,6 +11,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineLinkageLifecycleTest {
+    @Test fun idleEngineFailureFallsBackWithoutFirstReplacingTheSelection() {
+        val engine = Engine().apply { handleFailure = UnsatisfiedLinkError() }
+        val editor = Connection()
+        controller(engine, editor).use { it.handle(InputCommand.Text("x")) }
+        assertEquals(listOf("x"), editor.commits)
+        assertEquals(0, editor.finishes)
+    }
+
+    @Test fun recoveryPreviewForARejectedFirstKeyIsNotAnEditorPreedit() {
+        val engine = Engine().apply { commitFirstKey = true }
+        val editor = Connection().apply { acceptCommit = false }
+        controller(engine, editor).use { input ->
+            input.handle(InputCommand.Text("x"))
+            assertEquals(CommitTextResult.REJECTED, input.state.commitFailure)
+            assertTrue(input.state.snapshot.isComposing)
+            input.reset()
+            assertFalse(input.state.snapshot.isComposing)
+        }
+        assertEquals(listOf("x"), editor.commits)
+        assertEquals(0, editor.finishes)
+    }
+
     @Test fun enterResetLinkageFailureDoesNotRepeatAnAcceptedCommitOrSendEnter() {
         val engine = Engine()
         val editor = Connection()
@@ -54,9 +76,10 @@ class EngineLinkageLifecycleTest {
                 if (tighten) input.updatePrivacy(PrivacyConfiguration(incognitoMode = true)) else input.reset()
                 assertTrue(editor.commits.isEmpty())
                 assertFalse(input.state.snapshot.isComposing)
-                assertTrue(editor.finishes > 0)
+                assertEquals(1, editor.finishes)
                 assertTrue(engine.closes >= 1)
             }
+            assertEquals(1, editor.finishes)
         }
     }
 
@@ -105,6 +128,8 @@ class EngineLinkageLifecycleTest {
         }).apply { start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, InputLanguage.CHINESE, PrivacyConfiguration()) }
 
     private class Engine : InputEngine {
+        var handleFailure: Throwable? = null
+        var commitFirstKey = false
         var resetFailure: Throwable? = null
         var startFailure: Throwable? = null
         var closeFailure: Throwable? = null
@@ -117,6 +142,8 @@ class EngineLinkageLifecycleTest {
         override fun reset(): EngineSnapshot { resetFailure?.let { throw it }; snapshot = EngineSnapshot.Empty; return snapshot }
         override fun close() { closes++; closeFailure?.let { throw it } }
         override fun handle(key: EngineKey): EngineUpdate {
+            handleFailure?.let { throw it }
+            if (commitFirstKey && key is EngineKey.Character) return EngineUpdate(snapshot, committedText = key.text)
             if (key is EngineKey.Character) snapshot = EngineSnapshot(key.text, key.text)
             return EngineUpdate(snapshot, consumed = key is EngineKey.Character)
         }
@@ -125,12 +152,13 @@ class EngineLinkageLifecycleTest {
     }
 
     private class Connection : EditorConnection {
+        var acceptCommit = true
         val commits = mutableListOf<String>()
         var enters = 0
         var finishes = 0
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() { finishes++ }
-        override fun commitText(text: String): Boolean { commits += text; return true }
+        override fun commitText(text: String): Boolean { commits += text; return acceptCommit }
         override fun deleteBeforeCursor() = Unit
         override fun performEditorAction(actionId: Int) = false
         override fun sendEnterKey() { enters++ }

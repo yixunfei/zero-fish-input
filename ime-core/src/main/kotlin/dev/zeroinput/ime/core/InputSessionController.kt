@@ -96,9 +96,9 @@ class InputSessionController(
         // A controller is normally created for one editor session, but making
         // start idempotent keeps a reused instance from leaking a native
         // engine or leaving a composing span owned by the previous editor.
-        val hadEngine = engine != null
+        val cleanup = preeditCleanup()
         closeEngine()
-        if (hadEngine) connection.clearComposingText()
+        if (evaluatedFor != null) releaseEditor(cleanup)
         this.editorInfo = editorInfo
         privacy = privacyPolicy.evaluate(editorInfo, privacyConfiguration)
         evaluatedFor = privacyConfiguration
@@ -127,9 +127,10 @@ class InputSessionController(
         evaluatedFor = configuration
         if (updated == privacy) return false
         privacy = updated
+        val cleanup = preeditCleanup()
         recoverableEngine { engine?.reset() }
             .onFailure { closeEngine() }
-        connection.clearComposingText()
+        releaseEditor(cleanup)
         replaceEngine()
         return true
     }
@@ -244,7 +245,7 @@ class InputSessionController(
         }
         language = target
         languagePackKey = packKey
-        connection.clearComposingText()
+        releaseEditor(PreeditCleanup.NONE)
         replaceEngine()
     }
 
@@ -261,15 +262,38 @@ class InputSessionController(
     }
 
     fun reset() {
-        val uncertain = pendingCommit?.result == CommitTextResult.UNKNOWN
+        val cleanup = preeditCleanup()
         pendingCommit = null
         associations.clear()
         candidateWindow.clear()
         invalidateReconversion(publishState = false)
         recoverableEngine { engine?.reset() }
             .onFailure { closeEngine() }
-        if (uncertain) connection.finishComposingText() else connection.clearComposingText()
+        releaseEditor(cleanup)
         publish(EngineSnapshot.Empty)
+    }
+
+    private enum class PreeditCleanup { NONE, FINISH, CLEAR }
+
+    private fun preeditCleanup(): PreeditCleanup {
+        // Recovery UI can display a failed commit even if the editor never had a composing span.
+        val pending = pendingCommit
+        val before = pending?.before ?: state.snapshot
+        return when {
+            before.composition.isEmpty() -> PreeditCleanup.NONE
+            pending?.result == CommitTextResult.UNKNOWN -> PreeditCleanup.FINISH
+            else -> PreeditCleanup.CLEAR
+        }
+    }
+
+    private fun releaseEditor(cleanup: PreeditCleanup) {
+        // An empty replacement without a composing span deletes the editor's ordinary selection.
+        (connection as? CommitConfirmingEditorConnection)?.cancelPendingEditorWork()
+        when (cleanup) {
+            PreeditCleanup.NONE -> Unit
+            PreeditCleanup.FINISH -> connection.finishComposingText()
+            PreeditCleanup.CLEAR -> connection.clearComposingText()
+        }
     }
 
     /** Transfers only this IME's unfinished preedit to a bounded local draft. */
@@ -397,9 +421,10 @@ class InputSessionController(
     }
 
     override fun close() {
+        val cleanup = preeditCleanup()
         closeEngine()
         routes = emptyList()
-        connection.clearComposingText()
+        releaseEditor(cleanup)
         // The input view can outlive the editor connection. Publish an empty
         // snapshot so candidates from the previous application are never left
         // visible while the IME is idle or between sessions.
@@ -1143,7 +1168,7 @@ class InputSessionController(
             val raw = fallbackComposition(snapshot)
             if (!localCommitAccepted(raw, connection.commitTextResult(raw), engineLost = true)) return false
         } else {
-            connection.clearComposingText()
+            releaseEditor(PreeditCleanup.NONE)
         }
         publish(EngineSnapshot.Empty)
         return true

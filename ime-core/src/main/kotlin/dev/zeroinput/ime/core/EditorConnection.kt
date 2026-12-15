@@ -50,6 +50,9 @@ interface EditorConnection {
 /** A remote adapter can dispatch an edit before it can confirm the change for learning. */
 interface CommitConfirmingEditorConnection : EditorConnection {
     fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit): CommitTextResult
+
+    /** Revoke outstanding confirmations and editor work without editing text or moving the selection. */
+    fun cancelPendingEditorWork()
 }
 
 enum class CommitTextResult { ACCEPTED, REJECTED, UNKNOWN }

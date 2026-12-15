@@ -187,7 +187,7 @@ class AndroidEditorConnection(
             SystemClock.uptimeMillis() < pending.expiresAt) pending.onConfirmed()
     }
 
-    internal fun cancelPendingEditorWork() {
+    override fun cancelPendingEditorWork() {
         reopening = null
         if (pendingConfirmation == null) return
         pendingConfirmation = null

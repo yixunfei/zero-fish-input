@@ -61,6 +61,9 @@ class PartialCompositionFallbackTest {
         assertEquals(listOf("nihso"), editor.commits)
         assertEquals(CommitTextResult.UNKNOWN, controller.state.commitFailure)
         assertEquals(0, editor.enters)
+        controller.close()
+        assertEquals(1, editor.finishes)
+        assertEquals(0, editor.clears)
     }
 
     @Test fun failedFallbackBlocksNewKeyUntilOldEditIsResolved() {
@@ -101,8 +104,9 @@ class PartialCompositionFallbackTest {
         val commits = mutableListOf<String>()
         var enters = 0
         var finishes = 0
+        var clears = 0
         var deletes = 0
-        override fun setComposingText(text: String) = Unit
+        override fun setComposingText(text: String) { if (text.isEmpty()) clears++ }
         override fun finishComposingText() { finishes++ }
         override fun commitText(text: String) = commitTextResult(text) == CommitTextResult.ACCEPTED
         override fun commitTextResult(text: String): CommitTextResult {
