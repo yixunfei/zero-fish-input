@@ -104,24 +104,132 @@ class CompositionCursorRoutingTest {
         }
     }
 
+    @Test fun declinedOrFailedTypingUsesThePublishedCaretOrRangeExactlyOnce() {
+        val edits = listOf(
+            Triple(CompositionSelection(0), InputCommand.Text("A"), "achaxun"),
+            Triple(CompositionSelection(3), InputCommand.Text("i"), "chaixun"),
+            Triple(CompositionSelection(3, 1), InputCommand.Text("e"), "cexun"),
+            Triple(CompositionSelection(1, 2), InputCommand.Text("h"), "chaxun"),
+            Triple(CompositionSelection(0, 6), InputCommand.Text("n"), "n"),
+            Triple(CompositionSelection(3), InputCommand.InsertPinyinSeparator, "cha'xun"),
+            Triple(CompositionSelection(2, 4), InputCommand.Text("'"), "ch'un"),
+        )
+        for (fail in listOf(false, true)) for ((range, command, expected) in edits) {
+            val editor = Editor()
+            val engine = Engine { if (fail) throw UnsatisfiedLinkError() else EngineUpdate(it, consumed = false) }
+            controller(engine, editor).use { input ->
+                input.handle(InputCommand.SelectComposition(range, "chaxun"))
+                input.handle(command)
+                assertEquals(listOf(expected), editor.attempts)
+                assertFalse(input.state.snapshot.isComposing)
+            }
+        }
+    }
+
+    @Test fun alreadyAppliedReplacementDoesNotAppendAnotherLetter() {
+        val edited = EngineSnapshot("cexun", "ce xun", selection = CompositionSelection(2))
+        val editor = Editor()
+        controller(Engine { EngineUpdate(edited, consumed = false) }, editor).use { input ->
+            input.handle(InputCommand.SelectComposition(CompositionSelection(1, 3), "chaxun"))
+            input.handle(InputCommand.Text("e"))
+            assertTrue(editor.attempts.isEmpty())
+            assertEquals(edited, input.state.snapshot)
+        }
+    }
+
+    @Test fun onlyDefiniteRejectionAllowsRetryOfTheEntireReplacement() {
+        for (result in listOf(CommitTextResult.REJECTED, CommitTextResult.UNKNOWN)) {
+            val editor = Editor().apply { response = result }
+            controller(Engine { error("fixture") }, editor).use { input ->
+                input.handle(InputCommand.SelectComposition(CompositionSelection(1, 3), "chaxun"))
+                input.handle(InputCommand.Text("e"))
+                assertEquals(result, input.state.commitFailure)
+                editor.response = CommitTextResult.ACCEPTED
+                input.handle(InputCommand.Text("x"))
+                assertEquals(listOf("cexun"), editor.attempts)
+                input.handle(InputCommand.Space)
+                val count = if (result == CommitTextResult.REJECTED) 2 else 1
+                assertEquals(List(count) { "cexun" }, editor.attempts)
+            }
+        }
+    }
+
+    @Test fun fullReadingRejectsInteriorInsertionButStillAllowsRangeReplacement() {
+        val raw = "a".repeat(128)
+        val editor = Editor()
+        val engine = Engine { error("fixture") }.apply {
+            snapshot = EngineSnapshot(raw, raw, selection = CompositionSelection(128))
+        }
+        controller(engine, editor).use { input ->
+            input.handle(InputCommand.SelectComposition(CompositionSelection(2), raw))
+            input.handle(InputCommand.Text("b"))
+            assertTrue(editor.attempts.isEmpty())
+            assertEquals(raw, input.state.snapshot.rawInput)
+            input.handle(InputCommand.SelectComposition(CompositionSelection(1, 3), raw))
+            input.handle(InputCommand.Text("b"))
+            assertEquals(listOf("ab" + "a".repeat(125)), editor.attempts)
+        }
+    }
+
+    @Test fun failedCharacterCheckCannotBypassTheCursorLengthLimit() {
+        val raw = "a".repeat(128)
+        val editor = Editor()
+        val engine = Engine().apply {
+            snapshot = EngineSnapshot(raw, raw, selection = CompositionSelection(1))
+            classificationFailure = true
+        }
+        controller(engine, editor).use { input ->
+            input.handle(InputCommand.Text("b"))
+            assertTrue(editor.attempts.isEmpty())
+            assertEquals(raw, input.state.snapshot.rawInput)
+        }
+    }
+
+    @Test fun onlyTheActiveSpellingSchemeCanTreatSemicolonAsAnEdit() {
+        for (microsoft in listOf(false, true)) {
+            val engine = Engine { EngineUpdate(it, consumed = false) }.apply { doublePinyin = microsoft }
+            val editor = Editor()
+            controller(engine, editor).use { input ->
+                input.handle(InputCommand.SelectComposition(CompositionSelection(1, 3), "chaxun"))
+                input.handle(InputCommand.Text(";"))
+                assertEquals(if (microsoft) listOf("c;xun") else listOf("chaxun", ";"), editor.attempts)
+            }
+        }
+    }
+
+    @Test fun punctuationNeverReplacesTheSelectedSpelling() {
+        val editor = Editor()
+        controller(Engine { EngineUpdate(it, consumed = false) }, editor).use { input ->
+            input.handle(InputCommand.SelectComposition(CompositionSelection(1, 3), "chaxun"))
+            input.handle(InputCommand.Text(","))
+            assertEquals(listOf("chaxun", ","), editor.attempts)
+        }
+    }
+
     private fun controller(engine: Engine, editor: Editor, type: Int = InputType.TYPE_CLASS_TEXT) =
         InputSessionController(editor, { engine }, Store).apply {
             start(EditorInfo().apply { inputType = type }, InputLanguage.CHINESE, PrivacyConfiguration())
             editor.operations = 0
         }
 
-    private class Engine(private val backspace: (EngineSnapshot) -> EngineUpdate = { EngineUpdate(it) }) :
+    private class Engine(private val edit: (EngineSnapshot) -> EngineUpdate = { EngineUpdate(it) }) :
         InputEngine, CompositionCursorEngine {
         var selections = 0
+        var doublePinyin = false
+        var classificationFailure = false
+        override fun acceptsCompositionCharacter(character: Char): Boolean {
+            if (classificationFailure) throw UnsatisfiedLinkError()
+            return (doublePinyin && character == ';') || super.acceptsCompositionCharacter(character)
+        }
         override val descriptor = EngineDescriptor("fixture", "fixture", "1", setOf(InputLanguage.CHINESE))
-        override var snapshot = EngineSnapshot("chaxun", "chaxun", selection = CompositionSelection(6))
+        override var snapshot = EngineSnapshot("chaxun", "chaxun", canSelectSyllable = true, selection = CompositionSelection(6))
         override fun start(context: EditorContext) = snapshot
         override fun selectComposition(selection: CompositionSelection): EngineUpdate {
             selections++
             snapshot = snapshot.copy(selection = selection)
             return EngineUpdate(snapshot)
         }
-        override fun handle(key: EngineKey) = if (key == EngineKey.Backspace) backspace(snapshot) else EngineUpdate(snapshot)
+        override fun handle(key: EngineKey) = edit(snapshot)
         override fun selectCandidate(index: Int) = EngineUpdate(snapshot)
         override fun changePage(direction: PageDirection) = EngineUpdate(snapshot)
         override fun reset(): EngineSnapshot { snapshot = EngineSnapshot.Empty; return snapshot }

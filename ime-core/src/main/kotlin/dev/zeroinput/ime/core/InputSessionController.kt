@@ -168,7 +168,7 @@ class InputSessionController(
                 is InputCommand.Text -> handleKey(activeEngine, EngineKey.Character(command.value))
                 is InputCommand.LiteralText -> commitLiteral(activeEngine, command.value)
                 is InputCommand.PairedText -> commitPaired(activeEngine, command.opening, command.closing)
-                InputCommand.Backspace -> handleBackspace(activeEngine)
+                InputCommand.Backspace -> handleKey(activeEngine, EngineKey.Backspace)
                 InputCommand.Space -> {
                     if (personalPaging.editsPending) {
                         // Preserve the key without selecting an unverified dictionary row.
@@ -189,8 +189,12 @@ class InputSessionController(
                 InputCommand.UndoSelection -> (activeEngine as? CompositionEditingEngine)?.let {
                     apply(engineOperation { it.undoSelection() }, allowLearning = false)
                 }
-                InputCommand.InsertPinyinSeparator ->
-                    apply(engineOperation { activeEngine.handle(EngineKey.Character("'")) }, allowLearning = false)
+                InputCommand.InsertPinyinSeparator -> {
+                    val key = EngineKey.Character("'")
+                    if (!tryCursorEdit(activeEngine, key, allowLearning = false)) {
+                        apply(engineOperation { activeEngine.handle(key) }, allowLearning = false)
+                    }
+                }
                 InputCommand.SelectSyllable -> (activeEngine as? CompositionEditingEngine)?.let {
                     apply(engineOperation { it.selectSyllable() }, allowLearning = false)
                 }
@@ -488,7 +492,7 @@ class InputSessionController(
         current is CompositionEditingEngine &&
         !snapshot.canUndoSelection &&
         (snapshot.selection?.isAtEnd(input) != false) &&
-        input.length in 1..MAX_HANDOFF_PINYIN_LENGTH &&
+        input.length in 1..MAX_PINYIN_LENGTH &&
         ChinesePreeditCode.accepts(input)
 
     private fun isRestoredComposition(update: EngineUpdate?, input: String): Boolean =
@@ -584,8 +588,7 @@ class InputSessionController(
             recoverableEngine { language in prepared.descriptor.languages }.getOrDefault(false)
 
     private companion object {
-        const val MAX_HANDOFF_PINYIN_LENGTH = 128
-
+        const val MAX_PINYIN_LENGTH = 128
     }
 
     private fun canPersonalizeCandidates(): Boolean = !privacy.isSensitive &&
@@ -593,38 +596,53 @@ class InputSessionController(
 
     private fun implicitLearningAllowed(): Boolean = privacy.learningAllowed && learnFromCommittedText()
 
-    private fun handleBackspace(activeEngine: InputEngine) {
+    /** An interior key belongs to the raw preedit. Never replay it at the editor's end cursor. */
+    private fun tryCursorEdit(activeEngine: InputEngine, key: EngineKey, allowLearning: Boolean): Boolean {
         val before = state.snapshot
         val input = before.rawInput
-        val selection = before.selection
-        if (selection == null || selection.isAtEnd(input)) {
-            handleKey(activeEngine, EngineKey.Backspace)
-            return
+        val selection = before.selection ?: return false
+        if (selection.isAtEnd(input)) return false
+        val character = when (key) {
+            EngineKey.Backspace -> null
+            is EngineKey.Character -> key.text.singleOrNull()?.lowercaseChar()
+                ?.takeIf(ChinesePreeditCode::acceptsCharacter) ?: return false
+            else -> return false
         }
-        if (!selection.isValidFor(input) || selection.upper == 0) return
-
-        // The editor caret is at the end of the preedit, not at the engine's cursor.
-        // A declined or failed interior edit must never replay Delete there.
-        val update = recoverableEngine { activeEngine.handle(EngineKey.Backspace) }.getOrNull()
+        if (!selection.isValidFor(input)) return true
+        val collapsed = selection.start == selection.end
+        if (collapsed && character == null && selection.lower == 0) return true
+        val canEdit = if (character == null) true else
+            recoverableEngine { activeEngine.acceptsCompositionCharacter(character) }.getOrNull()
+        if (canEdit == false) return false
+        if (collapsed && character != null && input.length >= MAX_PINYIN_LENGTH) return true
+        val update = if (canEdit == true) recoverableEngine { activeEngine.handle(key) }.getOrNull() else null
         if (update != null && (update.consumed || update.committedText.isNotEmpty())) {
-            apply(update, input, implicitLearningAllowed())
-            return
+            apply(update, input, allowLearning)
+        } else {
+            // Build the expected replacement only on the uncommon decline/failure path.
+            val from = if (collapsed && character == null) selection.lower - 1 else selection.lower
+            val edited = input.replaceRange(from, selection.upper, character?.toString().orEmpty())
+            // Replacing a range with the same letter must also collapse the selection.
+            if (update != null && compositionInput(update.snapshot) == edited &&
+                (edited != input || update.snapshot.selection != selection)) {
+                apply(update)
+            } else {
+                finishCursorEdit(activeEngine, edited, engineLost = update == null || update.snapshot.rawInput != input)
+            }
         }
-        val from = if (selection.start == selection.end) selection.lower - 1 else selection.lower
-        val remaining = input.removeRange(from, selection.upper)
-        if (update != null && compositionInput(update.snapshot) == remaining) {
-            apply(update)
-            return
-        }
+        return true
+    }
+
+    private fun finishCursorEdit(activeEngine: InputEngine, edited: String, engineLost: Boolean) {
         // A declined edit may still have discarded the engine's original input.
         // Do not leave its old candidates selectable if the editor rejects the replacement.
-        val engineLost = update == null || update.snapshot.rawInput != input
         if (engineLost) closeEngine()
-        if (remaining.isEmpty()) {
+        if (edited.isEmpty()) {
             reset()
             return
         }
-        if (!localCommitAccepted(remaining, connection.commitTextResult(remaining), engineLost)) return
+        associations.clear()
+        if (!localCommitAccepted(edited, connection.commitTextResult(edited), engineLost)) return
         candidateWindow.clear()
         if (!engineLost) resetAfterCommit(activeEngine)
         publish(EngineSnapshot.Empty)
@@ -635,6 +653,7 @@ class InputSessionController(
         key: EngineKey,
         allowLearning: Boolean = implicitLearningAllowed(),
     ) {
+        if (tryCursorEdit(activeEngine, key, allowLearning)) return
         // Resolve the displayed choice first, then let the engine format punctuation.
         val reroutedChinese = key is EngineKey.Character && language == InputLanguage.CHINESE &&
             state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() && hasReroutedHighlight()

@@ -19,7 +19,16 @@ import java.util.concurrent.TimeUnit
 class ReconversionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun failedRangeBackspaceReplacesOnlyThePreeditBetweenSurroundingWords() {
+    @Test fun failedRangeBackspaceReplacesOnlyThePreeditBetweenSurroundingWords() =
+        verifyFailedCursorEdit(CompositionSelection(4, 1), InputCommand.Backspace, "cun")
+
+    @Test fun failedRangeReplacementPreservesTheSuffixAndSurroundingWords() =
+        verifyFailedCursorEdit(CompositionSelection(3, 1), InputCommand.Text("e"), "cexun")
+
+    @Test fun failedSeparatorInsertionPreservesTheSuffixAndSurroundingWords() =
+        verifyFailedCursorEdit(CompositionSelection(3), InputCommand.InsertPinyinSeparator, "cha'xun")
+
+    private fun verifyFailedCursorEdit(range: CompositionSelection, command: InputCommand, expected: String) {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val native = graph.engineExecutor.submit<InputEngine> {
             check(graph.rime.warmUp())
@@ -27,7 +36,9 @@ class ReconversionTest {
         }.get(60, TimeUnit.SECONDS)
         val engine = object : InputEngine by native, CompositionCursorEngine by (native as CompositionCursorEngine) {
             override fun handle(key: EngineKey): EngineUpdate {
-                if (key == EngineKey.Backspace) throw UnsatisfiedLinkError()
+                if (native.snapshot.rawInput == "chaxun" && native.snapshot.selection == range) {
+                    throw UnsatisfiedLinkError()
+                }
                 return native.handle(key)
             }
         }
@@ -39,13 +50,12 @@ class ReconversionTest {
             InputSessionController(adapter, { engine }, EmptyPersonalization).use { controller ->
                 controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration(learningEnabled = false))
                 "chaxun".forEach { controller.handle(InputCommand.Text(it.toString())) }
-                val range = CompositionSelection(4, 1)
                 controller.handle(InputCommand.SelectComposition(range, "chaxun"))
                 assertEquals(range, controller.state.snapshot.selection)
-                controller.handle(InputCommand.Backspace)
-                assertEquals("前缀cun后缀", editor.text.toString())
-                assertEquals(5, editor.selectionStart)
-                assertEquals(5, editor.selectionEnd)
+                controller.handle(command)
+                assertEquals("前缀" + expected + "后缀", editor.text.toString())
+                assertEquals(2 + expected.length, editor.selectionStart)
+                assertEquals(2 + expected.length, editor.selectionEnd)
                 assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
                 assertFalse(controller.state.snapshot.isComposing)
             }
