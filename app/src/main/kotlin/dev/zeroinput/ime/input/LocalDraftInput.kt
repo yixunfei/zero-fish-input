@@ -44,6 +44,7 @@ internal class LocalDraftInput(
     private var delivery: EngineWarmupResultDelivery? = null
     private var runtimeObserver: AutoCloseable? = null
     private var generation = 0L
+    val sessionRevision: Long? get() = if (controller == null) null else generation
     private var retryWhenIdle = false
     private var idleRetries = 0
     var chineseOptions: ChineseInputOptions = ChineseInputOptions()

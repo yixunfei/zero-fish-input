@@ -217,7 +217,11 @@ class ZeroInputService : InputMethodService() {
         graph = { graph }, post = { mainHandler.post(it) }, removePosted = mainHandler::removeCallbacks,
         render = { text, preedit, state -> inputView?.renderAiDeviceAgentDraft(text, state, preedit, sessionChineseOptions) },
         maxChars = dev.zeroinput.ai.api.DeviceAgentLimits.MAX_TASK_CHARS, onLengthLimit = { showAiFeedback(R.string.private_draft_length_limit) },
-        renderCaret = { inputView?.renderAiDraftCaret(it) },
+        renderCaret = { inputView?.renderAiDraftCaret(it, deviceTask = true) },
+    )
+    private val aiDraftInput = dev.zeroinput.ime.ai.AiDraftInputBinding(
+        aiDraft, deviceAgentDraft, syncPrivacy = ::syncSessionPrivacy,
+        allowed = { it === inputView && aiAllowed() }, stopChat = { aiWorkbench.stop() },
     )
     private var deviceAgentRequestHandle: dev.zeroinput.ai.api.AiRequestHandle? = null
     private val searchDraft = dev.zeroinput.ime.input.LocalDraftInput(
@@ -1054,11 +1058,12 @@ class ZeroInputService : InputMethodService() {
             }
         }
         view.onClearCompositionRequested = clearComposition@{
+            if (view !== inputView || !inputViewActive) return@clearComposition true
             if (view.isTextStegoOpen) return@clearComposition textStego?.clearComposition() == true
             if (view.isPrivateDraftOpen) return@clearComposition privateDraft.clearComposition()
             if (view.isShapeLookupOpen) return@clearComposition false
             if (view.isSearchEditing) return@clearComposition searchDraft.clearComposition()
-            if (view.isAiOpen) return@clearComposition aiDraft.clearComposition()
+            if (view.isAiOpen) return@clearComposition aiDraftInput.clearComposition(view)
             registerInteraction()
             val hadComposition = controller?.state?.snapshot?.isComposing == true
             syncSessionPrivacy()
@@ -1184,25 +1189,10 @@ class ZeroInputService : InputMethodService() {
         view.onAiUseDraftSelection = { source, start, end ->
             useSelectedAiDraftText(source, start, end)
         }
-        view.onAiCandidateSelected = { index, id ->
-            if (view.isAiDeviceAgentMode) deviceAgentDraft.command(InputCommand.SelectCandidate(index, id))
-            else handleControllerCommand(InputCommand.SelectCandidate(index, id))
-        }
-        view.onAiCandidatePageChanged = { direction ->
-            if (view.isAiDeviceAgentMode) deviceAgentDraft.command(InputCommand.ChangeCandidatePage(direction))
-            else handleControllerCommand(InputCommand.ChangeCandidatePage(direction))
-        }
-        view.onAiDraftChanged = {
-            syncSessionPrivacy()
-            if (inputView?.isAiEditing == true && aiAllowed()) { aiWorkbench.stop(); aiDraft.handle(it) }
-        }
+        aiDraftInput.bind(view)
         bindAiContextView(view)
         view.onAiCancel = {
             if (view.isAiDeviceAgentMode) exitDeviceAgentTaskMode() else cancelAiRequest()
-        }
-        view.onAiDeviceAgentDraftChanged = { action ->
-            syncSessionPrivacy()
-            if (view.isAiDeviceAgentMode && aiAllowed()) deviceAgentDraft.handle(action)
         }
         view.onAiDeviceAgentTaskSubmitted = ::startDeviceAgentTask
         view.onAiInsert = { value, includeThinking, sections -> insertAiResult(value, includeThinking, sections) }
@@ -1616,8 +1606,8 @@ class ZeroInputService : InputMethodService() {
         // Retire both the visible draft and any question held while editing a title.
         aiNameEditor.reset()
         aiDraft.close()
-        deviceAgentDraft.start(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
         inputView?.setAiDeviceAgentMode(true)
+        deviceAgentDraft.start(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
     }
 
     private fun exitDeviceAgentTaskMode() {
@@ -1841,11 +1831,7 @@ class ZeroInputService : InputMethodService() {
             if (searchInputAvailable()) searchDraft.command(command)
             return
         }
-        if (inputView?.isAiOpen == true) {
-            syncSessionPrivacy()
-            if (aiAllowed()) { aiWorkbench.stop(); aiDraft.command(command) }
-            return
-        }
+        inputView?.takeIf { it.isAiOpen }?.let { aiDraftInput.command(it, command); return }
         if (command == InputCommand.ReconvertLast || command == InputCommand.UndoSelection ||
             command is InputCommand.SelectReading || command == InputCommand.SelectSyllable ||
             command == InputCommand.InsertPinyinSeparator || command is InputCommand.SelectComposition) modelRanking.invalidate()

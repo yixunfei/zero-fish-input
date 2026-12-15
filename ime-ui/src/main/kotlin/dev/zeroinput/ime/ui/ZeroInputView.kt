@@ -837,7 +837,9 @@ class ZeroInputView @JvmOverloads constructor(
     private var searchCaret: DraftCaretUi? = null
     fun renderSearchDraftCaret(value: DraftCaretUi) { searchCaret = value }
     fun renderPrivateDraftCaret(value: DraftCaretUi) { privateDraft.renderCaret(value) }
-    fun renderAiDraftCaret(value: DraftCaretUi) { ai.renderDraftCaret(value) }
+    fun renderAiDraftCaret(value: DraftCaretUi, deviceTask: Boolean = false) {
+        if (!released && isAiOpen && isAiDeviceAgentMode == deviceTask) ai.renderDraftCaret(value)
+    }
 
     fun renderPrivateDraft(text: String, hasInput: Boolean, state: InputSessionState, busy: Boolean, showFull: Boolean) {
         if (!isPrivateDraftOpen) return
@@ -912,33 +914,22 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun renderAiDraft(text: String, state: InputSessionState, preedit: String = "",
         options: ChineseInputOptions = ChineseInputOptions()) {
-        commitFailureNotice.render(state)
-        aiChineseOptions = options
-        aiLanguage = state.language
-        aiCapabilities = state.engineDescriptor?.capabilities.orEmpty()
-        ai.renderDraft(text, state.language, preedit)
-        aiSnapshot = state.snapshot
-        ai.renderCandidates(state.snapshot)
-        if (mode == PanelMode.AI) {
-            if (aiCandidatesExpanded) {
-                if (state.snapshot.candidates.isEmpty()) setAiCandidatesExpanded(false)
-                else expandedCandidates.render(state.snapshot)
-            }
-            keyboard.setComposing(state.snapshot.isComposing)
-            renderDraftLanguage(state.language)
-            readings.render(state.snapshot)
-            updateKeyboardLayout()
-            updatePanelLayout()
-            refreshHeader()
-        }
+        if (!released && isAiOpen && !isAiDeviceAgentMode) renderActiveAiDraft(text, state, preedit, options)
     }
 
     fun setAiDeviceAgentMode(value: Boolean) {
-        if (mode == PanelMode.AI) ai.setDeviceAgentMode(value)
+        if (released || !isAiOpen || isAiDeviceAgentMode == value) return
+        cancelPendingGestures()
+        if (aiCandidatesExpanded) setAiCandidatesExpanded(false)
+        ai.setDeviceAgentMode(value)
     }
 
     fun renderAiDeviceAgentDraft(text: String, state: InputSessionState, preedit: String = "",
         options: ChineseInputOptions = ChineseInputOptions()) {
+        if (!released && isAiDeviceAgentMode) renderActiveAiDraft(text, state, preedit, options)
+    }
+
+    private fun renderActiveAiDraft(text: String, state: InputSessionState, preedit: String, options: ChineseInputOptions) {
         commitFailureNotice.render(state)
         aiChineseOptions = options
         aiLanguage = state.language
@@ -946,14 +937,16 @@ class ZeroInputView @JvmOverloads constructor(
         ai.renderDraft(text, state.language, preedit)
         aiSnapshot = state.snapshot
         ai.renderCandidates(state.snapshot)
-        if (mode == PanelMode.AI) {
-            keyboard.setComposing(state.snapshot.isComposing)
-            renderDraftLanguage(state.language)
-            readings.render(state.snapshot)
-            updateKeyboardLayout()
-            updatePanelLayout()
-            refreshHeader()
+        if (aiCandidatesExpanded) {
+            if (state.snapshot.candidates.isEmpty()) setAiCandidatesExpanded(false)
+            else expandedCandidates.render(state.snapshot)
         }
+        keyboard.setComposing(state.snapshot.isComposing)
+        renderDraftLanguage(state.language)
+        readings.render(state.snapshot)
+        updateKeyboardLayout()
+        updatePanelLayout()
+        refreshHeader()
     }
 
     fun renderAiConversations(values: List<AiConversationSummary>) { ai.renderConversations(values) }
@@ -1154,7 +1147,10 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onRemoveAttachment = { onAiRemoveAttachment(it) }
         ai.onEditingChanged = {
             if (mode == PanelMode.AI) {
-                if (!it) setAiCandidatesExpanded(false)
+                if (!it) {
+                    cancelPendingGestures()
+                    setAiCandidatesExpanded(false)
+                }
                 setPanelVisible(keyboardColumn, it && !aiCandidatesExpanded)
                 if (it) keyboard.startEditor(EditorInputOptions(), restarting = true)
                 updateKeyboardLayout()
@@ -1268,6 +1264,8 @@ class ZeroInputView @JvmOverloads constructor(
         }
         if (aiChanged) {
             onAiVisibilityChanged(target == PanelMode.AI)
+            // The service can reject opening the workbench and return to the keyboard synchronously.
+            if (released || mode != target) return
             if (target == PanelMode.AI) ai.setEditing(true)
             else {
                 ai.reset()

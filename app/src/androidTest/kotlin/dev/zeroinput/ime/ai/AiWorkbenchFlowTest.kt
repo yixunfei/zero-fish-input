@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -12,12 +13,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ai.api.*
+import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
+import dev.zeroinput.ime.input.LocalDraftInput
 import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
+import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.AiConfiguration
 import dev.zeroinput.userdata.AiConversationRepository
@@ -154,6 +161,155 @@ class AiWorkbenchFlowTest {
         onMain {
             assertEquals(listOf("ai-candidate"), aiSelections)
             assertTrue(hostSelections.isEmpty())
+        }
+    }
+
+    @Test fun taskLongDeleteClearsOnlyThePreeditThenAnIdleDeleteRemovesOneCharacter() = withDrafts {
+        panel.dispatchKeyboardAction(KeyboardAction.LiteralText("keep"))
+        for (letter in "ni") panel.dispatchKeyboardAction(KeyboardAction.Text(letter.toString()))
+        assertTrue(taskState.snapshot.isComposing)
+        val backspace = fixture.labelled(UiR.string.key_backspace)
+        assertTrue(backspace.performLongClick())
+        assertFalse(taskState.snapshot.isComposing)
+        assertEquals("keep", task.committedText())
+        assertTrue(backspace.performLongClick())
+        assertEquals("kee", task.committedText())
+        assertEquals(0, chatStops)
+        assertEquals("chat", chat.committedText())
+    }
+
+    @Test fun taskCandidatesAndCommandsRespectRevocationAndStayOutOfChat() = withDrafts {
+        assertTrue(task.appendPreedit("hao"))
+        val candidate = taskState.snapshot.candidates.first()
+        allowed = false
+        panel.onAiCandidateSelected(0, candidate.id)
+        assertTrue(panel.onClearCompositionRequested())
+        assertTrue(taskState.snapshot.isComposing)
+        assertEquals("", task.committedText())
+        allowed = true
+        panel.onAiCandidateSelected(0, candidate.id)
+        assertEquals(candidate.text, task.committedText())
+        binding.command(panel, InputCommand.Backspace)
+        assertEquals("", task.committedText())
+        panel.onAiDraftChanged(KeyboardAction.LiteralText("stale"))
+        assertEquals("chat", chat.committedText())
+        assertEquals(0, chatStops)
+        assertTrue(fixture.inserted.isEmpty())
+    }
+
+    @Test fun replacingTheDraftDuringPrivacyOrStopCallbacksDiscardsTheOriginalAction() = withDrafts {
+        duringSync = {
+            task.start(InputLanguage.CHINESE)
+            assertTrue(task.replaceCommittedText("new"))
+        }
+        panel.dispatchKeyboardAction(KeyboardAction.LiteralText("old"))
+        assertEquals("new", task.committedText())
+        assertTrue(panel.onClearCompositionRequested())
+        duringSync = {}
+        task.close()
+        panel.setAiDeviceAgentMode(false)
+        panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick()
+        assertTrue(panel.isAiEditing)
+        duringStop = {
+            chat.start(InputLanguage.CHINESE)
+            chat.replaceCommittedText("replacement")
+        }
+        panel.dispatchKeyboardAction(KeyboardAction.Backspace)
+        assertEquals(1, chatStops)
+        assertEquals("replacement", chat.committedText())
+        panel.renderAiDeviceAgentDraft("stale", ready)
+        assertEquals("replacement", panel.findViewById<TextView>(UiR.id.ai_draft_text).text.toString())
+    }
+
+    private fun withDrafts(test: Drafts.() -> Unit) = withFixture { fixture ->
+        DeviceTouch.tap { fixture.labelled(UiR.string.ai_open) }
+        onMain { Drafts(fixture).use { it.test() } }
+    }
+
+    private inner class Drafts(val fixture: Fixture) : AutoCloseable {
+        val panel = fixture.panel
+        private val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        var allowed = true
+        var chatStops = 0
+        var duringSync: () -> Unit = {}
+        var duringStop: () -> Unit = {}
+        var taskState = InputSessionState()
+        val chat = LocalDraftInput({ graph }, { false }, {}, { text, code, state ->
+            panel.renderAiDraft(text, state, code)
+        }, maxChars = 64)
+        val task = LocalDraftInput({ graph }, { false }, {}, { text, code, state ->
+            taskState = state
+            panel.renderAiDeviceAgentDraft(text, state, code)
+        }, maxChars = 64)
+        val binding = AiDraftInputBinding(chat, task, { duringSync() }, { allowed && it === panel },
+            { chatStops++; duringStop() })
+
+        init {
+            binding.bind(panel)
+            panel.onClearCompositionRequested = { binding.clearComposition(panel) }
+            chat.start(InputLanguage.CHINESE)
+            chat.replaceCommittedText("chat")
+            panel.setAiDeviceAgentMode(true)
+            task.start(InputLanguage.CHINESE)
+        }
+
+        override fun close() { task.close(); chat.close() }
+    }
+
+    @Test fun switchingToTaskEditingCancelsKeysAlreadyHeldInChat() = withFixture { f ->
+        DeviceTouch.tap { f.labelled(UiR.string.ai_open) }
+        onMain {
+            val keyboard = visible(f.panel).filterIsInstance<KeyboardPanel>().single()
+            val key = visible(keyboard).filterIsInstance<TextView>().first { it.text.toString() == "q" }
+            var chat = 0
+            var task = 0
+            f.panel.onAiDraftChanged = { chat++ }
+            f.panel.onAiDeviceAgentDraftChanged = { task++ }
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 5f, 5f, 0)
+                try { key.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            f.panel.setAiDeviceAgentMode(true)
+            touch(MotionEvent.ACTION_UP)
+            assertEquals(0, task)
+            touch(MotionEvent.ACTION_DOWN)
+            touch(MotionEvent.ACTION_UP)
+            assertEquals(1, task)
+            assertEquals(0, chat)
+        }
+    }
+
+    @Test fun taskCandidatesRefreshAndReturnToTypingWhenCompositionEnds() = withFixture { f ->
+        DeviceTouch.tap { f.labelled(UiR.string.ai_open) }
+        fun render(id: String) = f.panel.renderAiDeviceAgentDraft("", ready.copy(snapshot = EngineSnapshot(
+            rawInput = "ni", candidates = listOf(Candidate(id, id)),
+        )))
+        fun shows(label: String) = visible(f.panel).filterIsInstance<TextView>().any { it.text.toString() == label }
+        onMain {
+            f.panel.setAiDeviceAgentMode(true)
+            render("first")
+            f.labelled(UiR.string.expand_candidates).performClick()
+        }
+        await { shows("first") && visible(f.panel).none { it is KeyboardPanel } }
+        onMain { render("second") }
+        await { shows("second") && !shows("first") }
+        onMain { f.panel.renderAiDeviceAgentDraft("done", ready) }
+        await { visible(f.panel).any { it is KeyboardPanel } && !shows("second") }
+        onMain { assertTrue(f.inserted.isEmpty()) }
+    }
+
+    @Test fun rejectedAiOpeningDoesNotReshowThePanelOrLoadConversations() = withFixture { f ->
+        onMain {
+            var loads = 0
+            f.panel.onAiConversationsRequested = { loads++ }
+            f.panel.onAiVisibilityChanged = { if (it) f.panel.returnToKeyboard() }
+            assertTrue(f.labelled(UiR.string.ai_open).performClick())
+            assertFalse(f.panel.isAiOpen)
+            assertEquals(0, loads)
+            assertFalse(f.panel.findViewById<TextView>(UiR.id.ai_draft_text).isShown)
+            assertTrue(visible(f.panel).any { it is KeyboardPanel })
         }
     }
 
