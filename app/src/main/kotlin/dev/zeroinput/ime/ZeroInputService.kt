@@ -937,9 +937,11 @@ class ZeroInputService : InputMethodService() {
         // pending authenticated paste just like a keyboard-page change.
         registerInteraction()
         invalidatePendingPersonalization()
-        language?.let(::switchTo)
-        activeSession?.let { scheduleEngineWarmup(it, force = true) }
-        if (reopenDraft) openDefaultPrivateDraft()
+        if (session == null || session !== activeSession) return
+        if (language != null) applySubtypeLanguage(session, language)
+        if (session !== activeSession) return
+        scheduleEngineWarmup(session, force = true)
+        if (reopenDraft && session === activeSession) openDefaultPrivateDraft()
     }
 
     private fun bindView(view: ZeroInputView) {
@@ -2230,14 +2232,15 @@ class ZeroInputService : InputMethodService() {
         editorWarmup.request(request)
     }
 
-    private fun switchTo(language: InputLanguage) {
-        val languageChanged = controller?.state?.language != language
-        if (languageChanged) {
-            editorWarmup.cancel()
+    private fun applySubtypeLanguage(session: InputSession, language: InputLanguage) {
+        if (session.controller.state.language != language) {
             val packKey = graph.settings.lastLanguagePackKey.takeIf {
                 graph.settings.lastLanguage == language
             }
-            controller?.setLanguage(language, packKey)
+            session.controller.setLanguage(language, packKey)
+            // Committing the preedit can fail or synchronously start a different editor.
+            if (session !== activeSession || session.controller.state.language != language) return
+            editorWarmup.cancel()
         }
         // A repeated subtype callback for the same language must not discard
         // a language pack selected for that language. Only a persisted
@@ -2246,7 +2249,6 @@ class ZeroInputService : InputMethodService() {
             graph.settings.selectBuiltInLanguage(language)
             refreshConfiguredSettings()
         }
-        activeSession?.let { scheduleEngineWarmup(it, force = true) }
     }
 
     private fun launchActivity(activityClass: Class<*>) {

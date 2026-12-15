@@ -10,6 +10,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodSubtype
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,6 +34,85 @@ import dev.zeroinput.ime.ui.R as UiR
 class KeyboardInteractionIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    private enum class Interruption { REJECT, RESTART, UNKNOWN }
+
+    @Test fun rejectedSubtypeSwitchKeepsOriginalLanguageAndEditablePreedit() =
+        checkInterruptedSubtypeSwitch(Interruption.REJECT)
+
+    @Test fun subtypeSwitchCannotOverwriteLanguageAfterSynchronousRestart() =
+        checkInterruptedSubtypeSwitch(Interruption.RESTART)
+
+    @Test fun repeatedSubtypeCallbackCannotReplayUncertainCommitOrSaveTargetLanguage() =
+        checkInterruptedSubtypeSwitch(Interruption.UNKNOWN)
+
+    @Suppress("DEPRECATION") // Deliver system callbacks synchronously to the running IME.
+    private fun checkInterruptedSubtypeSwitch(interruption: Interruption) = withEditor { activity ->
+        val settings = (activity.application as ZeroInputApplication).graph.settings
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            var preedit = ""
+            var attempts = 0
+            var accepted = ""
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    preedit = text.toString()
+                    return true
+                }
+
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    attempts++
+                    if (attempts == 1) when (interruption) {
+                        Interruption.REJECT -> return false
+                        Interruption.RESTART -> ime.restartInput(original, info)
+                        Interruption.UNKNOWN -> throw IllegalStateException()
+                    }
+                    accepted = text.toString()
+                    return true
+                }
+            }
+            try {
+                ime.restartInput(editor, info)
+                val before = settings.lastLanguage
+                val target = if (before == InputLanguage.CHINESE) InputLanguage.ENGLISH else InputLanguage.CHINESE
+                val subtype = InputMethodSubtype.InputMethodSubtypeBuilder()
+                    .setLanguageTag(if (target == InputLanguage.ENGLISH) "en-US" else "zh-CN")
+                    .setSubtypeMode("keyboard").build()
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                assertTrue(preedit == "n")
+                ime.changeInputMethodSubtype(subtype)
+                assertEquals(1, attempts)
+                assertEquals(before, settings.lastLanguage)
+                if (interruption == Interruption.UNKNOWN) {
+                    ime.changeInputMethodSubtype(subtype)
+                    assertEquals(1, attempts)
+                    assertEquals(before, settings.lastLanguage)
+                }
+                if (interruption == Interruption.REJECT) {
+                    panel.onKeyboardAction(KeyboardAction.Text("i"))
+                    assertTrue(preedit == "ni")
+                    assertEquals(1, attempts)
+                    ime.changeInputMethodSubtype(subtype)
+                    assertEquals(2, attempts)
+                    assertTrue(accepted == "ni")
+                    assertEquals(target, settings.lastLanguage)
+                }
+            } finally {
+                ime.restartInput(original, info)
+            }
+        }
+    }
+
+    private fun ZeroInputView.imeService(): ZeroInputService {
+        var current = context
+        while (current is ContextWrapper && current !is ZeroInputService) current = current.baseContext
+        return current as ZeroInputService
+    }
+
     @Test fun dictionaryNotificationCannotResetInputStartedAfterItWasQueued() =
         checkDelayedNotification(betweenSessions = false)
 
@@ -43,9 +124,7 @@ class KeyboardInteractionIntegrationTest {
         instrumentation.waitForIdleSync()
         onMain {
             val panel = checkNotNull(panelOrNull())
-            var context = panel.context
-            while (context is ContextWrapper && context !is ZeroInputService) context = context.baseContext
-            val service = context as ZeroInputService
+            val service = panel.imeService()
             val info = checkNotNull(service.currentInputEditorInfo)
             // Start input on the same binding before the queued main-thread reset runs.
             if (betweenSessions) service.onFinishInput()
