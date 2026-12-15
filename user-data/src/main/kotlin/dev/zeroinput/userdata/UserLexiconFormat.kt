@@ -129,7 +129,10 @@ internal object UserLexiconFormat {
         return value.trim().also { require(it.isNotEmpty()) }
     }
 
-    fun identity(term: UserTerm) = PhraseIdentity(term.shortcut.lowercase(Locale.ROOT), term.value, term.language)
+    // Format 1 compares whole lowercase strings. Unicode case conversion can change the length.
+    fun shortcutKey(shortcut: String): String = shortcut.lowercase(Locale.ROOT)
+
+    fun identity(term: UserTerm) = PhraseIdentity(shortcutKey(term.shortcut), term.value, term.language)
 
     private fun invalid(): Nothing = throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
 

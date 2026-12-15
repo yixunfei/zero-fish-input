@@ -14,6 +14,91 @@ import java.util.Locale
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28], manifest = org.robolectric.annotation.Config.NONE)
 class UserLexiconRepositoryTest {
+    @Test fun expandedShortcutKeepsTheSameIdAcrossAdditionLearningAndBackupMerge() {
+        val disk = MemoryStore()
+        val cipher = TrackingExportCipher()
+        val repository = UserLexiconRepository(disk, cipher)
+        val language = InputLanguage.ENGLISH
+        val first = repository.addPhrase("\u0130", "fixture", language, 4)
+        repository.warmUp { true }
+        disk.failWrite = true
+        assertThrows(IOException::class.java) { repository.learn("i\u0307", "fixture", language, true) }
+        assertTrue(repository.list().single() == first)
+        assertTrue(UserLexiconRepository(disk).list().single() == first)
+        disk.failWrite = false
+        val repeated = repository.addPhrase("i\u0307", "fixture", language, 6)
+        assertTrue(first.id == repeated.id)
+        repository.learn("\u0130", "fixture", language, true)
+        assertEquals(7, repository.list().single().frequency)
+        repository.releaseSnapshot()
+        assertEquals(7, UserLexiconRepository(disk).list().single().frequency)
+
+        val other = UserLexiconRepository(MemoryStore(), cipher)
+        other.addPhrase("i\u0307", "fixture", language, 9)
+        val backup = other.exportEncrypted()
+        try {
+            assertEquals(1, repository.importEncrypted(backup, replace = false))
+        } finally { backup.fill(0) }
+        val merged = UserLexiconRepository(disk).list().single()
+        assertTrue(merged.id == first.id)
+        assertEquals(9, merged.frequency)
+    }
+
+    @Test fun anImportWithDuplicateExpandedKeysLeavesThePreparedAndStoredRowsAlone() {
+        val disk = MemoryStore()
+        val repository = UserLexiconRepository(disk, TrackingExportCipher())
+        val existing = repository.addPhrase("existing", "fixture", InputLanguage.ENGLISH, 5)
+        repository.warmUp { true }
+        val before = disk.bytes
+        val terms = listOf(existing.copy(shortcut = "\u0130"),
+            existing.copy(id = java.util.UUID.randomUUID().toString(), shortcut = "i\u0307"))
+        val payload = UserLexiconFormat.serialize(terms).toString().toByteArray()
+        try {
+            val failure = assertThrows(UserDictionaryException::class.java) {
+                repository.importEncrypted(payload, replace = false)
+            }
+            assertEquals(UserDictionaryFailure.INVALID_FORMAT, failure.failure)
+            assertTrue(repository.list().single() == existing)
+            assertTrue(before === disk.bytes)
+        } finally {
+            payload.fill(0)
+            repository.releaseSnapshot()
+        }
+    }
+
+    @Test fun duplicateAfterCaseExpansionCannotOverwriteAnExistingTermOrPublishAnEdit() {
+        val disk = MemoryStore()
+        val repository = UserLexiconRepository(disk)
+        val language = InputLanguage.ENGLISH
+        repository.addPhrase("\u0130", "fixture", language, 5)
+        val other = repository.addPhrase("different", "fixture", language, 2)
+        val before = disk.bytes
+        var publications = 0
+        repository.onManagementChange = { publications++ }
+        val error = assertThrows(UserDictionaryException::class.java) {
+            repository.updatePhrase(other, "i\u0307", "fixture", language, 3)
+        }
+        assertEquals(UserDictionaryFailure.INVALID_FORMAT, error.failure)
+        assertTrue(before === disk.bytes)
+        assertEquals(0, publications)
+        val updated = repository.updatePhrase(other, "OTHER", "fixture", language, 3)
+        assertTrue(updated.id == other.id)
+        assertEquals(2, UserLexiconRepository(disk).list().size)
+    }
+
+    @Test fun distinctStoredKeysDoNotRedirectLearningToTheWrongRow() {
+        val disk = MemoryStore()
+        val repository = UserLexiconRepository(disk)
+        val language = InputLanguage.ENGLISH
+        val dotted = repository.addPhrase("\u0130", "fixture", language, 4)
+        val plain = repository.addPhrase("i", "fixture", language, 6)
+        assertTrue(dotted.id != plain.id)
+        repository.learn("I", "fixture", language, true)
+        val reloaded = UserLexiconRepository(disk).list().associateBy { it.id }
+        assertEquals(4, reloaded[dotted.id]?.frequency)
+        assertEquals(7, reloaded[plain.id]?.frequency)
+    }
+
     @Test fun onlyCommittedManagementChangesInvalidatePreparedCandidates() {
         val disk = MemoryStore()
         val repository = UserLexiconRepository(disk, TrackingExportCipher())

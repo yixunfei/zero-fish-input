@@ -169,11 +169,8 @@ class UserLexiconRepository(
             val current = loadTerms().toMutableList()
             val index = current.indexOf(displayed)
             if (index < 0) throw UserDictionaryException(UserDictionaryFailure.ENTRY_CHANGED)
-            val duplicate = current.any {
-                it.id != displayed.id && it.shortcut.equals(cleanShortcut, ignoreCase = true) &&
-                    it.value == cleanValue && it.language == language
-            }
-            if (duplicate) throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
+            val duplicate = findPhrase(current, cleanShortcut, cleanValue, language)
+            if (duplicate >= 0 && duplicate != index) throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
             val updated = current[index].copy(
                 shortcut = cleanShortcut,
                 value = cleanValue,
@@ -195,7 +192,7 @@ class UserLexiconRepository(
         val isCurrent = current
         if (!isCurrent()) return
         val expected = generation.get()
-        val cleanShortcut = shortcut.trim().lowercase(Locale.ROOT)
+        val cleanShortcut = UserLexiconFormat.shortcutKey(shortcut.trim())
         val cleanValue = value.trim()
         val minimumValueLength = if (language == InputLanguage.CHINESE) 1 else 2
         if (!isLearnable(cleanShortcut, 1, MAX_SHORTCUT_LENGTH) ||
@@ -416,8 +413,12 @@ class UserLexiconRepository(
         check(expected == generation.get()) { "User dictionary operation was cancelled" }
     }
 
-    private fun findPhrase(terms: List<UserTerm>, shortcut: String, value: String, language: InputLanguage): Int =
-        terms.indexOfFirst { it.shortcut.equals(shortcut, ignoreCase = true) && it.value == value && it.language == language }
+    private fun findPhrase(terms: List<UserTerm>, shortcut: String, value: String, language: InputLanguage): Int {
+        val key = UserLexiconFormat.shortcutKey(shortcut)
+        return terms.indexOfFirst {
+            it.language == language && it.value == value && UserLexiconFormat.shortcutKey(it.shortcut) == key
+        }
+    }
 
     private fun isLearnable(value: String, minimum: Int, maximum: Int): Boolean =
         value.length in minimum..maximum && value.none(Char::isISOControl) && value.none(Char::isWhitespace) &&

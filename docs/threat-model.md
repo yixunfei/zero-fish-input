@@ -652,6 +652,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   text cannot diverge from the UTF-8 data restored after restart.
 - Imported IDs cannot identify a different local candidate. Matching phrase
   identities preserve their local ID; new identities receive a fresh ID.
+- A Unicode shortcut can expand when lowercased. Using a different comparison
+  when writing could create a duplicate that prevents the entire dictionary
+  from reopening, or credit a different row. Manual edits and learning use
+  the reader's whole-string lowercase key with the same language and exact
+  phrase. Conflicting edits fail before persistence or cache publication.
 - Repository writes publish memory only after encrypted persistence succeeds.
   Clearing invalidates older waiting operations before serializing with in-flight
   writes, then removes the ciphertext and key. Read and write byte buffers are

@@ -838,6 +838,10 @@ unknown or duplicate fields, nested values, duplicate identities/IDs, invalid
 UTF-8, invalid scalar types, unsupported languages and oversized data before
 mutation. Imports merge by language, case-insensitive input code and phrase;
 existing local IDs remain stable and new entries receive fresh local IDs.
+Addition, editing, learning and import all compare the entire shortcut after
+lowercasing with `Locale.ROOT`. This is the same key used by the format-1 reader.
+For example, U+0130 lowercases to U+0069 followed by U+0307. A match still
+requires identical phrase text and language.
 Manual additions and imports fail atomically beyond 20,000 terms or 5 MiB of
 compact JSON. Learning retains its existing bounded frequency/recency eviction.
   Exports serialize the same compact JSON representation, then encrypt it with

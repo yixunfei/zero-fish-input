@@ -21,6 +21,23 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class EncryptedUserStoreTest {
+    @Test fun learningAnExpandedShortcutKeepsEncryptedTermsReadableAfterRestart() = withStore { store, _, _ ->
+        val repository = UserLexiconRepository(store)
+        val language = InputLanguage.ENGLISH
+        val original = repository.addPhrase("\u0130", "fixture", language, 5)
+        repository.addPhrase("other", "untouched", language, 3)
+        repository.warmUp { true }
+        try {
+            repository.learn("i\u0307", "fixture", language, true)
+        } finally { repository.releaseSnapshot() }
+        val restored = UserLexiconRepository(store)
+        val entries = restored.list()
+        assertEquals(2, entries.size)
+        assertEquals(6, entries.single { it.id == original.id }.frequency)
+        assertEquals(3, restored.search("other").single().frequency)
+        assertTrue(restored.suggestionsFor("i\u0307", language, 8).single().id == original.id)
+    }
+
     @Test
     fun encryptedPhrasesReloadAndClearingDeletesTheFileAndDedicatedKey() = withStore { store, cipher, file ->
         val repository = UserLexiconRepository(store)
