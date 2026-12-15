@@ -159,6 +159,49 @@ class LocalImeDictationPlatformTest {
         }
     }
 
+    @Test fun revokedHoldClosesCaptureWithoutReleaseAndCannotResume() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
+        requireOffline()
+        withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->
+            val microphone = PublicRecording(readPublicLocalModelPcm(wave))
+            val idle = CountDownLatch(1)
+            val states = mutableListOf<LocalImeDictation.State>()
+            var valid = true
+            var commits = 0
+            val dictation = LocalImeDictation(app, models, main, { state, _ ->
+                if (state != LocalImeDictation.State.RECORDING || state != states.lastOrNull()) states.add(state)
+            }, { microphone })
+            models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+                try {
+                    onMain { dictation.begin({ valid }) { commits++; true } }
+                    assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
+                    onMain {
+                        assertEquals(LocalImeDictation.State.RECORDING, states.last())
+                        valid = false
+                    }
+                    // No lifecycle callback or touch-up arrives while the editor is ineligible.
+                    assertTrue(microphone.closed.await(5, TimeUnit.SECONDS))
+                    onMain {
+                        assertEquals(LocalImeDictation.State.IDLE, states.last())
+                        valid = true
+                        dictation.release()
+                    }
+                    assertTrue(idle.await(60, TimeUnit.SECONDS))
+                    onMain {
+                        assertEquals(listOf(LocalImeDictation.State.PREPARING, LocalImeDictation.State.RECORDING,
+                            LocalImeDictation.State.IDLE), states)
+                        assertEquals(0, commits)
+                    }
+                    assertTrue(microphone.captured?.all { it == 0.toShort() } == true)
+                } finally {
+                    onMain { dictation.cancel() }
+                    microphone.close()
+                }
+            }
+            exercise(models, wave, Scenario.RELEASED)
+        }
+    }
+
     @Test fun stationaryBackgroundNeverReachesTheEditorAndTheNextHoldWorks() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
         withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->
@@ -467,6 +510,7 @@ class LocalImeDictationPlatformTest {
 
     private class PublicRecording(private val pcm: ShortArray, private val paced: Boolean = false) : DictationMicrophone {
         val consumed = CountDownLatch(1)
+        val closed = CountDownLatch(1)
         var captured: ShortArray? = null
             private set
 
@@ -485,6 +529,9 @@ class LocalImeDictationPlatformTest {
             return count
         }
 
-        override fun close() { pcm.fill(0) }
+        override fun close() {
+            pcm.fill(0)
+            closed.countDown()
+        }
     }
 }

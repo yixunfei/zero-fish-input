@@ -86,6 +86,13 @@ no audio or editor reference. Cancellation invalidates delivery immediately.
 The reservation and lease remain held through native cleanup, including when
 a cancelled load is still returning from session creation.
 
+Lifecycle and gesture callbacks may arrive late. At capture start and on
+each recording timer update, the IME rechecks the original binding, keyboard
+visibility, device state, settings, model availability and microphone permission.
+The timer runs on the main thread at one-second intervals and can be delayed.
+A failed check cancels the hold and signals the worker to close the recorder
+and wipe its samples. Restoring eligibility cannot revive that hold.
+
 Release checks the editor and microphone authorization again. A release
 can precede the end of model loading, so the worker requests another IME
 check before decoding. Only the same released hold can proceed. While

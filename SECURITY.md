@@ -7,6 +7,9 @@ inspect surrounding text to fill the gap.
 
 Local dictation requires a continuous single-finger hold on Space. Sliding
 off the key or touching the keyboard with another finger cancels the hold.
+The keyboard also checks the current editor, screen lock and microphone
+permission on each recording timer update. If a check fails, it discards
+the recording even if the finger stays on Space.
 The keyboard appends the transcript to unfinished typing in the active
 input session. The recognizer receives no typed text. The keyboard delivers
 the combined edit once, without learning it or replaying an uncertain write.

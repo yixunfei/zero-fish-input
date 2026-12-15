@@ -112,7 +112,7 @@ internal class LocalImeDictation(
             warmup.start(lease.files, task)
             main.post {
                 val recording = current?.takeIf { it.token == token } ?: return@post
-                if (!recording.active() || task.cancelled) return@post cancel()
+                if (task.cancelled) return@post cancel()
                 recording.loading = { warmup.loading }
                 recording.started = time
                 tick(token)
@@ -156,6 +156,8 @@ internal class LocalImeDictation(
 
     private fun tick(token: Long) {
         val recording = current?.takeIf { it.token == token } ?: return
+        // The editor or permission can change without a corresponding touch or lifecycle event.
+        if (!recording.active()) return cancel()
         if (recording.hold.stopped() != null) return
         val start = recording.started ?: return
         val seconds = ((SystemClock.elapsedRealtime() - start) / 1_000).toInt().coerceIn(0, 30)
