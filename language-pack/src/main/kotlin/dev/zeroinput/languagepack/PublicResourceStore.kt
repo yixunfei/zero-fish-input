@@ -32,7 +32,7 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
         .use { PublicResourceCatalog.parse(String(readBounded(it), Charsets.UTF_8)) }
 
     fun list(): List<PublicResourceStatus> = synchronized(monitor) {
-        val state = readState()
+        val state = stateForRead()
         bundledCatalog().map { base ->
             val row = state.optJSONObject(base.id)
             val installed = row?.optJSONObject("pack")?.let(PublicResourceCatalog::pack)
@@ -42,7 +42,7 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
     }
 
     override fun acquire(id: String): PublicResourceLease? = synchronized(monitor) {
-        val state = readState().optJSONObject(id)
+        val state = stateForRead().optJSONObject(id)
         if (state?.optBoolean("enabled", true) == false) return null
         val downloaded = state?.optJSONObject("pack")?.let(PublicResourceCatalog::pack)
         val pack = downloaded ?: bundledCatalog().singleOrNull { it.id == id } ?: return null
@@ -154,22 +154,26 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
         cleanedStaging = true
     }
 
+    // Transient storage failures disable reads but must never authorize a replacement or collection.
+    private fun stateForRead(): JSONObject = try {
+        readState()
+    } catch (_: java.io.IOException) {
+        disabledRegistry()
+    }
+
     private fun readState(): JSONObject {
         cleanInterruptedStaging()
         val file = AtomicFile(File(root, "registry.json"))
         return try {
-            file.openRead().use { input ->
-                val state = LanguagePackJson.parse(String(readBounded(input), Charsets.UTF_8)) as? JSONObject
-                    ?: throw IllegalArgumentException("Invalid resource registry")
-                state.keys().forEach { id ->
-                    val row = state.getJSONObject(id)
-                    require(row.opt("enabled") is Boolean)
-                    if (row.has("pack")) require(PublicResourceCatalog.pack(row.getJSONObject("pack")).id == id)
-                }
-                state
+            val state = file.readRegistry(PublicResourceCatalog.MAX_BYTES) ?: return JSONObject()
+            require(state is JSONObject)
+            state.keys().forEach { id ->
+                val row = state.getJSONObject(id)
+                require(row.opt("enabled") is Boolean)
+                if (row.has("pack")) require(PublicResourceCatalog.pack(row.getJSONObject("pack")).id == id)
             }
+            state
         }
-        catch (_: java.io.FileNotFoundException) { JSONObject() }
         catch (_: org.json.JSONException) { disabledRegistry() }
         catch (_: IllegalArgumentException) { disabledRegistry() }
         catch (_: java.net.URISyntaxException) { disabledRegistry() }

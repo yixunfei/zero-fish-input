@@ -7,6 +7,7 @@ import java.util.concurrent.CancellationException
 
 /** Android's AtomicFile can report a failed rename only through the system log. */
 internal fun AtomicFile.writeRegistry(json: String) {
+    checkRegistryFiles()
     val output = startWrite()
     try {
         output.write(json.toByteArray(Charsets.UTF_8))

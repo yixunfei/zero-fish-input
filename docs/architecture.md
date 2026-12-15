@@ -1257,6 +1257,14 @@ upstream removal cannot hide an active override from management. Editor forms
 capture the displayed data generation when opened; saving cannot adopt a newer
 generation after reset. Completion callbacks close only their submitting dialog.
 
+Installed dictionaries, bundled table selections and optional resources use a
+shared bounded UTF-8 registry reader. It checks the base, backup and temporary
+file types before Android's atomic recovery and parses the entire JSON document.
+Dictionary list errors stop mutations that depend on the list. Offline restore
+of a single table reads its selection before removing the downloaded copy.
+Optional resource readers disable packs on I/O errors. Writes require readable
+storage so a temporary failure cannot authorize collection of active files.
+
 Management pages share `app/management/ManagementTaskRunner` for bounded worker
 delivery and request-generation revocation, plus content-free localized list
 feedback. Read failures remain distinct from empty results. Reload actions only

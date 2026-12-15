@@ -462,6 +462,10 @@ atomic installation. Executable downloads remain prohibited. See
 
 An interrupted registry commit retains its previously published state.
 A malformed resource registry disables all packs pending explicit recovery.
+Unreadable registry paths also disable optional resources and block updates
+until storage is available again. Public dictionary cleanup requires a complete,
+validated installation list. A failed selection read during offline restoration
+leaves the downloaded replacement in place.
 Language-pack startup recovery checks the restored package before exposure
 and removes interrupted staging data.
 

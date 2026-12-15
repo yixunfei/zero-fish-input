@@ -1419,6 +1419,12 @@ the verified installed manifest under the installer lock before changing state.
 Registry writes confirm the atomic rename before emitting a revision or
 collecting blobs. A malformed resource registry makes all packs unavailable
 until the user explicitly enables a bundled pack or reinstalls verified data.
+An unreadable registry or invalid backup path cannot select first-use defaults.
+Optional resource readers disable access while storage is unavailable. Only
+confirmed absence of both committed file and backup permits first-use defaults.
+Strict UTF-8 and JSON parsing rejects trailing documents and duplicate keys.
+Installed dictionary flags must be booleans and sizes and counts must be exact
+integers. Invalid records cannot authorize deletion of dictionary files.
 Language-pack imports reject zero-progress reads and invalid byte counts.
 The picker stream and ZIP must close successfully before activation.
 Copying and extraction check interruption between reads and the installer

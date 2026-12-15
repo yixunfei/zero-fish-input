@@ -38,11 +38,15 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
     override fun <T> withEnabledFiles(consume: (List<PublicDictionaryFile>) -> T): T =
         synchronized(lock) { consume(enabledFiles()) }
 
-    fun install(id: String, title: String, source: String, version: String,
-        input: InputStream, parser: PublicDictionaryParser): InstalledPublicDictionary = synchronized(lock) {
+    private fun validateMetadata(id: String, title: String, source: String, version: String) {
         require(id.matches(Regex("[a-z0-9_]{1,64}")) && title.length in 1..160 && version.length <= 80)
         require(title.none { it.isISOControl() } && version.none { it.isISOControl() })
         require(source in setOf("WANXIANG", "ICE", "ZHWIKI", "QQ", "SOGOU"))
+    }
+
+    fun install(id: String, title: String, source: String, version: String,
+        input: InputStream, parser: PublicDictionaryParser): InstalledPublicDictionary = synchronized(lock) {
+        validateMetadata(id, title, source, version)
         val existing = readState()
         require(existing.size < 128 || existing.any { it.id == id })
         root.mkdirs()
@@ -149,27 +153,17 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
     }
 
     private fun readState(): List<InstalledPublicDictionary> {
-        if (!state.baseFile.exists() && !File(root, "installed.json.bak").exists()) return emptyList()
-        val bytes = state.openRead().use { stream ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                require(output.size() + count <= 256 * 1024)
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-        }
-        require(bytes.size <= 256 * 1024)
-        val array = JSONArray(String(bytes, Charsets.UTF_8))
-        require(array.length() <= 128)
+        val array = state.readRegistry(256 * 1024) ?: return emptyList()
+        require(array is JSONArray && array.length() <= 128)
         val items = (0 until array.length()).map { index ->
             val entry = array.getJSONObject(index)
+            require(listOf("id", "title", "source", "version", "sha256").all { entry.opt(it) is String })
+            require(entry.opt("enabled") is Boolean)
             InstalledPublicDictionary(entry.getString("id"), entry.getString("title"), entry.getString("source"),
-                entry.getString("version"), entry.getString("sha256"), entry.getLong("entries"),
-                entry.getLong("bytes"), entry.getBoolean("enabled")).also {
-                require(it.id.matches(Regex("[a-z0-9_]{1,64}")) && it.sha256.matches(Regex("[a-f0-9]{64}")))
+                entry.getString("version"), entry.getString("sha256"), entry.requiredInteger("entries"),
+                entry.requiredInteger("bytes"), entry.getBoolean("enabled")).also {
+                validateMetadata(it.id, it.title, it.source, it.version)
+                require(it.sha256.matches(Regex("[a-f0-9]{64}")))
                 require(it.bytes in 1..256L * 1024 * 1024 && it.entries in 1..5_000_000)
             }
         }

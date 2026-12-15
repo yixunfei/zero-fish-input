@@ -57,8 +57,9 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
 
     fun restore(table: String) = synchronized(lock) {
         require(table in tables())
+        val restored = readState() - table
         downloads.remove("builtin_$table")
-        mutate(table, "enabled")
+        writeState(restored)
     }
 
     fun restoreAll() = synchronized(lock) {
@@ -98,12 +99,8 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
     }
 
     private fun readState(): Map<String, String> {
-        if (!state.baseFile.exists() && !File(root, "selection.json.bak").exists()) return emptyMap()
-        val bytes = state.openRead().use { input -> val buffer = ByteArray(4097); var size = 0
-            while (size < buffer.size) { val count = input.read(buffer, size, buffer.size - size); if (count < 0) break; size += count }
-            buffer.copyOf(size) }
-        require(bytes.size <= 4096)
-        val json = JSONObject(String(bytes, Charsets.UTF_8))
+        val json = state.readRegistry(4096) ?: return emptyMap()
+        require(json is JSONObject)
         require(json.length() <= 16)
         return json.keys().asSequence().associateWith { key ->
             require(key in tables() && key != "zi")
