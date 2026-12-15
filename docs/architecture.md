@@ -925,6 +925,9 @@ generated from the pinned Luna Pinyin data at build time. Choosing a reading
 replaces the first unresolved numeric span through an allowlisted JNI call;
 backspace can undo that choice. Partial candidate selection disables reading
 replacement so fixed text cannot be overwritten. Reset and close clear history.
+The keyboard binds its shared reading column to the active editor or draft
+snapshot when applying the layout. Leaving a draft restores the latest editor
+choices. An idle nine-key layout keeps the empty column to avoid moving keys.
 Text editors in English, sensitive editors and engines without the capability keep the full
 keyboard. Number, phone and date/time editors use a literal numeric layout.
 Literal digits from the symbols page finish composition before direct

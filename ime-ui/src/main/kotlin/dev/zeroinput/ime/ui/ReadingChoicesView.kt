@@ -16,7 +16,10 @@ internal class ReadingChoicesView(context: Context) : ScrollView(context) {
 
     init { addView(rows); isVerticalScrollBarEnabled = false }
 
-    fun render(snapshot: EngineSnapshot) {
+    // An idle nine-key keyboard reserves the column. Other layouts retire its buttons.
+    fun render(active: EngineSnapshot?) {
+        visibility = if (active == null) View.GONE else View.VISIBLE
+        val snapshot = active ?: EngineSnapshot.Empty
         if (snapshot.rawInput == previousInput && snapshot.readings == previousReadings) return
         previousInput = snapshot.rawInput
         previousReadings = snapshot.readings

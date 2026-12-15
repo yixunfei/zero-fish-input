@@ -246,7 +246,13 @@ class ZeroInputView @JvmOverloads constructor(
         onFuzzySwitchRequested()
     }
     private val keyboard = KeyboardPanel(context)
-    private val readings = ReadingChoicesView(context).apply { onSelected = { onReadingSelected(it) } }
+    private val readings = ReadingChoicesView(context).apply {
+        onSelected = {
+            if (!released && (mode == PanelMode.KEYBOARD || isAiEditing && !aiCandidatesExpanded)) {
+                onReadingSelected(it)
+            }
+        }
+    }
     private var chineseLayout = ChineseKeyboardLayout.FULL
     private var doublePinyinScheme = DoublePinyinScheme.OFF
     private var aiChineseOptions = ChineseInputOptions()
@@ -419,7 +425,6 @@ class ZeroInputView @JvmOverloads constructor(
             keyboard.setComposing(state.snapshot.isComposing)
             candidateStrip.render(state.snapshot)
         }
-        if (mode != PanelMode.AI) readings.render(state.snapshot)
         updateKeyboardLayout()
         if (mode == PanelMode.CANDIDATES) {
             if (commitRecovery.hasPendingEdit || state.snapshot.candidates.isEmpty()) {
@@ -462,6 +467,8 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun startEditor(options: EditorInputOptions, restarting: Boolean = false) {
         val preservePage = restarting && mode == PanelMode.KEYBOARD
+        currentSnapshot = EngineSnapshot.Empty
+        candidateStrip.render(currentSnapshot)
         commitRecovery.render(null)
         enginePreparation.resetEditor()
         editorOptions = options
@@ -621,7 +628,7 @@ class ZeroInputView @JvmOverloads constructor(
                 EngineCapability.NINE_KEY_PINYIN in aiCapabilities
             keyboard.setKeyboardLayout(if (nineKey) ChineseKeyboardLayout.NINE_KEY else ChineseKeyboardLayout.FULL)
             keyboard.setDoublePinyinScheme(if (chinese && !nineKey) aiChineseOptions.effectiveDoublePinyinScheme else DoublePinyinScheme.OFF)
-            readings.visibility = if (nineKey) View.VISIBLE else View.GONE
+            readings.render(if (nineKey) aiSnapshot else null)
             return
         }
         val nineKey = currentLanguage == InputLanguage.CHINESE && currentPack == null && !sensitive &&
@@ -632,7 +639,7 @@ class ZeroInputView @JvmOverloads constructor(
         keyboard.setDoublePinyinScheme(if (currentLanguage == InputLanguage.CHINESE && currentPack == null &&
             !sensitive && !nineKey && mode != PanelMode.EMOJI && mode != PanelMode.AI && !isShapeLookupOpen && !isPrivateDraftOpen && !isTextStegoOpen &&
             editorOptions.layout == EditorLayout.TEXT) doublePinyinScheme else DoublePinyinScheme.OFF)
-        readings.visibility = if (nineKey) View.VISIBLE else View.GONE
+        readings.render(if (nineKey) currentSnapshot else null)
         val label = context.getString(if (nineKey) R.string.layout_full_short else R.string.layout_nine_short)
         if (layoutButton.text != label) layoutButton.text = label
         keyboard.configureGlide(availableGlideLayout)
@@ -731,9 +738,10 @@ class ZeroInputView @JvmOverloads constructor(
         onHandwritingVisibilityChanged = {}
         onHandwritingResourcesRequested = {}
         currentSnapshot = EngineSnapshot.Empty
+        aiSnapshot = EngineSnapshot.Empty
         candidateStrip.render(currentSnapshot)
         expandedCandidates.clear()
-        readings.render(currentSnapshot)
+        readings.render(null)
         emoji.clearSession()
         handwriting.clear()
         secureClipboard.render(false, emptyList())
@@ -915,8 +923,8 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun clearAiSession(keepLocalPanel: Boolean = false) {
         if (isAiOpen) onCancelHardwareKeys()
-        ai.reset()
         aiSnapshot = EngineSnapshot.Empty
+        ai.reset()
         aiCandidatesExpanded = false
         if (mode == PanelMode.AI) {
             if (keepLocalPanel) {
@@ -935,7 +943,11 @@ class ZeroInputView @JvmOverloads constructor(
         if (released || !isAiOpen || isAiDeviceAgentMode == value) return
         cancelPendingGestures()
         if (aiCandidatesExpanded) setAiCandidatesExpanded(false)
+        aiSnapshot = EngineSnapshot.Empty
+        ai.renderCandidates(aiSnapshot)
+        keyboard.setComposing(false)
         ai.setDeviceAgentMode(value)
+        updateKeyboardLayout()
     }
 
     fun renderAiDeviceAgentDraft(text: String, state: InputSessionState, preedit: String = "",
@@ -957,7 +969,6 @@ class ZeroInputView @JvmOverloads constructor(
         }
         keyboard.setComposing(state.snapshot.isComposing)
         renderDraftLanguage(state.language)
-        readings.render(state.snapshot)
         updateKeyboardLayout()
         updatePanelLayout()
         refreshHeader()

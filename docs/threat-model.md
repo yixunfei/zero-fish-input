@@ -608,7 +608,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   scoped to one engine and cleared on reset/commit/close. A fixed partial
   candidate cannot be overwritten by reading replacement. Sensitive editors do
   not instantiate a nine-key engine. Literal numeric input follows the same
-  editor privacy checks as ordinary keys.
+  editor privacy checks as ordinary keys. Hidden reading buttons cannot dispatch
+  selections. Starting an editor or switching between chat and task drafts
+  clears the previous choices before the new session publishes its candidates.
 - New debug fixtures are nonexported and save no editor state. Layout images are
   generated only by instrumentation from constructed public fixtures; runtime
   input is never captured. Tests cover overlapping pointers, cancellation,

@@ -10,14 +10,18 @@ import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
+import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
 import dev.zeroinput.engine.api.EngineCapability
 import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.privacy.PrivacyReason
+import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.ui.InputEngineStatus
-import dev.zeroinput.ime.ui.KeyboardPanel
+import dev.zeroinput.ime.ui.R as UiR
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,6 +30,82 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class NineKeyPanelTest {
+    @Test fun leavingAiRemovesDraftReadingsAndRestoresTheLatestEditorChoices() = onMain {
+        val panel = aiPanel()
+        panel.returnToKeyboard()
+        assertNull(reading(panel, "ni"))
+        assertNotNull(visible(panel).find { it.contentDescription == "4 GHI" })
+
+        openDraft(panel)
+        panel.renderSession(readyEditor.copy(snapshot = EngineSnapshot("426", "hao", emptyList(), readings = listOf("hao"))))
+        assertNotNull(reading(panel, "ni"))
+        assertNull(reading(panel, "hao"))
+        panel.returnToKeyboard()
+        assertNull(reading(panel, "ni"))
+        assertNotNull(reading(panel, "hao"))
+        panel.release()
+    }
+
+    @Test fun switchingDraftOrClearingTheWorkbenchRetiresPreviousReadingButtons() = onMain {
+        val panel = aiPanel()
+        val selected = mutableListOf<Int>()
+        panel.onReadingSelected = { selected.add(it) }
+        val old = checkNotNull(reading(panel, "mi"))
+        panel.setAiDeviceAgentMode(true)
+        old.performClick()
+        assertTrue(selected.isEmpty())
+        assertNull(reading(panel, "mi"))
+        panel.renderAiDeviceAgentDraft("", fixture(), options = nineKey)
+        checkNotNull(reading(panel, "mi")).performClick()
+        assertEquals(listOf(1), selected)
+        panel.clearAiSession(keepLocalPanel = true)
+        assertTrue(panel.isAiEditing)
+        assertNull(reading(panel, "mi"))
+        panel.release()
+    }
+
+    @Test fun hiddenReadingsIgnoreClicksAndNewEditorsStartWithoutOldChoices() = onMain {
+        val panel = panel(320, true)
+        panel.renderSession(fixture())
+        panel.renderActiveLayout(ChineseKeyboardLayout.NINE_KEY)
+        val selected = mutableListOf<Int>()
+        panel.onReadingSelected = { selected.add(it) }
+        val item = checkNotNull(reading(panel, "ni"))
+        panel.setCandidatesExpanded(true)
+        item.performClick()
+        panel.setCandidatesExpanded(false)
+        panel.renderActiveLayout(ChineseKeyboardLayout.FULL)
+        item.performClick()
+        assertTrue(selected.isEmpty())
+        panel.renderActiveLayout(ChineseKeyboardLayout.NINE_KEY)
+        checkNotNull(reading(panel, "ni")).performClick()
+        assertEquals(listOf(0), selected)
+        panel.startEditor(EditorInputOptions(), restarting = true)
+        assertNull(reading(panel, "ni"))
+        panel.release()
+    }
+
+    private val readyEditor = fixture().copy(snapshot = EngineSnapshot.Empty,
+        privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE))
+    private val nineKey = ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY)
+
+    private fun aiPanel() = panel(411, false).also {
+        it.renderSession(readyEditor)
+        it.renderActiveLayout(ChineseKeyboardLayout.NINE_KEY)
+        openDraft(it)
+    }
+
+    private fun openDraft(panel: ZeroInputView) {
+        visible(panel).first { it.contentDescription == panel.context.getString(UiR.string.ai_open) }.performClick()
+        assertTrue(panel.isAiEditing)
+        panel.renderAiDraft("", fixture(), options = nineKey)
+        assertNotNull(reading(panel, "ni"))
+    }
+
+    private fun reading(panel: ZeroInputView, value: String) = visible(panel).find {
+        it.contentDescription == panel.context.getString(UiR.string.select_pinyin_reading, value)
+    }
+
     @Test fun nineKeyReadingsAndToolbarFitSmallLargeAndLandscapeLayouts() = onMain {
         for (width in listOf(320, 411, 800)) for (night in listOf(false, true)) {
             val panel = panel(width, night)
