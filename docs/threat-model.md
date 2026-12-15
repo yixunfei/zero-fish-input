@@ -8,6 +8,8 @@ The APK checker also validates the deployed dictionary identity, the base dictio
 
 Lexicon import consent carries its original deletion generation across the picker. A return after deletion or process recreation requires fresh consent before opening the source. The queue blocks new learning after a failed deletion and cancels queued deletion futures on shutdown so callers can report an interrupted deletion.
 
+Privacy changes and deletion can revoke learning while the repository is encrypting an update. If the final write guard cancels an obsolete learning or usage update, the queue ends that task without retrying or publishing a frequency snapshot. An uncaught cancellation at this point could otherwise terminate the IME process. Cancellation of a current write still propagates. Durable deletion keeps its separate completion and failure reporting.
+
 Language pack enablement reads strictly bounded UTF-8 JSON. A damaged state file, including a directory in its place, permits only previously verified flags. The parser keeps exact decimal values for manifest integer checks on supported Android versions. Pack names reject supplementary Unicode formatting controls. Document approval views escape those controls in provider-supplied names and search terms.
 
 E6 (ADR 0035) addresses accidental main-screen mirroring, foreign-app fallback

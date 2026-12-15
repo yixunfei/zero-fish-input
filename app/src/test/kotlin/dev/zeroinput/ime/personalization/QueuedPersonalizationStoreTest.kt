@@ -17,6 +17,52 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 class QueuedPersonalizationStoreTest {
+    @Test fun cancellationOfACurrentWriteStillPropagates() {
+        val executor = TestExecutorService()
+        val cancelled = java.util.concurrent.CancellationException()
+        val delegate = object : FrequencyFakeStore() {
+            override fun recordUseIfCurrent(id: String, current: () -> Boolean) {
+                assertTrue(current())
+                throw cancelled
+            }
+        }
+        QueuedPersonalizationStore(delegate, {}, executor).use { store ->
+            store.recordUse("fixture", learningAllowed = true)
+            executor.runNext() // preload
+            val failure = org.junit.Assert.assertThrows(java.util.concurrent.CancellationException::class.java) {
+                executor.runNext()
+            }
+            org.junit.Assert.assertSame(cancelled, failure)
+            assertEquals(1, delegate.snapshotReads)
+        }
+    }
+
+    @Test fun clearingDuringUsagePublicationCancelsTheWriteAndStillRunsDeletion() {
+        val executor = TestExecutorService()
+        lateinit var store: QueuedPersonalizationStore
+        var cleared = false
+        val delegate = object : FrequencyFakeStore() {
+            override fun recordUseIfCurrent(id: String, current: () -> Boolean) {
+                assertTrue(current())
+                store.clear()
+                assertFalse(current())
+                throw java.util.concurrent.CancellationException()
+            }
+            override fun clear() { cleared = true }
+        }
+        store = QueuedPersonalizationStore(delegate, {}, executor)
+        store.use {
+            store.recordUse("fixture", learningAllowed = true)
+            executor.runNext() // preload
+            executor.runNext() // cancelled usage
+            assertEquals(1, delegate.snapshotReads)
+            assertFalse(cleared)
+            executor.runNext() // durable clear
+            assertTrue(cleared)
+            assertFalse(executor.hasTasks())
+        }
+    }
+
     @Test fun closingTheStoreReleasesTheCallerWaitingForAQueuedDeletion() {
         val worker = BoundedExecutors.singleThread("public-clear-test", 4) as ThreadPoolExecutor
         val blocker = CountDownLatch(1)
@@ -618,7 +664,7 @@ class QueuedPersonalizationStoreTest {
 
     }
 
-    private class TestExecutorService : AbstractExecutorService() {
+    internal class TestExecutorService : AbstractExecutorService() {
         private val tasks = ArrayDeque<Runnable>()
         private var shutdown = false
         var rejectSubmissions = false

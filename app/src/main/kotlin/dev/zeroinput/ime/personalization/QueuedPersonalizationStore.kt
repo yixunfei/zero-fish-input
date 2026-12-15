@@ -13,6 +13,7 @@ import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
@@ -154,22 +155,27 @@ internal class QueuedPersonalizationStore(
         // Its generation checks still prevent stale publication after this reset.
         invalidateSuggestionCache(clearPending = true)
         enqueue {
-            if (isGenerationCurrent(operationGeneration)) {
-                val result = recoverable {
-                    withDelegate {
-                        if (!isGenerationCurrent(operationGeneration)) null else {
-                            write { isGenerationCurrent(operationGeneration) }
-                            if (isGenerationCurrent(operationGeneration))
-                                (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot() else null
-                        }
+            if (!isGenerationCurrent(operationGeneration)) return@enqueue
+            val result = recoverable {
+                withDelegate {
+                    if (!isGenerationCurrent(operationGeneration)) return@enqueue
+                    try {
+                        write { isGenerationCurrent(operationGeneration) }
+                    } catch (cancelled: CancellationException) {
+                        // The final storage guard can observe revocation during a write.
+                        // Only the queue's own obsolete operation ends here.
+                        if (isGenerationCurrent(operationGeneration)) throw cancelled
+                        return@enqueue
                     }
+                    if (!isGenerationCurrent(operationGeneration)) return@enqueue
+                    (delegate as? PersonalFrequencyStore)?.frequencyLookupSnapshot()
                 }
-                result.onSuccess { snapshot ->
-                    if (!isGenerationCurrent(operationGeneration)) return@onSuccess
-                    publishFrequencyLookup(operationGeneration, operationFrequencyRevision, snapshot)
-                    dataRevision.incrementAndGet()
-                    invalidateSuggestionCache(clearPending = true)
-                }
+            }
+            result.onSuccess { snapshot ->
+                if (!isGenerationCurrent(operationGeneration)) return@onSuccess
+                publishFrequencyLookup(operationGeneration, operationFrequencyRevision, snapshot)
+                dataRevision.incrementAndGet()
+                invalidateSuggestionCache(clearPending = true)
             }
         }
     }

@@ -9,6 +9,45 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28])
 class DictionaryPersonalizationStoreTest {
+    @Test fun privacyRevocationAtTheFinalWriteGuardLeavesNoLearningAndTheNextSessionCanLearn() {
+        val disk = MemoryStore()
+        lateinit var queue: QueuedPersonalizationStore
+        var revoke = true
+        var guards = 0
+        val guarded = object : EncryptedStore by disk {
+            override fun writeGuarded(plaintext: ByteArray, beforeCommit: () -> Unit) {
+                disk.writeGuarded(plaintext) {
+                    guards++
+                    if (revoke) queue.invalidatePendingWrites()
+                    beforeCommit()
+                }
+            }
+        }
+        val lexicon = UserLexiconRepository(guarded)
+        val delegate = DictionaryPersonalizationStore(lexicon, DictionaryEditRepository(MemoryStore()),
+            { emptySet() }, { ChineseInputOptions() })
+        val worker = QueuedPersonalizationStoreTest.TestExecutorService()
+        queue = QueuedPersonalizationStore(delegate, { current -> delegate.prepare(); lexicon.warmUp(current) }, worker)
+        queue.use {
+            queue.learn("nihao", "你好", InputLanguage.CHINESE, true)
+            worker.runNext() // preload
+            worker.runNext() // revocation during publication
+            assertEquals(1, guards)
+            assertNull(disk.read())
+            assertNull(lexicon.lastWriteFailure())
+            assertFalse(worker.hasTasks())
+
+            revoke = false
+            queue.learn("shijie", "世界", InputLanguage.CHINESE, true)
+            worker.runNext()
+            worker.runNext()
+            assertEquals(2, guards)
+            val frequencies = queue.frequenciesFor(listOf("你好", "世界"), InputLanguage.CHINESE)
+            assertEquals(mapOf("世界" to 1), frequencies)
+            assertEquals(1, UserLexiconRepository(disk).list().size)
+        }
+    }
+
     @Test fun cacheMissesReadOnlyPreparedSuppressionAndInvalidationRevokesIt() {
         val disk = MemoryStore()
         val edits = DictionaryEditRepository(disk)
