@@ -1634,8 +1634,11 @@ verified bundled Han shape index on a single worker, ranks direct and shared
 components, and presents results in a recycled scrolling list using the expanded
 candidate styling. Entering or leaving the results and explicitly clearing a
 query retire held hardware and on-screen keys. Refreshing matches while typing
-preserves key repeat. The selected result alone can be
-committed into the currently bound editor. No Rime contract changes are needed.
+preserves key repeat. A reset press survives completion of the same search
+and expires when the query, seed or definition changes. Opening a definition
+retires list gestures. Back reveals the same list at its previous position.
+Only a visible choice from the current revision can select a seed or commit
+a result into the currently bound editor. No Rime contract changes are needed.
 
 Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
 replacement spans with a known left boundary can be deleted as one unit. A span

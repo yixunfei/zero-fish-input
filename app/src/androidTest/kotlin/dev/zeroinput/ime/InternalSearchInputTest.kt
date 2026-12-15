@@ -21,6 +21,7 @@ import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.EmojiCatalog
 import dev.zeroinput.ime.ui.EmojiPanelView
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.KeyboardPlacement
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -75,20 +76,116 @@ class InternalSearchInputTest {
         onMain {
             "qing".forEach { letterKey(it).performClick() }
             val key = letterKey('a')
-            val down = SystemClock.uptimeMillis()
-            fun touch(action: Int) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, key.width / 2f, key.height / 2f, 0)
-                try { assertTrue(key.dispatchTouchEvent(event)) } finally { event.recycle() }
-            }
-            touch(MotionEvent.ACTION_DOWN)
-            assertTrue(key.isPressed)
-            labelled(UiR.string.shape_reset).performClick()
-            touch(MotionEvent.ACTION_UP)
+            holdAcross(key) { labelled(UiR.string.shape_reset).performClick() }
             assertTrue(hasShapeStatus(key.context.getString(UiR.string.shape_choose_radical)))
             "qing".forEach { letterKey(it).performClick() }
         }
         awaitShapeChoice("qing", "青")
         onMain { assertTrue(activity.editor.text.isEmpty()) }
+    }
+
+    @Test fun backFromShapeDefinitionKeepsTheQueryAndResultList() = withEditor { activity ->
+        openShapeQuery()
+        onMain {
+            val seed = checkNotNull(shapeChoice("青"))
+            assertTrue(seed.performLongClick())
+            assertFalse(seed.isShown)
+            assertTrue(checkNotNull(panel()).navigateBack())
+            assertTrue("Back should reveal the same query", seed.isShown && hasShapeStatus("qing"))
+            seed.performClick()
+        }
+        awaitShapeChoice("青", "清")
+        onMain {
+            val result = checkNotNull(shapeChoice("清"))
+            assertTrue(result.performLongClick())
+            assertFalse(result.isShown)
+            labelled(UiR.string.keyboard_return).performClick()
+            assertTrue("Back should reveal the same results", result.isShown && hasShapeStatus("青"))
+            assertTrue(activity.editor.text.isEmpty())
+            result.performClick()
+        }
+        await { activity.editor.text.toString() == "清" && panel()?.isShapeLookupOpen == false }
+    }
+
+    @Test fun hiddenShapeResultsCannotCommitOrReplaceTheDefinition() = withEditor { activity ->
+        openShapeQuery()
+        onMain { checkNotNull(shapeChoice("青")).performClick() }
+        awaitShapeChoice("青", "清")
+        onMain {
+            val result = checkNotNull(shapeChoice("清"))
+            val other = (result.parent as RecyclerView).let { list ->
+                (0 until list.childCount).map { list.getChildAt(it) }.first { it !== result }
+            }
+            assertTrue(result.performLongClick())
+            assertFalse(result.isShown)
+            other.performLongClick()
+            assertTrue(views(checkNotNull(panel())).filterIsInstance<TextView>().any {
+                it.isShown && it.text.startsWith("清\n")
+            })
+            result.performClick()
+            assertTrue(checkNotNull(panel()).isShapeLookupOpen)
+            labelled(UiR.string.shape_reset).performClick()
+            assertTrue(result.isShown)
+            assertTrue(activity.editor.text.isEmpty())
+        }
+    }
+
+    @Test fun cancelledShapePressCannotCommitOnRelease() = withEditor { activity ->
+        openShapeQuery()
+        onMain { checkNotNull(shapeChoice("青")).performClick() }
+        awaitShapeChoice("青", "清")
+        onMain {
+            val result = checkNotNull(shapeChoice("清"))
+            holdAcross(result) { checkNotNull(panel()).cancelPendingGestures() }
+            assertTrue("Release after cancellation must not select", result.isShown)
+            assertTrue(activity.editor.text.isEmpty())
+            result.performClick()
+        }
+        await { activity.editor.text.toString() == "清" }
+    }
+
+    @Test fun heldResetCannotClearANewerShapeQuery() = withEditor { activity ->
+        openShapeQuery()
+        val reset = onMain { labelled(UiR.string.shape_reset) }
+        val down = SystemClock.uptimeMillis()
+        onMain { touch(reset, down, MotionEvent.ACTION_DOWN) }
+        await { reset.isPressed }
+        onMain {
+            checkNotNull(panel()).dispatchKeyboardAction(KeyboardAction.Backspace)
+            touch(reset, down, MotionEvent.ACTION_UP)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertTrue("Stale reset cleared the query", views(checkNotNull(panel())).any {
+                it.isShown && it.contentDescription == it.context.getString(UiR.string.shape_reset)
+            })
+        }
+        await { hasShapeStatus("qin") }
+        onMain {
+            labelled(UiR.string.shape_reset).performClick()
+            assertTrue(hasShapeStatus(activity.getString(UiR.string.shape_choose_radical)))
+            assertTrue(activity.editor.text.isEmpty())
+        }
+    }
+
+    private fun openShapeQuery() {
+        onMain { labelled(UiR.string.shape_open).performClick() }
+        await { letterKey('q').width > 0 }
+        onMain { "qing".forEach { letterKey(it).performClick() } }
+        awaitShapeChoice("qing", "青")
+    }
+
+    private fun holdAcross(view: View, change: () -> Unit) {
+        val down = SystemClock.uptimeMillis()
+        touch(view, down, MotionEvent.ACTION_DOWN)
+        assertTrue(view.isPressed)
+        change()
+        touch(view, down, MotionEvent.ACTION_UP)
+    }
+
+    private fun touch(view: View, down: Long, action: Int) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, view.width / 2f, view.height / 2f, 0)
+        try { assertTrue(view.dispatchTouchEvent(event)) } finally { event.recycle() }
     }
 
     private fun physicalKey(code: Int) = SystemClock.uptimeMillis().let { KeyEvent(it, it, KeyEvent.ACTION_DOWN, code, 0) }

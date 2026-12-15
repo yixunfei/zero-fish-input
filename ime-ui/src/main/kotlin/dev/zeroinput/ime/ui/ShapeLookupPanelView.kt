@@ -21,6 +21,8 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
 
     private var appearance = ExpandedCandidateAppearance()
     private var choices = emptyList<ShapeChoice>()
+    private var currentQuery = ""
+    private var currentSeed: String? = null
     private var renderRevision = 0L
     private val separators = CandidateSeparators()
     private val grid = GridLayoutManager(context, 1)
@@ -32,7 +34,9 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
         setPadding(dp(12), dp(8), dp(12), dp(8))
     }
     private val detailPane = android.widget.ScrollView(context).apply { addView(detail); isVisible = false }
-    private val reset = panelIconButton(context, R.drawable.ic_expression_close, R.string.shape_reset) { if (detailPane.isVisible) hideDetail() else onReset() }
+    private val reset = panelIconButton(context, R.drawable.ic_expression_close, R.string.shape_reset) {
+        if (!dismissDetail()) onReset()
+    }
     private val list = RecyclerView(context).apply {
         layoutManager = grid
         adapter = candidates
@@ -54,14 +58,37 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
         addView(list, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
-    private fun hideDetail() {
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        // Cancelling posted clicks alone leaves a held button able to click on release.
+        reset.isPressed = false
+    }
+
+    private fun showDetail(choice: ShapeChoice) {
+        cancelPendingInputEvents()
+        list.stopScroll()
+        val meaning = choice.meaning.ifEmpty { context.getString(R.string.shape_meaning_missing) }
+        detail.text = listOf(choice.character, choice.pinyin, meaning).joinToString("\n")
+        detailPane.scrollTo(0, 0)
+        detailPane.isVisible = true
+        list.isVisible = false
+        reset.isVisible = true
+    }
+
+    fun dismissDetail(): Boolean {
+        if (!detailPane.isVisible) return false
+        cancelPendingInputEvents()
         detailPane.isVisible = false
         detail.text = ""
         list.isVisible = true
+        return true
     }
 
     fun render(query: String, seed: String?, choices: List<ShapeChoice>, loading: Boolean, failed: Boolean) {
-        hideDetail()
+        // Loading and publishing the same query keep the reset action unchanged.
+        if (!dismissDetail() && (query != currentQuery || seed != currentSeed)) cancelPendingInputEvents()
+        currentQuery = query
+        currentSeed = seed
         status.text = when {
             failed -> context.getString(R.string.shape_failed)
             loading -> context.getString(R.string.shape_loading)
@@ -126,17 +153,12 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
                 }
                 contentDescription = "${choice.character} ${choice.pinyin}".trimEnd()
                 onHold = if (choice.pinyin.isEmpty()) null else ({
-                    if (renderRevision == revision && choices.getOrNull(holder.bindingAdapterPosition) == choice) {
-                        detail.text = listOf(choice.character, choice.pinyin,
-                            choice.meaning.ifEmpty { context.getString(R.string.shape_meaning_missing) })
-                            .filter(String::isNotEmpty).joinToString("\n")
-                        detailPane.isVisible = true
-                        list.isVisible = false
-                        reset.isVisible = true
+                    if (isShown && renderRevision == revision && choices.getOrNull(holder.bindingAdapterPosition) == choice) {
+                        showDetail(choice)
                     }
                 })
                 onSelected = { index ->
-                    if (renderRevision == revision && holder.bindingAdapterPosition == index) {
+                    if (isShown && renderRevision == revision && holder.bindingAdapterPosition == index) {
                         onChoice(index, choice.character)
                     }
                 }

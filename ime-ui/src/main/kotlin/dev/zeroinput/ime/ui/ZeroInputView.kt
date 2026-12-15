@@ -681,6 +681,7 @@ class ZeroInputView @JvmOverloads constructor(
         if (commitRecovery.hasPendingEdit) commitRecovery.cancelPendingInputEvents()
         if (mode == PanelMode.EMOJI) emoji.cancelPendingGestures()
         if (isHandwritingOpen) handwriting.cancelPendingGestures()
+        if (isShapeLookupOpen) shapeLookup.cancelPendingInputEvents()
     }
 
     /** Retire both public bindings and callbacks before replacing the themed view. */
@@ -1047,6 +1048,7 @@ class ZeroInputView @JvmOverloads constructor(
             isSearchEditing && searchCandidatesExpanded -> { onUserInteraction(); setSearchCandidatesExpanded(false) }
             mode == PanelMode.AI && aiCandidatesExpanded -> { onUserInteraction(); setAiCandidatesExpanded(false) }
             mode == PanelMode.EMOJI && emoji.closeSearch() -> Unit
+            isShapeLookupOpen && shapeLookup.dismissDetail() -> Unit
             isShapeLookupOpen && !shapeEditing -> onShapeReset()
             isPrivateDraftOpen -> onHideKeyboardRequested()
             mode != PanelMode.KEYBOARD -> showMode(PanelMode.KEYBOARD)

@@ -219,6 +219,32 @@ class KeyboardToolbarRegressionTest {
         }
     }
 
+    @Test fun pendingShapeResetSurvivesOnlyTheSameQueryFinishing() = withPanel { panel ->
+        tap(panel, UiR.string.shape_open)
+        var resets = 0
+        onMain {
+            panel.onShapeReset = { resets++ }
+            panel.renderShapeLookup("qing", null, emptyList(), loading = true, failed = false)
+        }
+        instrumentation.waitForIdleSync()
+        fun tapBeforeRender(query: String) {
+            onMain {
+                val reset = checkNotNull(find(panel, UiR.string.shape_reset))
+                val down = SystemClock.uptimeMillis()
+                touchShapeCell(reset, MotionEvent.ACTION_DOWN, down)
+                touchShapeCell(reset, MotionEvent.ACTION_UP, down)
+                assertEquals(0, resets)
+                panel.renderShapeLookup(query, null, listOf(ShapeChoice("青", "qīng")), false, false)
+            }
+            instrumentation.waitForIdleSync()
+        }
+        tapBeforeRender("qin")
+        assertEquals(0, resets)
+        onMain { panel.renderShapeLookup("qing", null, emptyList(), loading = true, failed = false) }
+        tapBeforeRender("qing")
+        assertEquals(1, resets)
+    }
+
     private fun touchShapeCell(view: View, action: Int, down: Long) {
         val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 2f, 2f, 0)
         try { view.onTouchEvent(event) } finally { event.recycle() }
