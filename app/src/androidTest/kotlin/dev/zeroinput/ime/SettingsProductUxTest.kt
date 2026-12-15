@@ -90,6 +90,36 @@ class SettingsProductUxTest {
         }
     }
 
+    @Test fun cancelledDiscoveryKeepsTheSelectedPackAndSettingsListOnTheSameRevision() {
+        val originalLanguage = graph.settings.lastLanguage
+        val originalKey = graph.settings.lastLanguagePackKey
+        val version = "scan-${java.util.UUID.randomUUID()}"
+        val first = install(version)
+        var current = first
+        try {
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(InputLanguage.CHINESE, first.key)
+            val revision = graph.languagePackRegistry.revision(first.key)
+            assertTrue(revision > 0)
+            current = install(version, "Replacement fixture")
+            Thread.currentThread().interrupt()
+            try {
+                graph.refreshLanguagePacks()
+            } finally { Thread.interrupted() }
+            assertEquals(first.key, graph.settings.lastLanguagePackKey)
+            assertEquals(revision, graph.languagePackRegistry.revision(first.key))
+            assertTrue(graph.installedLanguagePacks().any { it.manifest == first.manifest })
+            graph.refreshLanguagePacks()
+            assertTrue(graph.languagePackRegistry.revision(first.key) > revision)
+            assertTrue(graph.installedLanguagePacks().any { it.manifest == current.manifest })
+            assertEquals(first.key, graph.settings.lastLanguagePackKey)
+        } finally {
+            graph.languagePacks.remove(current)
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(originalLanguage, originalKey)
+        }
+    }
+
     @Test fun removalNamesTheVersionAndSelectedFallbackAndDropsADisappearedTarget() {
         val originalLanguage = graph.settings.lastLanguage
         val originalKey = graph.settings.lastLanguagePackKey

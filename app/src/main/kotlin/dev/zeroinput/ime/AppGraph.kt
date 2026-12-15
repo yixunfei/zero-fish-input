@@ -474,10 +474,8 @@ class AppGraph(context: Context) : AutoCloseable {
             // previous verified registry remains usable when a filesystem scan
             // is interrupted, while listeners still receive a terminal
             // notification so the UI/IME can retry or fall back deterministically.
-            val registryResult = runCatching { languagePackRegistry.refresh() }
-            languagePackSnapshot = runCatching { languagePacks.installedSnapshot() }
-                .getOrDefault(languagePackSnapshot)
-            if (registryResult.isSuccess) {
+            runCatching { languagePackRegistry.refresh() }.onSuccess { installed ->
+                languagePackSnapshot = installed
                 // The scan has now reached a terminal state.  A key can only
                 // be preserved while this first asynchronous scan is still in
                 // flight; once it completes, clear a genuinely missing or

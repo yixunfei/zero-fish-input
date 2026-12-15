@@ -71,15 +71,22 @@ class LanguagePackInstaller(
     }
 
     private fun scanInstalled(): List<InstalledLanguagePack> {
+        checkPackScanActive()
         recoverInterruptedInstallations()
-        return readInstalledPacks().also { installedCache = it }
+        val verified = readInstalledPacks()
+        checkPackScanActive()
+        installedCache = verified
+        return verified
     }
+
+    private fun installedParents() = installedRoot.packEntries(allowMissing = true)
+        .filter { it.isDirectory && IDENTIFIER.matches(it.name) }
 
     private fun readInstalledPacks(): List<InstalledLanguagePack> {
         val enabled = readEnabledState()
-        return installedRoot.listFiles { file -> file.isDirectory }.orEmpty()
+        return installedParents()
             .flatMap { idDirectory ->
-                idDirectory.listFiles { file -> file.isDirectory }.orEmpty().mapNotNull { versionDirectory ->
+                idDirectory.packEntries().filter { it.isDirectory }.mapNotNull { versionDirectory ->
                     readInstalled(versionDirectory, enabled)
                 }
             }
@@ -90,15 +97,14 @@ class LanguagePackInstaller(
         stagingRoot.listFiles().orEmpty().filter {
             it.name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}--?[0-9]+"))
         }.forEach { it.deleteRecursively() }
-        installedRoot.listFiles().orEmpty().filter { it.isDirectory && IDENTIFIER.matches(it.name) }
-            .forEach { parent ->
-                LanguagePackRemoval.recover(parent, { staged ->
-                    File(staged, MANIFEST_PATH).inputStream().use {
-                        LanguagePackParser.parse(LanguagePackManifestReader.read(it, MAX_MANIFEST_BYTES.toInt())).version
-                    }
-                }) { version -> key(parent.name, version) in removalState() }
-                LanguagePackDirectoryReplacement.recover(parent)
-            }
+        installedParents().forEach { parent ->
+            LanguagePackRemoval.recover(parent, { staged ->
+                File(staged, MANIFEST_PATH).inputStream().use {
+                    LanguagePackParser.parse(LanguagePackManifestReader.read(it, MAX_MANIFEST_BYTES.toInt())).version
+                }
+            }) { version -> key(parent.name, version) in removalState() }
+            LanguagePackDirectoryReplacement.recover(parent)
+        }
     }
 
     fun installed(): List<InstalledLanguagePack> = listInstalled()
@@ -322,6 +328,7 @@ class LanguagePackInstaller(
         var copied = 0L
         file.inputStream().buffered().use { source ->
             while (true) {
+                checkPackScanActive()
                 val count = source.read(buffer)
                 if (count < 0) break
                 if (count == 0) continue
@@ -352,9 +359,8 @@ class LanguagePackInstaller(
 
     private fun writeEnabledState(state: Map<String, Boolean>) = enabledState.write(state)
 
-    private fun installedKeys(): Set<String> = installedRoot.listFiles().orEmpty()
-        .filter { it.isDirectory && IDENTIFIER.matches(it.name) }
-        .flatMap { id -> id.listFiles().orEmpty().filter { it.isDirectory && IDENTIFIER.matches(it.name) }
+    private fun installedKeys(): Set<String> = installedParents()
+        .flatMap { id -> id.packEntries().filter { it.isDirectory && IDENTIFIER.matches(it.name) }
             .map { version -> key(id.name, version.name) } }
         .toSet()
 

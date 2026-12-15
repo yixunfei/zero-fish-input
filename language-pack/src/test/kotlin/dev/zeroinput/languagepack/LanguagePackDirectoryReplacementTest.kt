@@ -9,6 +9,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LanguagePackDirectoryReplacementTest {
+    @Test fun `an incomplete directory listing aborts recovery for both types of staged change`() = withDirectories { root ->
+        val unavailable = object : File(root.path) {
+            override fun listFiles(): Array<File>? = null
+        }
+        assertThrows(java.io.IOException::class.java) { LanguagePackDirectoryReplacement.recover(unavailable) }
+        assertThrows(java.io.IOException::class.java) {
+            LanguagePackRemoval.recover(unavailable, { error("No manifest") }) { false }
+        }
+    }
+
     @Test fun `startup recovers a moved original and removes a superseded backup`() = withDirectories { root ->
         val moved = File(root, ".v1.backup-123").apply { mkdir() }
         File(moved, "dictionary.txt").writeText("original")

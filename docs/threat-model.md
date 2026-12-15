@@ -1427,6 +1427,11 @@ still block until the provider returns. A failed import never retries itself.
 Language-pack recovery restores a moved prior version if activation was
 interrupted, revalidates it on scan, and discards orphaned staging data.
 Imported display names reject controls and directional formatting.
+An incomplete directory listing aborts language-pack recovery and discovery.
+Cancellation during discovery also prevents publishing new registrations or
+changing the selected pack. Only the previously verified in-memory engines
+remain available until a successful refresh. A completed scan still excludes
+missing packs and packs that fail manifest or payload checks.
 
 ## Compressed tables and Mini downloads (ADR 0022)
 

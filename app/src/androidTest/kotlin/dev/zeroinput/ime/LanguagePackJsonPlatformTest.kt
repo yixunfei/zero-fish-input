@@ -169,6 +169,57 @@ class LanguagePackJsonPlatformTest {
         }
     }
 
+    @Test fun unreadableInstallRootKeepsTheLastVerifiedRegistryUntilACompleteScan() = withInstaller { installer ->
+        assertTrue(installer.refreshInstalled().isEmpty())
+        val pack = install(installer, manifest())
+        val root = checkNotNull(pack.directory.parentFile?.parentFile)
+        val parked = File(root.parentFile, "parked")
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            val revision = registry.revision(pack.key)
+            assertTrue(revision > 0)
+            check(root.renameTo(parked))
+            root.writeText("unavailable")
+            try {
+                assertThrows(java.io.IOException::class.java) { registry.refresh() }
+                assertEquals(listOf(pack), installer.installedSnapshot())
+                assertEquals(revision, registry.revision(pack.key))
+                checkNotNull(registry.create(pack.key)).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    "ni".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    assertTrue(engine.snapshot.candidates.single().text == "你")
+                }
+            } finally {
+                check(root.delete() && parked.renameTo(root))
+            }
+            registry.refresh()
+            assertEquals(revision, registry.revision(pack.key))
+            File(pack.directory, DICTIONARY_PATH).writeText("invalid")
+            registry.refresh()
+            assertFalse(registry.contains(pack.key))
+            assertTrue(installer.installedSnapshot().isEmpty())
+        }
+    }
+
+    @Test fun cancelledScanCannotPublishAnEmptyListButTheNextScanRecognizesRemoval() = withInstaller { installer ->
+        val pack = install(installer, manifest())
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            val revision = registry.revision(pack.key)
+            check(pack.directory.deleteRecursively())
+            Thread.currentThread().interrupt()
+            try {
+                assertThrows(java.util.concurrent.CancellationException::class.java) { registry.refresh() }
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally { Thread.interrupted() }
+            assertEquals(listOf(pack), installer.installedSnapshot())
+            assertEquals(revision, registry.revision(pack.key))
+            registry.refresh()
+            assertFalse(registry.contains(pack.key))
+            assertTrue(installer.installedSnapshot().isEmpty())
+        }
+    }
+
     @Test fun queuedToggleCannotDisableAReplacementWithTheSameKey() = withInstaller { installer ->
         val displayed = install(installer, manifest())
         val replacement = install(installer, manifest().replace("Fixture", "Replacement"))

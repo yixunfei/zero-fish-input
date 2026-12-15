@@ -13,11 +13,14 @@ class LanguagePackRegistry(
     @Volatile
     private var registrations: Map<String, Registration> = emptyMap()
 
+    /** Return the installed list that produced this exact set of registrations. */
     @Synchronized
-    fun refresh() {
+    fun refresh(): List<InstalledLanguagePack> {
         val previous = registrations
+        val installed = installer.refreshInstalled()
         val refreshed = buildMap {
-            installer.refreshInstalled().filter(InstalledLanguagePack::enabled).forEach { pack ->
+            installed.filter(InstalledLanguagePack::enabled).forEach { pack ->
+                checkPackScanActive()
                 recoverable { LanguagePackEngineFactory(pack) }
                     .getOrNull()
                     ?.takeIf { recoverable { it.isAvailable() }.getOrDefault(false) }
@@ -28,7 +31,9 @@ class LanguagePackRegistry(
                     }
             }
         }
+        checkPackScanActive()
         registrations = refreshed
+        return installed
     }
 
     /** Registry-local identity of the active contents. Zero means no active pack. */

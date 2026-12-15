@@ -9,7 +9,7 @@ internal object LanguagePackDirectoryReplacement {
     fun backupVersion(name: String): String? = backupName.matchEntire(name)?.groupValues?.get(1)
 
     fun recover(parent: File) {
-        parent.listFiles().orEmpty().filter { it.isDirectory }
+        parent.packEntries().filter { it.isDirectory }
             .sortedByDescending { it.lastModified() }
             .forEach { backup ->
                 val version = backupVersion(backup.name) ?: return@forEach

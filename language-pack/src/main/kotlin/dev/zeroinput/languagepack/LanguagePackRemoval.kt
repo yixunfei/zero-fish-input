@@ -23,7 +23,7 @@ internal object LanguagePackRemoval {
     }
 
     fun recover(parent: File, readVersion: (File) -> String, stillRegistered: (String) -> Boolean) {
-        parent.listFiles().orEmpty().forEach { staged ->
+        parent.packEntries().forEach { staged ->
             val version = stagedName.matchEntire(staged.name)?.groupValues?.get(1) ?: run {
                 val old = previousName.matchEntire(staged.name)?.groupValues?.get(1) ?: return@forEach
                 val replacement = LanguagePackDirectoryReplacement.backupVersion(staged.name)
