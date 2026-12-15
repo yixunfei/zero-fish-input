@@ -388,6 +388,10 @@ competing edge requests. The editor and AI draft strips each use a separate
 `CandidateScrollView` to own queued page requests. Cancelling gestures
 removes queued requests and stops scrolling in the strips and the expanded
 grid. A fresh touch, accessibility scroll or new snapshot can resume paging.
+`CandidateItemView` updates the label, accessibility description, tooltip and
+highlight independently. Rebinding a different candidate or position cancels
+the previous touch even when the displayed text stays the same. The view uses
+only its current binding for comparison and clears it on reuse.
 Public engine pages and personal pages each retain at most six pages. Personal
 pages append after native exhaustion, clear on revision/privacy changes, and keep
 existing candidate identity/selection verification. Continuous native scrolling

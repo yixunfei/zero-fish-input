@@ -215,11 +215,12 @@ def engine(d, add):
     d.shell('ime set ' + LATIN)
     runner = APP + '.test/androidx.test.runner.AndroidJUnitRunner'
     result = d.shell(f'am instrument -w -r -e class dev.zeroinput.ime.InputLatencyTest {runner}', timeout=180)
-    require('OK (3 tests)' in result and 'INSTRUMENTATION_CODE: -1' in result, 'Component latency tests failed')
-    for key in ('latency', 'strict', 'layout'):
+    cases = ('latency', 'strict', 'layout', 'mixed_layout')
+    require(f'OK ({len(cases)} tests)' in result and 'INSTRUMENTATION_CODE: -1' in result, 'Component latency tests failed')
+    for key in cases:
         def field(suffix):
             return int(re.search(r'INSTRUMENTATION_STATUS: ' + key + '_' + suffix + r'=(\d+)', result)[1])
-        add({'case': key, 'unit': 'us', 'n': 80 if key == 'layout' else field('samples'),
+        add({'case': key, 'unit': 'us', 'n': 80 if key in ('layout', 'mixed_layout') else field('samples'),
              'p50': field('p50_us'), 'p95': field('p95_us')})
 
 

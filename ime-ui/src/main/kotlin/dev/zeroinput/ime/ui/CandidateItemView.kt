@@ -96,16 +96,25 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
     }
 
     fun bind(candidate: Candidate, visibleIndex: Int, highlighted: Boolean) {
-        val unchanged = boundCandidate == candidate && index == visibleIndex
-        if (unchanged && isSelected == highlighted) return
-        if (!unchanged) cancelPendingTouch()
+        val previous = boundCandidate
+        // A new selection target can have exactly the same visible text.
+        if (previous == candidate && index == visibleIndex) {
+            if (isSelected != highlighted) isSelected = highlighted
+            return
+        }
+        cancelPendingTouch()
         boundCandidate = candidate
         index = visibleIndex
-        val label = if (candidate.kind == CandidateKind.RELATED_READING)
-            context.getString(R.string.related_candidate, candidate.text) else candidate.text
-        if (text != label) text = label
-        contentDescription = context.getString(R.string.candidate_description, candidate.text)
-        androidx.appcompat.widget.TooltipCompat.setTooltipText(this, candidate.comment.takeIf(String::isNotBlank))
+        val textChanged = previous?.text != candidate.text
+        if (textChanged || previous?.kind != candidate.kind) {
+            val label = if (candidate.kind == CandidateKind.RELATED_READING)
+                context.getString(R.string.related_candidate, candidate.text) else candidate.text
+            if (text != label) text = label
+        }
+        if (textChanged) contentDescription = context.getString(R.string.candidate_description, candidate.text)
+        if (previous?.comment != candidate.comment) {
+            androidx.appcompat.widget.TooltipCompat.setTooltipText(this, candidate.comment.takeIf(String::isNotBlank))
+        }
         isSelected = highlighted
     }
 

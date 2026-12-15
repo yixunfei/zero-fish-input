@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
+import dev.zeroinput.engine.api.CandidateKind
 import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputSessionState
@@ -123,6 +124,50 @@ class InputPanelTest {
         target.performClick()
         assertFalse("A late click must not select a replacement candidate", selected)
         touch(target, MotionEvent.ACTION_CANCEL)
+    }
+
+    @Test
+    fun sameTextRebindingUpdatesCandidateIdentityHighlightAndHints() = onMain {
+        val panel = panel(false)
+        try {
+            val first = Candidate("first", "你好", comment = "ni hao")
+            fun render(candidate: Candidate, highlighted: Int = 0) {
+                panel.renderSession(InputSessionState(snapshot = EngineSnapshot(
+                    "nihao", "ni hao", listOf(candidate, Candidate("other", "你")), highlighted,
+                )))
+                measure(panel, 320)
+            }
+            render(first)
+            val description = panel.context.getString(dev.zeroinput.ime.ui.R.string.candidate_description, first.text)
+            val target = button(panel, description) as TextView
+            val selected = mutableListOf<String>()
+            panel.onCandidateSelected = { _, id -> selected += id }
+            touch(target, MotionEvent.ACTION_DOWN)
+            val replacement = first.copy(id = "replacement")
+            render(replacement)
+            touch(target, MotionEvent.ACTION_UP)
+            assertTrue(selected.isEmpty())
+            touch(target, MotionEvent.ACTION_DOWN)
+            touch(target, MotionEvent.ACTION_UP)
+            assertEquals(listOf(replacement.id), selected)
+            assertTrue(target.isSelected)
+            assertEquals(first.comment, target.tooltipText)
+
+            render(replacement, highlighted = 1)
+            assertFalse(target.isSelected)
+            val related = replacement.copy(kind = CandidateKind.RELATED_READING, comment = "hao")
+            render(related)
+            assertEquals(panel.context.getString(dev.zeroinput.ime.ui.R.string.related_candidate, first.text), target.text)
+            assertEquals(description, target.contentDescription)
+            assertEquals(related.comment, target.tooltipText)
+            render(replacement.copy(comment = ""))
+            assertEquals(first.text, target.text)
+            assertTrue(target.tooltipText.isNullOrEmpty())
+            panel.renderSession(InputSessionState())
+            assertTrue(target.text.isEmpty() && target.contentDescription == null && target.tooltipText.isNullOrEmpty())
+        } finally {
+            panel.release()
+        }
     }
 
     @Test

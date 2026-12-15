@@ -22,7 +22,12 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class InputLatencyTest {
     @Test
-    fun candidateLayoutLatency() {
+    fun candidateLayoutLatency() = measureLayout("layout", replaceHalf = false)
+
+    @Test
+    fun mixedCandidateLayoutLatency() = measureLayout("mixed_layout", replaceHalf = true)
+
+    private fun measureLayout(prefix: String, replaceHalf: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val samples = mutableListOf<Long>()
         instrumentation.runOnMainSync {
@@ -31,7 +36,12 @@ class InputLatencyTest {
             val width = (320 * context.resources.displayMetrics.density).toInt()
             repeat(100) { round ->
                 val snapshot = EngineSnapshot("nihao", "ni hao", List(8) {
-                    Candidate("fixture:$round:$it", if (it % 2 == 0) "你好" else "你")
+                    val text = when {
+                        it % 2 == 0 -> "你好"
+                        replaceHalf && round % 2 == 0 -> "拟好"
+                        else -> "你"
+                    }
+                    Candidate("fixture:$round:$it", text)
                 }, hasNextPage = true)
                 val start = System.nanoTime()
                 panel.renderSession(InputSessionState(snapshot = snapshot))
@@ -40,11 +50,12 @@ class InputLatencyTest {
                 panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
                 if (round >= 20) samples += System.nanoTime() - start
             }
+            panel.release()
         }
         samples.sort()
         instrumentation.sendStatus(0, Bundle().apply {
-            putString("layout_p50_us", (samples[samples.size / 2] / 1000).toString())
-            putString("layout_p95_us", (samples[samples.size * 95 / 100] / 1000).toString())
+            putString("${prefix}_p50_us", (samples[samples.size / 2] / 1000).toString())
+            putString("${prefix}_p95_us", (samples[samples.size * 95 / 100] / 1000).toString())
         })
     }
 
