@@ -24,6 +24,38 @@ class CandidateWindowContinuityTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val candidates = List(96) { Candidate("public:$it", ('一'.code + it).toChar().toString()) }
 
+    @Test fun panelCancellationStopsAnExpandedPressWithoutDisablingFreshTaps() = withPanel { panel ->
+        onMain {
+            val (_, target) = firstCell(panel)
+            var clicks = 0
+            panel.onCandidateSelected = { _, _ -> clicks++ }
+            touch(target, MotionEvent.ACTION_DOWN)
+            panel.cancelPendingGestures()
+            touch(target, MotionEvent.ACTION_UP)
+            assertEquals(0, clicks)
+            touch(target, MotionEvent.ACTION_DOWN)
+            touch(target, MotionEvent.ACTION_UP)
+            assertEquals(1, clicks)
+        }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledLiftDoesNotChooseAnExpandedCandidate() = withPanel { panel ->
+        onMain {
+            val (_, target) = firstCell(panel)
+            var clicks = 0
+            panel.onCandidateSelected = { _, _ -> clicks++ }
+            touch(target, MotionEvent.ACTION_DOWN)
+            val time = SystemClock.uptimeMillis()
+            val point = MotionEvent.PointerCoords().apply { x = target.width / 2f; y = target.height / 2f }
+            val pointer = MotionEvent.PointerProperties().apply { id = 0 }
+            val event = MotionEvent.obtain(time, time, MotionEvent.ACTION_UP, 1, arrayOf(pointer), arrayOf(point),
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.FLAG_CANCELED)
+            try { target.dispatchTouchEvent(event) } finally { event.recycle() }
+            assertEquals(0, clicks)
+        }
+    }
+
     @Test fun evictingPartOfARowKeepsEveryVisibleCandidateInPlace() = withPanel { panel ->
         val before = onMain { visible(panel, 0) }
         onMain { panel.renderSession(state(5)) }

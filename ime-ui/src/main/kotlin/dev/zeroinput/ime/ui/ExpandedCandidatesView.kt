@@ -47,7 +47,7 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
     private var revision = 0L
     private var pending: PageDirection? = null
     private var dispatchTask: Runnable? = null
-    private var attempted: Pair<EngineSnapshot, PageDirection>? = null
+    private var attempted: PageDirection? = null
     private var browseDirection = PageDirection.NEXT
     private val prefetch = Runnable { prefetch(browseDirection) }
     private val scroll = object : RecyclerView(context) {
@@ -135,6 +135,7 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         // An unchanged personalization/status delivery must not cancel an edge
         // request already posted by the current drag or fling.
         if (snapshot == lastSnapshot) return
+        attempted = null
         dispatchTask?.let(::removeCallbacks)
         dispatchTask = null
         val request = pending
@@ -148,8 +149,6 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         pendingAnchor = if (sameInput && !resetPending) pendingAnchor ?: old.getOrNull(position)?.let {
             it.id to (layout.findViewByPosition(position)?.top ?: 0)
         } else null
-        val removedHead = old.firstOrNull()?.id?.let { id -> snapshot.candidates.none { it.id == id } } == true
-        val removedTail = old.lastOrNull()?.id?.let { id -> snapshot.candidates.none { it.id == id } } == true
         lastSnapshot = snapshot
         revision++
         adapter.replace(snapshot.candidates, snapshot.highlightedIndex, preserveRows = sameInput)
@@ -167,9 +166,10 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
                 layout.scrollToPositionWithOffset(preserved, checkNotNull(pendingAnchor).second)
         }
         if (sameInput && request != null) browseDirection = request
-        // Both directions continue during drag/fling. Idle filling stops at
-        // eviction so a viewport larger than the bounded window cannot drain it.
-        val evicted = if (browseDirection == PageDirection.NEXT) removedHead else removedTail
+        // A new composition always gets a fill attempt. Only eviction while browsing
+        // the same input can stop an idle viewport from draining the bounded window.
+        val edge = if (browseDirection == PageDirection.NEXT) old.firstOrNull() else old.lastOrNull()
+        val evicted = sameInput && edge != null && snapshot.candidates.none { it.id == edge.id }
         if (!evicted || scroll.scrollState != RecyclerView.SCROLL_STATE_IDLE) schedulePrefetch()
     }
 
@@ -216,10 +216,10 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
 
     private fun requestPage(direction: PageDirection) {
         val available = if (direction == PageDirection.NEXT) lastSnapshot.hasNextPage else lastSnapshot.hasPreviousPage
-        if (!available || pending != null || attempted == (lastSnapshot to direction)) return
+        if (!available || pending != null || attempted == direction) return
         dispatchTask?.let(::removeCallbacks)
         pending = direction
-        attempted = lastSnapshot to direction
+        attempted = direction
         val expected = revision
         // Never mutate the adapter from RecyclerView's layout/scroll callback.
         val dispatch = Runnable {

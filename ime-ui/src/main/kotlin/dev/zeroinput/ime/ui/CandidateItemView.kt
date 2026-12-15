@@ -6,6 +6,7 @@ import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.graphics.drawable.toDrawable
 import dev.zeroinput.engine.api.Candidate
@@ -69,6 +70,21 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
 
     fun matches(candidates: List<Candidate>): Boolean =
         index >= 0 && boundCandidate == candidates.getOrNull(index)
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelPendingTouch()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != VISIBLE) cancelPendingTouch()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelPendingTouch()
+        super.onDetachedFromWindow()
+    }
 
     fun cancelPendingTouch() {
         if (touchRevision == null) return
@@ -137,14 +153,12 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
                 isPressed = true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!inside(event)) {
-                    holding = false
-                    isPressed = false
-                }
+                if (holding && !stayedInside(event)) cancelPendingTouch()
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
-                val click = holding && inside(event)
+                val cancelled = android.os.Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0
+                val click = holding && !cancelled && stayedInside(event)
                 holding = false
                 isPressed = false
                 if (click) performClick()
@@ -160,8 +174,14 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
         return true
     }
 
-    private fun inside(event: MotionEvent): Boolean = event.x >= 0 && event.y >= 0 &&
-        event.x < width && event.y < height
+    private fun stayedInside(event: MotionEvent): Boolean {
+        fun inside(x: Float, y: Float) = x >= 0 && y >= 0 && x < width && y < height
+        if (!inside(event.x, event.y)) return false
+        for (sample in 0 until event.historySize) {
+            if (!inside(event.getHistoricalX(sample), event.getHistoricalY(sample))) return false
+        }
+        return true
+    }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

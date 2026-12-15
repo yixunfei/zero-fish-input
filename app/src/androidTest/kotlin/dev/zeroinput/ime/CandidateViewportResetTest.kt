@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.engine.api.PageDirection
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -21,6 +22,33 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CandidateViewportResetTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun retypingTheSameInputCanPrefetchAgainInTheStrip() = checkRepeatedPrefetch(expanded = false)
+
+    @Test fun retypingTheSameInputCanPrefetchAgainInTheGrid() = checkRepeatedPrefetch(expanded = true)
+
+    private fun checkRepeatedPrefetch(expanded: Boolean) = withPanel { panel ->
+        val requests = java.util.concurrent.LinkedBlockingQueue<PageDirection>()
+        val first = InputSessionState(snapshot = EngineSnapshot("ni", "ni",
+            listOf(Candidate("fixture", "你")), hasNextPage = true))
+        onMain {
+            panel.onCandidatePageChanged = { requests.add(it) }
+            panel.renderSession(first)
+            if (expanded) panel.setCandidatesExpanded(true)
+        }
+        repeat(2) { round ->
+            if (round > 0) {
+                onMain { panel.renderSession(state("nin")) }
+                instrumentation.waitForIdleSync()
+                onMain { panel.renderSession(first) }
+            }
+            assertEquals("Expected a request for input round $round", PageDirection.NEXT,
+                requests.poll(3, java.util.concurrent.TimeUnit.SECONDS))
+            onMain { panel.renderSession(first) }
+            instrumentation.waitForIdleSync()
+            assertTrue("An identical refresh must not request another page", requests.isEmpty())
+        }
+    }
 
     @Test fun resettingCandidatesDoesNotMoveKeyboardFocus() = withPanel { panel ->
         lateinit var tools: View

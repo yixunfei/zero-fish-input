@@ -348,13 +348,18 @@ Complete overlapping rows retain their packed widths when either edge changes,
 so an evicted partial row does not rearrange the visible grid. The viewport keeps
 one candidate/pixel anchor across multiple deliveries before the next layout;
 an identical snapshot does not cancel a queued edge request.
+Both candidate views remember only the last attempted direction for the
+current snapshot. Editing the input and returning to the same first page
+allows a fresh request. Replacing a composition starts a new fill even when
+the previous page and the new first page share no candidates.
 Paging preserves the active preedit presentation when raw input is unchanged:
 engine highlight-dependent separator formatting is not a new composition. Actual
 input edits and candidate selection still publish their updated composition.
 Prefetch follows the current direction after layout in both directions and uses
 actual packed rows for its edge distance. Drag/fling continuation survives window
-eviction, while idle filling stops at eviction. The horizontal strip yields page
-loading to the expanded viewport, preventing competing edge requests.
+eviction, while idle filling stops at eviction within the same composition.
+The horizontal strip yields page loading to the expanded viewport, preventing
+competing edge requests.
 Public engine pages and personal pages each retain at most six pages. Personal
 pages append after native exhaustion, clear on revision/privacy changes, and keep
 existing candidate identity/selection verification. Continuous native scrolling

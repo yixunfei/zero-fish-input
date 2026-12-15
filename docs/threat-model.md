@@ -621,6 +621,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   callbacks unregister on root navigation, view release and window detach.
   Horizontal drags cancel candidate/expression clicks and reject cancelled or
   multi-pointer streams; empty private-expression states do not expose data.
+  Candidate presses check batched movement as well as the release position.
+  Hiding the row, cancelling pending input or receiving a cancelled lift
+  ends the press even if the same candidate reappears. The strip and grid
+  retain only the direction of the last page attempt for the current snapshot.
   Recycled expression cells reject earlier presses. Switching panels cancels
   pending clicks and invalidates menu callbacks even if the same panel opens
   again before Android delivers a click.

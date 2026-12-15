@@ -647,6 +647,9 @@ class ZeroInputView @JvmOverloads constructor(
     fun cancelPendingGestures() {
         onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
+        candidateStrip.cancelPendingInputEvents()
+        expandedCandidates.cancelPendingInputEvents()
+        readings.cancelPendingInputEvents()
         if (commitRecovery.hasPendingEdit) commitRecovery.cancelPendingInputEvents()
         if (mode == PanelMode.EMOJI) emoji.cancelPendingGestures()
         if (isHandwritingOpen) handwriting.cancelPendingGestures()

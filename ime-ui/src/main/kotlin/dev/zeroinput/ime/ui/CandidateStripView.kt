@@ -43,7 +43,7 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
     }
     private val expand = panelIconButton(context, R.drawable.ic_panel_expand, R.string.expand_candidates) { onExpandRequested() }
         .apply { rotation = 180f }
-    private var attempted: Pair<EngineSnapshot, PageDirection>? = null
+    private var attempted: PageDirection? = null
     private var loadTask: Runnable? = null
     private var fillAllowed = true
     private var restoringScroll = false
@@ -100,6 +100,8 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
 
     fun render(snapshot: EngineSnapshot) {
         if (snapshot == previousSnapshot) return
+        // A later edit can produce the same first page. Only deduplicate within this render.
+        attempted = null
         val oldCandidates = previousSnapshot?.candidates.orEmpty()
         loadTask?.let(::removeCallbacks)
         loadTask = null
@@ -164,8 +166,8 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
 
     private fun requestMore(direction: PageDirection) {
         val snapshot = previousSnapshot ?: return
-        if (expanded || restoringScroll || loadTask != null || attempted == (snapshot to direction)) return
-        attempted = snapshot to direction
+        if (expanded || restoringScroll || loadTask != null || attempted == direction) return
+        attempted = direction
         val task = Runnable {
             loadTask = null
             if (!expanded && isShown && previousSnapshot == snapshot) onPageChanged(direction)
