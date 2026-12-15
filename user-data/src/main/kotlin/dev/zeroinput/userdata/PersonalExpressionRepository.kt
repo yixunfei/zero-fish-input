@@ -43,7 +43,7 @@ class PersonalExpressionRepository(
     /** Merges a device-bound export into the local custom expressions. */
     fun importEncrypted(bytes: ByteArray, expected: Long = generation(), isCurrent: () -> Boolean = { true }): Int {
         if (bytes.size > ExpressionLimits.BYTES + ENVELOPE_OVERHEAD) fail(ExpressionFailure.INVALID)
-        val capturedGeneration = expected
+        synchronized(lock) { ensureCurrent(expected, isCurrent) }
         val plaintext = try {
             exportCipher.decrypt(bytes, EXPORT_ASSOCIATED_DATA)
         } catch (_: Exception) {
@@ -51,7 +51,7 @@ class PersonalExpressionRepository(
         }
         return try {
             val imported = PersonalExpressionFormat.decode(plaintext)
-            update(capturedGeneration, isCurrent) { current ->
+            update(expected, isCurrent) { current ->
                 val existing = current.custom.associateBy { it.value }.toMutableMap()
                 imported.custom.forEach { item ->
                     if (item.value !in existing) existing[item.value] = item.copy(id = UUID.randomUUID().toString())

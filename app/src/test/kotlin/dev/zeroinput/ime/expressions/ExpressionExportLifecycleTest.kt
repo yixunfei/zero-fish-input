@@ -21,6 +21,101 @@ import java.util.concurrent.ExecutorService
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ExpressionExportLifecycleTest {
+    @Test fun clearingWhileThePickerIsOpenOrBeforeResumePreventsOpeningTheSource() {
+        for (beforeResult in listOf(true, false)) {
+            val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+            val activity = page.get()
+            try {
+                settle(activity)
+                val request = startImport(activity)
+                page.pause().stop()
+                if (beforeResult) activity.clearFixture()
+                page.restart().start()
+                val uri = android.net.Uri.parse("content://fixture/expired")
+                var opens = 0
+                shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+                    opens++
+                    importBytes().inputStream()
+                }
+                assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+                if (!beforeResult) activity.clearFixture()
+                page.resume()
+                settle(activity)
+                assertEquals(0, opens)
+                assertEquals(0, activity.decryptions)
+                assertTrue(activity.values().isEmpty())
+            } finally { page.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun clearingDuringAReadCannotAuthorizeTheOldDocumentAgainstTheNewLibrary() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        try {
+            settle(activity)
+            val request = startImport(activity)
+            val uri = android.net.Uri.parse("content://fixture/clear-on-open")
+            val content = importBytes()
+            var opens = 0
+            shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+                opens++
+                activity.clearFixture()
+                content.inputStream()
+            }
+            assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+            settle(activity)
+            assertEquals(1, opens)
+            assertEquals(0, activity.decryptions)
+            assertTrue(activity.values().isEmpty())
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun cancelledPickerAndFreshImportBeforeOrAfterResumeOpenOnlyTheNewDocumentOnce() {
+        for (beforeResume in listOf(true, false)) {
+            val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+            val activity = page.get()
+            try {
+                settle(activity)
+                val cancel = startImport(activity)
+                activity.activityResultRegistry.dispatchResult(cancel, Activity.RESULT_CANCELED, null)
+                settle(activity)
+                assertEquals(0, activity.decryptions)
+                val request = startImport(activity)
+                page.pause().stop().restart().start()
+                if (!beforeResume) page.resume()
+                val uri = android.net.Uri.parse("content://fixture/current")
+                val content = importBytes()
+                var opens = 0
+                shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+                    opens++
+                    content.inputStream()
+                }
+                assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+                if (beforeResume) page.resume()
+                settle(activity)
+                assertEquals(1, opens)
+                assertEquals(1, activity.decryptions)
+                assertTrue(activity.values() == setOf("public fixture", "new fixture"))
+            } finally { page.pause().stop().destroy() }
+        }
+    }
+
+    private fun startImport(activity: ExportFixtureActivity): Int {
+        val toolbar = field(activity, "toolbar") as com.google.android.material.appbar.MaterialToolbar
+        val item = (0 until toolbar.menu.size()).map(toolbar.menu::getItem).single {
+            it.title == activity.getString(R.string.expression_import)
+        }
+        assertTrue(toolbar.menu.performIdentifierAction(item.itemId, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+        val request = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
+        return request.requestCode
+    }
+
+    private fun importBytes() = ExportFixtureActivity.repository().apply {
+        save(null, "new fixture", "new", "", "custom")
+    }.exportEncrypted()
+
     @Test fun resultBeforeResumeAndResultDuringRefreshBothProduceImportableExports() {
         for (beforeResume in listOf(true, false)) {
             val controller = Robolectric.buildActivity(ExportFixtureActivity::class.java).create().start().resume().visible()
@@ -126,7 +221,8 @@ class ExpressionExportLifecycleTest {
 
 class ExportFixtureActivity : ExpressionManagerActivity() {
     var encryptions = 0
-    override val repository = repository { encryptions++ }.also {
+    var decryptions = 0
+    override val repository = repository(onDecrypt = { decryptions++ }, onEncrypt = { encryptions++ }).also {
         it.save(null, "public fixture", "fixture", "public", "custom")
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,10 +230,11 @@ class ExportFixtureActivity : ExpressionManagerActivity() {
         super.onCreate(savedInstanceState)
     }
     fun clearFixture() { repository.clear() }
+    fun values() = repository.read().custom.map { it.value }.toSet()
 
     companion object {
         // A reversible fixture cipher lets the test verify the repository format round trip.
-        fun repository(onEncrypt: () -> Unit = {}): PersonalExpressionRepository {
+        fun repository(onDecrypt: () -> Unit = {}, onEncrypt: () -> Unit = {}): PersonalExpressionRepository {
             var stored: ByteArray? = null
             return PersonalExpressionRepository(object : EncryptedStore {
                 override fun read() = stored?.copyOf()
@@ -148,8 +245,10 @@ class ExportFixtureActivity : ExpressionManagerActivity() {
                     onEncrypt()
                     return plaintext.map { (it.toInt() xor 0x5a).toByte() }.toByteArray()
                 }
-                override fun decrypt(payload: ByteArray, associatedData: ByteArray) =
-                    payload.map { (it.toInt() xor 0x5a).toByte() }.toByteArray()
+                override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray {
+                    onDecrypt()
+                    return payload.map { (it.toInt() xor 0x5a).toByte() }.toByteArray()
+                }
             })
         }
     }

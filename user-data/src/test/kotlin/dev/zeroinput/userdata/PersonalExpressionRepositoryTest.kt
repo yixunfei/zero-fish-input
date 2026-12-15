@@ -158,6 +158,22 @@ class PersonalExpressionRepositoryTest {
         assertThrows(ExpressionException::class.java) { target.importEncrypted(payload) }
     }
 
+    @Test fun revokedImportCannotDecryptEvenIfThePickerHadAlreadyFinishedReading() {
+        var decryptions = 0
+        val cipher = object : EncryptedExportCipher by TestExportCipher() {
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray {
+                decryptions++
+                error("Revoked import")
+            }
+        }
+        val repo = PersonalExpressionRepository(MemoryStore(), cipher)
+        val old = repo.generation()
+        repo.clear()
+        failure(ExpressionFailure.CANCELLED) { repo.importEncrypted(byteArrayOf(1), old) }
+        failure(ExpressionFailure.CANCELLED) { repo.importEncrypted(byteArrayOf(1), isCurrent = { false }) }
+        assertEquals(0, decryptions)
+    }
+
     @Test fun revokedExportNeverCreatesKeyAfterClear() {
         val store = MemoryStore()
         var encryptions = 0

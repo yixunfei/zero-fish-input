@@ -1,6 +1,9 @@
 package dev.zeroinput.ime
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +26,45 @@ import org.junit.runner.RunWith
 class ExpressionManagerTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val repository get() = ExpressionManagerFixtureActivity.fixtureRepository
+
+    @Test fun confirmedPickerResultImportsAnEncryptedFixtureOnce() {
+        val source = java.io.File.createTempFile("public-expression-", ".zexp", instrumentation.targetContext.noBackupFilesDir)
+        val opens = java.util.concurrent.atomic.AtomicInteger()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
+                opens.incrementAndGet()
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+            }
+        }
+        var activity: ExpressionManagerActivity? = null
+        instrumentation.addMonitor(monitor)
+        try {
+            repository.clear()
+            val item = repository.save(null, "(public-import)", "Public fixture", "", "happy")
+            val bytes = repository.exportEncrypted()
+            try { source.writeBytes(bytes) } finally { bytes.fill(0) }
+            repository.remove(item.id)
+            activity = launch()
+            fun menu() = roots().filterIsInstance<com.google.android.material.appbar.MaterialToolbar>().singleOrNull()?.menu
+            fun importItem(menu: android.view.Menu) = (0 until menu.size()).map(menu::getItem).single {
+                it.title == activity.getString(R.string.expression_import)
+            }
+            await { menu()?.let { importItem(it).isEnabled } == true }
+            onMain {
+                val actions = checkNotNull(menu())
+                assertTrue(actions.performIdentifierAction(importItem(actions).itemId, 0))
+            }
+            await { roots().filterIsInstance<TextView>().any { it.text.toString() == item.value } }
+            assertEquals(1, opens.get())
+            assertTrue(repository.read().custom.single().value == item.value)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            activity?.let { onMain { it.finish() } }
+            source.delete()
+            repository.clear()
+        }
+    }
 
     @Test fun customEditorCreatesEditsAndDeletesOnlyItsPublicFixture() {
         val suffix = UUID.randomUUID().toString().take(8)

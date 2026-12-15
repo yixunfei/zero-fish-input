@@ -6,7 +6,15 @@ The bundled reading-map decoder bounds map entries, reading and row lengths, res
 
 The APK checker also validates the deployed dictionary identity, the base dictionary definition, the archive manifest and its declared lengths and digests. It applies the runtime's single-stream XZ rule before checking the restored bytes against the reviewed source lock.
 
-Lexicon import consent carries its original deletion generation across the picker. A return after deletion or process recreation requires fresh consent before opening the source. The queue blocks new learning after a failed deletion and cancels queued deletion futures on shutdown so callers can report an interrupted deletion.
+Lexicon and personal expression imports retain the deletion generation from
+the moment the user opens the picker. A result can arrive before the page
+resumes or while a list refresh is pending. Opening the source, reading
+each chunk, decrypting and publishing the update all require the original
+generation. Deletion or process recreation requires a fresh selection.
+An in-progress provider read can return after cancellation. Its result
+cannot authorize another read or a merge into a new library.
+
+The queue blocks new learning after a failed deletion and cancels queued deletion futures on shutdown so callers can report an interrupted deletion.
 
 Privacy changes and deletion can revoke learning while the repository is encrypting an update. If the final write guard cancels an obsolete learning or usage update, the queue ends that task without retrying or publishing a frequency snapshot. An uncaught cancellation at this point could otherwise terminate the IME process. Cancellation of a current write still propagates. Durable deletion keeps its separate completion and failure reporting.
 

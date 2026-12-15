@@ -23,6 +23,7 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.ime.settings.readBoundedBytes
 import dev.zeroinput.userdata.ExpressionException
 import dev.zeroinput.userdata.ExpressionFailure
 import dev.zeroinput.userdata.PersonalExpression
@@ -44,7 +45,9 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     private var busy = false
     private var foreground = false
     private var requestedId: String? = null
-    private var pendingImportUri: Uri? = null
+    private data class PendingImport(val source: Uri, val generation: Long)
+    private var importGeneration: Long? = null
+    private var pendingImport: PendingImport? = null
     private var pendingExportUri: Uri? = null
     private var exportInFlight = false
     private var exportInterrupted = false
@@ -63,7 +66,9 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     }
 
     private val importer = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) pendingImportUri = uri
+        val expected = importGeneration ?: return@registerForActivityResult
+        importGeneration = null
+        if (uri != null) pendingImport = PendingImport(uri, expected)
         drainPendingDocuments()
     }
 
@@ -95,7 +100,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         super.onResume()
         foreground = true
         reportInterruptedExport()
-        if (pendingExportUri != null || pendingImportUri != null) drainPendingDocuments() else refresh()
+        if (pendingExportUri != null || pendingImport != null) drainPendingDocuments() else refresh()
     }
 
     override fun onPause() {
@@ -122,7 +127,8 @@ open class ExpressionManagerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pendingExportUri = null
-        pendingImportUri = null
+        importGeneration = null
+        pendingImport = null
         catalogPreparation?.close()
         observer?.close()
         tasks.close()
@@ -152,9 +158,12 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             menu.add(0, MENU_IMPORT, 1, R.string.expression_import)
             menu.add(0, MENU_EXPORT, 2, R.string.expression_export)
             setOnMenuItemClickListener {
-                if (!busy) when (it.itemId) {
+                if (this@ExpressionManagerActivity.foreground && !busy) when (it.itemId) {
                     1 -> edit(null)
-                    MENU_IMPORT -> importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-expressions"))
+                    MENU_IMPORT -> if (importGeneration == null && pendingImport == null) {
+                        importGeneration = repository.generation()
+                        importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-expressions"))
+                    }
                     MENU_EXPORT -> confirmExport()
                 }
                 true
@@ -212,13 +221,21 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             }
             return
         }
-        val uri = pendingImportUri ?: return
-        pendingImportUri = null
+        val request = pendingImport ?: return
+        pendingImport = null
+        if (request.generation != repository.generation()) {
+            Toast.makeText(this, R.string.user_dictionary_import_expired, Toast.LENGTH_LONG).show()
+            refresh()
+            return
+        }
         runOperation({ current ->
-            val bytes = contentResolver.openInputStream(uri)?.use { input -> input.readBoundedBytes(EXPRESSION_IMPORT_BYTES) }
-                ?: error("Unable to open import")
+            val active = { current() && request.generation == repository.generation() }
+            check(active())
+            val bytes = contentResolver.openInputStream(request.source)?.use { input ->
+                input.readBoundedBytes(EXPRESSION_IMPORT_BYTES, active)
+            } ?: error("Unable to open import")
             try {
-                repository.importEncrypted(bytes, repository.generation(), current)
+                repository.importEncrypted(bytes, request.generation, current)
             } finally {
                 bytes.fill(0)
             }
@@ -309,20 +326,6 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    private fun java.io.InputStream.readBoundedBytes(maxBytes: Int): ByteArray {
-        val output = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val count = read(buffer)
-            if (count < 0) break
-            total += count
-            if (total > maxBytes) error("Import is too large")
-            output.write(buffer, 0, count)
-        }
-        return output.toByteArray()
-    }
 
     companion object {
         const val EDIT_ID = "expression_edit_id"
