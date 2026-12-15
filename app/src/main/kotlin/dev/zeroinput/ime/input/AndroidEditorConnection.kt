@@ -248,7 +248,12 @@ class AndroidEditorConnection(
         if (current() !== connection || !selection.hasCommitAt(start, length)) return
         val target = start + offset.coerceIn(0, length)
         selection.expectSelection(target)
-        if (platformCall { connection.setSelection(target, target) } != true) invalidateContext()
+        val revision = editRevision
+        // A synchronous selection change or nested edit owns the new cursor.
+        // platformCall already invalidates a throwing request if it is still current.
+        if (platformCall { connection.setSelection(target, target) } == false && revision == editRevision) {
+            invalidateContext()
+        }
     }
 
     override fun invalidateReconversion() {

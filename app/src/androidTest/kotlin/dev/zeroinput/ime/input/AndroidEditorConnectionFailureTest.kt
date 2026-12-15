@@ -454,17 +454,41 @@ class AndroidEditorConnectionFailureTest {
         assertEquals(4, length)
     }
 
-    @Test fun throwingCursorPlacementKeepsTheAcceptedPairAndInvalidatesItsContext() {
-        val connection = Fixture("selection")
-        var invalidations = 0
-        val adapter = AndroidEditorConnection(0, 0, onContextInvalidated = { invalidations++ }) { connection }
+    @Test fun failedCursorPlacementKeepsTheAcceptedPairAndInvalidatesItsContextOnce() {
+        for (throws in listOf(false, true)) {
+            val connection = object : Fixture(if (throws) "selection" else "") {
+                override fun setSelection(start: Int, end: Int): Boolean {
+                    super.setSelection(start, end)
+                    return false
+                }
+            }
+            var invalidations = 0
+            val adapter = AndroidEditorConnection(0, 0, onContextInvalidated = { invalidations++ }) { connection }
+            assertTrue(adapter.commitPairedText("()", 1))
+            assertEquals(1, connection.commits)
+            assertEquals(1, connection.selections)
+            assertEquals(1, invalidations)
+            assertFalse(adapter.reopenCommittedText("()"))
+        }
+    }
 
-        assertTrue(adapter.commitPairedText("()", 1))
-
-        assertEquals(1, connection.commits)
-        assertEquals(1, connection.selections)
-        assertTrue(invalidations > 0)
-        assertFalse(adapter.reopenCommittedText("()"))
+    @Test fun failedPairPlacementDoesNotInvalidateANestedCommit() {
+        for (throws in listOf(false, true)) {
+            lateinit var adapter: AndroidEditorConnection
+            val connection = object : Fixture("") {
+                override fun setSelection(start: Int, end: Int): Boolean {
+                    adapter.updateSelection(start, end)
+                    assertTrue(adapter.commitText("x"))
+                    adapter.updateSelection(start + 1, start + 1, previousStart = start, previousEnd = end)
+                    if (throws) throw IllegalStateException("Outer request interrupted")
+                    return false
+                }
+            }
+            adapter = AndroidEditorConnection(0, 0) { connection }
+            assertTrue(adapter.commitPairedText("()", 1))
+            assertEquals(2, connection.commits)
+            assertTrue(adapter.reopenCommittedText("x"))
+        }
     }
 
     @Test fun pairedCursorPlacementIsSkippedAfterTheBoundEditorChanges() {

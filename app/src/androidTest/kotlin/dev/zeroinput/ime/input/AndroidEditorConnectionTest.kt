@@ -64,6 +64,32 @@ class AndroidEditorConnectionTest {
         assertEquals(1, editor.selectionStart)
     }
 
+    @Test fun failedPairPlacementPreservesANewerSelectionForBackspace() = onMain {
+        for (throws in listOf(false, true)) {
+            for ((from, to) in listOf(3 to 5, 5 to 3)) {
+                val editor = editor("abcde")
+                editor.setSelection(1)
+                lateinit var adapter: AndroidEditorConnection
+                val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+                    override fun setSelection(start: Int, end: Int): Boolean {
+                        assertEquals(2, start)
+                        assertEquals(start, end)
+                        editor.setSelection(from, to)
+                        adapter.updateSelection(from, to, previousStart = 3, previousEnd = 3)
+                        if (throws) throw IllegalStateException("Caret request interrupted")
+                        return false
+                    }
+                }
+                adapter = AndroidEditorConnection(1, 1) { connection }
+                org.junit.Assert.assertTrue(adapter.commitPairedText("()", 1))
+                adapter.deleteBeforeCursor()
+                org.junit.Assert.assertTrue(editor.text.toString() == "a()de")
+                assertEquals(3, editor.selectionStart)
+                assertEquals(3, editor.selectionEnd)
+            }
+        }
+    }
+
     @Test fun privatePanelCommitTracksCursorWithoutNotifyingContextConsumers() = onMain {
         val editor = editor("before after")
         editor.setSelection(7)
