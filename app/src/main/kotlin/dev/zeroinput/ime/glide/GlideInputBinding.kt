@@ -39,7 +39,7 @@ internal class GlideInputBinding(
             if (view !== target) return@decode
             val binding = coordinator.beginInteraction(beforeAction) ?: return@decode
             if (view !== target || binding.layout != request.layout) return@decode
-            target.renderGlideCandidates(emptyList(), busy = true)
+            target.beginGlideRecognition()
             coordinator.request(request, letterCase)
         }
         target.onGlideCandidateSelected = { candidate -> if (view === target) select(target, candidate) }

@@ -70,8 +70,12 @@ internal class GlideCoordinator(
     }
 
     private fun schedule(ticket: Long, identity: GlideSessionIdentity, result: Result<List<GlideCandidate>>) {
-        val callback = Runnable {
-            synchronized(deliveryLock) { delivery = null }
+        lateinit var callback: Runnable
+        callback = Runnable {
+            synchronized(deliveryLock) {
+                if (delivery !== callback) return@Runnable
+                delivery = null
+            }
             if (closed || generation.get() != ticket || currentIdentity() != identity) return@Runnable
             choices = result.getOrDefault(emptyList()).take(16)
             selectedIdentity = identity

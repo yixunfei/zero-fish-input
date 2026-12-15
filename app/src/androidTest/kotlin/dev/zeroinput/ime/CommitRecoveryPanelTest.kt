@@ -108,14 +108,14 @@ class CommitRecoveryPanelTest {
             panel.configureGlide(true)
             for (result in listOf(CommitTextResult.REJECTED, CommitTextResult.UNKNOWN)) {
                 assertNotNull(panel.availableGlideLayout)
-                panel.renderGlideCandidates(emptyList(), busy = true)
+                panel.beginGlideRecognition()
                 assertNotNull(label(panel, UiR.string.glide_recognizing))
                 editor.result = result
                 submitHello(controller)
                 assertNull(panel.availableGlideLayout)
                 panel.configureGlide(true)
                 assertNull(panel.availableGlideLayout)
-                panel.renderGlideCandidates(emptyList(), busy = true)
+                panel.beginGlideRecognition()
                 controller.handle(InputCommand.Backspace)
                 assertNotNull(panel.availableGlideLayout)
                 assertNull(label(panel, UiR.string.glide_recognizing))

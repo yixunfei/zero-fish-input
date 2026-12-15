@@ -11,43 +11,54 @@ import dev.zeroinput.engine.api.GlideCandidate
 internal class GlideSuggestionsView(context: Context) : LinearLayout(context) {
     var onSelected: (GlideCandidate) -> Unit = {}
     var onCancelled: () -> Unit = {}
-    private var revision = 0L
-    private var candidates = emptyList<GlideCandidate>()
-    private val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private var row: LinearLayout? = null
+
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+    }
+
+    fun beginRecognition() {
+        clear()
+        // Each stroke owns its buttons and scroll gesture, including any pending fling.
+        val current = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label(context.getString(R.string.glide_recognizing)))
+        }
+        row = current
         addView(TextView(context).apply {
             text = "×"
             textSize = 24f
             gravity = Gravity.CENTER
             contentDescription = context.getString(R.string.glide_cancel)
             isClickable = true; isFocusable = true
-            setOnClickListener { onCancelled() }
+            setOnClickListener { if (row === current && isShown) onCancelled() }
         }, LayoutParams(dp(48), dp(48)))
-        addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) },
+        addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(current) },
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
     }
 
-    fun render(values: List<GlideCandidate>, busy: Boolean = false, failed: Boolean = false) {
-        clear()
-        candidates = values.take(16).toList()
-        val ticket = revision
-        if (values.isEmpty()) row.addView(label(context.getString(when {
-            busy -> R.string.glide_recognizing
-            failed -> R.string.glide_unavailable
-            else -> R.string.glide_no_match
-        })))
-        candidates.forEach { candidate ->
-            row.addView(label(candidate.displayText).apply {
+    fun render(values: List<GlideCandidate>, failed: Boolean) {
+        val current = row ?: return
+        current.removeAllViews()
+        if (values.isEmpty()) {
+            current.addView(label(context.getString(if (failed) R.string.glide_unavailable else R.string.glide_no_match)))
+        }
+        values.take(16).forEach { candidate ->
+            current.addView(label(candidate.displayText).apply {
                 contentDescription = context.getString(R.string.glide_choose, candidate.displayText)
                 isClickable = true; isFocusable = true
-                setOnClickListener { if (ticket == revision && candidate in candidates) onSelected(candidate) }
+                setOnClickListener { if (row === current && isShown) onSelected(candidate) }
             })
         }
     }
 
-    fun clear() { revision++; candidates = emptyList(); row.removeAllViews() }
+    fun clear() {
+        row = null
+        removeAllViews()
+    }
+
     private fun label(value: String) = TextView(context).apply {
         text = value; textSize = 18f; gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)

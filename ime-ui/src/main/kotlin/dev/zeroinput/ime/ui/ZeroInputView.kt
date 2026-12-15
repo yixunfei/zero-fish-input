@@ -84,9 +84,10 @@ class ZeroInputView @JvmOverloads constructor(
     var onGlideCandidateSelected: (GlideCandidate) -> Unit = {}
     private var glideEnabled = true
     private var glidePolicyAllowed = true
-    private var glideSuggestionsActive = false
+    private var activeGlideLayout: GlideLayout? = null
+    private val glideSuggestionsActive get() = activeGlideLayout != null
     val availableGlideLayout: GlideLayout? get() = when {
-        !glideEnabled || !glidePolicyAllowed || sensitive || currentPack != null || commitRecovery.hasPendingEdit ||
+        released || !glideEnabled || !glidePolicyAllowed || sensitive || currentPack != null || commitRecovery.hasPendingEdit ||
             mode != PanelMode.KEYBOARD || editorOptions.layout != EditorLayout.TEXT -> null
         currentLanguage == InputLanguage.ENGLISH -> GlideLayout.ENGLISH_QWERTY
         chineseLayout == ChineseKeyboardLayout.NINE_KEY && EngineCapability.NINE_KEY_PINYIN in capabilities -> GlideLayout.PINYIN_NINE_KEY
@@ -220,7 +221,7 @@ class ZeroInputView @JvmOverloads constructor(
     private val glideSuggestions = GlideSuggestionsView(context).apply {
         visibility = GONE
         onSelected = { onGlideCandidateSelected(it) }
-        onCancelled = { onUserInteraction(); clearGlideCandidates() }
+        onCancelled = { clearGlideCandidates(); onUserInteraction() }
     }
     private val enginePreparation = EnginePreparationView(context)
     private val clipboardGuard = ClipboardGuardReminderView(context).apply { onRequested = { onClipboardGuardRequested() } }
@@ -367,6 +368,7 @@ class ZeroInputView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         keyboard.cancelPendingGestures()
+        clearGlideCandidates()
         commitFailureNotice.clear()
         backNavigation.clear()
         super.onDetachedFromWindow()
@@ -421,6 +423,10 @@ class ZeroInputView @JvmOverloads constructor(
         if (!aiAvailable && mode == PanelMode.AI) showMode(PanelMode.KEYBOARD, userInitiated = false)
         canReconvert = state.canReconvert
         capabilities = state.engineDescriptor?.capabilities.orEmpty()
+        if (glideSuggestionsActive && (currentSnapshot.rawInput != state.snapshot.rawInput ||
+                currentSnapshot.composition != state.snapshot.composition || currentSnapshot.selection != state.snapshot.selection)) {
+            clearGlideCandidates()
+        }
         currentSnapshot = state.snapshot
         if (mode != PanelMode.AI && !isSearchEditing && !isShapeLookupOpen && !isPrivateDraftOpen && !isTextStegoOpen) {
             renderEditorLanguage()
@@ -435,7 +441,6 @@ class ZeroInputView @JvmOverloads constructor(
             else expandedCandidates.render(state.snapshot)
         }
         if (mode != PanelMode.AI && !isSearchEditing && !state.snapshot.isComposing) expandedCandidates.clear()
-        if (commitRecovery.hasPendingEdit) clearGlideCandidates()
         refreshHeader()
     }
 
@@ -468,6 +473,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun startEditor(options: EditorInputOptions, restarting: Boolean = false) {
+        clearGlideCandidates()
         val preservePage = restarting && mode == PanelMode.KEYBOARD
         currentSnapshot = EngineSnapshot.Empty
         candidateStrip.render(currentSnapshot)
@@ -531,18 +537,30 @@ class ZeroInputView @JvmOverloads constructor(
         keyboard.setPairedSymbolsEnabled(value)
     }
 
-    fun configureGlide(enabled: Boolean) { glideEnabled = enabled; keyboard.configureGlide(availableGlideLayout) }
+    fun configureGlide(enabled: Boolean) {
+        glideEnabled = enabled
+        updateGlideLayout()
+    }
 
-    fun renderGlideCandidates(values: List<GlideCandidate>, busy: Boolean = false, failed: Boolean = false) {
-        if (availableGlideLayout == null) return
-        glideSuggestionsActive = true
-        glideSuggestions.render(values, busy, failed)
+    private fun updateGlideLayout() {
+        val layout = availableGlideLayout
+        keyboard.configureGlide(layout)
+        if (glideSuggestionsActive && activeGlideLayout != layout) clearGlideCandidates()
+    }
+
+    fun beginGlideRecognition() {
+        activeGlideLayout = availableGlideLayout ?: return
+        glideSuggestions.beginRecognition()
         refreshHeader()
+    }
+
+    fun renderGlideCandidates(values: List<GlideCandidate>, failed: Boolean = false) {
+        if (glideSuggestionsActive && activeGlideLayout == availableGlideLayout) glideSuggestions.render(values, failed)
     }
 
     fun clearGlideCandidates() {
         if (!glideSuggestionsActive) return
-        glideSuggestionsActive = false
+        activeGlideLayout = null
         glideSuggestions.clear()
         refreshHeader()
     }
@@ -624,6 +642,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun updateKeyboardLayout() {
+        updateGlideLayout()
         if (mode == PanelMode.AI) {
             val chinese = aiLanguage == InputLanguage.CHINESE
             val nineKey = chinese && aiChineseOptions.keyboardLayout == ChineseKeyboardLayout.NINE_KEY &&
@@ -644,7 +663,6 @@ class ZeroInputView @JvmOverloads constructor(
         readings.render(if (nineKey) currentSnapshot else null)
         val label = context.getString(if (nineKey) R.string.layout_full_short else R.string.layout_nine_short)
         if (layoutButton.text != label) layoutButton.text = label
-        keyboard.configureGlide(availableGlideLayout)
     }
 
     val acceptsSentenceCase: Boolean get() = !released && mode == PanelMode.KEYBOARD && !manualTools &&
@@ -713,7 +731,7 @@ class ZeroInputView @JvmOverloads constructor(
         onGlideStarted = {}
         onGlideRequested = { _, _ -> }
         onGlideCandidateSelected = {}
-        glideSuggestions.clear()
+        clearGlideCandidates()
         onPlacementRequested = {}
         onPanelExpansionChanged = {}
         onClipboardGuardRequested = {}

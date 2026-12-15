@@ -45,7 +45,7 @@ class GlideCoordinatorTest {
     private class Harness(val decoder: GlideDecoder) : AutoCloseable {
         var identity: GlideSessionIdentity? = GlideSessionIdentity(1, 1, GlideLayout.ENGLISH_QWERTY)
         val callbacks = ConcurrentLinkedQueue<Runnable>()
-        val posted = CountDownLatch(1)
+        var posted = CountDownLatch(1)
         var results = emptyList<GlideCandidate>()
         var failed = false
         val coordinator = GlideCoordinator({ decoder }, { identity },
@@ -53,6 +53,34 @@ class GlideCoordinatorTest {
             { values, failure -> results = values; failed = failure })
         fun complete() { assertTrue(posted.await(5, TimeUnit.SECONDS)); callbacks.poll()?.run() }
         override fun close() = coordinator.close()
+    }
+
+    @Test fun deliveryCanOnlyPublishOnce() {
+        Harness(GlideDecoder { _, _ -> listOf(candidate) }).use { test ->
+            test.coordinator.request(request(), GlideLetterCase.LOWER)
+            assertTrue(test.posted.await(5, TimeUnit.SECONDS))
+            val delivery = test.callbacks.remove()
+            delivery.run()
+            assertEquals(listOf(candidate), test.results)
+            test.results = emptyList()
+            delivery.run()
+            assertTrue(test.results.isEmpty())
+        }
+    }
+
+    @Test fun lateDeliveryCannotDetachNextQueuedResult() {
+        Harness(GlideDecoder { _, _ -> listOf(candidate) }).use { test ->
+            test.coordinator.request(request(), GlideLetterCase.LOWER)
+            assertTrue(test.posted.await(5, TimeUnit.SECONDS))
+            val previous = test.callbacks.remove()
+            test.posted = CountDownLatch(1)
+            test.coordinator.request(request(), GlideLetterCase.LOWER)
+            assertTrue(test.posted.await(5, TimeUnit.SECONDS))
+            previous.run()
+            test.coordinator.invalidate()
+            assertTrue(test.callbacks.isEmpty())
+            assertTrue(test.results.isEmpty())
+        }
     }
 
     @Test fun validChoiceIsConsumedOnceAndRetainsLetterCase() {

@@ -263,6 +263,10 @@ application-owned worker. English/Rime adapters load pinned public word/readings
 off the input thread; double-pinyin and nine-key reuse the existing mappings.
 `app/glide` owns request generations, explicit choice and short main-thread code
 replay slices. Every slice rechecks session, connection, interaction and layout.
+Only the currently queued callback can deliver a result, once. Each stroke owns
+its cancel button and scroll position from recognition through explicit choice.
+Restarting the editor, changing the composition or switching to a different
+or unavailable glide layout retires the row and any pending button clicks.
 Chinese readings append through normal conversion; English choices finish a word.
 Public lookup never queries editor context or personal data. See [ADR 0017](adr/0017-glide-placement-and-rgi-emoji.md).
 

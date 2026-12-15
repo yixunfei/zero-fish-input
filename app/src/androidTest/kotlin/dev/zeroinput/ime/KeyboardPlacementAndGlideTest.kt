@@ -9,10 +9,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.DoublePinyinScheme
+import dev.zeroinput.engine.api.GlideCandidate
 import dev.zeroinput.engine.api.GlideLayout
 import dev.zeroinput.engine.api.GlideRequest
 import dev.zeroinput.engine.api.InputLanguage
@@ -237,6 +240,96 @@ class KeyboardPlacementAndGlideTest {
             keyboard.onAction = { taps += it }
             keyboard.traceGlide("h", interval = 35L)
             assertEquals(listOf(KeyboardAction.Text("h")), taps)
+        }
+    }
+
+    private val choice = GlideCandidate("ni", "ni", 0.9f)
+
+    private fun ZeroInputView.showChoices(values: List<GlideCandidate> = listOf(choice)) {
+        beginGlideRecognition()
+        renderGlideCandidates(values)
+    }
+
+    private fun ZeroInputView.glideButton(cancel: Boolean = false): View {
+        val description = if (cancel) context.getString(imeUiR.string.glide_cancel)
+            else context.getString(imeUiR.string.glide_choose, choice.displayText)
+        return views(this).single { it.isShown && it.contentDescription == description }
+    }
+
+    @Test fun oldGlideButtonsCannotAffectReplacementResults() = withActivity { activity ->
+        onMain {
+            with(activity.keyboard) {
+                var interactions = 0
+                var selections = 0
+                onUserInteraction = { interactions++ }
+                onGlideCandidateSelected = { selections++ }
+                beginGlideRecognition()
+                val oldCancel = glideButton(cancel = true)
+                renderGlideCandidates(listOf(choice))
+                assertSame(oldCancel, glideButton(cancel = true))
+                val oldChoice = glideButton()
+                clearGlideCandidates()
+                showChoices()
+                oldChoice.performClick()
+                oldCancel.performClick()
+                assertEquals(0, selections)
+                assertEquals(0, interactions)
+                onUserInteraction = { interactions++; showChoices() }
+                glideButton(cancel = true).performClick()
+                assertEquals(1, interactions)
+                glideButton().performClick()
+                assertEquals(1, selections)
+            }
+        }
+    }
+
+    @Test fun glideChoicesRetireWithTheirInputContext() = withActivity { activity ->
+        onMain {
+            with(activity.keyboard) {
+                val state = InputSessionState()
+                onGlideCandidateSelected = { fail("Retired glide result was selected") }
+                fun checkRetired(change: () -> Unit) {
+                    configureGlide(true)
+                    renderActiveDoublePinyin(DoublePinyinScheme.OFF)
+                    renderSession(state)
+                    showChoices()
+                    val old = glideButton()
+                    renderSession(state)
+                    assertSame(old, glideButton())
+                    change()
+                    assertFalse(old.isShown)
+                    old.performClick()
+                }
+                checkRetired { startEditor(EditorInputOptions(), restarting = true) }
+                checkRetired { configureGlide(false) }
+                checkRetired { renderSession(state.copy(language = InputLanguage.ENGLISH)) }
+                checkRetired { renderActiveDoublePinyin(DoublePinyinScheme.MICROSOFT) }
+                checkRetired { renderSession(state.copy(privacy = state.privacy.copy(suggestionsAllowed = false))) }
+                checkRetired { renderSession(state.copy(snapshot = state.snapshot.copy(rawInput = "n"))) }
+                beginGlideRecognition()
+                configureGlide(false)
+                configureGlide(true)
+                renderGlideCandidates(listOf(choice))
+                assertFalse(views(this).any { it.isShown && it.contentDescription == context.getString(imeUiR.string.glide_cancel) })
+            }
+        }
+    }
+
+    @Test fun newGlideResultsStartAtTheFirstChoice() = withActivity { activity ->
+        val choices = listOf(choice) + List(15) { choice.copy(displayText = "nihao$it") }
+        onMain { activity.keyboard.showChoices(choices) }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val scroll = activity.keyboard.glideButton().parent.parent as HorizontalScrollView
+            scroll.scrollTo(400, 0)
+            assertTrue(scroll.scrollX > 0)
+            scroll.fling(5000)
+            activity.keyboard.showChoices(choices)
+        }
+        SystemClock.sleep(350)
+        onMain {
+            val scroll = activity.keyboard.glideButton().parent.parent as HorizontalScrollView
+            assertEquals(0, scroll.scrollX)
         }
     }
 
