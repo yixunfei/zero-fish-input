@@ -184,8 +184,12 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   therefore waits at most two seconds for a matching selection and composing-span
   transition, using the current connection and session. Commit dispatch and the
   selection transition must both complete. Missing, stale and conflicting
-  transitions cannot trigger the prepared write. The callback binds the original
-  personalization deletion generation. The adapter reads no editor text to
+  transitions cannot trigger the prepared write. A cursor update without both
+  previous offsets can establish a new position for later edits only. A partial,
+  empty or reversed composing span is never a valid replacement origin. An old
+  callback cannot use a superseded origin to confirm the next selection.
+  The callback binds the original personalization deletion generation.
+  The adapter reads no editor text to
   verify the transition. Overlapping commits wait for a fresh observed preedit
   before allowing new learning. Privacy tightening and session disposal revoke pending
   state. A throwing or missing Android dispatch result

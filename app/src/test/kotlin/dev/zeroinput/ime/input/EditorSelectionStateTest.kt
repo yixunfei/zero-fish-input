@@ -6,6 +6,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun `accepted cursor with missing previous offsets starts a new receipt chain`() {
+        for ((oldStart, oldEnd) in listOf(-1 to -1, 0 to -1, -1 to 0)) {
+            val state = EditorSelectionState(0, 0)
+            val before = state.reportedSelection()
+            val oldRange = checkNotNull(state.expectedCommitRange(2))
+            state.replaced(2, composing = false)
+            assertFalse(state.updated(2, 2, previousStart = oldStart, previousEnd = oldEnd))
+            assertFalse(state.confirmsCommit(oldRange, before, oldStart, oldEnd))
+            assertEquals(EditorSelectionState.CommitRange(2, 4), state.expectedCommitRange(2))
+        }
+    }
+
+    @Test fun `an ignored late preedit without previous offsets cannot move the learning origin`() {
+        val state = EditorSelectionState(0, 0)
+        state.replaced(4, composing = true)
+        state.replaced(2, composing = false)
+        assertFalse(state.updated(2, 2, previousStart = 0, previousEnd = 0))
+        assertFalse(state.updated(4, 4, 0, 4))
+        assertEquals(EditorSelectionState.Selection(2, 2), state.reportedSelection())
+        assertEquals(EditorSelectionState.CommitRange(2, 3), state.expectedCommitRange(1))
+        assertEquals(2, state.acknowledgedCursor())
+    }
+
+    @Test fun `a host reset after a rejected edit preserves the independent report chain`() {
+        val state = EditorSelectionState(3, 3)
+        state.replaced(1, composing = true)
+        // The typing cursor ignores this reset to keep the current preedit responsive.
+        assertFalse(state.updated(0, 0, previousStart = 3, previousEnd = 3))
+        assertEquals(3, state.insertionStart())
+        assertFalse(state.updated(2, 2, 0, 2, previousStart = 0, previousEnd = 0))
+        val before = state.reportedSelection()
+        val range = checkNotNull(state.expectedCommitRange(1))
+        assertEquals(EditorSelectionState.CommitRange(0, 1), range)
+        state.updated(1, 1, previousStart = 2, previousEnd = 2)
+        assertTrue(state.confirmsCommit(range, before, 2, 2))
+    }
+
+    @Test fun `malformed replacement metadata has no learning origin`() {
+        for (span in listOf(-1 to 2, 0 to -1, 1 to 1, 3 to 2, -2 to -2)) {
+            val state = EditorSelectionState(0, 0)
+            state.updated(2, 2, span.first, span.second, 0, 0)
+            assertNull(state.expectedCommitRange(1))
+        }
+        val state = EditorSelectionState(3, 1)
+        assertEquals(EditorSelectionState.CommitRange(1, 2), state.expectedCommitRange(1))
+        state.updated(-1, -1, 0, 1, 3, 1)
+        assertNull(state.expectedCommitRange(1))
+        state.updated(Int.MAX_VALUE, Int.MAX_VALUE)
+        assertNull(state.expectedCommitRange(1))
+    }
+
     @Test fun `revoked connection ignores late selection without mutating its anchor`() {
         val adapter = AndroidEditorConnection(4, 4, current = { null })
         assertFalse(adapter.updateSelection(1, 3, previousStart = 0, previousEnd = 0))

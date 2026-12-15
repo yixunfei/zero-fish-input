@@ -1,5 +1,10 @@
 # Security policy
 
+Candidate learning requires a matching editor selection transition. When a
+cursor update omits the previous position, the IME can use the new position for
+later edits. It skips learning from the incomplete transition and does not
+inspect surrounding text to fill the gap.
+
 Private dictionary learning rechecks the session before encrypted publication. Session revocation drops the full private indexes. Deletion expires earlier management saves and both import and export approvals. A failed deletion blocks learning until a successful retry. Closing the worker cancels an unstarted deletion and releases its waiter. Sensitive-editor backspace uses a host key event. General AI configuration reads expose credential presence only.
 
 Stego paste sources are independently configurable. System paste is enabled by default. An explicit foreground paste permits one bounded pure-text item only for public cover, secret

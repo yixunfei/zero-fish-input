@@ -65,6 +65,11 @@ reports successful dispatch. With the Android remote adapter, learning waits
 for a matching selection transition from the bound editor. The previous
 selection or composing span must identify the replacement origin, and the next
 selection must match the collapsed cursor at the end of the committed text.
+When the editor omits previous offsets, an accepted cursor move or preedit
+can establish the origin for a subsequent edit. That notification cannot
+confirm the current edit. A late update ignored by cursor tracking can only
+advance the separate report chain if both previous offsets match its last
+observation. This preserves recovery after a remote editor rejects an edit.
 The adapter holds a single two-second confirmation for this edit. Rebinding,
 another interaction, screen-off, selection changes and privacy revocation can
 retire it. The queued write binds its deletion generation before dispatch.

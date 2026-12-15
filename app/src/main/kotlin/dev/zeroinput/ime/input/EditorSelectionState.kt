@@ -4,6 +4,7 @@ package dev.zeroinput.ime.input
 internal class EditorSelectionState(start: Int, end: Int) {
     data class Selection(val start: Int, val end: Int, val composingStart: Int = -1, val composingEnd: Int = -1)
     data class CommitRange(val start: Int, val end: Int)
+    private enum class CursorUpdate { ACKNOWLEDGED, IGNORED, MOVED }
 
     private var predicted = Selection(start, end)
     private var observed = predicted
@@ -34,48 +35,46 @@ internal class EditorSelectionState(start: Int, end: Int) {
     fun updated(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
         previousStart: Int = -1, previousEnd: Int = -1): Boolean {
         val next = Selection(start, end, composingStart, composingEnd)
-        // Learn from the platform's selection chain independently of speculative
-        // cursor positions used to keep typing responsive through coalesced updates.
-        if (reported.start < 0 || reported.end < 0 ||
-            reported.start == previousStart && reported.end == previousEnd) reported = next
+        val update = updateCursor(next, previousStart, previousEnd)
+        // A remote editor may reset after rejecting an edit. Its continuous reported chain
+        // still matters even if the speculative cursor ignores a delayed update. A new
+        // accepted anchor can start a chain, but cannot itself prove a missing transition.
+        val continuesReport = previousStart >= 0 && previousEnd >= 0 &&
+            reported.start == previousStart && reported.end == previousEnd
+        if (continuesReport || update != CursorUpdate.IGNORED) reported = next
+        return update == CursorUpdate.MOVED
+    }
+
+    private fun updateCursor(next: Selection, previousStart: Int, previousEnd: Int): CursorUpdate {
         // The platform callback has no editor token. Reject unrelated known
         // origins before they can acknowledge or change this session's state.
-        if (!acceptsPrevious(previousStart, previousEnd)) return false
+        if (!acceptsPrevious(previousStart, previousEnd)) return CursorUpdate.IGNORED
         val previous = observed
         observed = next
-        if (unanchored.isNotEmpty() && anchorUnknownSelection()) return false
+        if (unanchored.isNotEmpty() && anchorUnknownSelection()) return CursorUpdate.ACKNOWLEDGED
         // Android coalesces updates. The composing range distinguishes a final
         // commit from an earlier preedit with the same cursor position.
         val expected = pending.lastIndexOf(observed)
         if (expected >= 0) {
             repeat(expected + 1) { remember(pending.removeFirst()) }
-            return false
+            return CursorUpdate.ACKNOWLEDGED
         }
-        if (isDelayedCursorMove(previousStart, previousEnd)) {
-            // A selection callback can arrive after a newer preedit has
-            // already advanced the cursor.  The old callback identifies the
-            // composition origin as its previous position; treating it as a
-            // real move would finish the newer composition.
+        // Late updates must not end a newer composition or displace its cursor.
+        val alreadySeen = observed in acknowledged &&
+            (previousStart != predicted.start || previousEnd != predicted.end)
+        if (alreadySeen || isDelayedCursorMove(previousStart, previousEnd) ||
+            isDelayedComposingAcknowledgement(previousStart, previousEnd)) {
             observed = previous
-            return false
+            return CursorUpdate.IGNORED
         }
-        if (observed in acknowledged &&
-            (previousStart != predicted.start || previousEnd != predicted.end)) {
-            observed = previous
-            return false
-        }
-        if (isDelayedComposingAcknowledgement(previousStart, previousEnd)) {
-            observed = previous
-            return false
-        }
-        if (observed == predicted) return false
+        if (observed == predicted) return CursorUpdate.ACKNOWLEDGED
         predicted = observed
-        this.composingStart = null
+        composingStart = null
         pending.clear()
         acknowledged.clear()
         discardedCompositions.clear()
         committed = null
-        return true
+        return CursorUpdate.MOVED
     }
 
     fun verifiedRange(length: Int): CommitRange? = committed?.takeIf {
@@ -106,7 +105,12 @@ internal class EditorSelectionState(start: Int, end: Int) {
     private fun followsObservation(before: Selection, oldStart: Int, oldEnd: Int): Boolean =
         oldStart >= 0 && oldEnd >= 0 && before.start == oldStart && before.end == oldEnd && before != reported
 
-    private fun Selection.replacementStart(): Int = composingStart.takeIf { it >= 0 } ?: minOf(start, end)
+    private fun Selection.replacementStart(): Int = when {
+        start < 0 || end < 0 -> -1
+        composingStart == -1 && composingEnd == -1 -> minOf(start, end)
+        composingStart >= 0 && composingEnd > composingStart -> composingStart
+        else -> -1
+    }
 
     fun hasCommitAt(start: Int, length: Int): Boolean =
         committed?.let { it.start == start && it.end - it.start == length } == true

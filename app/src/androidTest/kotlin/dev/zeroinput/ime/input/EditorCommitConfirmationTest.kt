@@ -15,6 +15,57 @@ import org.junit.runner.RunWith
 class EditorCommitConfirmationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun cursorMoveWithoutPreviousOffsetsRejectsTheOldReceiptAndAcceptsTheCurrentOne() = onMain {
+        val input = connection()
+        val editor = AndroidEditorConnection(0, 0) { input }
+        var confirmed = 0
+        assertEquals(true, editor.updateSelection(7, 7))
+        assertEquals(CommitTextResult.ACCEPTED, editor.commitTextWithConfirmation("你好") { confirmed++ })
+        editor.updateSelection(2, 2, previousStart = 0, previousEnd = 0)
+        assertEquals(0, confirmed)
+        editor.updateSelection(9, 9, previousStart = 7, previousEnd = 7)
+        assertEquals(1, confirmed)
+    }
+
+    @Test fun preeditWithoutPreviousOffsetsCanAnchorTheNextFullyReportedCommit() = onMain {
+        val input = connection()
+        val editor = AndroidEditorConnection(4, 4) { input }
+        var confirmed = 0
+        editor.setComposingText("nihao")
+        editor.updateSelection(9, 9, 4, 9)
+        assertEquals(CommitTextResult.ACCEPTED, editor.commitTextWithConfirmation("你好") { confirmed++ })
+        editor.updateSelection(6, 6, previousStart = 9, previousEnd = 9)
+        assertEquals(1, confirmed)
+    }
+
+    @Test fun invalidComposingSpanCannotTurnACursorNotificationIntoAReceipt() = onMain {
+        val input = connection()
+        for ((start, end) in listOf(0 to -1, 0 to 0, 3 to 1, -1 to 2)) {
+            val editor = AndroidEditorConnection(0, 0) { input }
+            var confirmed = 0
+            editor.updateSelection(2, 2, start, end, previousStart = 0, previousEnd = 0)
+            assertEquals(CommitTextResult.ACCEPTED, editor.commitTextWithConfirmation("你好") { confirmed++ })
+            val next = if (start < 0) 4 else start + 2
+            editor.updateSelection(next, next, previousStart = 2, previousEnd = 2)
+            assertEquals(0, confirmed)
+        }
+    }
+
+    @Test fun missingPreviousOffsetsCannotConfirmEvenWhenADuplicateArrivesLater() = onMain {
+        val input = connection()
+        val editor = AndroidEditorConnection(0, 0) { input }
+        var confirmed = 0
+        editor.commitTextWithConfirmation("你好") { confirmed++ }
+        editor.updateSelection(2, 2)
+        editor.updateSelection(2, 2, previousStart = 0, previousEnd = 0)
+        assertEquals(0, confirmed)
+        editor.setComposingText("ni")
+        editor.updateSelection(4, 4, 2, 4, previousStart = 2, previousEnd = 2)
+        editor.commitTextWithConfirmation("你") { confirmed++ }
+        editor.updateSelection(3, 3, previousStart = 4, previousEnd = 4)
+        assertEquals(1, confirmed)
+    }
+
     @Test fun dispatchWaitsForTheMatchingSelectionAndAcknowledgesItOnce() = onMain {
         val input = connection()
         val editor = AndroidEditorConnection(0, 0) { input }
