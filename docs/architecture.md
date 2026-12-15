@@ -1428,12 +1428,16 @@ committed into the currently bound editor. No Rime contract changes are needed.
 Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
 replacement spans with a known left boundary can be deleted as one unit. A span
 starting at offset zero needs a short window whose length matches the acknowledged
-cursor position. The adapter rechecks the editor after computing the boundary. Bounded
-label-like suffixes without a usable span are dispatched as a Delete key to the
-host, never deleted by guessed label length. Explicit key rejection falls back
-to one character. When the host returns null or exceeds the requested length, the adapter delegates
-one Delete key to the still-bound host. Exceptions and accepted keys are never
-replayed. A rejected edit can fall back only while its editor remains bound.
+cursor position. The adapter examines at most 64 overlapping replacement spans.
+Beyond that limit it uses the ordinary grapheme boundary. A label-like suffix
+can request a host Delete key with a one-character fallback on explicit rejection.
+For missing, empty or oversized responses, a split surrogate pair or an exposed
+combining mark with a missing base, only the host may determine what to delete.
+
+The adapter checks both the bound connection and the edit revision before
+dispatch and fallback. A cursor move, another edit or session cancellation
+advances the revision. A duplicate cursor report during the read leaves the
+operation intact. Exceptions and accepted keys are never replayed.
 For synthesized Delete and Enter gestures, the adapter rechecks the connection
 after key down. Unbinding stops the gesture before key up.
 

@@ -543,13 +543,17 @@ in-memory request rejects extraction even if a stale UI callback is invoked.
 The keyboard's private-copy shortcut uses the same explicit, bounded selection
 import and authentication flow as the clipboard panel. It does not read the
 system clipboard. Backspace may inspect up to 64 UTF-16 units and their supplied
-style metadata to preserve emoji boundaries. Textual custom-label patterns only
-delegate Delete to the host; they never authorize guessed multi-character
-deletion. If an editor returns more text than requested, the keyboard leaves
-deletion to that editor without examining the characters. A short response alone
-cannot establish where a replacement span begins. Editors that omit boundaries
-or ignore Delete may still require more than one press. Cursor text is not
-retained or used for learning.
+style metadata to preserve emoji boundaries. A custom label alone cannot
+authorize deletion of multiple characters. The keyboard delegates one Delete
+gesture to the editor if it receives no text, an oversized reply, or a character
+it detects was cut at the deletion boundary. It skips the contents of oversized
+replies. A short response alone cannot establish where a replacement span begins.
+Editors that omit boundaries or ignore Delete may still require another press.
+Cursor text is never retained or used for learning.
+
+A reported cursor move or a new edit cancels pending deletion and prevents
+fallback Delete or Enter even within the same text field. An idle session
+can revoke pending learning without replacing text in the editor.
 
 ## Isolated clipboard acquisition research
 

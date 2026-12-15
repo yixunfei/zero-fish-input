@@ -310,21 +310,11 @@ class AndroidEditorConnection(
             }
             return
         }
-        val deleteLength: Int
-        val preferKey: Boolean
-        try {
+        val deletion = try {
             val limit = UnicodeDeletionBoundary.LOOKBEHIND_LIMIT
             val before = connection.getTextBeforeCursor(limit, InputConnection.GET_TEXT_WITH_STYLES)
             if (!isCurrentEdit(connection, revision)) return
-            if (before == null || before.length !in 0..limit) {
-                // Without a bounded window only the host can choose a safe deletion.
-                if (!isCurrentEdit(connection, revision)) return
-                selection.unknown()
-                sendKey(connection, KeyEvent.KEYCODE_DEL)
-                return
-            }
-            deleteLength = UnicodeDeletionBoundary.precedingLength(before, mayBeTruncated = cursor != before.length)
-            preferKey = deleteLength == 1 && UnicodeDeletionBoundary.prefersEditorDelete(before)
+            UnicodeDeletionBoundary.editorDeletion(before, cursor)
         } catch (_: RuntimeException) {
             // A host-provided CharSequence can fail when its text or spans are accessed.
             if (isCurrentEdit(connection, revision)) invalidateContext()
@@ -332,15 +322,15 @@ class AndroidEditorConnection(
         }
         if (!isCurrentEdit(connection, revision)) return
         selection.unknown()
-        if (preferKey) {
+        if (deletion == null || deletion.preferKey) {
             // A true result (or exception after an uncertain edit) must not be
             // followed by a second deletion. Only explicit rejection falls back.
-            if (sendKey(connection, KeyEvent.KEYCODE_DEL) != false) return
+            if (sendKey(connection, KeyEvent.KEYCODE_DEL) != false || deletion == null) return
             if (!isCurrentEdit(connection, revision)) return
             platformCall { connection.deleteSurroundingText(1, 0) }
             return
         }
-        if (platformCall { connection.deleteSurroundingText(deleteLength, 0) } == false &&
+        if (platformCall { connection.deleteSurroundingText(deletion.length, 0) } == false &&
             isCurrentEdit(connection, revision)) {
             sendKey(connection, KeyEvent.KEYCODE_DEL)
         }

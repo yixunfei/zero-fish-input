@@ -11,6 +11,22 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class EditorLabelDeletionTest {
+    @Test fun incompleteCursorTextCannotAuthorizeFallbackAfterTheHostDeclinesDelete() {
+        for ((index, value) in listOf("", "\uDE42", "\uDE42\uFE0F", "x\uD83D", "\u0301", "🏿").withIndex()) {
+            val input = Fixture(value, accepted = false)
+            AndroidEditorConnection(4, 4) { input }.deleteBeforeCursor()
+            assertEquals("case $index", listOf(KeyEvent.ACTION_DOWN), input.keys)
+            assertTrue(input.deletes.isEmpty())
+        }
+    }
+
+    @Test fun clippedPrefixDoesNotPreventDeletionOfACompleteTrailingCharacter() {
+        val input = Fixture("\uDE42x")
+        AndroidEditorConnection(4, 4) { input }.deleteBeforeCursor()
+        assertEquals(listOf(1), input.deletes)
+        assertTrue(input.keys.isEmpty())
+    }
+
     @Test fun sensitiveBackspaceOnlyDispatchesOneDeleteGesture() {
         val keys = ArrayList<Int>()
         val input = object : InputConnectionWrapper(null, false) {

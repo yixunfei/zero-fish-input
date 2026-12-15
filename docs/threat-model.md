@@ -1812,19 +1812,24 @@ after revalidating the current editor.
 
 Deletion style metadata comes only from the existing 64-unit cursor-local read.
 Formatting spans and plain bracketed text cannot authorize larger deletion. A
-possible textual label only delegates one Delete gesture to its host; false
-positives therefore use host editing semantics. Explicit rejection alone permits
-a one-character fallback. A null or oversized cursor result delegates one Delete
-gesture to the still-bound editor without inspecting the returned characters or
-retrying a rejected key. A connection change during invalidation, reading or
-boundary calculation cancels deletion. A rejected edit cannot trigger fallback
-after unbinding. Exceptions during text or span access or an uncertain edit
-end the gesture. A host can truncate even a short result. A replacement
+possible textual label delegates one Delete gesture to its host. Explicit
+rejection of that gesture permits a one-character fallback. Null, empty and
+oversized results delegate one Delete gesture without inspecting characters
+or retrying a rejected key. The same no-retry rule applies when the proposed
+boundary splits a surrogate pair or the visible suffix lacks its base character.
+A host can truncate even a short result. A replacement
 span at its left edge requires a window shorter than the limit and an acknowledged
 cursor position equal to its length before it can expand deletion. No cursor
 text or span is cached, learned, logged, persisted or transmitted. Host editors
 may omit spans or ignore key events, so universal custom-label deletion cannot
 be guaranteed.
+
+A connection change, a reported cursor move or a new edit during invalidation,
+reading or boundary calculation cancels the pending deletion. Returning to
+the previous cursor position does not restore the old request. A rejected
+operation cannot authorize a fallback Delete or Enter after such a change.
+An uncertain edit or an exception during text or span access ends the old
+gesture while preserving any newer edit's confirmation.
 
 Dictionary replacement learning rejects disabled/removed entries and respects
 the existing learning flag and queued-write generations. Tests cover persistence,

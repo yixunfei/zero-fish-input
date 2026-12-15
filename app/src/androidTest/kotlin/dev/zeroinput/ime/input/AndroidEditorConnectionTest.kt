@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.input
 
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
@@ -12,6 +13,31 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun truncatedEmojiBeforeCursorIsDeletedByTheHostWithoutSplittingIt() = onMain {
+        for (visible in listOf(1, 0)) {
+            val editor = editor("a🙂z")
+            editor.setSelection(3)
+            val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+                var reads = 0
+                val actions = mutableListOf<Int>()
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                    reads++
+                    return super.getTextBeforeCursor(n, flags)?.takeLast(visible)
+                }
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    assertEquals(KeyEvent.KEYCODE_DEL, event.keyCode)
+                    actions += event.action
+                    return editor.dispatchKeyEvent(event)
+                }
+            }
+            AndroidEditorConnection(3, 3) { connection }.deleteBeforeCursor()
+            assertEquals("az", editor.text.toString())
+            assertEquals(1, editor.selectionStart)
+            assertEquals(1, connection.reads)
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), connection.actions)
+        }
+    }
+
     @Test fun backspaceCannotApplyAnEmojiLengthAtANewCursorInTheSameEditor() = onMain {
         val original = "abc🙂def"
         val editor = editor(original)

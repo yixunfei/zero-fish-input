@@ -15,6 +15,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StyledDeletionTest {
+    @Test fun overlappingReplacementsCannotForceAnUnboundedScanOrSplitAnEmoji() {
+        val text = SpannableString("a🙂")
+        repeat(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT + 1) {
+            text.setSpan(icon(), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        assertEquals(2, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+        val split = SpannableString("a🙂")
+        split.setSpan(icon(), 2, split.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(null, UnicodeDeletionBoundary.editorDeletion(split, split.length))
+    }
+
     @Test fun deletesCompleteReplacementAtCursorButNotOrdinaryBracketedText() {
         val text = SpannableString("a[微笑]")
         text.setSpan(icon(), 1, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
