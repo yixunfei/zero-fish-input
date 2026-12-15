@@ -168,7 +168,7 @@ class InputSessionController(
                 is InputCommand.Text -> handleKey(activeEngine, EngineKey.Character(command.value))
                 is InputCommand.LiteralText -> commitLiteral(activeEngine, command.value)
                 is InputCommand.PairedText -> commitPaired(activeEngine, command.opening, command.closing)
-                InputCommand.Backspace -> handleKey(activeEngine, EngineKey.Backspace, fallbackBackspace = true)
+                InputCommand.Backspace -> handleBackspace(activeEngine)
                 InputCommand.Space -> {
                     if (personalPaging.editsPending) {
                         // Preserve the key without selecting an unverified dictionary row.
@@ -593,10 +593,46 @@ class InputSessionController(
 
     private fun implicitLearningAllowed(): Boolean = privacy.learningAllowed && learnFromCommittedText()
 
+    private fun handleBackspace(activeEngine: InputEngine) {
+        val before = state.snapshot
+        val input = before.rawInput
+        val selection = before.selection
+        if (selection == null || selection.isAtEnd(input)) {
+            handleKey(activeEngine, EngineKey.Backspace)
+            return
+        }
+        if (!selection.isValidFor(input) || selection.upper == 0) return
+
+        // The editor caret is at the end of the preedit, not at the engine's cursor.
+        // A declined or failed interior edit must never replay Delete there.
+        val update = recoverableEngine { activeEngine.handle(EngineKey.Backspace) }.getOrNull()
+        if (update != null && (update.consumed || update.committedText.isNotEmpty())) {
+            apply(update, input, implicitLearningAllowed())
+            return
+        }
+        val from = if (selection.start == selection.end) selection.lower - 1 else selection.lower
+        val remaining = input.removeRange(from, selection.upper)
+        if (update != null && compositionInput(update.snapshot) == remaining) {
+            apply(update)
+            return
+        }
+        // A declined edit may still have discarded the engine's original input.
+        // Do not leave its old candidates selectable if the editor rejects the replacement.
+        val engineLost = update == null || update.snapshot.rawInput != input
+        if (engineLost) closeEngine()
+        if (remaining.isEmpty()) {
+            reset()
+            return
+        }
+        if (!localCommitAccepted(remaining, connection.commitTextResult(remaining), engineLost)) return
+        candidateWindow.clear()
+        if (!engineLost) resetAfterCommit(activeEngine)
+        publish(EngineSnapshot.Empty)
+    }
+
     private fun handleKey(
         activeEngine: InputEngine,
         key: EngineKey,
-        fallbackBackspace: Boolean = false,
         allowLearning: Boolean = implicitLearningAllowed(),
     ) {
         // Resolve the displayed choice first, then let the engine format punctuation.
@@ -625,7 +661,7 @@ class InputSessionController(
             return
         }
 
-        if (fallbackBackspace) {
+        if (key == EngineKey.Backspace) {
             if (reflectsBackspace(before, update.snapshot)) {
                 apply(update, learningShortcut, allowLearning)
                 return
@@ -758,10 +794,14 @@ class InputSessionController(
             }
         } else null
         if (!commitRawComposition(rawComposition, learn)) return false
-        recoverableEngine { activeEngine.reset() }
-            .onFailure { if (engine === activeEngine) closeEngine() }
+        resetAfterCommit(activeEngine)
         publish(EngineSnapshot.Empty)
         return true
+    }
+
+    private fun resetAfterCommit(activeEngine: InputEngine) {
+        recoverableEngine { activeEngine.reset() }
+            .onFailure { if (engine === activeEngine) closeEngine() }
     }
 
     private fun prepareSymbol(activeEngine: InputEngine): Boolean {
@@ -853,8 +893,7 @@ class InputSessionController(
     private fun commitLocalCandidate(activeEngine: InputEngine, text: String, onConfirmed: (() -> Unit)? = null): Boolean {
         if (!commitPredictableText(text, onConfirmed)) return false
         candidateWindow.clear()
-        recoverableEngine { activeEngine.reset() }
-            .onFailure { if (engine === activeEngine) closeEngine() }
+        resetAfterCommit(activeEngine)
         return true
     }
 
@@ -975,8 +1014,7 @@ class InputSessionController(
             ?: return true
         val rawComposition = fallbackComposition(effectiveSnapshot)
         if (!commitRawComposition(rawComposition)) return false
-        recoverableEngine { activeEngine.reset() }
-            .onFailure { if (engine === activeEngine) closeEngine() }
+        resetAfterCommit(activeEngine)
         publish(EngineSnapshot.Empty)
         return true
     }
