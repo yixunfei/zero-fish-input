@@ -2,6 +2,7 @@ package dev.zeroinput.ime.input
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,6 +12,32 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun backspaceCannotApplyAnEmojiLengthAtANewCursorInTheSameEditor() = onMain {
+        val original = "abc🙂def"
+        val editor = editor(original)
+        editor.setSelection(5)
+        lateinit var adapter: AndroidEditorConnection
+        val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+            var moved = false
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                val before = super.getTextBeforeCursor(n, flags)
+                if (!moved) {
+                    moved = true
+                    editor.setSelection(2)
+                    adapter.updateSelection(2, 2, previousStart = 5, previousEnd = 5)
+                }
+                return before
+            }
+        }
+        adapter = AndroidEditorConnection(5, 5) { connection }
+        adapter.deleteBeforeCursor()
+        assertEquals(original, editor.text.toString())
+        assertEquals(2, editor.selectionStart)
+        adapter.deleteBeforeCursor()
+        assertEquals("ac🙂def", editor.text.toString())
+        assertEquals(1, editor.selectionStart)
+    }
+
     @Test fun privatePanelCommitTracksCursorWithoutNotifyingContextConsumers() = onMain {
         val editor = editor("before after")
         editor.setSelection(7)

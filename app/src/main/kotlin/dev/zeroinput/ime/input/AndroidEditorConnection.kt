@@ -26,6 +26,8 @@ class AndroidEditorConnection(
     private var expectedReceipt: EditorSelectionState.CommitRange? = null
     private var composingAfterCommit = 0
     private var canClearPreedit = false
+    // A host callback may move the caret away and back, or start another edit on the same connection.
+    private var editRevision = 0L
     private val expiryHandler by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
     private val expireConfirmation = Runnable { pendingConfirmation = null }
 
@@ -202,6 +204,7 @@ class AndroidEditorConnection(
     }
 
     override fun cancelPendingEditorWork() {
+        editRevision++
         reopening = null
         if (pendingConfirmation == null) return
         pendingConfirmation = null
@@ -287,23 +290,22 @@ class AndroidEditorConnection(
         }
     }
 
-    override fun deleteWithoutReading() {
-        val connection = current() ?: return
-        invalidateContext()
-        if (connection === current()) sendKey(connection, KeyEvent.KEYCODE_DEL)
-    }
+    override fun deleteWithoutReading() = dispatchKey(KeyEvent.KEYCODE_DEL)
 
     override fun deleteBeforeCursor() {
         val connection = current()
         val hasSelection = selection.selectedLength() != null
         val cursor = selection.acknowledgedCursor()
-        invalidateContext()
-        if (connection == null || current() !== connection) return
+        // Keep the cursor prediction until dispatch so an unchanged notification during the
+        // read is distinguishable from a move. A new interaction owns its own prediction.
+        val revision = invalidateContext(keepCursor = true)
+        if (connection == null || !isCurrentEdit(connection, revision)) return
         // deleteSurroundingText excludes the selection, so it would delete
         // unrelated text before it. Replace the acknowledged selection directly.
         if (hasSelection) {
+            selection.unknown()
             // A throwing editor may already have applied the edit. Never replay it.
-            if (platformCall { connection.commitText("", 1) } == false && current() === connection) {
+            if (platformCall { connection.commitText("", 1) } == false && isCurrentEdit(connection, revision)) {
                 sendKey(connection, KeyEvent.KEYCODE_DEL)
             }
             return
@@ -313,29 +315,33 @@ class AndroidEditorConnection(
         try {
             val limit = UnicodeDeletionBoundary.LOOKBEHIND_LIMIT
             val before = connection.getTextBeforeCursor(limit, InputConnection.GET_TEXT_WITH_STYLES)
-            if (current() !== connection) return
+            if (!isCurrentEdit(connection, revision)) return
             if (before == null || before.length !in 0..limit) {
                 // Without a bounded window only the host can choose a safe deletion.
-                if (current() === connection) sendKey(connection, KeyEvent.KEYCODE_DEL)
+                if (!isCurrentEdit(connection, revision)) return
+                selection.unknown()
+                sendKey(connection, KeyEvent.KEYCODE_DEL)
                 return
             }
             deleteLength = UnicodeDeletionBoundary.precedingLength(before, mayBeTruncated = cursor != before.length)
             preferKey = deleteLength == 1 && UnicodeDeletionBoundary.prefersEditorDelete(before)
         } catch (_: RuntimeException) {
             // A host-provided CharSequence can fail when its text or spans are accessed.
-            invalidateContext()
+            if (isCurrentEdit(connection, revision)) invalidateContext()
             return
         }
-        if (current() !== connection) return
+        if (!isCurrentEdit(connection, revision)) return
+        selection.unknown()
         if (preferKey) {
             // A true result (or exception after an uncertain edit) must not be
             // followed by a second deletion. Only explicit rejection falls back.
             if (sendKey(connection, KeyEvent.KEYCODE_DEL) != false) return
-            if (current() !== connection) return
+            if (!isCurrentEdit(connection, revision)) return
             platformCall { connection.deleteSurroundingText(1, 0) }
             return
         }
-        if (platformCall { connection.deleteSurroundingText(deleteLength, 0) } == false && current() === connection) {
+        if (platformCall { connection.deleteSurroundingText(deleteLength, 0) } == false &&
+            isCurrentEdit(connection, revision)) {
             sendKey(connection, KeyEvent.KEYCODE_DEL)
         }
     }
@@ -344,22 +350,27 @@ class AndroidEditorConnection(
         performEditorActionResult(actionId) == CommitTextResult.ACCEPTED
 
     override fun performEditorActionResult(actionId: Int): CommitTextResult {
-        cancelPendingEditorWork()
         val connection = current()
-        onContextInvalidated()
-        selection.invalidate()
-        val result = platformCall { connection?.takeIf { it === current() }?.performEditorAction(actionId) }
+        val revision = invalidateContext(keepCursor = true)
+        if (connection == null || !isCurrentEdit(connection, revision)) return CommitTextResult.UNKNOWN
+        val result = platformCall { connection.performEditorAction(actionId) }
         if (result == true) return CommitTextResult.ACCEPTED
-        invalidateContext()
-        return if (result == false && current() === connection) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
+        if (result != false || !isCurrentEdit(connection, revision)) return CommitTextResult.UNKNOWN
+        val rejection = invalidateContext()
+        return if (isCurrentEdit(connection, rejection)) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }
 
-    override fun sendEnterKey() {
-        cancelPendingEditorWork()
+    override fun sendEnterKey() = dispatchKey(KeyEvent.KEYCODE_ENTER)
+
+    private fun isCurrentEdit(connection: InputConnection, revision: Long) =
+        current() === connection && revision == editRevision
+
+    private fun dispatchKey(keyCode: Int) {
         val connection = current()
-        onContextInvalidated()
+        val revision = invalidateContext(keepCursor = true)
+        if (connection == null || !isCurrentEdit(connection, revision)) return
         selection.unknown()
-        if (connection != null && current() === connection) sendKey(connection, KeyEvent.KEYCODE_ENTER)
+        sendKey(connection, keyCode)
     }
 
     private fun sendKey(connection: InputConnection, keyCode: Int): Boolean? {
@@ -369,21 +380,26 @@ class AndroidEditorConnection(
         return true
     }
 
-    private fun invalidateContext(notify: () -> Unit = onContextInvalidated) {
+    private fun invalidateContext(notify: () -> Unit = onContextInvalidated, keepCursor: Boolean = false): Long {
         cancelPendingEditorWork()
+        val revision = editRevision
         expectedReceipt = null
         composingAfterCommit = 0
-        selection.unknown()
+        if (keepCursor) selection.invalidate() else selection.unknown()
         committedConnection = null
         notify()
+        return revision
     }
 
     /** Null distinguishes an uncertain throwing edit from a rejected Boolean edit. */
-    private inline fun <T> platformCall(operation: () -> T): T? = try {
-        operation()
-    } catch (_: RuntimeException) {
-        invalidateContext()
-        null
+    private inline fun <T> platformCall(operation: () -> T): T? {
+        val revision = editRevision
+        return try {
+            operation()
+        } catch (_: RuntimeException) {
+            if (revision == editRevision) invalidateContext()
+            null
+        }
     }
 
     private class CommitConfirmation(

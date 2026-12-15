@@ -11,6 +11,129 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionFailureTest {
+    @Test fun unchangedCursorDuringReadStillAllowsOneBackspace() {
+        lateinit var editor: AndroidEditorConnection
+        val connection = object : Fixture("") {
+            override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+                editor.updateSelection(1, 1, previousStart = 1, previousEnd = 1)
+                return super.getTextBeforeCursor(length, flags)
+            }
+        }
+        editor = AndroidEditorConnection(1, 1) { connection }
+        editor.deleteBeforeCursor()
+        assertEquals(1, connection.deletes)
+        assertEquals(0, connection.keys)
+    }
+
+    @Test fun nestedCommitKeepsItsReceiptEvenIfTheOuterBackspaceFails() {
+        for (stage in listOf("read", "boundary", "delete")) {
+            lateinit var editor: AndroidEditorConnection
+            var confirmed = 0
+            val connection = object : Fixture("") {
+                fun interrupt(): Nothing {
+                    assertEquals(CommitTextResult.ACCEPTED, editor.commitTextWithConfirmation("y") { confirmed++ })
+                    throw IllegalStateException("Outer operation stopped")
+                }
+                override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = when (stage) {
+                    "read" -> interrupt()
+                    "boundary" -> object : CharSequence by "x" {
+                        override fun toString(): String = interrupt()
+                    }
+                    else -> "x"
+                }
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    editor.updateSelection(1, 1)
+                    interrupt()
+                }
+            }
+            editor = AndroidEditorConnection(1, 1) { connection }
+            editor.deleteBeforeCursor()
+            assertEquals(1, connection.commits)
+            assertEquals(0, connection.keys)
+            assertEquals(0, confirmed)
+            editor.updateSelection(2, 2, previousStart = 1, previousEnd = 1)
+            assertEquals(1, confirmed)
+        }
+    }
+
+    @Test fun sameEditorMoveDuringInvalidationStopsSelectionDeletionAndSensitiveKeys() {
+        for (operation in listOf("selected", "sensitive", "enter", "action")) {
+            val connection = Fixture("")
+            lateinit var editor: AndroidEditorConnection
+            var moved = false
+            editor = AndroidEditorConnection(1, 3, onContextInvalidated = {
+                if (!moved) {
+                    moved = true
+                    editor.updateSelection(4, 5, previousStart = 1, previousEnd = 3)
+                }
+            }) { connection }
+            when (operation) {
+                "selected" -> editor.deleteBeforeCursor()
+                "sensitive" -> editor.deleteWithoutReading()
+                "enter" -> editor.sendEnterKey()
+                "action" -> assertEquals(CommitTextResult.UNKNOWN, editor.performEditorActionResult(1))
+            }
+            assertTrue(moved)
+            assertEquals(0, connection.reads + connection.commits + connection.deletes + connection.keys)
+            assertEquals(1, editor.selectedLength())
+        }
+    }
+
+    @Test fun rejectedDeleteCannotFallBackAfterTheCursorMovesAwayAndReturns() {
+        for (selected in listOf(false, true)) {
+            val start = if (selected) 0 else 1
+            lateinit var editor: AndroidEditorConnection
+            val connection = object : Fixture("") {
+                fun reject(): Boolean {
+                    editor.updateSelection(3, 3, previousStart = start, previousEnd = 1)
+                    editor.updateSelection(start, 1, previousStart = 3, previousEnd = 3)
+                    return false
+                }
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    commits++
+                    return reject()
+                }
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    deletes++
+                    return reject()
+                }
+            }
+            editor = AndroidEditorConnection(start, 1) { connection }
+            editor.deleteBeforeCursor()
+            assertEquals(1, connection.commits + connection.deletes)
+            assertEquals(0, connection.keys)
+        }
+    }
+
+    @Test fun labelDeleteRejectionAfterCursorMoveDoesNotDeleteAnotherCharacter() {
+        lateinit var editor: AndroidEditorConnection
+        val connection = object : Fixture("") {
+            override fun getTextBeforeCursor(length: Int, flags: Int) = "a[微笑]"
+            override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                super.sendKeyEvent(event)
+                editor.updateSelection(1, 1, previousStart = 5, previousEnd = 5)
+                return false
+            }
+        }
+        editor = AndroidEditorConnection(5, 5) { connection }
+        editor.deleteBeforeCursor()
+        assertEquals(1, connection.keys)
+        assertEquals(0, connection.deletes)
+    }
+
+    @Test fun rejectedActionCannotAuthorizeEnterAfterTheSameEditorChangesSelection() {
+        lateinit var editor: AndroidEditorConnection
+        val connection = object : Fixture("") {
+            override fun performEditorAction(editorAction: Int): Boolean {
+                editor.updateSelection(4, 6, previousStart = 0, previousEnd = 0)
+                return false
+            }
+        }
+        editor = AndroidEditorConnection(0, 0) { connection }
+        assertEquals(CommitTextResult.UNKNOWN, editor.performEditorActionResult(1))
+        assertEquals(2, editor.selectedLength())
+    }
+
     @Test fun editorChangeDuringKeyDownStopsTheGestureWithoutRetryingInEitherEditor() {
         for (operation in listOf("enter", "sensitive", "label", "unavailable")) {
             val replacement = Fixture("")
