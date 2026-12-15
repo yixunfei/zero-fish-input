@@ -1546,6 +1546,14 @@ can request a host Delete key with a one-character fallback on explicit rejectio
 For missing, empty or oversized responses, a split surrogate pair or an exposed
 combining mark with a missing base, only the host may determine what to delete.
 
+Backspace replaces an acknowledged selection with empty text. The adapter
+withdraws the range before dispatch. If both the replacement and the fallback
+Delete key are explicitly rejected and the edit is still current, the next
+press can target the same selection. When a replacement is unconfirmed, the
+host may still have selected text. Until a valid selection update arrives,
+Backspace sends only a Delete key. Android's surrounding-text deletion would
+skip the selection and remove adjacent text instead.
+
 The adapter checks both the bound connection and the edit revision before
 dispatch and fallback. A cursor move, another edit or session cancellation
 advances the revision. A duplicate cursor report during the read leaves the

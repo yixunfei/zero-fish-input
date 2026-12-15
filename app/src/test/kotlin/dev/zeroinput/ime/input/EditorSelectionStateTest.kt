@@ -6,6 +6,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun `a pending replacement protects adjacent text without authorizing selection reads`() {
+        val state = EditorSelectionState(5, 1)
+        state.replaced(1, composing = false)
+        assertNull(state.selectedLength())
+        assertTrue(state.mayHaveSelection)
+        state.updated(2, 2, previousStart = 9, previousEnd = 9)
+        assertTrue(state.mayHaveSelection)
+        state.updated(2, 2, previousStart = 5, previousEnd = 1)
+        assertFalse(state.mayHaveSelection)
+        assertEquals(2, state.acknowledgedCursor())
+    }
+
+    @Test fun `losing the anchor does not establish a collapsed cursor`() {
+        val state = EditorSelectionState(0, 0)
+        state.updated(1, 3, previousStart = 0, previousEnd = 0)
+        state.unknown()
+        assertNull(state.selectedLength())
+        assertNull(state.insertionStart())
+        assertTrue(state.mayHaveSelection)
+        state.updated(-1, -1)
+        assertTrue(state.mayHaveSelection)
+        state.updated(1, 1)
+        assertFalse(state.mayHaveSelection)
+    }
+
     @Test fun `accepted cursor with missing previous offsets starts a new receipt chain`() {
         for ((oldStart, oldEnd) in listOf(-1 to -1, 0 to -1, -1 to 0)) {
             val state = EditorSelectionState(0, 0)

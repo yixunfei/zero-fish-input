@@ -8,11 +8,109 @@ import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun acceptedSelectionDeletionCannotForgetANewSelectionReportedDuringTheEdit() = onMain {
+        val editor = editor("abcdef")
+        editor.setSelection(1, 3)
+        lateinit var adapter: AndroidEditorConnection
+        val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+            var commits = 0
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                val accepted = super.commitText(text, newCursorPosition)
+                if (++commits == 1) {
+                    editor.setSelection(4, 2)
+                    adapter.updateSelection(4, 2, previousStart = 1, previousEnd = 3)
+                }
+                return accepted
+            }
+        }
+        adapter = AndroidEditorConnection(1, 3) { connection }
+        adapter.deleteBeforeCursor()
+        assertEquals(2, adapter.selectedLength())
+        adapter.deleteBeforeCursor()
+        assertTrue(editor.text.toString() == "ad")
+        assertEquals(2, connection.commits)
+    }
+
+    @Test fun secondBackspaceAfterExplicitRejectionCannotDeleteBeforeTheSelection() = onMain {
+        for ((start, end) in listOf(1 to 5, 5 to 1)) {
+            val original = "a选中🙂z"
+            val editor = editor(original)
+            editor.setSelection(start, end)
+            lateinit var adapter: AndroidEditorConnection
+            val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+                var commits = 0
+                var keys = 0
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    assertNull(adapter.selectedLength())
+                    return ++commits > 1 && super.commitText(text, newCursorPosition)
+                }
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    assertNull(adapter.selectedLength())
+                    keys++
+                    return false
+                }
+            }
+            adapter = AndroidEditorConnection(start, end) { connection }
+            adapter.deleteBeforeCursor()
+            assertTrue(editor.text.toString() == original)
+            assertEquals(1, connection.keys)
+            assertEquals(4, adapter.selectedLength())
+            adapter.deleteBeforeCursor()
+            assertNull(adapter.selectedLength())
+            assertTrue("Only the selection should be removed", editor.text.toString() == "az")
+            assertEquals(2, connection.commits)
+            assertEquals(1, connection.keys)
+            assertEquals(1, editor.selectionStart)
+            assertEquals(1, editor.selectionEnd)
+        }
+    }
+
+    @Test fun unconfirmedSelectionReplacementLeavesTheNextBackspaceToTheHost() = onMain {
+        for (throws in listOf(false, true)) {
+            val original = "a选中🙂z"
+            val editor = editor(original)
+            editor.setSelection(1, 5)
+            val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+                var reads = 0
+                val keys = mutableListOf<Int>()
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (throws) throw IllegalStateException()
+                    return true // Dispatch succeeded, but the host hasn't replaced the selection.
+                }
+
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                    reads++
+                    return super.getTextBeforeCursor(n, flags)
+                }
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    assertEquals(KeyEvent.KEYCODE_DEL, event.keyCode)
+                    keys += event.action
+                    return editor.dispatchKeyEvent(event)
+                }
+            }
+            val adapter = AndroidEditorConnection(1, 5) { connection }
+            assertEquals(!throws, adapter.commitText("x"))
+            assertTrue(connection.keys.isEmpty())
+            adapter.deleteBeforeCursor()
+            assertTrue("Backspace damaged adjacent text", editor.text.toString() == "az")
+            assertEquals(0, connection.reads)
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), connection.keys)
+            adapter.updateSelection(1, 1, previousStart = 1, previousEnd = 5)
+            adapter.deleteBeforeCursor()
+            assertTrue(editor.text.toString() == "z")
+            assertEquals(1, connection.reads)
+        }
+    }
+
     @Test fun truncatedEmojiBeforeCursorIsDeletedByTheHostWithoutSplittingIt() = onMain {
         for (visible in listOf(1, 0)) {
             val editor = editor("a🙂z")

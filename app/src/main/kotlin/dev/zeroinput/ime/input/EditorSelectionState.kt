@@ -9,6 +9,10 @@ internal class EditorSelectionState(start: Int, end: Int) {
     private var predicted = Selection(start, end)
     private var observed = predicted
     private var reported = observed
+    // Losing the cursor prediction does not prove that the host removed a selection.
+    // Retain only this guard across unknown(), never the old range or read authority.
+    var mayHaveSelection = start >= 0 && end >= 0 && start != end
+        private set
     private var composingStart: Int? = null
     private val pending = ArrayDeque<Selection>()
     private val acknowledged = ArrayDeque<Selection>()
@@ -36,6 +40,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         previousStart: Int = -1, previousEnd: Int = -1): Boolean {
         val next = Selection(start, end, composingStart, composingEnd)
         val update = updateCursor(next, previousStart, previousEnd)
+        if (update != CursorUpdate.IGNORED && start >= 0 && end >= 0) mayHaveSelection = start != end
         // A remote editor may reset after rejecting an edit. Its continuous reported chain
         // still matters even if the speculative cursor ignores a delayed update. A new
         // accepted anchor can start a chain, but cannot itself prove a missing transition.
@@ -135,9 +140,11 @@ internal class EditorSelectionState(start: Int, end: Int) {
         committed = null
     }
 
-    fun selectedLength(): Int? = observed.takeIf {
+    fun acknowledgedSelection(): Selection? = observed.takeIf {
         pending.isEmpty() && it == predicted && it.start >= 0 && it.end >= 0 && it.start != it.end
-    }?.let { kotlin.math.abs(it.end - it.start) }
+    }
+
+    fun selectedLength(): Int? = acknowledgedSelection()?.let { kotlin.math.abs(it.end - it.start) }
 
     fun acknowledgedCursor(): Int? = observed.start.takeIf {
         pending.isEmpty() && observed == predicted && it >= 0 && it == observed.end

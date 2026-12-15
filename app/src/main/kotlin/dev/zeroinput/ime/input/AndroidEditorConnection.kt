@@ -320,8 +320,13 @@ class AndroidEditorConnection(
     override fun deleteWithoutReading() = dispatchKey(KeyEvent.KEYCODE_DEL)
 
     override fun deleteBeforeCursor() {
+        val selected = selection.acknowledgedSelection()
+        if (selected == null && selection.mayHaveSelection) {
+            // An earlier replacement may still be pending. Only the host knows the current range.
+            dispatchKey(KeyEvent.KEYCODE_DEL)
+            return
+        }
         val connection = current()
-        val hasSelection = selection.selectedLength() != null
         val cursor = selection.acknowledgedCursor()
         // Keep the cursor prediction until dispatch so an unchanged notification during the
         // read is distinguishable from a move. A new interaction owns its own prediction.
@@ -329,12 +334,13 @@ class AndroidEditorConnection(
         if (connection == null || !isCurrentEdit(connection, revision)) return
         // deleteSurroundingText excludes the selection, so it would delete
         // unrelated text before it. Replace the acknowledged selection directly.
-        if (hasSelection) {
+        if (selected != null) {
             selection.unknown()
-            // A throwing editor may already have applied the edit. Never replay it.
-            if (platformCall { connection.commitText("", 1) } == false && isCurrentEdit(connection, revision)) {
-                sendKey(connection, KeyEvent.KEYCODE_DEL)
-            }
+            // Hide the old range during dispatch. Only two explicit rejections on the
+            // unchanged editor leave it available for the next user action.
+            if (platformCall { connection.commitText("", 1) } != false || !isCurrentEdit(connection, revision)) return
+            if (sendKey(connection, KeyEvent.KEYCODE_DEL) != false || !isCurrentEdit(connection, revision)) return
+            selection.updated(selected.start, selected.end, selected.composingStart, selected.composingEnd)
             return
         }
         val deletion = try {

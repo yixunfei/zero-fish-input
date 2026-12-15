@@ -11,6 +11,20 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionFailureTest {
+    @Test fun rejectedFallbackCannotRestoreASelectionAfterTheEditorChangesIt() {
+        lateinit var adapter: AndroidEditorConnection
+        val input = object : Fixture("") {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int) = false
+            override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                adapter.updateSelection(6, 7, previousStart = 1, previousEnd = 4)
+                return false
+            }
+        }
+        adapter = AndroidEditorConnection(1, 4) { input }
+        adapter.deleteBeforeCursor()
+        assertEquals(1, adapter.selectedLength())
+    }
+
     @Test fun unchangedCursorDuringReadStillAllowsOneBackspace() {
         lateinit var editor: AndroidEditorConnection
         val connection = object : Fixture("") {
