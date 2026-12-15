@@ -15,9 +15,11 @@ class LanguagePackRegistry(
 
     /** Return the installed list that produced this exact set of registrations. */
     @Synchronized
-    fun refresh(): List<InstalledLanguagePack> {
+    fun refresh(): List<InstalledLanguagePack> = installer.refreshInstalled(::register)
+
+    private fun register(installed: List<InstalledLanguagePack>) {
         val previous = registrations
-        val installed = installer.refreshInstalled()
+        var nextRevision = lastRevision
         val refreshed = buildMap {
             installed.filter(InstalledLanguagePack::enabled).forEach { pack ->
                 checkPackScanActive()
@@ -27,13 +29,13 @@ class LanguagePackRegistry(
                     ?.let { factory ->
                         // Compare verified file hashes on the worker, never on a keystroke.
                         val existing = previous[pack.key]?.takeIf { it.factory.pack.manifest == pack.manifest }
-                        put(pack.key, existing ?: Registration(factory, ++lastRevision))
+                        put(pack.key, existing ?: Registration(factory, ++nextRevision))
                     }
             }
         }
         checkPackScanActive()
+        lastRevision = nextRevision
         registrations = refreshed
-        return installed
     }
 
     /** Registry-local identity of the active contents. Zero means no active pack. */

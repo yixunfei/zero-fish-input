@@ -22,6 +22,7 @@ class LanguagePackInstaller(
     private val archiveRoot by lazy { File(context.cacheDir, "language-pack-import") }
     private val stateFile = File(context.noBackupFilesDir, "language-packs/enabled.json")
     /** Last verified filesystem scan; null means discovery has not completed. */
+    @Volatile
     private var installedCache: List<InstalledLanguagePack>? = null
     private val enabledState = LanguagePackEnabledState(stateFile, ::installedKeys)
 
@@ -54,29 +55,30 @@ class LanguagePackInstaller(
     }
 
     /** Returns verified packages that are present after a process restart. */
-    fun listInstalled(): List<InstalledLanguagePack> = synchronized(lock) { scanInstalled() }
+    fun listInstalled(): List<InstalledLanguagePack> = refreshInstalled()
 
     /**
      * Returns the most recent verified scan without touching the filesystem.
      * Before the first background scan this intentionally returns an empty
      * list instead of doing checksum work on a settings/IME UI thread.
      */
-    fun installedSnapshot(): List<InstalledLanguagePack> = synchronized(lock) {
-        installedCache.orEmpty()
-    }
+    fun installedSnapshot(): List<InstalledLanguagePack> = installedCache.orEmpty()
 
     /** Performs a fresh integrity scan and replaces the in-memory snapshot. */
-    fun refreshInstalled(): List<InstalledLanguagePack> = synchronized(lock) {
-        scanInstalled()
-    }
+    fun refreshInstalled(): List<InstalledLanguagePack> = refreshInstalled {}
 
-    private fun scanInstalled(): List<InstalledLanguagePack> {
+    // Keep replacement and removal out until the registry has read the verified files.
+    // Cancellation during registration must leave the previous snapshot intact.
+    internal fun refreshInstalled(
+        register: (List<InstalledLanguagePack>) -> Unit,
+    ): List<InstalledLanguagePack> = synchronized(lock) {
         checkPackScanActive()
         recoverInterruptedInstallations()
         val verified = readInstalledPacks()
         checkPackScanActive()
+        register(verified)
         installedCache = verified
-        return verified
+        verified
     }
 
     private fun installedParents() = installedRoot.packEntries(allowMissing = true)
