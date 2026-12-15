@@ -71,6 +71,12 @@ Rejected engine commits are owned by one bounded, session-local PendingEngineCom
 It retains the immutable EngineUpdate and the prior visible composition while the
 already-advanced engine is frozen. Candidate/Space/Enter explicitly retry the same
 result without re-running selection; Backspace cancels the entire pending composition.
+Every retry retains the original preedit snapshot. The recovery header can show
+text for a failed edit even when the editor had no composing span. Dismissal
+and cursor movement use the original snapshot to decide whether to touch that
+span. The pending edit stays frozen during retry dispatch, so synchronous
+callbacks cannot send another key or repeat the recovery action. A restarted
+session takes ownership immediately.
 Other editing, ranking, paging and warm-up adoption cannot drive that engine until
 resolution. The controller publishes the post-commit snapshot after the adapter
 reports successful dispatch. With the Android remote adapter, learning waits

@@ -142,7 +142,7 @@ class InputSessionController(
     }
 
     fun handle(command: InputCommand) {
-        if (evaluatedFor == null) return
+        if (evaluatedFor == null || pendingCommit?.retrying == true) return
         if (command is InputCommand.SelectComposition &&
             (command.expectedInput != state.snapshot.rawInput ||
                 !command.selection.isValidFor(command.expectedInput))) return
@@ -262,10 +262,10 @@ class InputSessionController(
     /** An action from the recovery UI may only affect the displayed pending edit. */
     fun recoverPendingCommit(expected: InputSessionState, action: CommitRecoveryAction) {
         val pending = pendingCommit ?: return
-        if (state !== expected) return
+        if (state !== expected || pending.retrying) return
         when (action) {
             CommitRecoveryAction.RETRY -> if (pending.result == CommitTextResult.REJECTED) {
-                handlePendingCommit(InputCommand.SelectCandidate(0))
+                handle(InputCommand.SelectCandidate(0, pending.retryId))
             }
             CommitRecoveryAction.DISMISS -> reset()
         }
@@ -357,14 +357,7 @@ class InputSessionController(
     /** An external cursor move hands the visible preedit back to the editor, without learning. */
     fun finishCompositionForCursorMove() {
         if (evaluatedFor == null || !state.snapshot.isComposing) return
-        editRevision++
-        pendingCommit = null
-        associations.clear()
-        candidateWindow.clear()
-        invalidateReconversion(publishState = false)
-        recoverableEngine { engine?.reset() }.onFailure { closeEngine() }
-        duringEdit { connection.finishComposingText() } ?: return
-        publish(EngineSnapshot.Empty)
+        reset(if (preeditCleanup() == PreeditCleanup.NONE) PreeditCleanup.NONE else PreeditCleanup.FINISH)
     }
 
     /** Cursor, panel, settings and external-commit boundaries discard all prediction context. */
@@ -785,14 +778,17 @@ class InputSessionController(
                     personalization.prepareLearning(update.learningInput.ifBlank { reading.ifBlank { value } }, value, language)
                 }
             } else null
+            // Recovery text may be visible even when the editor never had a composing span.
+            val before = pendingCommit?.before ?: state.snapshot
             val result = commitWithLearning(update.committedText, learn) ?: return
             if (result != CommitTextResult.ACCEPTED) {
                 associations.clear()
-                pendingCommit = PendingEngineCommit(update, state.snapshot, learningShortcut, allowLearning, result,
+                pendingCommit = PendingEngineCommit(update, before, learningShortcut, allowLearning, result,
                     "commit:retry:${state.candidateRevision + 1}")
                 publishPendingCommit()
                 return
             }
+            pendingCommit = null
             if (associationsAllowed()) associations.committed(update.committedText, language) { value ->
                 (engine as? CandidateTextNormalizer)?.normalizeCandidateText(value) ?: value
             } else associations.clear()
@@ -1212,7 +1208,8 @@ class InputSessionController(
             InputCommand.Space, InputCommand.Enter, is InputCommand.SelectCandidate -> {
                 val valid = command !is InputCommand.SelectCandidate || command.visibleIndex == 0
                 if (valid && pending.result == CommitTextResult.REJECTED) {
-                    pendingCommit = null
+                    // A synchronous editor callback must not drive the already-advanced engine.
+                    pendingCommit = pending.copy(retrying = true)
                     apply(pending.update, pending.learningShortcut, pending.allowLearning)
                 } else publishPendingCommit()
             }

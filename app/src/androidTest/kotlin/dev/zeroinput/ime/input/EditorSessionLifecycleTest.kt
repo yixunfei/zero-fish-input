@@ -92,6 +92,66 @@ class EditorSessionLifecycleTest {
 
     @Test fun closingAnIdleSessionPreservesTheSelection() = checkSelection { _, _ -> }
 
+    @Test fun retryWithoutPreeditNeverFinishesOrReplacesTheHostSelection() {
+        for (loseReply in listOf(false, true)) {
+            var attempts = 0
+            var finishes = 0
+            withEditor(5, 2, wrap = { host ->
+                object : InputConnectionWrapper(host, false) {
+                    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        if (++attempts == 2 && loseReply) error("Missing reply")
+                        return false
+                    }
+                    override fun finishComposingText(): Boolean {
+                        finishes++
+                        return super.finishComposingText()
+                    }
+                }
+            }) { editor, _, _, input ->
+                input.setLanguage(InputLanguage.ENGLISH)
+                input.handle(InputCommand.Space)
+                input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
+                assertEquals(if (loseReply) CommitTextResult.UNKNOWN else CommitTextResult.REJECTED,
+                    input.state.commitFailure)
+                if (loseReply) input.recoverPendingCommit(input.state, CommitRecoveryAction.DISMISS)
+                else input.finishCompositionForCursorMove()
+                assertEquals(2, attempts)
+                assertEquals(0, finishes)
+                assertNull(input.state.commitFailure)
+                assertSelection(editor, 5, 2)
+            }
+        }
+    }
+
+    @Test fun spaceCallbackDuringRetryCannotAppendAnotherSpace() {
+        var reenter: (() -> Unit)? = null
+        var attempts = 0
+        withEditor(2, 2, wrap = { host ->
+            object : InputConnectionWrapper(host, false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (++attempts == 1) return false
+                    val accepted = super.commitText(text, newCursorPosition)
+                    val callback = reenter
+                    reenter = null
+                    callback?.invoke()
+                    return accepted
+                }
+            }
+        }) { editor, _, _, input ->
+            input.setLanguage(InputLanguage.ENGLISH)
+            input.handle(InputCommand.Text("x"))
+            input.handle(InputCommand.Space)
+            assertEquals(CommitTextResult.REJECTED, input.state.commitFailure)
+            reenter = { input.handle(InputCommand.Space) }
+            input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
+            assertEquals(2, attempts)
+            assertNull(input.state.commitFailure)
+            assertEquals("前缀x 选中词后缀", editor.text.toString())
+            input.handle(InputCommand.Text("y"))
+            assertEquals("前缀x y选中词后缀", editor.text.toString())
+        }
+    }
+
     @Test fun switchingLanguagePreservesTheSelection() = checkSelection { input, _ -> input.switchLanguage() }
 
     @Test fun privacyTighteningPreservesTheSelection() = checkSelection { input, _ ->

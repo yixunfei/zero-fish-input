@@ -6,6 +6,8 @@ later edits. It skips learning from the incomplete transition and does not
 inspect surrounding text to fill the gap.
 If the editor restarts input during an edit, the keyboard drops the old
 learning request and stops any remaining steps of that key press.
+During an explicit retry, callbacks cannot submit the edit again. Recovery
+text alone never authorizes the keyboard to clear or finish a composing span.
 
 Local dictation requires a continuous single-finger hold on Space. Sliding
 off the key or touching the keyboard with another finger cancels the hold.

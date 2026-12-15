@@ -8,6 +8,70 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorReentryTest {
+    @Test fun repeatedRejectionsNeverTurnRecoveryTextIntoAnEditorSpan() {
+        for (ending in listOf("dismiss", "backspace", "cursor", "privacy", "close", "restart")) {
+            val editor = Editor().apply { outcome = CommitTextResult.REJECTED }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Space)
+                controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+                controller.handle(InputCommand.Enter)
+                assertEquals(3, editor.commits)
+                assertEquals(CommitTextResult.REJECTED, controller.state.commitFailure)
+                when (ending) {
+                    "dismiss" -> controller.recoverPendingCommit(controller.state, CommitRecoveryAction.DISMISS)
+                    "backspace" -> controller.handle(InputCommand.Backspace)
+                    "cursor" -> controller.finishCompositionForCursorMove()
+                    "privacy" -> controller.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
+                    "close" -> controller.close()
+                    "restart" -> controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+                }
+                assertNull(controller.state.commitFailure)
+                assertEquals(ending, 0, editor.spanEdits)
+                assertEquals(0, editor.deletes)
+            }
+        }
+    }
+
+    @Test fun synchronousKeysCannotDriveTheEngineDuringRetry() {
+        for (result in CommitTextResult.entries) {
+            val editor = Editor().apply { outcome = CommitTextResult.REJECTED }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("ni"))
+                controller.handle(InputCommand.SelectCandidate(0))
+                val pending = controller.state
+                assertEquals(CommitTextResult.REJECTED, pending.commitFailure)
+                editor.outcome = result
+                editor.duringCommit = {
+                    controller.refreshPersonalization()
+                    controller.recoverPendingCommit(pending, CommitRecoveryAction.RETRY)
+                    controller.handle(InputCommand.Space)
+                    assertSame(pending, controller.state)
+                }
+                controller.recoverPendingCommit(pending, CommitRecoveryAction.RETRY)
+                assertEquals(2, editor.commits)
+                assertEquals(result.takeUnless { it == CommitTextResult.ACCEPTED }, controller.state.commitFailure)
+                assertEquals(if (result == CommitTextResult.ACCEPTED) 1 else 0, editor.learning)
+                controller.recoverPendingCommit(controller.state, CommitRecoveryAction.DISMISS)
+                assertEquals(if (result == CommitTextResult.ACCEPTED) 1 else 2, editor.spanEdits)
+            }
+        }
+    }
+
+    @Test fun restartDuringRetryKeepsTheNewSessionEditable() {
+        val editor = Editor().apply { outcome = CommitTextResult.REJECTED }
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Space)
+            editor.duringCommit = { restartWithNewInput(controller) }
+            controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+            assertNull(controller.state.commitFailure)
+            assertEquals("ma", controller.state.snapshot.rawInput)
+            assertEquals(1, editor.spanEdits)
+            editor.outcome = CommitTextResult.ACCEPTED
+            controller.handle(InputCommand.SelectCandidate(0))
+            assertEquals(3, editor.commits)
+        }
+    }
+
     @Test fun candidateDispatchCannotPublishOrLearnIntoARestartedSession() {
         for (result in CommitTextResult.entries) {
             val editor = Editor().apply { outcome = result }
@@ -134,6 +198,7 @@ class EditorReentryTest {
         var closed = false
         override fun start(context: EditorContext) = reset()
         override fun handle(key: EngineKey): EngineUpdate {
+            if (key == EngineKey.Space) return EngineUpdate(reset(), committedText = " ")
             if (key !is EngineKey.Character || key.text == "4") return EngineUpdate(snapshot, consumed = false)
             snapshot = EngineSnapshot(key.text, key.text, listOf(Candidate(key.text, "字")))
             return EngineUpdate(snapshot)
@@ -154,12 +219,15 @@ class EditorReentryTest {
         var learning = 0
         var actions = 0
         var enters = 0
+        var spanEdits = 0
         override fun setComposingText(text: String) {
+            spanEdits++
             val action = duringPreedit
             duringPreedit = null
             action?.invoke()
         }
-        override fun finishComposingText() = Unit
+        override fun clearComposingText(): Boolean { spanEdits++; return true }
+        override fun finishComposingText() { spanEdits++ }
         override fun commitText(text: String) = commitTextResult(text) == CommitTextResult.ACCEPTED
         override fun commitTextResult(text: String): CommitTextResult {
             commits++

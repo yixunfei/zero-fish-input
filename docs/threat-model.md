@@ -229,7 +229,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   before allowing new learning. Privacy tightening and session disposal revoke pending
   state. A throwing or missing Android dispatch result
   is UNKNOWN and cannot authorize replay. Backspace ends that pending state without
-  deleting potentially accepted text. Bounded local drafts reject partial exports
+  deleting potentially accepted text. A retry blocks reentrant keys and recovery
+  actions until the editor replies or the session changes. Repeated rejection
+  cannot turn the recovery label into permission to clear or finish a composing
+  span. Bounded local drafts reject partial exports
   while a composition or capacity failure remains. Regression cases cover candidate
   and Space rejection, partial engine updates, explicit retry/cancel, uncertain writes,
   stale candidate identifiers and privacy revocation. Pending text is never persisted

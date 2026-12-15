@@ -14,6 +14,7 @@ internal data class PendingEngineCommit(
     val allowLearning: Boolean,
     val result: CommitTextResult,
     val retryId: String,
+    val retrying: Boolean = false,
 ) {
     val visible: EngineSnapshot get() = before.copy(
         rawInput = before.rawInput.ifEmpty { update.committedText },
