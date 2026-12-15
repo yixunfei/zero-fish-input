@@ -1337,7 +1337,9 @@ class ZeroInputView @JvmOverloads constructor(
 
     private fun setSearchCandidatesExpanded(expanded: Boolean) {
         if (!isSearchEditing) return
-        searchCandidatesExpanded = expanded && searchSnapshot.candidates.isNotEmpty()
+        val showCandidates = expanded && searchSnapshot.candidates.isNotEmpty()
+        if (showCandidates && !searchCandidatesExpanded) cancelPendingGestures()
+        searchCandidatesExpanded = showCandidates
         candidateStrip.setExpanded(searchCandidatesExpanded)
         setPanelVisible(expandedCandidates, searchCandidatesExpanded)
         setPanelVisible(emoji, !searchCandidatesExpanded)

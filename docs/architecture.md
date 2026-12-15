@@ -755,6 +755,11 @@ Retired adapter bindings clear their text. Rebinding an expression or variant
 cell cancels its previous press, even at the same list position. Leaving the
 panel cancels posted clicks throughout the view hierarchy and dismisses menus.
 Menu requests are checked again after the host reevaluates privacy.
+While a search runs, the previous grid keeps its layout with selection and
+menus disabled. Publishing an identical list restores the existing cells
+without rebinding them. Changing categories or leaving search cancels pending
+cell gestures and menus even if the same entries remain visible. Expanding
+the search candidate list cancels gestures on the expression grid and keyboard.
 
 `PersonalExpressionRepository` serializes favorites/custom edits through the
 existing encrypted store port, with a separate Keystore alias and a bounded

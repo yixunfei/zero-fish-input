@@ -205,7 +205,7 @@ class RgiEmojiTest {
     private fun cell(panel: EmojiPanelView, entry: EmojiEntry): TextView? =
         descendants(panel).filterIsInstance<RecyclerView>().single().let { grid ->
             (0 until grid.childCount).map { grid.getChildAt(it) }.filterIsInstance<TextView>()
-                .firstOrNull { it.contentDescription?.toString() == label(panel, entry) }
+                .firstOrNull { it.isEnabled && it.contentDescription?.toString() == label(panel, entry) }
         }
 
     private fun label(panel: EmojiPanelView, entry: EmojiEntry): String =

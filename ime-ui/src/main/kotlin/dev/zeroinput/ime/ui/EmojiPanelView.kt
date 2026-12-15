@@ -150,12 +150,12 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         onSearchModeChanged(false)
     }
 
-    fun appendQuery(value: String) { state.append(value); refresh() }
-    fun removeQueryCharacter() { state.backspace(); refresh() }
+    fun appendQuery(value: String) { state.append(value); refresh(filterChanged = true) }
+    fun removeQueryCharacter() { state.backspace(); refresh(filterChanged = true) }
     fun renderQuery(value: String) {
         if (state.query == value) return
         state.replaceQuery(value)
-        refresh()
+        refresh(filterChanged = true)
     }
 
     fun closeSearch(): Boolean {
@@ -164,7 +164,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         state.searchActive = false
         state.clearQuery()
         onSearchModeChanged(false)
-        refresh()
+        refresh(filterChanged = true)
         return true
     }
 
@@ -174,7 +174,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
 
     private fun selectCategory(category: EmojiCategory) {
         state.category = category
-        refresh()
+        refresh(filterChanged = true)
         grid.scrollToPosition(0)
         categoryButtons[category]?.let { button ->
             (categories as HorizontalScrollView).smoothScrollTo((button.left - (categories.width - button.width) / 2).coerceAtLeast(0), 0)
@@ -212,7 +212,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
             val label = context.getString(group?.label ?: R.string.expression_all)
             val button = tab(label, label, compact = false) {
                 state.group = group
-                refresh()
+                refresh(filterChanged = true)
                 grid.scrollToPosition(0)
             }
             groupButtons[group] = button
@@ -231,10 +231,10 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         state.searchActive = !state.searchActive
         if (!state.searchActive) state.clearQuery()
         onSearchModeChanged(state.searchActive)
-        refresh()
+        refresh(filterChanged = true)
     }
 
-    private fun refresh() {
+    private fun refresh(filterChanged: Boolean = false) {
         if (!state.searchActive) {
             queryLabel.renderCaret(null)
             queryLabel.removeCallbacks(scrollToQueryCaret)
@@ -252,10 +252,10 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         groups.visibility = if (state.category == EmojiCategory.KAOMOJI) VISIBLE else GONE
         categoryButtons.forEach { (category, button) -> select(button, category == state.category) }
         groupButtons.forEach { (group, button) -> select(button, group == state.group) }
-        filterEntries()
+        filterEntries(filterChanged)
     }
 
-    private fun filterEntries() {
+    private fun filterEntries(filterChanged: Boolean) {
         val generation = ++renderGeneration
         filterTask?.cancel(false)
         (filterTask as? Runnable)?.let { filterWorker?.remove(it) }
@@ -278,6 +278,11 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         val request = state.request()
         val allowed = state.personalizationAllowed
         if (!state.searchActive || state.query.isBlank()) {
+            // Different categories or search modes can resolve to the same rows.
+            if (filterChanged) {
+                adapter.dismissMenus()
+                grid.cancelPendingInputEvents()
+            }
             // Public categories are pre-indexed; personal and kaomoji lists are bounded small snapshots.
             val entries = request.resolve()
             adapter.submit(entries, request.personal.favorites, allowed)
@@ -285,6 +290,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
             updateEmptyLabel()
             return
         }
+        adapter.beginSearch()
         val reference = WeakReference(this)
         try {
             filterTask = filterWorker?.submit {
@@ -297,6 +303,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
                 }
             }
         } catch (_: RejectedExecutionException) {
+            adapter.submit(emptyList(), emptySet(), false)
             emptyLabel.visibility = VISIBLE
             emptyLabel.setText(R.string.expression_unavailable)
             return

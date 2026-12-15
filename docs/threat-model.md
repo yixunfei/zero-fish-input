@@ -1196,8 +1196,10 @@ outcomes have no replay. [ADR 0045](adr/0045-approved-target-app-workflow.md)
 Expression search uses an isolated local draft (64 UTF-16 units), full-pinyin or
 English conversion, and no personalization or learning. Search keys and candidate
 commands never reach the external editor. Selecting an expression still uses the
-existing explicit insertion and privacy checks. Leaving search, ending/changing
-the editor, hiding/replacing the view, changing settings/subtype/privacy, and
+existing explicit insertion and privacy checks. A pending search retires old
+presses, menu callbacks and accessibility actions before filtering starts.
+Leaving search, ending or changing the editor, hiding or replacing the view,
+changing settings/subtype/privacy, and
 clearing personal data revoke draft work and remove queries. Delayed warm-up
 callbacks cannot restore a closed draft. Mutable committed buffers are overwritten;
 JVM composition/display strings remain subject to garbage collection. No draft is

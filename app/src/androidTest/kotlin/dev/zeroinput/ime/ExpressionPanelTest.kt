@@ -10,9 +10,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.Candidate
+import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.ui.EmojiCategory
 import dev.zeroinput.ime.ui.EmojiCatalog
 import dev.zeroinput.ime.ui.EmojiEntry
@@ -161,6 +165,118 @@ class ExpressionPanelTest {
         }
     }
 
+    @Test fun pendingSearchBlocksOldSelectionsAndMenusEvenWhenTheResultIsIdentical() = withEmojiKeyboard { keyboard ->
+        val panel = openCustomSearch(keyboard)
+        var selections = 0
+        var interactions = 0
+        onMain {
+            panel.onEmojiSelected = { selections++ }
+            panel.onUserInteraction = { interactions++ }
+            val old = checkNotNull(firstCell(panel))
+            panel.renderQuery("fixture")
+            old.performClick()
+            assertEquals(0, selections)
+            old.performAccessibilityAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK.id, null)
+            old.performLongClick()
+            assertEquals(0, interactions)
+            assertFalse(old.isEnabled)
+        }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            assertTrue(checkNotNull(firstCell(panel)).performClick())
+            assertEquals(1, selections)
+        }
+    }
+
+    @Test fun changingSearchRetiresPostedTapsBeforeReturningToTheSameList() = withEmojiKeyboard { keyboard ->
+        val panel = openCustomSearch(keyboard)
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            tap(checkNotNull(firstCell(panel)))
+            panel.renderQuery("missing")
+            panel.renderQuery("")
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, selections)
+            tap(checkNotNull(firstCell(panel)))
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(1, selections) }
+    }
+
+    @Test fun expandingSearchCandidatesCancelsAPostedExpressionTap() = withEmojiKeyboard { keyboard ->
+        val panel = openCustomSearch(keyboard)
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            keyboard.renderSearchDraft("ni", InputSessionState(snapshot = EngineSnapshot("ni", "ni",
+                listOf(Candidate("fixture", "你")))))
+        }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            tap(checkNotNull(firstCell(panel)))
+            click(keyboard, UiR.string.expand_candidates)
+            assertFalse(panel.isShown)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, selections)
+            click(keyboard, UiR.string.collapse_candidates)
+            assertTrue(panel.isShown)
+            tap(checkNotNull(firstCell(panel)))
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(1, selections) }
+    }
+
+    @Test fun closingSearchRetiresAPostedTapEvenWithTheSameRows() = withEmojiKeyboard { keyboard ->
+        val panel = openCustomSearch(keyboard)
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            tap(checkNotNull(firstCell(panel)))
+            click(panel, UiR.string.expression_close_search)
+            assertFalse(keyboard.isSearchEditing)
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(0, selections) }
+    }
+
+    @Test fun identicalRecentAndCustomRowsDoNotShareAPendingTap() = withEmojiKeyboard { keyboard ->
+        val panel = openCustomSearch(keyboard)
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            tap(checkNotNull(firstCell(panel)))
+            click(panel, UiR.string.expression_recent)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, selections)
+            tap(checkNotNull(firstCell(panel)))
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(1, selections) }
+    }
+
+    private fun openCustomSearch(keyboard: ZeroInputView): EmojiPanelView {
+        lateinit var panel: EmojiPanelView
+        onMain {
+            val custom = EmojiEntry("(fixture)", EmojiCategory.CUSTOM, "fixture ni", customId = "public")
+            keyboard.renderExpressions(true, PersonalExpressionsUi(custom = listOf(custom)), listOf(custom.value))
+            panel = visible(keyboard).filterIsInstance<EmojiPanelView>().single()
+            click(panel, UiR.string.expression_custom)
+            click(panel, UiR.string.expression_search)
+        }
+        await { (firstCell(panel) as? TextView)?.text?.toString() == "(fixture)" }
+        return panel
+    }
+
+    private fun firstCell(panel: EmojiPanelView): View? =
+        visible(panel).filterIsInstance<RecyclerView>().single().findViewHolderForAdapterPosition(0)?.itemView
+
     private fun withEmojiKeyboard(action: (ZeroInputView) -> Unit) {
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
@@ -209,7 +325,7 @@ class ExpressionPanelTest {
                     expressions = visible(panel).filterIsInstance<EmojiPanelView>().single()
                     expressions.appendQuery("kaixin")
                 }
-                await { visible(expressions).filterIsInstance<RecyclerView>().single().adapter?.itemCount?.let { it > 0 } == true }
+                await { firstCell(expressions)?.isEnabled == true }
                 onMain {
                     measure(panel, width, null)
                     assertTrue(expressions.height >= dp(panel, 224))
@@ -250,7 +366,7 @@ class ExpressionPanelTest {
                 assertTrue("Existing rows remain until the replacement is ready", adapter.itemCount > 0)
                 assertTrue(notifications.isEmpty())
             }
-            await { notifications.isNotEmpty() }
+            await { notifications.isNotEmpty() && firstCell(panel)?.isEnabled == true }
             onMain {
                 assertTrue(notifications.isNotEmpty())
                 assertTrue("No observer may see an intermediate empty snapshot", notifications.all { it > 0 })

@@ -18,6 +18,7 @@ internal class EmojiAdapter(
     private var values = emptyList<EmojiEntry>()
     private var favorites = emptySet<String>()
     private var allowPersonal = false
+    private var searchPending = false
     private var revision = 0L
     private var popup: PopupMenu? = null
     private var variantPopup: EmojiVariantPopup? = null
@@ -32,8 +33,28 @@ internal class EmojiAdapter(
         variantPopup = null
     }
 
+    /** Keep the old grid in place while retiring its actions before the worker runs. */
+    fun beginSearch() {
+        if (searchPending) return
+        searchPending = true
+        dismissMenus()
+        bound.forEach {
+            it.text.cancelPendingInputEvents()
+            it.text.isEnabled = false
+        }
+    }
+
     fun submit(entries: List<EmojiEntry>, starred: Set<String>, allowed: Boolean) {
-        if (entries == values && favorites == starred && allowPersonal == allowed) return
+        val wasPending = searchPending
+        searchPending = false
+        if (entries == values && favorites == starred && allowPersonal == allowed) {
+            // An identical result skips rebinding. Discard touches begun while disabled.
+            if (wasPending) bound.forEach {
+                it.text.cancelPendingInputEvents()
+                it.text.isEnabled = true
+            }
+            return
+        }
         revision++
         dismissMenus()
         bound.forEach { holder ->
@@ -80,6 +101,7 @@ internal class EmojiAdapter(
         val boundRevision = revision
         val view = holder.text
         view.bindExpression(entry)
+        view.isEnabled = !searchPending
         view.textSize = if (entry.isWide) 18f else 26f
         view.maxLines = if (entry.isWide) 12 else 1
         view.contentDescription = if (entry.customId != null) "${entry.name} ${entry.value}"
@@ -87,7 +109,7 @@ internal class EmojiAdapter(
         view.isActivated = entry.value in favorites
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0,
             if (entry.value in favorites) R.drawable.ic_expression_star_small else 0, 0)
-        fun current() = boundRevision == revision &&
+        fun current() = !searchPending && boundRevision == revision &&
             values.getOrNull(holder.bindingAdapterPosition) == entry
         view.setOnClickListener { if (current()) onSelected(entry) }
         view.setOnLongClickListener {
