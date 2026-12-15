@@ -93,6 +93,31 @@ class PersonalCandidatePagingTest {
         assertTrue(visible().hasNextPage)
     }
 
+    @Test fun hiddenNativeMatchesCannotEraseTheEntirePersonalWindow() {
+        val paging = PersonalCandidatePaging()
+        val store = Store()
+        val first = PersonalCandidatePaging.PAGE_SIZE
+        val count = first * PersonalCandidatePaging.MAX_PAGES
+        val public = List(count) { Candidate("native:$it", "词组${first + it}", input = "ni") }
+        val native = EngineSnapshot("ni", "ni", public)
+        fun publish() = paging.publish(native, store, InputLanguage.CHINESE, true) { it }
+        val merged = publish()
+        repeat(PersonalCandidatePaging.MAX_PAGES - 1) {
+            assertTrue(paging.changePage(PageDirection.NEXT, native))
+            assertEquals(merged.candidates, publish().candidates)
+        }
+        assertTrue(paging.changePage(PageDirection.NEXT, native))
+        store.ready = false
+        assertEquals(merged, publish())
+        store.ready = true
+        val personal = publish()
+        assertEquals(public.map { it.text }, personal.candidates.map { it.text })
+        assertTrue(personal.candidates.all { it.id.startsWith("personal:") })
+        assertTrue(personal.hasPreviousPage && personal.hasNextPage)
+        assertTrue(paging.changePage(PageDirection.PREVIOUS, native))
+        assertEquals(merged, publish())
+    }
+
     @Test fun `pending queries retain the visible page and privacy removes all personal state`() {
         val paging = PersonalCandidatePaging()
         val native = EngineSnapshot("ni", "ni")

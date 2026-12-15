@@ -122,12 +122,14 @@ internal class PersonalCandidatePaging {
         fun rows(page: PersonalSuggestionPage) = page.items.mapNotNull { term ->
             normalize(term.text)?.let { Candidate("personal:${term.id}", it, "个人词组", term.frequency, term.input) }
         }
-        val visibleNative = native.candidates.filterNot {
+        // Once the merged first page leaves the window, engine rows are kept only
+        // for backward navigation. They must not hide matching personal choices.
+        val includesNative = pages.isEmpty() || pages.firstKey() == 0
+        val visibleNative = if (!includesNative) emptyList() else native.candidates.filterNot {
             if (it.input.isBlank()) it.text in loaded.suppressedDictionaryTexts else
                 "${it.text}\t${it.input.replace(" ", "").replace("'", "")}" in loaded.suppressedDictionaryEntries ||
                     "${it.text}\t" in loaded.suppressedDictionaryEntries
         }
-        val includesNative = pages.isEmpty() || pages.firstKey() == 0
         // Rerank the initial personal page with the native window. A later
         // personal page appends rows without moving earlier choices.
         val items = if (includesNative) {

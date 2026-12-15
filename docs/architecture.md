@@ -406,7 +406,10 @@ the previous touch even when the displayed text stays the same. The view uses
 only its current binding for comparison and clears it on reuse.
 Public engine pages and personal pages each retain at most six pages. Personal
 pages append after native exhaustion, clear on revision/privacy changes, and keep
-existing candidate identity/selection verification. Before committing a personal
+existing candidate identity/selection verification. Only visible engine rows
+suppress matching personal words. Once the merged first page leaves the window,
+the personal rows keep their own selection IDs. Browsing back restores the
+engine routes for overlapping words without showing duplicates. Before committing a personal
 row, the controller checks its page revision against the queue's in-memory
 selection cutoff. Management edits, clearing and prepared-data invalidation
 advance the cutoff. Frequency updates can reorder the next page without

@@ -5,6 +5,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CandidateWindowTest {
+    @Test fun matchingPersonalAndEngineWordsUseOnlyTheVisibleSelectionRoute() {
+        for (restoreNative in listOf(false, true)) {
+            val editor = PageEditor()
+            val engine = Pages()
+            val used = mutableListOf<String>()
+            // The last six of 20 four-row engine pages start at entry56.
+            val overlap = PersonalCandidatePaging.PAGE_SIZE
+            val store = object : PagedPersonalizationStore, PersonalizationStore by NoOpPersonalizationStore {
+                override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                    PersonalSuggestionPage(List(limit) {
+                        val index = offset + it
+                        PersonalSuggestion("item$index", if (index == overlap) "entry56" else "word$index", 1, prefix)
+                    }, hasMore = offset < PersonalCandidatePaging.MAX_PAGES * limit)
+                override fun prepareUsageRecord(id: String): () -> Unit = { used += id }
+            }
+            InputSessionController(editor, { engine }, store).use { controller ->
+                controller.start(android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
+                    InputLanguage.CHINESE, dev.zeroinput.ime.core.privacy.PrivacyConfiguration())
+                fun choice() = controller.state.snapshot.candidates.single { it.text == "entry56" }
+                repeat(19) { controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT)) }
+                val native = choice()
+                repeat(PersonalCandidatePaging.MAX_PAGES) { controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT)) }
+                val personal = choice()
+                assertEquals("personal:item$overlap", personal.id)
+                if (restoreNative) {
+                    controller.handle(InputCommand.ChangeCandidatePage(PageDirection.PREVIOUS))
+                    assertEquals(native, choice())
+                }
+                val index = controller.state.snapshot.candidates.indexOf(choice())
+                controller.handle(InputCommand.SelectCandidate(index, if (restoreNative) personal.id else native.id))
+                assertTrue(editor.attempts.isEmpty())
+                controller.handle(InputCommand.SelectCandidate(index, choice().id))
+                assertEquals(listOf("entry56"), editor.attempts)
+                assertEquals(if (restoreNative) 1 else 0, engine.selections)
+                assertEquals(if (restoreNative) emptyList() else listOf("item$overlap"), used)
+            }
+        }
+    }
+
     @Test fun punctuationAfterPagingCommitsTheDisplayedHighlightBeforeTheSuffix() {
         for ((command, suffix) in listOf(InputCommand.Text(",") to ",", InputCommand.LiteralText("。") to "。",
             InputCommand.PairedText("（", "）") to "（）")) {
