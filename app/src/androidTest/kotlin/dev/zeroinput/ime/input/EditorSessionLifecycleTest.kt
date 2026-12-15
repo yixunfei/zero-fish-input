@@ -28,6 +28,34 @@ import org.junit.runner.RunWith
 class EditorSessionLifecycleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun dictationAppendsToRawInputInOneEditWithoutClearingItOnRejection() {
+        for (language in InputLanguage.entries) {
+            var attempts = 0
+            withEditor(2, 2, wrap = { connection ->
+                object : InputConnectionWrapper(connection, false) {
+                    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+                        ++attempts > 1 && super.commitText(text, newCursorPosition)
+                }
+            }) { editor, _, _, input ->
+                input.setLanguage(language)
+                val raw = if (language == InputLanguage.CHINESE) "ni" else "Hel"
+                raw.forEach { input.handle(InputCommand.Text(it.toString())) }
+                val before = input.state.snapshot
+                assertFalse(input.commitLocalDictation("听写"))
+                assertTrue(before == input.state.snapshot)
+                assertTrue(editor.text.toString() == "前缀${raw}选中词后缀")
+                assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertTrue(input.commitLocalDictation("听写"))
+                assertTrue(editor.text.toString() == "前缀${raw}听写选中词后缀")
+                assertEquals(2, attempts)
+                assertEquals(4 + raw.length, editor.selectionStart)
+                assertEquals(editor.selectionStart, editor.selectionEnd)
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertFalse(input.state.snapshot.isComposing)
+            }
+        }
+    }
+
     @Test fun resettingAndClosingAnIdleSessionPreservesTheSelection() =
         checkSelection { input, _ -> input.reset() }
 

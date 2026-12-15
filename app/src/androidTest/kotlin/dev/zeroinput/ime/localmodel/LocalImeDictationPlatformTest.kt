@@ -9,8 +9,17 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.InputCommand
+import dev.zeroinput.ime.core.InputSessionController
+import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
+import dev.zeroinput.ime.input.AndroidEditorConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,6 +31,7 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /** Exercise the production hold, model lease and commit path with public or synthetic PCM. */
@@ -363,7 +373,30 @@ class LocalImeDictationPlatformTest {
         }
     }
 
+    private fun <T> onMain(action: () -> T): T {
+        val task = FutureTask { action() }
+        instrumentation.runOnMainSync(task)
+        return task.get()
+    }
+
+    private fun composingEditor() = onMain {
+        val graph = (app.applicationContext as ZeroInputApplication).graph
+        val editor = EditText(app).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setText("前后")
+            setSelection(1)
+        }
+        val info = EditorInfo()
+        val connection = checkNotNull(editor.onCreateInputConnection(info))
+        val input = InputSessionController(AndroidEditorConnection(1, 1) { connection },
+            graph::createImmediateEngine, graph.personalization)
+        input.start(info, InputLanguage.CHINESE, PrivacyConfiguration(learningEnabled = false))
+        "ni".forEach { input.handle(InputCommand.Text(it.toString())) }
+        editor to input
+    }
+
     private fun exercise(models: LocalModels, wave: File, scenario: Scenario) {
+        val (editor, input) = composingEditor()
         val microphone = PublicRecording(readPublicLocalModelPcm(wave))
         val idle = CountDownLatch(1)
         var active = true
@@ -380,11 +413,11 @@ class LocalImeDictationPlatformTest {
         }, openMicrophone = { microphone })
         models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
             try {
-                instrumentation.runOnMainSync {
+                onMain {
                     dictation.begin({ active }) { text ->
                         commits++
                         matched = text == "开放时间早上9点至下午5点。"
-                        true
+                        input.commitLocalDictation(text)
                     }
                 }
                 assertTrue(microphone.consumed.await(10, TimeUnit.SECONDS))
@@ -412,9 +445,19 @@ class LocalImeDictationPlatformTest {
                 if (scenario == Scenario.CANCEL_AFTER_RELEASE) assertEquals(LocalImeDictation.State.IDLE, states.last())
                 assertEquals(if (scenario == Scenario.RELEASED) 1 else 0, commits)
                 assertEquals(scenario == Scenario.RELEASED, matched)
+                onMain {
+                    val delivered = scenario == Scenario.RELEASED
+                    val expected = if (delivered) "前ni开放时间早上9点至下午5点。后" else "前ni后"
+                    assertTrue(editor.text.toString() == expected)
+                    assertEquals(expected.length - 1, editor.selectionStart)
+                    assertEquals(!delivered, input.state.snapshot.isComposing)
+                }
                 assertTrue(microphone.captured?.all { it == 0.toShort() } == true)
             } finally {
-                instrumentation.runOnMainSync(dictation::cancel)
+                instrumentation.runOnMainSync {
+                    dictation.cancel()
+                    input.close()
+                }
                 microphone.close()
             }
         }

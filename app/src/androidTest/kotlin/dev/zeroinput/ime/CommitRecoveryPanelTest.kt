@@ -30,6 +30,29 @@ import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class CommitRecoveryPanelTest {
+    @Test fun dictationWaitsUntilTheFailedEditIsResolved() = withEditor { panel, controller, editor ->
+        Device.onMain {
+            panel.renderDictationAvailability(true)
+            for (result in listOf(CommitTextResult.REJECTED, CommitTextResult.UNKNOWN)) {
+                assertTrue(panel.dictationSurfaceAvailable)
+                editor.result = result
+                submitHello(controller)
+                assertEquals(result, controller.state.commitFailure)
+                assertFalse(panel.dictationSurfaceAvailable)
+                val pending = controller.state
+                val attempts = editor.attempts
+                assertFalse(controller.commitLocalDictation("听写"))
+                assertSame(pending, controller.state)
+                assertEquals(attempts, editor.attempts)
+                panel.renderDictationAvailability(false)
+                panel.renderDictationAvailability(true)
+                assertFalse(panel.dictationSurfaceAvailable)
+                controller.handle(InputCommand.Backspace)
+                assertTrue(panel.dictationSurfaceAvailable)
+            }
+        }
+    }
+
     @Test fun rejectedCommitRemainsActionableAndRetriesTheOriginalCandidateOnce() = withEditor { panel, controller, editor ->
         editor.result = CommitTextResult.REJECTED
         Device.onMain { submitHello(controller) }

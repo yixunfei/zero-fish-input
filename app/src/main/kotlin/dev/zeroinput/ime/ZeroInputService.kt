@@ -2117,6 +2117,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun beginLocalDictation() {
         val session = activeSession ?: return
+        if (session.controller.state.commitFailure != null) return
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return
         if (!localDictationAllowed() || inputView?.dictationSurfaceAvailable != true || !isDeviceUnlocked() ||
             !isSessionActive(session, connection)) return
@@ -2127,13 +2128,12 @@ class ZeroInputService : InputMethodService() {
         }
         val interaction = interactionSequence
         fun current() = interactionSequence == interaction && isSessionActive(session, connection) && isDeviceUnlocked() &&
-            localDictationAllowed() && inputView?.dictationSurfaceAvailable == true &&
+            session.controller.state.commitFailure == null && localDictationAllowed() && inputView?.dictationSurfaceAvailable == true &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         dictation.begin(::current) { text ->
             if (!current()) return@begin false
             registerInteraction()
-            session.controller.reset()
-            isSessionActive(session, connection) && editorConnection?.commitPanelText(text) == true
+            isSessionActive(session, connection) && session.controller.commitLocalDictation(text)
         }
     }
 

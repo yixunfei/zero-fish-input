@@ -136,6 +136,8 @@ Debug 版在键盘「隐 → 载体 → 自然措辞」提供五言集句、七�
 
 本地听写在同一页单独开启。安装 SenseVoiceSmall 后，在带麦克风图标的空格键上长按，等键盘顶部开始计时再说话。松开后在本机转写，滑出键面或在准备期间松手可取消。首次授予麦克风权限后，请回到输入框重新长按空格键。短按空格键仍可正常输入。可以在模型设置页删除权重，AI 数据清除另外管理对话与凭据。[本地模型范围与来源](docs/adr/0048-optional-local-models.md)
 
+如果还有没打完的拼音或英文单词，听写结果会直接接在后面，中间不加空格。已经选好的字也会保留。取消听写或输入框明确拒绝写入时，你可以继续编辑原来的内容。如果键盘正在等待你处理上一次写入，处理完后就能再次听写。
+
 ## 从源码构建
 
 以下命令从仓库根目录运行，使用 Windows PowerShell。需要 Git、`tar`、Python 3.11+、JDK 17、Android SDK Platform 36、Build Tools 36.0.0、NDK `28.2.13676358` 和 CMake。设置 `JAVA_HOME` 和 `ANDROID_SDK_ROOT`，或在本机 `local.properties` 中配置 `sdk.dir`。Gradle 由仓库 Wrapper 提供。

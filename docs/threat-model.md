@@ -87,6 +87,13 @@ check before decoding. Only the same released hold can proceed. While
 the worker waits for the model and this check, cancellation can still
 clear the captured PCM. The final commit has its own session check.
 
+An unresolved editor commit blocks the microphone gesture and transcript
+delivery. The recognizer receives no typed prefix or editor text. Only the
+current input session joins its own unfinished input to the nonblank transcript
+of at most 4,096 UTF-16 units. The combined edit bypasses personalization,
+ranking and automatic announcements. A rejected edit retains only the original
+composition. An uncertain result never creates a retry containing speech.
+
 An independent worker checks Android memory pressure during capture,
 loading and recognition. It receives no audio or editor data. A positive
 check on the same active hold cancels recording or inference and prevents

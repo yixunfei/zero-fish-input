@@ -47,6 +47,11 @@ interface EditorConnection {
     fun sendEnterKey()
 }
 
+/** Direct panel edits never feed the editor's prediction, learning or announcement context. */
+interface PanelEditorConnection : EditorConnection {
+    fun commitPanelTextResult(text: String): CommitTextResult
+}
+
 /** A remote adapter can dispatch an edit before it can confirm the change for learning. */
 interface CommitConfirmingEditorConnection : EditorConnection {
     fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit): CommitTextResult

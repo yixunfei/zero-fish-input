@@ -261,8 +261,27 @@ class InputSessionController(
         }
     }
 
-    fun reset() {
-        val cleanup = preeditCleanup()
+    /** Append a local transcript only after the host has revalidated the released hold. */
+    fun commitLocalDictation(transcript: String): Boolean {
+        val editor = connection as? PanelEditorConnection ?: return false
+        val configuration = evaluatedFor ?: return false
+        if (pendingCommit != null || !privacyPolicy.allowsLocalDictation(editorInfo, configuration) ||
+            transcript.length > 4096 || transcript.isBlank()) return false
+        val before = state
+        val prefix = if (before.snapshot.isComposing) fallbackComposition(before.snapshot) else ""
+        // Android replaces our composing span in this one edit. Clearing it first
+        // would lose the user's typing even on an explicit rejection.
+        val result = editor.commitPanelTextResult(prefix + transcript)
+        if (state === before && result != CommitTextResult.REJECTED) {
+            // Never clear an accepted replacement, or replay an uncertain transcript.
+            reset(PreeditCleanup.NONE)
+        }
+        return result == CommitTextResult.ACCEPTED
+    }
+
+    fun reset() = reset(preeditCleanup())
+
+    private fun reset(cleanup: PreeditCleanup) {
         pendingCommit = null
         associations.clear()
         candidateWindow.clear()
@@ -422,6 +441,7 @@ class InputSessionController(
 
     override fun close() {
         val cleanup = preeditCleanup()
+        evaluatedFor = null
         closeEngine()
         routes = emptyList()
         releaseEditor(cleanup)

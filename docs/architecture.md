@@ -1138,6 +1138,14 @@ binds the graph output to a bounded native buffer for one recognition call.
 Decoding reads that buffer directly, avoiding a full score copy into the IME
 heap. IME rendering and editor binding checks stay on the main thread.
 
+After the IME revalidates the released hold, `InputSessionController` joins
+the unfinished input and the transcript without adding a separator. It uses
+the raw spelling unless the user has already selected a segment, in which case
+it keeps the visible composition. `PanelEditorConnection` replaces the composing
+span in a single private edit. An explicit rejection leaves the preedit editable.
+An accepted or uncertain dispatch retires the old composition without sending
+a second edit. A synchronous editor change prevents cleanup of the new session.
+
 The shared executor distinguishes chat, dictation and carrier reservations.
 Only a new chat request may queue behind a cancelled chat. The standalone
 public carrier harness exercises the reservation and operation gate without

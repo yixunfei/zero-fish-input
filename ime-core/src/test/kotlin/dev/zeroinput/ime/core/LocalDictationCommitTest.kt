@@ -1,0 +1,112 @@
+package dev.zeroinput.ime.core
+
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import dev.zeroinput.engine.api.*
+import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
+import org.junit.Assert.*
+import org.junit.Test
+
+class LocalDictationCommitTest {
+    @Test fun onePrivateEditKeepsTypedLettersAndSelectedSegmentsWithoutLearning() {
+        for ((snapshot, expected) in listOf(
+            EngineSnapshot.Empty to "后文",
+            EngineSnapshot("nihao", "ni hao") to "nihao后文",
+            EngineSnapshot("nihao", "你hao", canUndoSelection = true) to "你hao后文",
+        )) {
+            val editor = Editor()
+            controller(editor, snapshot).use { input ->
+                assertTrue(input.commitLocalDictation("后文"))
+                assertTrue(editor.edits == listOf(expected))
+                assertFalse(input.state.snapshot.isComposing)
+                assertFalse(input.state.canReconvert)
+                assertEquals(0, editor.spanChanges)
+                assertEquals(0, editor.learning)
+            }
+        }
+    }
+
+    @Test fun anUncertainEditCannotReplayTheTranscriptOrThePrefix() {
+        val editor = Editor().apply { result = CommitTextResult.UNKNOWN }
+        controller(editor).use { input ->
+            assertFalse(input.commitLocalDictation("后文"))
+            assertFalse(input.state.snapshot.isComposing)
+            assertNull(input.state.commitFailure)
+            input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
+            input.reset()
+            assertEquals(1, editor.edits.size)
+            assertEquals(0, editor.spanChanges)
+            assertEquals(0, editor.learning)
+        }
+    }
+
+    @Test fun synchronousRebindingDoesNotResetTheNewEditor() {
+        val editor = Editor()
+        controller(editor).use { input ->
+            editor.rebind = { input.start(info(), InputLanguage.CHINESE, PrivacyConfiguration()) }
+            assertTrue(input.commitLocalDictation("后文"))
+            assertTrue(input.state.snapshot.isComposing)
+            assertEquals(1, editor.edits.size)
+        }
+    }
+
+    @Test fun invalidResultsClosedSessionsAndRestrictedEditorsCannotDispatch() {
+        val editor = Editor()
+        val input = controller(editor)
+        input.use {
+            assertFalse(input.commitLocalDictation("  "))
+            assertFalse(input.commitLocalDictation("a".repeat(4097)))
+            assertTrue(input.state.snapshot.isComposing)
+            input.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
+            assertFalse(input.commitLocalDictation("后文"))
+            for (restricted in listOf(info().apply { inputType = InputType.TYPE_NULL },
+                info().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD },
+                info().apply { imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING })) {
+                input.start(restricted, InputLanguage.CHINESE, PrivacyConfiguration())
+                assertFalse(input.commitLocalDictation("后文"))
+            }
+            input.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+        }
+        assertFalse(input.commitLocalDictation("后文"))
+        assertTrue(editor.edits.isEmpty())
+    }
+
+    private fun info() = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+
+    private fun controller(editor: Editor, initial: EngineSnapshot = EngineSnapshot("ni", "ni")) =
+        InputSessionController(editor, { Engine(initial) }, editor, learnFromCommittedText = { true }).apply {
+            start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+        }
+
+    private class Engine(override val snapshot: EngineSnapshot) : InputEngine {
+        override val descriptor = EngineDescriptor("fixture", "Fixture", "1", setOf(InputLanguage.CHINESE))
+        override fun start(context: EditorContext) = snapshot
+        override fun handle(key: EngineKey): EngineUpdate = error("Unexpected key")
+        override fun selectCandidate(index: Int): EngineUpdate = error("Unexpected selection")
+        override fun changePage(direction: PageDirection): EngineUpdate = error("Unexpected page")
+        override fun reset() = EngineSnapshot.Empty
+        override fun close() = Unit
+    }
+
+    private class Editor : PanelEditorConnection, PersonalizationStore {
+        var spanChanges = 0
+        var learning = 0
+        var rebind: () -> Unit = {}
+        val edits = mutableListOf<String>()
+        var result = CommitTextResult.ACCEPTED
+        override fun commitPanelTextResult(text: String): CommitTextResult {
+            edits += text
+            rebind()
+            return result
+        }
+        override fun commitText(text: String): Boolean = error("Unexpected ordinary commit")
+        override fun setComposingText(text: String) { spanChanges++ }
+        override fun finishComposingText() { spanChanges++ }
+        override fun deleteBeforeCursor() = error("Unexpected deletion")
+        override fun performEditorAction(actionId: Int) = false
+        override fun sendEnterKey() = error("Unexpected enter")
+        override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
+        override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) { learning++ }
+        override fun recordUse(id: String, learningAllowed: Boolean) { learning++ }
+    }
+}

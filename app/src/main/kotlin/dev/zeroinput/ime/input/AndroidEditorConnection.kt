@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
 import dev.zeroinput.ime.core.CommitConfirmingEditorConnection
 import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.core.PanelEditorConnection
 import dev.zeroinput.ime.core.ReconversionEditorConnection
 
 class AndroidEditorConnection(
@@ -17,7 +18,7 @@ class AndroidEditorConnection(
     private val confirmationGeneration: () -> Long = { 0L },
     private val onTextRejected: () -> Unit = onContextInvalidated,
     private val current: () -> InputConnection?,
-) : CommitConfirmingEditorConnection, ReconversionEditorConnection {
+) : CommitConfirmingEditorConnection, ReconversionEditorConnection, PanelEditorConnection {
     private val selection = EditorSelectionState(initialSelectionStart, initialSelectionEnd)
     private var committedConnection: InputConnection? = null
     private var reopening: EditorSelectionState.CommitRange? = null
@@ -114,7 +115,7 @@ class AndroidEditorConnection(
         commit(text, trackContext = true, onConfirmed = onConfirmed)
 
     /** Track the cursor without forwarding private panel values to ranking or announcements. */
-    fun commitPanelTextResult(text: String): CommitTextResult = commit(text, trackContext = false)
+    override fun commitPanelTextResult(text: String): CommitTextResult = commit(text, trackContext = false)
 
     fun commitPanelText(text: String): Boolean = commitPanelTextResult(text) == CommitTextResult.ACCEPTED
 

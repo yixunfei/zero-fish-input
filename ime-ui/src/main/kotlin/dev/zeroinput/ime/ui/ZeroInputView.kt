@@ -895,7 +895,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun updateSpaceDictation() {
-        val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive
+        val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive && commitRecoveryState == null
         keyboard.spaceDictation = if (visible) dictationTouch else null
         if (!visible) renderDictationProgress(null)
     }
