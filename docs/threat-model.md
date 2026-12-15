@@ -1398,6 +1398,11 @@ the verified installed manifest under the installer lock before changing state.
 Registry writes confirm the atomic rename before emitting a revision or
 collecting blobs. A malformed resource registry makes all packs unavailable
 until the user explicitly enables a bundled pack or reinstalls verified data.
+Language-pack imports reject zero-progress reads and invalid byte counts.
+The picker stream and ZIP must close successfully before activation.
+Copying and extraction check interruption between reads and the installer
+checks again before replacing the directory. An in-flight provider read may
+still block until the provider returns. A failed import never retries itself.
 Language-pack recovery restores a moved prior version if activation was
 interrupted, revalidates it on scan, and discards orphaned staging data.
 Imported display names reject controls and directional formatting.

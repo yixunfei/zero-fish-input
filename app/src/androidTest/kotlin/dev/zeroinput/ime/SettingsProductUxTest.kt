@@ -1,6 +1,10 @@
 package dev.zeroinput.ime
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.app.LocaleManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
@@ -136,6 +140,62 @@ class SettingsProductUxTest {
         }
     }
 
+    @Test fun pickerReplacementStaysDisabledUntilTheNewSwitchIsEnabled() {
+        val version = "picker-${java.util.UUID.randomUUID()}"
+        val original = install(version)
+        val source = File.createTempFile("public-pack-", ".zip", Device.context.cacheDir)
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+            }
+        }
+        Device.instrumentation.addMonitor(monitor)
+        try {
+            assertTrue(graph.languagePacks.setEnabled(original, false))
+            graph.refreshLanguagePacks()
+            val label = "Picker fixture"
+            source.writeBytes(archive(version, label, "更新词"))
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    screen(activity).navigateTo(SettingsCategory.DICTIONARIES)
+                    val button = descendants(activity.window.decorView).filterIsInstance<TextView>()
+                        .single { it.text == activity.getString(R.string.setting_import_pack) }
+                    assertTrue(button.performClick())
+                }
+                Device.await("The picker replacement must remain disabled") {
+                    graph.installedLanguagePacks().any {
+                        it.key == original.key && it.manifest.displayName == label && !it.enabled
+                    }
+                }
+                assertFalse(graph.languagePackRegistry.contains(original.key))
+                Device.await("Settings must display the disabled replacement") {
+                    var ready = false
+                    scenario.onActivity { activity ->
+                        ready = descendants(activity.window.decorView).filterIsInstance<MaterialSwitch>()
+                            .any { it.text == label && !it.isChecked }
+                    }
+                    ready
+                }
+                scenario.onActivity { activity ->
+                    descendants(activity.window.decorView).filterIsInstance<MaterialSwitch>()
+                        .single { it.text == label }.performClick()
+                }
+                Device.await("The updated pack must become available") { graph.languagePackRegistry.contains(original.key) }
+                checkNotNull(graph.languagePackRegistry.create(original.key)).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    "nihao".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    assertTrue(engine.snapshot.candidates.single().text == "更新词")
+                }
+            }
+        } finally {
+            Device.instrumentation.removeMonitor(monitor)
+            source.delete()
+            graph.languagePacks.removeByKey(original.key)
+            graph.refreshLanguagePacks()
+        }
+    }
+
     @Test fun displayedSwitchCannotDisableAPackReplacedBeforeTheClick() {
         val original = install("toggle")
         var installed = original
@@ -231,8 +291,11 @@ class SettingsProductUxTest {
         return try { read(ciphertext) } finally { ciphertext.fill(0) }
     }
 
-    private fun install(version: String, displayName: String = "Public UX fixture"): InstalledLanguagePack {
-        val dictionary = "nihao\t试验词\n".toByteArray()
+    private fun install(version: String, displayName: String = "Public UX fixture"): InstalledLanguagePack =
+        archive(version, displayName, "试验词").inputStream().use(graph.languagePacks::install)
+
+    private fun archive(version: String, displayName: String, value: String): ByteArray {
+        val dictionary = "nihao\t$value\n".toByteArray()
         val digest = MessageDigest.getInstance("SHA-256").digest(dictionary).joinToString("") { "%02x".format(it) }
         val manifest = """{"formatVersion":1,"id":"product-ux-fixture","displayName":"$displayName",
             "languageTag":"zh","version":"$version","engineId":"fixture",
@@ -246,6 +309,6 @@ class SettingsProductUxTest {
             zip.write(dictionary)
             zip.closeEntry()
         }
-        return output.toByteArray().inputStream().use(graph.languagePacks::install)
+        return output.toByteArray()
     }
 }

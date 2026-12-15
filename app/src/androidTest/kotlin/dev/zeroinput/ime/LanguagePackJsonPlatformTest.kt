@@ -128,6 +128,47 @@ class LanguagePackJsonPlatformTest {
         override fun sendEnterKey() = Unit
     }
 
+    @Test fun stalledOrInterruptedImportKeepsTheOriginalDictionaryUsable() = withInstaller { installer ->
+        val original = install(installer, manifest())
+        val data = "ni\t妮\n".toByteArray()
+        val bytes = archive(manifest(data), data)
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            val revision = registry.revision(original.key)
+            for (interrupt in listOf(false, true)) {
+                val source = object : java.io.ByteArrayInputStream(bytes) {
+                    var reads = 0
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        check(++reads == 1) { "Read again after import stopped" }
+                        if (!interrupt) return 0
+                        Thread.currentThread().interrupt()
+                        return super.read(buffer, offset, minOf(length, 8))
+                    }
+                }
+                if (interrupt) {
+                    try {
+                        assertThrows(java.util.concurrent.CancellationException::class.java) { installer.install(source) }
+                        assertTrue(Thread.currentThread().isInterrupted)
+                    } finally { Thread.interrupted() }
+                } else {
+                    assertThrows(java.io.IOException::class.java) { installer.install(source) }
+                }
+                assertEquals(1, source.reads)
+                assertTrue(installer.installedSnapshot() == listOf(original))
+                registry.refresh()
+                assertEquals(revision, registry.revision(original.key))
+                checkNotNull(registry.create(original.key)).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    "ni".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    assertTrue(engine.snapshot.candidates.single().text == "你")
+                }
+            }
+            bytes.inputStream().use(installer::install)
+            registry.refresh()
+            assertTrue(registry.revision(original.key) > revision)
+        }
+    }
+
     @Test fun queuedToggleCannotDisableAReplacementWithTheSameKey() = withInstaller { installer ->
         val displayed = install(installer, manifest())
         val replacement = install(installer, manifest().replace("Fixture", "Replacement"))
