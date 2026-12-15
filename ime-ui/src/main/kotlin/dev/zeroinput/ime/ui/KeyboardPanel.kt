@@ -139,6 +139,12 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.actionMasked == MotionEvent.ACTION_UP) {
             touchRevision = -1L
         }
+        if (event.isCancelledRelease) {
+            symbolSwipeActive = false
+            glide.cancel()
+            cancelChildTouches(event)
+            return true
+        }
         if (page == KeyboardPage.SYMBOLS || page == KeyboardPage.MORE_SYMBOLS) {
             if (event.pointerCount > 1) {
                 cancelPendingGestures()
@@ -156,9 +162,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                     if (!symbolSwipeActive && kotlin.math.abs(dx) > dp(24) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f) {
                         symbolSwipeActive = true
                         cancelKeyGestures()
-                        val cancel = MotionEvent.obtain(event)
-                        try { cancel.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(cancel) }
-                        finally { cancel.recycle() }
+                        cancelChildTouches(event)
                     }
                     if (symbolSwipeActive) return true
                 }
@@ -175,15 +179,19 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             }
         }
         if (glide.touch(event)) {
-            if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-                val cancel = MotionEvent.obtain(event)
-                try { cancel.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(cancel) }
-                finally { cancel.recycle() }
-            }
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) cancelChildTouches(event)
             return true
         }
         if (revision != gestureRevision) return true
         return super.dispatchTouchEvent(event)
+    }
+
+    private fun cancelChildTouches(event: MotionEvent) {
+        val cancel = MotionEvent.obtainNoHistory(event)
+        try {
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+        } finally { cancel.recycle() }
     }
 
     internal fun disarmSpaceDictation() {
@@ -590,17 +598,32 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         }
     }
 
-    fun cancelPendingGestures() {
-        gestureRevision++
-        symbolSwipeActive = false
-        cancelKeyGestures()
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelTouchStream()
+        super.onWindowFocusChanged(hasWindowFocus)
     }
 
-    private fun cancelKeyGestures() {
-        symbolGroupsPopup?.dismiss()
-        symbolGroupsPopup = null
-        alternativesPopup?.dismiss()
-        alternativesPopup = null
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelTouchStream()
+    }
+
+    fun cancelPendingGestures() = cancelTouchStream(dismissPopups = true)
+
+    // A long-press popup can take window focus while its choices are still valid.
+    private fun cancelTouchStream(dismissPopups: Boolean = false) {
+        gestureRevision++
+        symbolSwipeActive = false
+        cancelKeyGestures(dismissPopups)
+    }
+
+    private fun cancelKeyGestures(dismissPopups: Boolean = true) {
+        if (dismissPopups) {
+            symbolGroupsPopup?.dismiss()
+            symbolGroupsPopup = null
+            alternativesPopup?.dismiss()
+            alternativesPopup = null
+        }
         glide.cancel()
         backspaceRepeater?.cancel()
         keys.forEach { it.cancelTouch() }

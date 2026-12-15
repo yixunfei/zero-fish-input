@@ -984,8 +984,12 @@ word still adds a space. A rejected word stops the following symbol.
 
 Keyboard rows allocate cumulative pixel boundaries across the full available
 width. Rectangular keys dispatch on release in the current event, support
-independent pointers and cancel when a gesture leaves the target. Input remains
-synchronous through ime-core; public-fixture instrumentation measures key
+independent pointers and cancel when a gesture leaves the target. Keys check
+up to 32 historical samples per event and cancel on larger batches. Android
+can flag a single pointer's release as cancelled while another key still
+receives movement. The panel cancels the entire gesture on window focus
+loss or a framework request to cancel pending input. Input remains
+synchronous through ime-core. Public-fixture instrumentation measures key
 dispatch, editor updates and the next frame separately.
 
 ## Keyboard appearance and editor actions

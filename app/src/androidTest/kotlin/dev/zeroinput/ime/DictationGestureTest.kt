@@ -89,6 +89,18 @@ class DictationGestureTest {
         }
     }
 
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledReleaseDiscardsRecordingAndAllowsANewHold() = withKeyboard {
+        hold()
+        main {
+            up(MotionEvent.FLAG_CANCELED)
+            assertEquals(listOf(false), endings)
+            assertTrue(keys.isEmpty())
+        }
+        hold()
+        main { up(); assertEquals(listOf(false, true), endings) }
+    }
+
     @Test fun focusLossCancelsOnceAndFreshTapsAndHoldsStillWork() = withKeyboard {
         hold()
         main {
@@ -133,7 +145,14 @@ class DictationGestureTest {
             assertEquals(!onHeader, key.isPressed)
         }
 
-        fun up() = send(MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0))
+        fun up(flags: Int = 0) {
+            val pointer = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val coordinates = MotionEvent.PointerCoords().apply { x = this@Gesture.x; y = this@Gesture.y }
+            send(MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, 1,
+                arrayOf(pointer), arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0,
+                InputDevice.SOURCE_TOUCHSCREEN, flags))
+        }
+
         fun cancel() = send(MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, x, y, 0))
 
         fun hold() {

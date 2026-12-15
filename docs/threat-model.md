@@ -603,9 +603,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   disabled abbreviation/fuzzy behavior, delayed old configurations, and a live
   session preventing deployment.
 - Candidate clicks carry their original binding generation. Removed views release
-  candidate text. Backspace timers stop on release, cancellation, panel changes,
-  privacy changes, input-view closure and session end. Clearing composition cannot
-  continue into committed editor text during the same hold.
+  candidate text. Backspace timers stop on release, cancellation, focus loss,
+  panel changes, privacy changes, input-view closure and session end. A move
+  outside the key stops deletion even if the finger returns in the same batch.
+  A cancelled release cannot submit dictation or trigger a final deletion.
+  A hold that clears composition cannot also delete committed editor text.
 - Performance instrumentation is device-test-only and uses fixed public fixtures.
   Reports contain durations and sample counts, never editor text or personal data.
 - Engine selection and Chinese layout are included in preparation identity.

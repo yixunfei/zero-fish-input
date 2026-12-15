@@ -74,6 +74,101 @@ class KeyboardTouchTest {
         assertTrue(actions.isEmpty())
     }
 
+    @Test fun batchedExcursionsAndOversizedMovesCancelLettersAndBackspace() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        val letter = (panel.getChildAt(0) as ViewGroup).getChildAt(0)
+        for (key in listOf(letter, panel.key(imeUiR.string.key_backspace))) {
+            for (samples in listOf(1, 33)) {
+                val now = SystemClock.uptimeMillis()
+                pointers(key, MotionEvent.ACTION_DOWN, listOf(0 to 5f), 5f)
+                val firstX = if (samples == 1) -key.width.toFloat() else 5f
+                val move = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, firstX, 5f, 0)
+                try {
+                    repeat(samples) { move.addBatch(now + it + 1, 5f, 5f, 1f, 1f, 0) }
+                    key.dispatchTouchEvent(move)
+                    assertFalse(key.isPressed)
+                } finally { move.recycle() }
+                pointers(key, MotionEvent.ACTION_UP, listOf(0 to 5f), 5f)
+                assertTrue(actions.isEmpty())
+            }
+            tap(key, 5f, 5f)
+            assertEquals(1, actions.size)
+            actions.clear()
+        }
+    }
+
+    @Test fun focusLossAndPlatformCancellationRetirePendingKeys() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        val letter = (panel.getChildAt(0) as ViewGroup).getChildAt(0)
+        for (key in listOf(letter, panel.key(imeUiR.string.key_backspace))) {
+            for (loseFocus in listOf(false, true)) {
+                pointers(key, MotionEvent.ACTION_DOWN, listOf(0 to 5f), 5f)
+                assertTrue(key.isPressed)
+                if (loseFocus) {
+                    panel.onWindowFocusChanged(false)
+                    panel.onWindowFocusChanged(true)
+                } else panel.cancelPendingInputEvents()
+                assertFalse(key.isPressed)
+                pointers(key, MotionEvent.ACTION_UP, listOf(0 to 5f), 5f)
+                assertTrue(actions.isEmpty())
+            }
+        }
+        tap(letter, 5f, 5f)
+        assertEquals(listOf(KeyboardAction.Text("q")), actions)
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledPointerCannotTypeAndDoesNotCancelAnotherFinger() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        val y = panel.getChildAt(0).height / 2f
+        val first = 0 to panel.width * 0.05f
+        val second = 1 to panel.width * 0.15f
+        pointers(panel, MotionEvent.ACTION_DOWN, listOf(first), y)
+        pointers(panel, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            listOf(first, second), y)
+        pointers(panel, MotionEvent.ACTION_POINTER_UP, listOf(first, second), y, MotionEvent.FLAG_CANCELED)
+        pointers(panel, MotionEvent.ACTION_UP, listOf(second), y)
+        assertEquals(listOf(KeyboardAction.Text("w")), actions)
+        val backspace = panel.key(imeUiR.string.key_backspace)
+        for (key in listOf(panel, backspace)) {
+            pointers(key, MotionEvent.ACTION_DOWN, listOf(first), y)
+            pointers(key, MotionEvent.ACTION_UP, listOf(first), y, MotionEvent.FLAG_CANCELED)
+        }
+        assertEquals(listOf(KeyboardAction.Text("w")), actions)
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledReleaseCannotRecognizeGlideOrTurnSymbolPage() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        panel.configureGlide(GlideLayout.PINYIN_QWERTY)
+        var requests = 0
+        panel.onGlideRequest = { _, _ -> requests++ }
+        fun swipe(flags: Int) {
+            val y = panel.getChildAt(0).height / 2f
+            pointers(panel, MotionEvent.ACTION_DOWN, listOf(0 to panel.width * 0.85f), y)
+            pointers(panel, MotionEvent.ACTION_MOVE, listOf(0 to panel.width * 0.35f), y)
+            pointers(panel, MotionEvent.ACTION_UP, listOf(0 to panel.width * 0.15f), y, flags)
+        }
+        swipe(MotionEvent.FLAG_CANCELED)
+        assertEquals(0, requests)
+        swipe(0)
+        assertEquals(1, requests)
+        panel.key(imeUiR.string.key_symbols).performClick()
+        measure(panel)
+        var changes = 0
+        panel.onPageChanged = { changes++ }
+        swipe(MotionEvent.FLAG_CANCELED)
+        assertEquals(0, changes)
+        swipe(0)
+        assertEquals(1, changes)
+    }
+
     @Test fun editorRestartDropsBothPendingAndActiveSymbolSwipes() = onMain {
         val panel = panel(ChineseKeyboardLayout.FULL)
         assertTrue(panel.key(imeUiR.string.key_symbols).performClick())
@@ -174,12 +269,12 @@ class KeyboardTouchTest {
         pointers(panel, MotionEvent.ACTION_UP, listOf(0 to x), y)
     }
 
-    private fun pointers(panel: View, action: Int, points: List<Pair<Int, Float>>, y: Float) {
+    private fun pointers(panel: View, action: Int, points: List<Pair<Int, Float>>, y: Float, flags: Int = 0) {
         val properties = points.map { (id, _) -> MotionEvent.PointerProperties().apply { this.id = id; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val coordinates = points.map { (_, x) -> MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f } }
         val now = SystemClock.uptimeMillis()
         MotionEvent.obtain(now, now, action, points.size, properties.toTypedArray(), coordinates.toTypedArray(),
-            0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0).also {
+            0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, flags).also {
             panel.dispatchTouchEvent(it)
             it.recycle()
         }

@@ -5,8 +5,25 @@ import android.graphics.drawable.StateListDrawable
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatTextView
+
+// A split pointer-up can also reach other keys as MOVE with the same flags.
+internal val MotionEvent.isCancelledRelease: Boolean
+    get() = actionMasked == MotionEvent.ACTION_UP && android.os.Build.VERSION.SDK_INT >= 33 &&
+        flags and MotionEvent.FLAG_CANCELED != 0
+
+internal fun View.stayedOnKey(event: MotionEvent, slop: Int = 0): Boolean {
+    fun inside(x: Float, y: Float) = x >= -slop && y >= -slop && x < width + slop && y < height + slop
+
+    // A batched move can leave and return between frames. Bound work per event.
+    if (event.isCancelledRelease || event.historySize > 32 || !inside(event.x, event.y)) return false
+    for (i in 0 until event.historySize) {
+        if (!inside(event.getHistoricalX(i), event.getHistoricalY(i))) return false
+    }
+    return true
+}
 
 /** Immediate, rectangular touch target; Android splits different pointers between keys. */
 internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : AppCompatTextView(context, attrs) {
@@ -98,10 +115,10 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
                 gestureAction = action
                 if (isLongClickable || dictation != null) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> if (!inside(event) || dictation != null && !stayedOnKey(event)) cancelTouch()
+            MotionEvent.ACTION_MOVE -> if (!stayedOnKey(event, if (dictation != null) 0 else touchSlop)) cancelTouch()
             MotionEvent.ACTION_POINTER_DOWN -> disarmVoice()
             MotionEvent.ACTION_UP -> {
-                val click = holding && !longPressed && inside(event)
+                val click = holding && !longPressed && stayedOnKey(event, touchSlop)
                 holding = false
                 isPressed = false
                 removeCallbacks(longPress)
@@ -114,18 +131,6 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
         }
         return true
     }
-
-    private fun stayedOnKey(event: MotionEvent): Boolean {
-        // A batched move can leave the key and return before the next frame.
-        // Cancel if the entire path cannot be checked within the input budget.
-        if (event.historySize > 32 || !onKey(event.x, event.y)) return false
-        for (i in 0 until event.historySize) {
-            if (!onKey(event.getHistoricalX(i), event.getHistoricalY(i))) return false
-        }
-        return true
-    }
-
-    private fun onKey(x: Float, y: Float) = x >= 0 && y >= 0 && x < width && y < height
 
     fun disarmVoice() {
         if (dictation != null) removeCallbacks(longPress)
@@ -162,9 +167,6 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
     override fun onDetachedFromWindow() { cancelTouch(); super.onDetachedFromWindow() }
 
     override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
-
-    private fun inside(event: MotionEvent): Boolean = event.x >= -touchSlop && event.y >= -touchSlop &&
-        event.x < width + touchSlop && event.y < height + touchSlop
 
     private fun tile(color: Int, line: Int, radius: Float, inset: Int, appearance: KeyboardAppearance, pressed: Boolean) =
         KeyboardKeyDrawable(color, line, radius, inset, appearance.material, appearance.borders, pressed,

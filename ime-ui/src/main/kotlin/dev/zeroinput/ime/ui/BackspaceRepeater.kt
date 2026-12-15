@@ -43,9 +43,6 @@ internal class BackspaceRepeater(
         return !clearComposition() && revision == current
     }
 
-    private fun inside(view: View, event: MotionEvent) =
-        event.x >= 0 && event.y >= 0 && event.x < view.width && event.y < view.height
-
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -55,9 +52,9 @@ internal class BackspaceRepeater(
                 view.isPressed = true
                 handler.postDelayed(start, ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> if (!inside(view, event)) cancel()
+            MotionEvent.ACTION_MOVE -> if (!view.stayedOnKey(event)) cancel()
             MotionEvent.ACTION_UP -> {
-                val click = holding && !longPressed && inside(view, event)
+                val click = holding && !longPressed && view.stayedOnKey(event)
                 cancel()
                 if (click) view.performClick()
             }

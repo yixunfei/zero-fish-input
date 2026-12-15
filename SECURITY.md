@@ -9,6 +9,8 @@ learning request and stops any remaining steps of that key press.
 
 Local dictation requires a continuous single-finger hold on Space. Sliding
 off the key or touching the keyboard with another finger cancels the hold.
+If the keyboard loses window focus or Android cancels the touch, the
+keyboard discards the recording.
 The keyboard also checks the current editor, screen lock and microphone
 permission on each recording timer update. If a check fails, it discards
 the recording even if the finger stays on Space.
