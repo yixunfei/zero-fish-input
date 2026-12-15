@@ -112,6 +112,9 @@ current input session joins its own unfinished input to the nonblank transcript
 of at most 4,096 UTF-16 units. The combined edit bypasses personalization,
 ranking and automatic announcements. A rejected edit retains only the original
 composition. An uncertain result never creates a retry containing speech.
+Starting the edit also revokes earlier learning callbacks. A candidate
+refresh during dispatch cannot keep the typed prefix active after an
+accepted or uncertain write, which would duplicate it on the next key.
 
 An independent worker checks Android memory pressure during capture,
 loading and recognition. It receives no audio or editor data. A positive

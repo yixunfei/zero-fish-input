@@ -17,6 +17,8 @@ the recording even if the finger stays on Space.
 The keyboard appends the transcript to unfinished typing in the active
 input session. The recognizer receives no typed text. The keyboard delivers
 the combined edit once, without learning it or replaying an uncertain write.
+Starting this edit cancels pending learning from an earlier selection,
+even when the editor rejects the combined text.
 Resolve any pending editor commit before starting another recording.
 
 Private dictionary learning rechecks the session before encrypted publication. Session revocation drops the full private indexes. Deletion expires earlier management saves and both import and export approvals. A failed deletion blocks learning until a successful retry. Closing the worker cancels an unstarted deletion and releases its waiter. Sensitive-editor backspace uses a host key event. General AI configuration reads expose credential presence only.

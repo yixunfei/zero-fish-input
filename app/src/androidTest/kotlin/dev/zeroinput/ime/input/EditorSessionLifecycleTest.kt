@@ -56,6 +56,37 @@ class EditorSessionLifecycleTest {
         }
     }
 
+    @Test fun refreshingCandidatesDuringDictationDoesNotRepeatThePrefixOnTheNextKey() {
+        for (language in InputLanguage.entries) {
+            for (loseReply in listOf(false, true)) {
+                var refresh: (() -> Unit)? = null
+                var writes = 0
+                withEditor(2, 2, wrap = { connection ->
+                    object : InputConnectionWrapper(connection, false) {
+                        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                            writes++
+                            val accepted = super.commitText(text, newCursorPosition)
+                            refresh?.invoke()
+                            if (loseReply) throw IllegalStateException("Reply unavailable")
+                            return accepted
+                        }
+                    }
+                }) { editor, _, _, input ->
+                    input.setLanguage(language)
+                    val raw = if (language == InputLanguage.CHINESE) "ni" else "Hel"
+                    raw.forEach { input.handle(InputCommand.Text(it.toString())) }
+                    refresh = input::refreshPersonalization
+                    assertEquals(!loseReply, input.commitLocalDictation("听写"))
+                    input.handle(InputCommand.Text("m"))
+                    assertTrue(editor.text.toString() == "前缀${raw}听写m选中词后缀")
+                    assertEquals(4 + raw.length, BaseInputConnection.getComposingSpanStart(editor.text))
+                    assertTrue(input.state.snapshot.rawInput == "m")
+                    assertEquals(1, writes)
+                }
+            }
+        }
+    }
+
     @Test fun resettingAndClosingAnIdleSessionPreservesTheSelection() =
         checkSelection { input, _ -> input.reset() }
 

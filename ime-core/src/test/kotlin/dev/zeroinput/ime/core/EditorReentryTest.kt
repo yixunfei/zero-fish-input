@@ -50,14 +50,15 @@ class EditorReentryTest {
     }
 
     @Test fun delayedLearningRequiresTheSameEditButAllowsCandidateRefresh() {
-        for (invalidate in listOf("refresh", "restart", "key", "privacy", "close")) {
-            val editor = object : Editor(), CommitConfirmingEditorConnection {
+        for (invalidate in listOf("refresh", "restart", "key", "dictation", "privacy", "close")) {
+            val editor = object : Editor(), CommitConfirmingEditorConnection, PanelEditorConnection {
                 var confirmation: (() -> Unit)? = null
                 override fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit): CommitTextResult {
                     confirmation = onConfirmed
                     return commitTextResult(text)
                 }
                 override fun cancelPendingEditorWork() = Unit
+                override fun commitPanelTextResult(text: String) = CommitTextResult.REJECTED
             }
             input(editor).use { controller ->
                 controller.handle(InputCommand.Text("ni"))
@@ -69,6 +70,7 @@ class EditorReentryTest {
                     "refresh" -> controller.refreshPersonalization()
                     "restart" -> restartWithNewInput(controller)
                     "key" -> controller.handle(InputCommand.Text("ma"))
+                    "dictation" -> assertFalse(controller.commitLocalDictation("后文"))
                     "privacy" -> controller.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
                     "close" -> controller.close()
                 }

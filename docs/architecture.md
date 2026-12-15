@@ -1266,7 +1266,9 @@ the raw spelling unless the user has already selected a segment, in which case
 it keeps the visible composition. `PanelEditorConnection` replaces the composing
 span in a single private edit. An explicit rejection leaves the preedit editable.
 An accepted or uncertain dispatch retires the old composition without sending
-a second edit. A synchronous editor change prevents cleanup of the new session.
+a second edit. The controller checks the edit revision after dispatch.
+Refreshing candidates leaves that revision intact. A new edit or session
+advances it and keeps the earlier cleanup from resetting the new input.
 
 The shared executor distinguishes chat, dictation and carrier reservations.
 Only a new chat request may queue behind a cancelled chat. The standalone

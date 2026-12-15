@@ -26,6 +26,26 @@ class LocalDictationCommitTest {
         }
     }
 
+    @Test fun candidateRefreshDuringDictationKeepsThePrefixOnlyOnExplicitRejection() {
+        for (outcome in CommitTextResult.entries) {
+            val editor = Editor().apply { result = outcome }
+            controller(editor).use { input ->
+                editor.duringCommit = {
+                    val before = input.state
+                    input.refreshPersonalization()
+                    assertNotSame(before, input.state)
+                }
+                assertEquals(outcome == CommitTextResult.ACCEPTED, input.commitLocalDictation("后文"))
+                assertEquals(outcome == CommitTextResult.REJECTED, input.state.snapshot.isComposing)
+                assertNull(input.state.commitFailure)
+                input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
+                assertTrue(editor.edits == listOf("ni后文"))
+                assertEquals(0, editor.spanChanges)
+                assertEquals(0, editor.learning)
+            }
+        }
+    }
+
     @Test fun anUncertainEditCannotReplayTheTranscriptOrThePrefix() {
         val editor = Editor().apply { result = CommitTextResult.UNKNOWN }
         controller(editor).use { input ->
@@ -43,7 +63,7 @@ class LocalDictationCommitTest {
     @Test fun synchronousRebindingDoesNotResetTheNewEditor() {
         val editor = Editor()
         controller(editor).use { input ->
-            editor.rebind = { input.start(info(), InputLanguage.CHINESE, PrivacyConfiguration()) }
+            editor.duringCommit = { input.start(info(), InputLanguage.CHINESE, PrivacyConfiguration()) }
             assertTrue(input.commitLocalDictation("后文"))
             assertTrue(input.state.snapshot.isComposing)
             assertEquals(1, editor.edits.size)
@@ -91,12 +111,12 @@ class LocalDictationCommitTest {
     private class Editor : PanelEditorConnection, PersonalizationStore {
         var spanChanges = 0
         var learning = 0
-        var rebind: () -> Unit = {}
+        var duringCommit: () -> Unit = {}
         val edits = mutableListOf<String>()
         var result = CommitTextResult.ACCEPTED
         override fun commitPanelTextResult(text: String): CommitTextResult {
             edits += text
-            rebind()
+            duringCommit()
             return result
         }
         override fun commitText(text: String): Boolean = error("Unexpected ordinary commit")

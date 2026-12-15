@@ -277,13 +277,15 @@ class InputSessionController(
         val configuration = evaluatedFor ?: return false
         if (pendingCommit != null || !privacyPolicy.allowsLocalDictation(editorInfo, configuration) ||
             transcript.length > 4096 || transcript.isBlank()) return false
-        val before = state
-        val prefix = if (before.snapshot.isComposing) fallbackComposition(before.snapshot) else ""
+        val before = state.snapshot
+        val prefix = if (before.isComposing) fallbackComposition(before) else ""
+        val revision = ++editRevision
         // Android replaces our composing span in this one edit. Clearing it first
         // would lose the user's typing even on an explicit rejection.
         val result = editor.commitPanelTextResult(prefix + transcript)
-        if (state === before && result != CommitTextResult.REJECTED) {
-            // Never clear an accepted replacement, or replay an uncertain transcript.
+        if (revision == editRevision && result != CommitTextResult.REJECTED) {
+            // A candidate refresh can replace state during dispatch without starting a new edit.
+            // Retire the prefix without touching the editor, even when its reply was lost.
             reset(PreeditCleanup.NONE)
         }
         return result == CommitTextResult.ACCEPTED
