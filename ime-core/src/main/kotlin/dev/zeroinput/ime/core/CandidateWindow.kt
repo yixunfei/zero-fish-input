@@ -9,7 +9,14 @@ import java.util.TreeMap
 
 /** Bounded browsing history; selection restores and verifies the engine's original page. */
 internal class CandidateWindow {
-    data class Route(val page: Int, val index: Int, val id: String, val text: String)
+    data class Route(val page: Int, val index: Int, val original: Candidate) {
+        // A page-local ID can be reused for the same text with another reading.
+        // Ranking scores and display notes do not affect what selection consumes.
+        fun matches(candidate: Candidate?): Boolean =
+            candidate != null && candidate.id == original.id && candidate.text == original.text &&
+                candidate.input == original.input && candidate.kind == original.kind &&
+                candidate.pinyinMatch == original.pinyinMatch
+    }
     private val pages = TreeMap<Int, EngineSnapshot>()
     private var cursor = 0
     private var routes = emptyMap<String, Route>()
@@ -38,7 +45,7 @@ internal class CandidateWindow {
     fun snapshot(current: EngineSnapshot): EngineSnapshot {
         if (pages.isEmpty()) {
             routes = current.candidates.mapIndexed { index, candidate ->
-                candidate.id to Route(cursor, index, candidate.id, candidate.text)
+                candidate.id to Route(cursor, index, candidate)
             }.toMap()
             return current
         }
@@ -48,7 +55,7 @@ internal class CandidateWindow {
             // Preserve initial-page identities when browsing appends rows.
             val id = if (page == 0) candidate.id else "page:$page:$index:${candidate.id}"
             visible += candidate.copy(id = id)
-            updatedRoutes[id] = Route(page, index, candidate.id, candidate.text)
+            updatedRoutes[id] = Route(page, index, candidate)
         }
         routes = updatedRoutes
         return current.copy(candidates = visible, highlightedIndex = 0,
@@ -61,7 +68,8 @@ internal class CandidateWindow {
     fun select(engine: InputEngine, route: Route, current: EngineSnapshot, beforeSymbol: Boolean = false): EngineUpdate {
         val moved = moveTo(engine, route.page, current)
         val candidate = moved.snapshot.candidates.getOrNull(route.index)
-        if (cursor != route.page || candidate?.id != route.id || candidate.text != route.text) {
+        if (cursor != route.page || moved.snapshot.rawInput != current.rawInput || !route.matches(candidate)) {
+            clear()
             return moved.copy(consumed = false)
         }
         clear()

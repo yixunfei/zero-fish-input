@@ -35,8 +35,55 @@ class CandidateWindowTest {
         }
     }
 
-    private fun browsing(editor: PageEditor, pages: Int) =
-        InputSessionController(editor, { Pages() }, NoOpPersonalizationStore).apply {
+    @Test fun changedInputOnTheLastStepBackCannotCommitAnOldChoice() {
+        val editor = PageEditor()
+        val engine = Pages()
+        browsing(editor, CandidateWindow.MAX_PAGES + 1, engine).use { controller ->
+            val visible = controller.state.snapshot.candidates
+            val index = visible.size - 8
+            engine.changedInput = true
+            controller.handle(InputCommand.SelectCandidate(index, visible[index].id))
+            assertEquals(0, engine.selections)
+            assertTrue(editor.attempts.isEmpty())
+            assertEquals("hao", controller.state.snapshot.rawInput)
+            assertEquals(4, controller.state.snapshot.candidates.size)
+        }
+    }
+
+    @Test fun changedReadingStopsSelectionAndSuffixUntilTheRefreshedRowIsChosen() {
+        for (command in listOf(InputCommand.Space, InputCommand.LiteralText("。"), InputCommand.Text(","),
+            InputCommand.PairedText("（", "）"), InputCommand.SelectCandidate(0, "entry0"))) {
+            val editor = PageEditor()
+            val engine = Pages()
+            browsing(editor, 1, engine).use { controller ->
+                engine.transform = { it.copy(input = "other") }
+                controller.handle(command)
+                assertEquals(0, engine.selections)
+                assertTrue(editor.attempts.isEmpty())
+                val refreshed = controller.state.snapshot.candidates.first()
+                assertEquals("other", refreshed.input)
+                controller.handle(InputCommand.SelectCandidate(0, refreshed.id))
+                assertEquals(listOf(refreshed.text), editor.attempts)
+            }
+        }
+    }
+
+    @Test fun restoredSelectionChecksReadingKindAndMatchedInputButIgnoresRankAndDisplayNotes() {
+        fun restore(transform: (Candidate) -> Candidate): EngineUpdate {
+            val engine = Pages()
+            val window = CandidateWindow()
+            val current = window.changePage(engine, engine.snapshot, PageDirection.NEXT).snapshot
+            val first = window.snapshot(current).candidates.first()
+            engine.transform = transform
+            return window.select(engine, checkNotNull(window.route(first.id)), current)
+        }
+        assertFalse(restore { it.copy(kind = CandidateKind.RELATED_READING) }.consumed)
+        assertFalse(restore { it.copy(pinyinMatch = PinyinCandidateMatch("n", 0, 1, false)) }.consumed)
+        assertEquals("entry0", restore { it.copy(score = 9, comment = "note") }.committedText)
+    }
+
+    private fun browsing(editor: PageEditor, pages: Int, engine: Pages = Pages()) =
+        InputSessionController(editor, { engine }, NoOpPersonalizationStore).apply {
             start(android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
                 InputLanguage.CHINESE, dev.zeroinput.ime.core.privacy.PrivacyConfiguration())
             repeat(pages) { handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT)) }
@@ -184,11 +231,12 @@ class CandidateWindowTest {
         var changed = false
         var formatByPage = false
         var changedInput = false
+        var transform: (Candidate) -> Candidate = { it }
         override val descriptor = EngineDescriptor("fixture", "fixture", "1", setOf(InputLanguage.CHINESE))
         override val snapshot get() = EngineSnapshot(if (changedInput) "hao" else "ni",
             if (formatByPage && page % 2 != 0) "n i" else "ni", List(4) {
             val id = page * 4 + it
-            Candidate("entry$id", if (changed) "changed$id" else "entry$id")
+            transform(Candidate("entry$id", if (changed) "changed$id" else "entry$id"))
         }, hasNextPage = page < 19, hasPreviousPage = page > 0)
         override fun start(context: EditorContext) = reset()
         override fun handle(key: EngineKey) =

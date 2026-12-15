@@ -348,7 +348,7 @@ class InputSessionController(
         if (route is CandidateRoute.Personal) return true
         if (language != InputLanguage.CHINESE || languagePackKey != null) return false
         return route is CandidateRoute.Engine &&
-            route.reference.id != rawEngineSnapshot.candidates.getOrNull(rawEngineSnapshot.highlightedIndex)?.id
+            !route.reference.matches(rawEngineSnapshot.candidates.getOrNull(rawEngineSnapshot.highlightedIndex))
     }
 
     /** Requests private frequency preparation only when this editor may use associations. */
