@@ -649,6 +649,7 @@ class ZeroInputView @JvmOverloads constructor(
     fun cancelPendingGestures() {
         onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
+        if (mode == PanelMode.EMOJI) emoji.cancelPendingGestures()
     }
 
     /** Retire both public bindings and callbacks before replacing the themed view. */
@@ -1078,9 +1079,11 @@ class ZeroInputView @JvmOverloads constructor(
             if (mode == PanelMode.AI) onAiCandidatePageChanged(it) else onCandidatePageChanged(it)
         }
         candidateStrip.onPageChanged = { onCandidatePageChanged(it) }
-        emoji.onEmojiSelected = { onEmojiSelected(it) }
-        emoji.onFavoriteRequested = { entry, selected -> onExpressionFavoriteRequested(entry, selected) }
-        emoji.onManageRequested = { onExpressionManagementRequested(it) }
+        emoji.onEmojiSelected = { if (mode == PanelMode.EMOJI) onEmojiSelected(it) }
+        emoji.onFavoriteRequested = { entry, selected ->
+            if (mode == PanelMode.EMOJI) onExpressionFavoriteRequested(entry, selected)
+        }
+        emoji.onManageRequested = { if (mode == PanelMode.EMOJI) onExpressionManagementRequested(it) }
         emoji.onSearchModeChanged = { searchActive ->
             onCancelHardwareKeys()
             searchCaret = null

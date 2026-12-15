@@ -615,6 +615,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   callbacks unregister on root navigation, view release and window detach.
   Horizontal drags cancel candidate/expression clicks and reject cancelled or
   multi-pointer streams; empty private-expression states do not expose data.
+  Recycled expression cells reject earlier presses. Switching panels cancels
+  pending clicks and invalidates menu callbacks even if the same panel opens
+  again before Android delivers a click.
 - External cursor changes end the visible preedit without reading surrounding
   text, learning its contents or replacing the new selection. Engine/candidate
   state is reset so a later Backspace cannot use the old composing position.

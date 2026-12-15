@@ -13,7 +13,7 @@ import java.lang.ref.WeakReference
 
 /** A recycled row cannot turn a gesture begun on another expression into a selection. */
 internal class ExpressionCellView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : AppCompatTextView(context, attrs) {
-    var bindingRevision = -1L
+    private var bindingRevision = 0L
     private var gestureRevision = -1L
     private var gesturePending = false
     private val clearGesture = Runnable { gesturePending = false }
@@ -24,6 +24,8 @@ internal class ExpressionCellView @JvmOverloads constructor(context: Context, at
     private val artworkBounds = RectF()
 
     fun bindExpression(entry: EmojiEntry?) {
+        // Recycling within a single list can reuse both its revision and the row position.
+        cancelPendingInputEvents()
         artworkRequest?.close()
         artworkRequest = null
         artworkKey = entry?.artworkKey
@@ -31,6 +33,12 @@ internal class ExpressionCellView @JvmOverloads constructor(context: Context, at
         text = if (artworkKey == null) entry?.value.orEmpty() else context.getString(R.string.expression_image_loading)
         if (isAttachedToWindow) requestArtwork()
         invalidate()
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        bindingRevision++
+        isPressed = false
     }
 
     private fun requestArtwork() {
@@ -89,9 +97,9 @@ internal class ExpressionCellView @JvmOverloads constructor(context: Context, at
     }
 
     override fun performClick(): Boolean {
-        val current = !gesturePending || gestureRevision == bindingRevision
+        if (gesturePending && gestureRevision != bindingRevision) return false
         gesturePending = false
-        return current && super.performClick()
+        return super.performClick()
     }
 
     override fun performLongClick(): Boolean =

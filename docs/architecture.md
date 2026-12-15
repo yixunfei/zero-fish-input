@@ -718,7 +718,10 @@ kaomoji subtags and presentation models. It performs no file I/O. The new
 `app/expressions` management surface maps user-data models to UI values;
 `ZeroInputService` gates personal reads and selections with the current editor,
 privacy generation and library revision. UI-only interactions reevaluate privacy.
-Retired adapter bindings clear text and cannot finish an earlier touch gesture.
+Retired adapter bindings clear their text. Rebinding an expression or variant
+cell cancels its previous press, even at the same list position. Leaving the
+panel cancels posted clicks throughout the view hierarchy and dismisses menus.
+Menu requests are checked again after the host reevaluates privacy.
 
 `PersonalExpressionRepository` serializes favorites/custom edits through the
 existing encrypted store port, with a separate Keystore alias and a bounded

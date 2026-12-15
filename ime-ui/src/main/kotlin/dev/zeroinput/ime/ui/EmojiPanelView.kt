@@ -134,9 +134,16 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         refresh()
     }
 
+    internal fun cancelPendingGestures() {
+        browser.cancelSwipe()
+        adapter.dismissMenus()
+        // Include delayed clicks on the search, management and category buttons.
+        cancelPendingInputEvents()
+    }
+
     fun clearSession() {
         queryLabel.renderCaret(null)
-        browser.cancelSwipe()
+        cancelPendingGestures()
         adapter.submit(emptyList(), emptySet(), false)
         state.clearSession()
         refresh()

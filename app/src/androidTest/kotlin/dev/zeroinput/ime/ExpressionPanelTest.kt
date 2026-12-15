@@ -105,6 +105,90 @@ class ExpressionPanelTest {
         assertFalse(selected)
     }
 
+    @Test fun recyclingACellWithinTheSameListRetiresThePreviousPress() = onMain {
+        val panel = EmojiPanelView(context(false, 320))
+        var selections = 0
+        panel.onEmojiSelected = { selections++ }
+        measure(panel, 320, 260)
+        val grid = visible(panel).filterIsInstance<RecyclerView>().single()
+        val holder = checkNotNull(grid.findViewHolderForAdapterPosition(0))
+        @Suppress("UNCHECKED_CAST")
+        val adapter = grid.adapter as RecyclerView.Adapter<RecyclerView.ViewHolder>
+        val cell = holder.itemView
+        val time = SystemClock.uptimeMillis()
+        touch(cell, time, MotionEvent.ACTION_DOWN)
+        adapter.onViewRecycled(holder)
+        adapter.bindViewHolder(holder, 0)
+        assertFalse(cell.performLongClick())
+        cell.performClick()
+        assertEquals(0, selections)
+        touch(cell, time, MotionEvent.ACTION_CANCEL)
+        assertTrue(cell.performClick())
+        assertEquals(1, selections)
+    }
+
+    @Test fun switchingPanelsCancelsPostedEmojiClickEvenWhenImmediatelyReopened() = withEmojiKeyboard { keyboard ->
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            tapFirstEmoji(keyboard)
+            assertEquals(0, selections)
+            keyboard.returnToKeyboard()
+            click(keyboard, UiR.string.expression_smileys)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, selections)
+            tapFirstEmoji(keyboard)
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(1, selections) }
+    }
+
+    @Test fun leavingThePanelRetiresThePendingSearchButtonTap() = withEmojiKeyboard { keyboard ->
+        onMain {
+            val label = keyboard.context.getString(UiR.string.expression_search)
+            tap(visible(keyboard).first { it.contentDescription?.toString() == label })
+            assertFalse(keyboard.isSearchEditing)
+            keyboard.returnToKeyboard()
+            click(keyboard, UiR.string.expression_smileys)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertFalse(keyboard.isSearchEditing)
+            click(keyboard, UiR.string.expression_search)
+            assertTrue(keyboard.isSearchEditing)
+        }
+    }
+
+    private fun withEmojiKeyboard(action: (ZeroInputView) -> Unit) {
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
+        val keyboard = activity.keyboard
+        try {
+            onMain { click(keyboard, UiR.string.expression_smileys) }
+            instrumentation.waitForIdleSync()
+            action(keyboard)
+        } finally { onMain { keyboard.release(); activity.finish() } }
+    }
+
+    private fun tapFirstEmoji(keyboard: ZeroInputView) {
+        val panel = visible(keyboard).filterIsInstance<EmojiPanelView>().single()
+        val grid = visible(panel).filterIsInstance<RecyclerView>().single()
+        tap(checkNotNull(grid.findViewHolderForAdapterPosition(0)).itemView)
+    }
+
+    private fun tap(view: View) {
+        val time = SystemClock.uptimeMillis()
+        touch(view, time, MotionEvent.ACTION_DOWN)
+        touch(view, time, MotionEvent.ACTION_UP)
+    }
+
+    private fun touch(view: View, time: Long, action: Int) {
+        val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, 16f, 16f, 0)
+        try { assertTrue(view.dispatchTouchEvent(event)) } finally { event.recycle() }
+    }
+
     @Test fun searchAndSubtagsKeepTheKeyboardInsideTheMeasuredWindow() {
         for (width in listOf(320, 411, 800)) {
             val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)

@@ -143,6 +143,24 @@ class RgiEmojiTest {
         assertEquals(toned.value, selected)
     }
 
+    @Test fun sessionResetDuringLongPressCannotReopenTheVariantsMenu() = withPanel { panel ->
+        val entry = requireNotNull(EmojiCatalog.find("👍"))
+        var interactions = 0
+        onMain { click(panel, UiR.string.expression_search) }
+        search(panel, entry.value)
+        await { cell(panel, entry)?.text?.isEmpty() == true }
+        onMain {
+            panel.onUserInteraction = { interactions++; panel.clearSession() }
+            assertTrue(requireNotNull(cell(panel, entry)).performLongClick())
+            assertEquals(1, interactions)
+            assertFalse(panel.isSearchActive)
+        }
+        instrumentation.waitForIdleSync()
+        val search = panel.context.getString(UiR.string.expression_search)
+        awaitAccessible { findAccessible(search) != null }
+        assertNull(findAccessible(panel.context.getString(UiR.string.expression_variants)))
+    }
+
     @Test fun sessionResetDismissesVariantMenuAndRejectsAnOldCellClick() = withPanel { panel ->
         val entry = requireNotNull(EmojiCatalog.find("👍"))
         var commits = 0
@@ -206,6 +224,11 @@ class RgiEmojiTest {
                 })
             }
             instrumentation.waitForIdleSync()
+            // A rotation from the launcher can leave accessibility on the previous
+            // window even after the activity's main queue has drained.
+            await { panel.hasWindowFocus() }
+            val search = panel.context.getString(UiR.string.expression_search)
+            awaitAccessible { clickableAccessible(search) != null }
             action(panel)
         } finally { onMain { panel.clearSession(); activity.finish() } }
     }
@@ -220,7 +243,9 @@ class RgiEmojiTest {
             for (index in 0 until node.childCount) node.getChild(index)?.let { find(it)?.let { found -> return found } }
             return null
         }
-        return instrumentation.uiAutomation.rootInActiveWindow?.let(::find)
+        val automation = instrumentation.uiAutomation
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) automation.clearCache()
+        return automation.rootInActiveWindow?.let(::find)
     }
 
     private fun clickableAccessible(label: String): AccessibilityNodeInfo? {

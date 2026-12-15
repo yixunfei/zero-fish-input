@@ -76,7 +76,6 @@ internal class EmojiVariantPopup(
 
         override fun onBindViewHolder(holder: EmojiAdapter.Holder, position: Int) {
             val entry = entries[position]
-            holder.text.bindingRevision = position.toLong()
             holder.text.bindExpression(entry)
             holder.text.contentDescription = entry.displayName(context.resources.configuration.locales[0])
             holder.text.setOnClickListener {
@@ -88,7 +87,6 @@ internal class EmojiVariantPopup(
         }
 
         override fun onViewRecycled(holder: EmojiAdapter.Holder) {
-            holder.text.bindingRevision = -1L
             holder.text.bindExpression(null)
             holder.text.contentDescription = null
             holder.text.setOnClickListener(null)
