@@ -1123,6 +1123,11 @@ and rejects callbacks whose previous selection cannot belong to the current anch
 A callback arriving after `onStartInput` is ignored without changing the new editor
 state.
 
+Dictionary updates and personal data clearing can post an editor reset just
+before input restarts. The reset is bound to the session active at notification
+time. It cannot target a later session on the same connection or attach to an
+editor that started while the notification was pending.
+
 The settings model probe reuses the sole transport and sends only a fixed public
 prompt to the saved selected model after an explicit click and enabled network
 switches. It has no editor, draft, history, attachment or persistence ports. Output

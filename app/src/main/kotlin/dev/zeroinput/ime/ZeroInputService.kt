@@ -381,24 +381,27 @@ class ZeroInputService : InputMethodService() {
         settingsObserver = graph.settings.addChangeListener(::handleSettingsChange)
         aiThinkingObserver = graph.settings.observeAiThinkingVisibility { inputView?.setAiThinkingVisible(it) }
         personalCandidatesObserver = graph.personalization.observeChanges {
-            val expected = activeSession
+            val token = activeSession?.token ?: return@observeChanges
             mainHandler.post {
-                if (expected != null && activeSession === expected && inputViewActive &&
-                    expected.connectionBinding.resolve(currentInputConnection) != null) {
+                val session = activeSession ?: return@post
+                if (session.token == token && inputViewActive &&
+                    session.connectionBinding.resolve(currentInputConnection) != null) {
                     syncSessionPrivacy()
-                    expected.controller.refreshPersonalization()
+                    if (activeSession === session) session.controller.refreshPersonalization()
                 }
             }
         }
         personalizationObserver = graph.addPersonalizationListener {
+            val token = activeSession?.token
             invalidatePersonalizationSessionWork()
             mainHandler.post {
-                // Clearing personal data changes the visible candidate/history
-                // state. Invalidate actions started before the clear.
-                if (activeSession != null) registerInteraction()
+                // A restart can reuse the same connection. Only the original session needs resetting.
+                val session = activeSession ?: return@post
+                if (session.token != token) return@post
+                registerInteraction()
                 inputView?.clearExpressionSession()
-                activeSession?.controller?.reset()
-                inputView?.let(::renderLocalPanels)
+                session.controller.reset()
+                if (activeSession === session) inputView?.let(::renderLocalPanels)
             }
         }
         runtimeObserver = graph.rime.runtime.addStateListener { state ->

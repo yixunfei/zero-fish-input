@@ -111,7 +111,8 @@ changing the stored format or adding input-thread I/O. The existing editor
 privacy gate applies before both prefix suggestions and frequency reads.
 Committed phrase management changes invalidate prepared candidates, frequencies
 and pending learning even if the settings page has already closed. The change
-notification carries no phrase data.
+notification carries no phrase data. Delayed candidate refreshes and dictionary
+resets check the original session token even when Android reuses the editor connection.
 Model scoring cannot override a personal priority after native-route
 deduplication. Overlay ranking remains worker-bound and preserves query limits,
 disabled-dictionary filtering and deletion markers before pagination.

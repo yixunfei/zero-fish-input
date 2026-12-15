@@ -1,5 +1,6 @@
 package dev.zeroinput.ime
 
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
@@ -7,6 +8,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.widget.TextView
@@ -29,6 +31,39 @@ import dev.zeroinput.ime.ui.R as UiR
 @SdkSuppress(minSdkVersion = 30)
 class KeyboardInteractionIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun dictionaryNotificationCannotResetInputStartedAfterItWasQueued() =
+        checkDelayedNotification(betweenSessions = false)
+
+    @Test fun dictionaryNotificationWithoutAnEditorCannotResetTheNextSession() =
+        checkDelayedNotification(betweenSessions = true)
+
+    private fun checkDelayedNotification(betweenSessions: Boolean) = withEditor { activity ->
+        val graph = (activity.application as ZeroInputApplication).graph
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            var context = panel.context
+            while (context is ContextWrapper && context !is ZeroInputService) context = context.baseContext
+            val service = context as ZeroInputService
+            val info = checkNotNull(service.currentInputEditorInfo)
+            // Start input on the same binding before the queued main-thread reset runs.
+            if (betweenSessions) service.onFinishInput()
+            graph.dictionaryEdits.onPublished()
+            service.onStartInput(info, restarting = !betweenSessions)
+            panel.onKeyboardAction(KeyboardAction.Text("n"))
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertTrue("New preedit was lost", activity.editor.text.toString() == "n")
+            assertEquals(0, BaseInputConnection.getComposingSpanStart(activity.editor.text))
+            checkNotNull(panelOrNull()).onKeyboardAction(KeyboardAction.Text("i"))
+        }
+        await { activity.editor.text.toString() == "ni" }
+        // A publication for the current editor must still invalidate the current composition.
+        onMain { graph.dictionaryEdits.onPublished() }
+        await { activity.editor.text.isEmpty() && BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+    }
 
     @Test fun systemBackReturnsThroughEmojiSearchAndPanelBeforeHidingTheIme() = withEditor {
         onMain { find(UiR.string.keyboard_tools)?.performClick() }
