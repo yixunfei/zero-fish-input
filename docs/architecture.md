@@ -976,8 +976,11 @@ independent revision before publishing its identifier. No URI permission is reta
 `BackgroundImageCodec` checks the bounded stream against any declared asset length.
 `BackgroundImageContainer` checks the framing of the bytes actually read before
 decoding, since a platform decoder may return pixels for an incomplete file.
-Deletion revokes pending imports, clears the selected identifier, then removes files
-and the isolated key on the serial worker. Orphans are cleaned on startup/mutation.
+Deletion revokes pending imports, cancels queued image loads to free worker capacity,
+and clears the selected identifier. The serial worker attempts to remove each
+background file and the isolated key independently. Detached views receive no
+completion, but closing the view's request leaves queued deletion in place.
+Orphans are cleaned on startup/mutation.
 A separate bounded cancellation worker closes stalled provider descriptors; requests
 expire after 15 seconds. View-scoped `KeyboardAppearanceBinding` owns display bitmaps,
 cancels stale delivery and releases images on view replacement/hide/destruction.

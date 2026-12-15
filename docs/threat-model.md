@@ -890,7 +890,12 @@ Each image revision is atomically encrypted with AES-256-GCM and the isolated
 size is checked before loading; tampering, truncation or key loss falls back to the
 palette. No original file, EXIF, source URI, path or pixels enter logs, preferences,
 AI, exports or backups. Removing/resetting the background revokes old imports and
-serially deletes files and the dedicated key; failure is shown and can be retried.
+serially deletes files and the dedicated key. Queued previews yield to removal
+and old results cannot publish pixels. A directory listing failure counts as
+incomplete removal. An undeletable file does not prevent attempts to remove the
+other revisions or the key. Success requires verifying the key is absent.
+The active settings page reports incomplete removal and allows retry even
+after the image identifier has been cleared.
 Unpublished encrypted revisions are removed on cancellation or subsequent startup.
 Temporary byte/pixel arrays are wiped; exclusively owned display bitmaps are released
 on view hide/replacement/destruction. Native decoder/renderer copies cannot be reliably

@@ -10,8 +10,11 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.ui.KeyboardAppearance
 import dev.zeroinput.ime.ui.KeyboardBackground
 import dev.zeroinput.ime.ui.KeyboardMaterial
+import dev.zeroinput.security.AesGcmKeyStore
 import dev.zeroinput.security.EncryptedFileStore
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
@@ -80,10 +83,18 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
     fun remove(completed: (Boolean) -> Unit): AutoCloseable {
         mutation?.close()
         generation.incrementAndGet()
+        // The import is already closed. Stale previews must not occupy the deletion slot.
+        requests.forEach { it.revokePreview() }
+        BoundedExecutors.purge(worker)
         settings.keyboardAppearance = settings.keyboardAppearance.copy(background = KeyboardBackground.SOLID, imageRevision = "")
         return submit(false, completed, {}, durable = true) { _ ->
-            cleanup("")
-            dev.zeroinput.security.AesGcmKeyStore(keyAlias).deleteKey()
+            try {
+                cleanup("")
+            } finally {
+                val keys = AesGcmKeyStore(keyAlias)
+                keys.deleteKey()
+                check(!keys.hasKey())
+            }
             true
         }.also { mutation = it }
     }
@@ -102,19 +113,22 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
 
     private fun cleanup(keep: String) {
         val directory = File(application.noBackupFilesDir, "encrypted")
+        if (Files.notExists(directory.toPath(), NOFOLLOW_LINKS)) return
+        val entries = checkNotNull(directory.listFiles()) { "Background storage unavailable" }
         val retained = if (keep.isEmpty()) emptySet() else setOf("$PREFIX$keep.bin", "$PREFIX$keep.bin.bak", "$PREFIX$keep.bin.new")
-        directory.listFiles()?.filter { it.name.startsWith(PREFIX) && it.name !in retained }?.forEach {
-            check(it.delete() || !it.exists()) { "Background removal failed" }
+        var complete = true
+        for (entry in entries) {
+            if (!entry.name.startsWith(PREFIX) || entry.name in retained) continue
+            if (!entry.delete() && !Files.notExists(entry.toPath(), NOFOLLOW_LINKS)) complete = false
         }
+        check(complete) { "Background removal failed" }
     }
 
     private fun <T> submit(fallback: T, completed: (T) -> Unit, discard: (T) -> Unit, durable: Boolean = false,
                            work: (CancellationSignal) -> T): AutoCloseable {
-        val request = Request(completed, discard, durable)
+        val request = Request(completed, discard, durable, fallback)
         requests += request
-        val timeout = Runnable { request.finish(fallback) }
-        request.timeout = timeout
-        main.postDelayed(timeout, 15_000)
+        main.postDelayed(request.timeout, 15_000)
         try {
             request.future = worker.submit {
                 val result = try {
@@ -128,10 +142,18 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
     }
 
     private inner class Request<T>(private var callback: ((T) -> Unit)?, private val discard: (T) -> Unit,
-                                    private val durable: Boolean) : AutoCloseable {
+                                    private val durable: Boolean, fallback: T) : AutoCloseable {
         val signal = CancellationSignal()
         var future: java.util.concurrent.Future<*>? = null
-        var timeout: Runnable? = null
+        val timeout = Runnable { finish(fallback) }
+
+        fun revokePreview() {
+            if (durable || future?.cancel(false) != true) return
+            // Resolve the pending binding asynchronously, without re-entering remove().
+            main.removeCallbacks(timeout)
+            main.post(timeout)
+        }
+
         fun finish(value: T) {
             val action = callback
             callback = null
@@ -141,7 +163,7 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
         override fun close() {
             callback = null
             if (!durable) { future?.cancel(false); BoundedExecutors.purge(worker) }
-            timeout?.let(main::removeCallbacks)
+            main.removeCallbacks(timeout)
             requests -= this
             try { cancellationWorker.execute { signal.cancel() } } catch (_: RejectedExecutionException) { /* Store already closed. */ }
         }

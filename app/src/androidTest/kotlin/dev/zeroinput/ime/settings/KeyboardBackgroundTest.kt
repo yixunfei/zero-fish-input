@@ -138,6 +138,69 @@ class KeyboardBackgroundTest {
         assertFalse(AesGcmKeyStore(f.alias).hasKey())
     }
 
+    @Test fun failedFileRemovalStillRetiresTheKeyAndOtherCopiesAndCanBeRetried() = fixture { f ->
+        f.file.writeBytes(publicImage())
+        assertTrue(import(f))
+        val saved = f.settings.keyboardAppearance
+        val image = f.imageFile(saved)
+        val blocked = File(image.path + ".new").apply { check(mkdir()) }
+        val child = File(blocked, "fixture").apply { writeText("fixture") }
+        val backup = File(image.path + ".bak").apply { writeBytes(image.readBytes()) }
+        val unrelated = File(image.parentFile, "other.bin").apply { writeText("fixture") }
+        assertFalse(remove(f))
+        assertEquals("", f.settings.keyboardAppearance.imageRevision)
+        assertFalse(AesGcmKeyStore(f.alias).hasKey())
+        assertFalse(image.exists())
+        assertFalse(backup.exists())
+        assertTrue(child.isFile)
+        assertNull(load(f, saved))
+        assertTrue(child.delete())
+        assertTrue(remove(f))
+        assertFalse(blocked.exists())
+        assertTrue(unrelated.isFile)
+    }
+
+    @Test fun anUnlistableStorageDirectoryIsNotReportedAsAnEmptyStore() = fixture { f ->
+        val path = File(f.directory, "encrypted")
+        path.writeText("fixture")
+        assertFalse(remove(f))
+        assertTrue(path.delete())
+        assertTrue(remove(f))
+    }
+
+    @Test fun queuedPreviewsYieldToRemovalEvenWhenTheImportWorkerIsBusy() = fixture { f ->
+        f.file.writeBytes(publicImage())
+        assertTrue(import(f))
+        val saved = f.settings.keyboardAppearance
+        f.opened = CountDownLatch(1)
+        f.block = CountDownLatch(1)
+        val previews = CountDownLatch(4)
+        val removed = CountDownLatch(1)
+        var delivered = 0
+        var finished = false
+        onMain { f.store.import(URI) { delivered++ } }
+        assertTrue(f.opened.await(5, TimeUnit.SECONDS))
+        onMain {
+            repeat(4) {
+                f.store.load(saved) { bitmap ->
+                    if (bitmap != null) { delivered++; bitmap.recycle() }
+                    previews.countDown()
+                }
+            }
+            f.store.remove { finished = it; removed.countDown() }
+        }
+        f.block?.countDown()
+        assertTrue(removed.await(10, TimeUnit.SECONDS))
+        assertTrue(finished)
+        assertTrue(previews.await(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        assertEquals(0, delivered)
+        assertFalse(f.imageFile(saved).exists())
+        assertFalse(AesGcmKeyStore(f.alias).hasKey())
+        assertTrue(import(f))
+        checkNotNull(load(f, f.settings.keyboardAppearance)).recycle()
+    }
+
     @Test fun detachedImageLoadDoesNotDeliverToAnOldView() = fixture { f ->
         f.file.writeBytes(publicImage())
         assertTrue(import(f))
@@ -151,6 +214,14 @@ class KeyboardBackgroundTest {
         instrumentation.waitForIdleSync()
         assertEquals(0, callbacks)
         assertTrue(File(f.directory, "encrypted").listFiles().orEmpty().isEmpty())
+    }
+
+    private fun remove(f: Fixture): Boolean {
+        var result = false
+        val done = CountDownLatch(1)
+        onMain { f.store.remove { result = it; done.countDown() } }
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        return result
     }
 
     private fun import(f: Fixture): Boolean {
@@ -200,7 +271,7 @@ class KeyboardBackgroundTest {
         val directory = File(base.noBackupFilesDir, "appearance-test-$id").apply { mkdirs() }
         val alias = "zeroinput.appearance-test.$id"
         val file = File.createTempFile("public-background", ".png", base.cacheDir)
-        val opened = CountDownLatch(1)
+        @Volatile var opened = CountDownLatch(1)
         @Volatile var block: CountDownLatch? = null
         @Volatile var declaredLength = AssetFileDescriptor.UNKNOWN_LENGTH
         private val context = object : ContextWrapper(base) {
