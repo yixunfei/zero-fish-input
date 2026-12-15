@@ -269,21 +269,26 @@ class AndroidEditorConnection(
             }
             return
         }
-        val before = try {
-            connection.getTextBeforeCursor(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT, InputConnection.GET_TEXT_WITH_STYLES)
+        val deleteLength: Int
+        val preferKey: Boolean
+        try {
+            val limit = UnicodeDeletionBoundary.LOOKBEHIND_LIMIT
+            val before = connection.getTextBeforeCursor(limit, InputConnection.GET_TEXT_WITH_STYLES)
+            if (current() !== connection) return
+            if (before == null || before.length !in 0..limit) {
+                // Without a bounded window only the host can choose a safe deletion.
+                if (current() === connection) sendKey(connection, KeyEvent.KEYCODE_DEL)
+                return
+            }
+            deleteLength = UnicodeDeletionBoundary.precedingLength(before, mayBeTruncated = cursor != before.length)
+            preferKey = deleteLength == 1 && UnicodeDeletionBoundary.prefersEditorDelete(before)
         } catch (_: RuntimeException) {
+            // A host-provided CharSequence can fail when its text or spans are accessed.
             invalidateContext()
             return
         }
         if (current() !== connection) return
-        if (before == null) {
-            // Let the editor decide what to delete when it cannot provide a boundary.
-            sendKey(connection, KeyEvent.KEYCODE_DEL)
-            return
-        }
-        val deleteLength = UnicodeDeletionBoundary.precedingLength(before,
-            mayBeTruncated = cursor == null || cursor > before.length)
-        if (deleteLength == 1 && UnicodeDeletionBoundary.prefersEditorDelete(before)) {
+        if (preferKey) {
             // A true result (or exception after an uncertain edit) must not be
             // followed by a second deletion. Only explicit rejection falls back.
             if (sendKey(connection, KeyEvent.KEYCODE_DEL) != false) return

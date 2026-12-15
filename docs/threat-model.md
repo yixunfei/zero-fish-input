@@ -1781,11 +1781,14 @@ Deletion style metadata comes only from the existing 64-unit cursor-local read.
 Formatting spans and plain bracketed text cannot authorize larger deletion. A
 possible textual label only delegates one Delete gesture to its host; false
 positives therefore use host editing semantics. Explicit rejection alone permits
-a one-character fallback. If the cursor read returns null, one Delete gesture
-is delegated to the still-bound editor. A connection change after the read or
-a rejected edit revokes the fallback. An uncertain editing exception revokes
-any further edit for that gesture. Replacement spans touching the left
-read boundary are not expanded because they may have been truncated. No cursor
+a one-character fallback. A null or oversized cursor result delegates one Delete
+gesture to the still-bound editor without inspecting the returned characters or
+retrying a rejected key. A connection change during invalidation, reading or
+boundary calculation cancels deletion. A rejected edit cannot trigger fallback
+after unbinding. Exceptions during text or span access or an uncertain edit
+end the gesture. A host can truncate even a short result. A replacement
+span at its left edge requires a window shorter than the limit and an acknowledged
+cursor position equal to its length before it can expand deletion. No cursor
 text or span is cached, learned, logged, persisted or transmitted. Host editors
 may omit spans or ignore key events, so universal custom-label deletion cannot
 be guaranteed.

@@ -37,6 +37,15 @@ class StyledDeletionTest {
         assertEquals(text.length, UnicodeDeletionBoundary.precedingLength(text))
     }
 
+    @Test fun aShortWindowCanStillStartInsideAReplacementSpan() {
+        val text = SpannableString("abcd")
+        text.setSpan(icon(), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(1, UnicodeDeletionBoundary.precedingLength(text, mayBeTruncated = true))
+        val complete = SpannableString("xabcd")
+        complete.setSpan(icon(), 1, complete.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(4, UnicodeDeletionBoundary.precedingLength(complete, mayBeTruncated = true))
+    }
+
     private fun icon() = object : ReplacementSpan() {
         override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?) = 20
         override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int,

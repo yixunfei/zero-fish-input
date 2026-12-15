@@ -63,11 +63,53 @@ class EditorLabelDeletionTest {
         assertEquals(1, uncertain.keys.size)
     }
 
-    private class Fixture(private val text: String, private val accepted: Boolean = true,
+    @Test fun oversizedCursorResultIsNotInspectedAndDelegatesOnlyOneGesture() {
+        val oversized = object : CharSequence by "x".repeat(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT + 1) {
+            override fun toString(): String = throw AssertionError("Unexpected copy")
+        }
+        for (accepted in listOf(true, false)) {
+            val input = Fixture(oversized, accepted)
+            AndroidEditorConnection { input }.deleteBeforeCursor()
+            val expected = if (accepted) listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP) else listOf(KeyEvent.ACTION_DOWN)
+            assertEquals(expected, input.keys)
+            assertTrue(input.deletes.isEmpty())
+        }
+    }
+
+    @Test fun anUnusableCursorResultCannotCrashOrReplayBackspace() {
+        val unavailable = object : CharSequence by "x" {
+            override val length: Int get() = throw IllegalStateException()
+        }
+        val input = Fixture(unavailable)
+        AndroidEditorConnection { input }.deleteBeforeCursor()
+        assertTrue(input.keys.isEmpty())
+        assertTrue(input.deletes.isEmpty())
+    }
+
+    @Test fun editorChangeDuringBoundaryCalculationCancelsDeletion() {
+        val next = Fixture("y")
+        lateinit var current: Fixture
+        val value = object : CharSequence by "x" {
+            override fun toString(): String { current = next; return "x" }
+        }
+        val old = Fixture(value)
+        current = old
+        AndroidEditorConnection { current }.deleteBeforeCursor()
+        assertSame(next, current)
+        for (input in listOf(old, next)) {
+            assertTrue(input.keys.isEmpty())
+            assertTrue(input.deletes.isEmpty())
+        }
+    }
+
+    private class Fixture(private val text: CharSequence, private val accepted: Boolean = true,
         private val throws: Boolean = false) : InputConnectionWrapper(null, false) {
         val keys = mutableListOf<Int>()
         val deletes = mutableListOf<Int>()
-        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = text.takeLast(n)
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
+            assertEquals(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT, n)
+            return text
+        }
         override fun sendKeyEvent(event: KeyEvent): Boolean {
             keys += event.action
             if (throws) throw IllegalStateException()

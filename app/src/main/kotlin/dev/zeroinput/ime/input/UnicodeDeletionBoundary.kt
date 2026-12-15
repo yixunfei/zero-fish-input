@@ -21,9 +21,9 @@ internal object UnicodeDeletionBoundary {
             val length = value.getSpans(value.length - 1, value.length, android.text.style.ReplacementSpan::class.java)
                 .filter {
                     val start = value.getSpanStart(it)
-                    // A span touching the left edge of a full window may have been clipped.
+                    // Editors can return fewer units than requested, clipping even a short span.
                     value.getSpanEnd(it) == value.length && start in 0 until value.length &&
-                        (start > 0 || value.length < LOOKBEHIND_LIMIT)
+                        (start > 0 || !mayBeTruncated && value.length < LOOKBEHIND_LIMIT)
                 }
                 .maxOfOrNull { value.length - value.getSpanStart(it) }
             if (length != null) return length

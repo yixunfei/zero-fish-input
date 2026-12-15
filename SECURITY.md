@@ -532,8 +532,11 @@ import and authentication flow as the clipboard panel. It does not read the
 system clipboard. Backspace may inspect up to 64 UTF-16 units and their supplied
 style metadata to preserve emoji boundaries. Textual custom-label patterns only
 delegate Delete to the host; they never authorize guessed multi-character
-deletion. Editors that omit boundaries or ignore Delete may still require more
-than one press. Cursor text is not retained or used for learning.
+deletion. If an editor returns more text than requested, the keyboard leaves
+deletion to that editor without examining the characters. A short response alone
+cannot establish where a replacement span begins. Editors that omit boundaries
+or ignore Delete may still require more than one press. Cursor text is not
+retained or used for learning.
 
 ## Isolated clipboard acquisition research
 

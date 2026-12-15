@@ -1402,10 +1402,12 @@ candidate styling. The selected result alone can be
 committed into the currently bound editor. No Rime contract changes are needed.
 
 Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
-replacement spans with a known left boundary can be deleted as one unit. Bounded
+replacement spans with a known left boundary can be deleted as one unit. A span
+starting at offset zero needs a short window whose length matches the acknowledged
+cursor position. The adapter rechecks the editor after computing the boundary. Bounded
 label-like suffixes without a usable span are dispatched as a Delete key to the
 host, never deleted by guessed label length. Explicit key rejection falls back
-to one character. When the host returns no cursor text, the adapter delegates
+to one character. When the host returns null or exceeds the requested length, the adapter delegates
 one Delete key to the still-bound host. Exceptions and accepted keys are never
 replayed. A rejected edit can fall back only while its editor remains bound.
 
