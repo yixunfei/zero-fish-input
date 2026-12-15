@@ -18,16 +18,11 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
     constructor(lexicon: List<String>) : this(buildPrefixIndex(lexicon))
 
     override val descriptor = Descriptor
-    private val buffer = StringBuilder()
-    private var currentSnapshot = EngineSnapshot.Empty
+    override var snapshot = EngineSnapshot.Empty
+        private set
     private var predictionsAllowed = true
     private var page = 0
-    private var allCandidates: List<ScoredWord> = emptyList()
-    private val seenWords = HashSet<String>(LEXICON_PAGE_SIZE * 2)
-    private val scoredWords = ArrayList<ScoredWord>(LEXICON_PAGE_SIZE * 4)
-
-    override val snapshot: EngineSnapshot
-        get() = currentSnapshot
+    private var completions: List<IndexedWord> = emptyList()
 
     override fun start(context: EditorContext): EngineSnapshot {
         predictionsAllowed = context.predictionsAllowed && !context.isSensitive
@@ -38,35 +33,28 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
         is EngineKey.Character -> handleText(key.text)
         EngineKey.Backspace -> handleBackspace()
         EngineKey.Space -> commitWithSuffix(" ")
-        EngineKey.Enter -> if (buffer.isEmpty()) unchanged(consumed = false) else commitWithSuffix("")
+        EngineKey.Enter -> if (snapshot.rawInput.isEmpty()) unhandled() else commitWithSuffix("")
     }
 
     override fun selectCandidate(index: Int): EngineUpdate {
-        val selected = currentSnapshot.candidates.getOrNull(index) ?: return unchanged(consumed = false)
-        buffer.clear()
-        page = 0
-        allCandidates = emptyList()
-        currentSnapshot = EngineSnapshot.Empty
-        // Selecting a completed English word ends the word, matching normal
-        // hardware-keyboard behavior while keeping corrections explicit.
-        return EngineUpdate(currentSnapshot, committedText = selected.text + " ")
+        val selected = snapshot.candidates.getOrNull(index) ?: return unhandled()
+        return EngineUpdate(reset(), committedText = selected.text + " ")
     }
 
     override fun changePage(direction: PageDirection): EngineUpdate {
-        if (buffer.isEmpty()) return unchanged(consumed = false)
-        val target = page + if (direction == PageDirection.NEXT) 1 else -1
-        if (target < 0 || target * PAGE_SIZE >= allCandidates.size) return unchanged(consumed = false)
-        page = target
-        currentSnapshot = publishPage(buffer.toString())
-        return EngineUpdate(currentSnapshot)
+        page = when (direction) {
+            PageDirection.NEXT -> if (snapshot.hasNextPage) page + 1 else return unhandled()
+            PageDirection.PREVIOUS -> if (snapshot.hasPreviousPage) page - 1 else return unhandled()
+        }
+        snapshot = publishPage(snapshot.rawInput)
+        return EngineUpdate(snapshot)
     }
 
     override fun reset(): EngineSnapshot {
-        buffer.clear()
         page = 0
-        allCandidates = emptyList()
-        currentSnapshot = EngineSnapshot.Empty
-        return currentSnapshot
+        completions = emptyList()
+        snapshot = EngineSnapshot.Empty
+        return snapshot
     }
 
     override fun close() {
@@ -78,89 +66,66 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
 
     private fun handleText(text: String): EngineUpdate {
         if (text.length == 1 && acceptsCompositionCharacter(text[0])) {
-            if (buffer.length >= MAX_BUFFER_LENGTH) return unchanged(consumed = false)
-            buffer.append(text)
-            page = 0
-            currentSnapshot = createSnapshot()
-            return EngineUpdate(currentSnapshot)
+            if (snapshot.rawInput.length >= MAX_BUFFER_LENGTH) return unhandled()
+            return edit(snapshot.rawInput + text)
         }
-        val committed = buffer.toString() + text
-        reset()
-        return EngineUpdate(currentSnapshot, committedText = committed)
+        return commitWithSuffix(text)
     }
 
     private fun handleBackspace(): EngineUpdate {
-        if (buffer.isEmpty()) return unchanged(consumed = false)
-        buffer.deleteCharAt(buffer.lastIndex)
-        page = 0
-        currentSnapshot = createSnapshot()
-        return EngineUpdate(currentSnapshot)
+        if (snapshot.rawInput.isEmpty()) return unhandled()
+        return edit(snapshot.rawInput.dropLast(1))
     }
 
     private fun commitWithSuffix(suffix: String): EngineUpdate {
-        val committed = buffer.toString() + suffix
-        reset()
-        return EngineUpdate(currentSnapshot, committedText = committed)
+        val committed = snapshot.rawInput + suffix
+        return EngineUpdate(reset(), committedText = committed)
     }
 
-    private fun createSnapshot(): EngineSnapshot {
-        val typed = buffer.toString()
-        if (typed.isEmpty()) return EngineSnapshot.Empty
-        if (!predictionsAllowed) {
-            allCandidates = emptyList()
-            return EngineSnapshot(rawInput = typed, composition = typed)
+    private fun edit(typed: String): EngineUpdate {
+        if (typed.isEmpty()) return EngineUpdate(reset())
+        page = 0
+        snapshot = if (predictionsAllowed) {
+            // Pin this public list across page changes, even if warm-up finishes in between.
+            completions = index()[typed.lowercase(Locale.ROOT)].orEmpty()
+            publishPage(typed)
+        } else {
+            EngineSnapshot(rawInput = typed, composition = typed)
         }
-        val normalized = typed.lowercase(Locale.ROOT)
-        seenWords.clear()
-        scoredWords.clear()
-        var insertionOrder = 0
-        fun collect(word: String, score: Int, comment: String = "") {
-            val normalizedWord = word.lowercase(Locale.ROOT)
-            if (normalizedWord.isEmpty() || !seenWords.add(normalizedWord)) return
-            scoredWords += ScoredWord(word, score, insertionOrder++, comment)
-        }
-        // Keep the literal input available as a deterministic fallback. This
-        // preserves editing even when the word is absent from the seed data.
-        collect(typed, EXACT_INPUT_SCORE)
-        for (indexed in index()[normalized].orEmpty()) {
-            collect(indexed.word, LEXICON_SCORE_BASE - indexed.index)
-        }
-        scoredWords.sortWith(compareByDescending<ScoredWord> { it.score }.thenBy { it.order })
-        allCandidates = scoredWords.toList()
-        return publishPage(typed)
+        return EngineUpdate(snapshot)
     }
 
     private fun publishPage(typed: String): EngineSnapshot {
         val from = page * PAGE_SIZE
-        val visible = allCandidates.drop(from).take(PAGE_SIZE)
-        val candidates = visible.mapIndexed { index, scored ->
-            Candidate(
-                id = "english:${from + index}:${scored.word}",
-                text = preserveCase(typed, scored.word),
-                comment = scored.comment,
-                score = scored.score,
-            )
+        val count = 1 + completions.size
+        val allCaps = typed.any(Char::isUpperCase) && typed.none(Char::isLowerCase)
+        val candidates = List(minOf(PAGE_SIZE, count - from)) { offset ->
+            val position = from + offset
+            if (position == 0) {
+                Candidate("english:0:$typed", typed, score = EXACT_INPUT_SCORE)
+            } else {
+                val entry = completions[position - 1]
+                val display = when {
+                    allCaps -> entry.word.uppercase(Locale.ROOT)
+                    typed.first().isUpperCase() -> entry.word.replaceFirstChar { it.uppercase(Locale.ROOT) }
+                    else -> entry.word
+                }
+                Candidate("english:$position:${entry.word}", display, score = LEXICON_SCORE_BASE - entry.index)
+            }
         }
         return EngineSnapshot(
             rawInput = typed,
             composition = typed,
             candidates = candidates,
             hasPreviousPage = page > 0,
-            hasNextPage = (page + 1) * PAGE_SIZE < allCandidates.size,
+            hasNextPage = from + candidates.size < count,
         )
     }
 
-    private fun unchanged(consumed: Boolean) = EngineUpdate(currentSnapshot, consumed = consumed)
-
-    private fun preserveCase(typed: String, suggestion: String): String = when {
-        typed.any(Char::isLetter) && typed.filter(Char::isLetter).all(Char::isUpperCase) -> suggestion.uppercase(Locale.ROOT)
-        typed.firstOrNull()?.isUpperCase() == true -> suggestion.replaceFirstChar { it.uppercase(Locale.ROOT) }
-        else -> suggestion
-    }
+    private fun unhandled() = EngineUpdate(snapshot, consumed = false)
 
     companion object {
         private const val PAGE_SIZE = 8
-        private const val LEXICON_PAGE_SIZE = PAGE_SIZE
         private const val EXACT_INPUT_SCORE = Int.MAX_VALUE
         private const val LEXICON_SCORE_BASE = 100_000
         private const val MAX_BUFFER_LENGTH = 64
@@ -174,9 +139,10 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
             val index = HashMap<String, MutableList<IndexedWord>>()
             words.asSequence().map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() && it.all { c -> c.isLetter() || c == '\'' } }.distinct().forEachIndexed { position, word ->
-                for (length in 1..word.length) {
-                    index.getOrPut(word.substring(0, length)) { ArrayList() }
-                        .add(IndexedWord(word, position))
+                // Seed order already defines descending score. An exact match is the literal at slot zero.
+                val entry = IndexedWord(word, position)
+                for (length in 1 until word.length) {
+                    index.getOrPut(word.substring(0, length)) { ArrayList() }.add(entry)
                 }
             }
             return index
@@ -190,7 +156,6 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
         )
     }
 
-    private data class ScoredWord(val word: String, val score: Int, val order: Int, val comment: String = "")
     private data class IndexedWord(val word: String, val index: Int)
 
 }

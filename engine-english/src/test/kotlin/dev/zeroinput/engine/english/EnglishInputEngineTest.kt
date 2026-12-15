@@ -155,4 +155,49 @@ class EnglishInputEngineTest {
         assertEquals("hello ", engine.selectCandidate(helloIndex).committedText)
     }
 
+    @Test fun literalReplacesTheExactWordWithoutChangingRanksAcrossFullPages() {
+        val completions = ('a'..'o').map { "an$it" }
+        val words = completions.take(7) + listOf("an", "AN", "ana") + completions.drop(7)
+        EnglishInputEngine(words).use { engine ->
+            engine.start(context)
+            "An".forEach { engine.handle(EngineKey.Character(it.toString())) }
+            val first = engine.snapshot
+            assertEquals("An", first.candidates.first().text)
+            assertEquals(Int.MAX_VALUE, first.candidates.first().score)
+            val second = engine.changePage(PageDirection.NEXT).snapshot
+            assertEquals(8, second.candidates.size)
+            assertFalse(second.hasNextPage)
+            assertFalse(engine.changePage(PageDirection.NEXT).consumed)
+            val candidates = first.candidates.drop(1) + second.candidates
+            assertEquals(completions.map { it.replaceFirstChar(Char::uppercaseChar) }, candidates.map { it.text })
+            assertEquals(listOf(99_994, 99_992), candidates.slice(6..7).map { it.score })
+            assertEquals("english:8:anh", second.candidates.first().id)
+            assertEquals(first, engine.changePage(PageDirection.PREVIOUS).snapshot)
+            engine.changePage(PageDirection.NEXT)
+            assertEquals("Ano ", engine.selectCandidate(7).committedText)
+            assertFalse(engine.changePage(PageDirection.PREVIOUS).consumed)
+        }
+    }
+
+    @Test fun editingOrDisablingPredictionsCannotRestoreAnEarlierPage() {
+        EnglishInputEngine(('a'..'z').map { "can't$it" }).use { engine ->
+            engine.start(context)
+            "CAN'".forEach { engine.handle(EngineKey.Character(it.toString())) }
+            val first = engine.snapshot
+            assertEquals("CAN'TA", first.candidates[1].text)
+            assertTrue(engine.changePage(PageDirection.NEXT).consumed)
+            val miss = engine.handle(EngineKey.Character("Z")).snapshot
+            assertEquals("CAN'Z", miss.candidates.single().text)
+            assertFalse(engine.changePage(PageDirection.NEXT).consumed)
+            assertEquals(first, engine.handle(EngineKey.Backspace).snapshot)
+            for (restricted in listOf(context.copy(isSensitive = true), context.copy(predictionsAllowed = false))) {
+                engine.start(restricted)
+                val snapshot = engine.handle(EngineKey.Character("c")).snapshot
+                assertTrue(snapshot.candidates.isEmpty())
+                assertFalse(engine.changePage(PageDirection.NEXT).consumed)
+                assertEquals("c", engine.handle(EngineKey.Enter).committedText)
+            }
+        }
+    }
+
 }
