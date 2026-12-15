@@ -1,0 +1,45 @@
+package dev.zeroinput.ime
+
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodSubtype
+import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.ime.core.InputSessionController
+
+/** IME thread only. Workers receive the immutable warm-up request, never this editor binding. */
+internal class InputSession(
+    val token: Long,
+    val controller: InputSessionController,
+    val connectionBinding: SessionConnectionBinding,
+    val packageName: String?,
+    var subtype: InputMethodSubtype?,
+) {
+    fun matchesWarmup(request: EngineWarmupRequest, options: ChineseInputOptions, retry: Boolean): Boolean {
+        val state = controller.state
+        return request.sessionToken == token && request.packageName == packageName &&
+            request.language == state.language && request.languagePackKey == state.languagePackKey &&
+            request.privacy == state.privacy && request.chineseOptions == options && request.retryInitialization == retry
+    }
+
+    fun warmupRequest(options: ChineseInputOptions, retry: Boolean): EngineWarmupRequest = EngineWarmupRequest(
+        sessionToken = token,
+        language = controller.state.language,
+        languagePackKey = controller.state.languagePackKey,
+        packageName = packageName,
+        privacy = controller.state.privacy,
+        chineseOptions = options,
+        retryInitialization = retry,
+    )
+}
+
+internal class SessionConnectionBinding(initial: InputConnection?) {
+    /**
+     * The connection is captured when the input session starts.  A null
+     * connection is deliberately not resolved later: doing so could bind
+     * an authentication result to a different editor after a client
+     * switch.
+     */
+    val connection: InputConnection? = initial
+
+    fun resolve(current: InputConnection?): InputConnection? =
+        connection?.takeIf { it === current }
+}

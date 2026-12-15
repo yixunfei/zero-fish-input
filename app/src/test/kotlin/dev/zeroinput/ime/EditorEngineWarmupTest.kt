@@ -1,0 +1,216 @@
+package dev.zeroinput.ime
+
+import dev.zeroinput.engine.api.*
+import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.privacy.PrivacyReason
+import dev.zeroinput.ime.core.privacy.SessionPrivacy
+import dev.zeroinput.ime.ui.InputEngineStatus
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Test
+
+class EditorEngineWarmupTest {
+    @Test fun repeatedKeysDoNotDuplicatePendingOrInstalledRequests() = withFixture {
+        start()
+        assertEquals(InputEngineStatus.PREPARING, status())
+        repeat(20) { assertFalse(needsRequest(force = true)) }
+        finish()
+        assertEquals(1, adoptions)
+        assertEquals(InputEngineStatus.READY, status())
+        assertFalse(needsRequest(force = true))
+        assertEquals(InputEngineStatus.PENDING_CONFIGURATION, status(configurationPending = true))
+        current = current.copy(sessionToken = current.sessionToken + 1)
+        assertEquals(InputEngineStatus.PREPARING, status())
+        assertTrue(needsRequest())
+    }
+
+    @Test fun replacingTheEngineInvalidatesReadinessEvenWhenTheLanguageQuicklyReturns() = withFixture {
+        start()
+        finish()
+        current = current.copy(language = InputLanguage.ENGLISH)
+        start()
+        assertEquals(InputEngineStatus.HIDDEN, status())
+        current = current.copy(language = InputLanguage.CHINESE)
+        assertEquals(InputEngineStatus.PREPARING, status())
+        assertTrue(needsRequest())
+        finish()
+        assertEquals(1, adoptions)
+        start()
+        finish()
+        assertEquals(InputEngineStatus.READY, status())
+        assertEquals(2, adoptions)
+    }
+
+    @Test fun workerRejectionOnlyFailsTheRequestThatWasRejected() = withFixture {
+        worker.reject = true
+        start()
+        main.removeFirst().run()
+        assertEquals(InputEngineStatus.FAILED, status())
+        assertFalse(needsRequest())
+        assertTrue(needsRequest(force = true))
+        current = current.copy(chineseOptions = ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY))
+        assertEquals(InputEngineStatus.PREPARING, status())
+        assertTrue(needsRequest())
+        worker.reject = false
+        start()
+        finish()
+        assertEquals(InputEngineStatus.READY, status())
+    }
+
+    @Test fun postedFailureCannotPublishAfterTheEditorChanges() = withFixture {
+        worker.reject = true
+        start()
+        current = current.copy(sessionToken = 2)
+        main.removeFirst().run()
+        assertEquals(listOf(false), renders)
+        assertEquals(InputEngineStatus.PREPARING, status())
+        assertTrue(needsRequest())
+    }
+
+    @Test fun privacyRevocationDisposesTheQueuedEngineAndDoesNotPrepareAnother() = withFixture {
+        start()
+        worker.runNext()
+        current = current.copy(privacy = SessionPrivacy(true, false, false, PrivacyReason.PASSWORD_FIELD))
+        assertFalse(needsRequest(force = true))
+        owner.request(current)
+        main.removeFirst().run()
+        assertEquals(1, engines.single().closes)
+        assertTrue(worker.tasks.isEmpty())
+        assertEquals(0, adoptions)
+        assertEquals(InputEngineStatus.HIDDEN, status())
+    }
+
+    @Test fun losingTheConnectionBeforeTransferLeavesTheCurrentEngineAlone() = withFixture {
+        start()
+        before = { connected = false }
+        finish()
+        assertEquals(0, adoptions)
+        assertTrue(owner.retryWhenIdle)
+        assertEquals(1, engines.single().closes)
+        assertTrue(needsRequest())
+        assertEquals(InputEngineStatus.PREPARING, status())
+    }
+
+    @Test fun cancellationDuringAdoptionCannotMarkTheSameSessionReady() = withFixture {
+        start()
+        during = { owner.cancel() }
+        finish()
+        assertEquals(1, adoptions)
+        assertFalse(renders.contains(true))
+        assertEquals(InputEngineStatus.PREPARING, status())
+        assertTrue(needsRequest())
+    }
+
+    @Test fun reentrantReplacementHasItsOwnTicketEvenForTheSameSettings() = withFixture {
+        start()
+        before = {
+            before = {}
+            owner.cancel()
+            start()
+        }
+        finish()
+        assertEquals(0, adoptions)
+        assertEquals(1, engines.single().closes)
+        assertFalse(needsRequest())
+        finish()
+        assertEquals(1, adoptions)
+        assertEquals(InputEngineStatus.READY, status())
+    }
+
+    @Test fun isolatedEditingAndNontransferableCompositionDeferWithoutLeakingEngines() = withFixture {
+        connected = false
+        start()
+        finish()
+        assertEquals(0, adoptions)
+        assertTrue(owner.retryWhenIdle)
+        connected = true
+        accept = false
+        start()
+        finish()
+        assertTrue(owner.retryWhenIdle)
+        assertTrue(engines.all { it.closes == 1 })
+        accept = true
+        start()
+        finish()
+        assertFalse(owner.retryWhenIdle)
+        assertEquals(InputEngineStatus.READY, status())
+    }
+
+    @Test fun destructionRemovesDeliveryAndClosesTheOrphanExactlyOnce() = withFixture {
+        start()
+        worker.runNext()
+        val removed = main.single()
+        owner.close()
+        assertTrue(main.isEmpty())
+        removed.run()
+        assertEquals(1, engines.single().closes)
+        assertEquals(0, adoptions)
+        assertFalse(needsRequest(force = true))
+    }
+
+    private fun withFixture(test: Fixture.() -> Unit) = Fixture().let { fixture ->
+        fixture.owner.use { fixture.test() }
+    }
+
+    private class Fixture {
+        val main = ArrayDeque<Runnable>()
+        val worker = ManualExecutor()
+        val engines = mutableListOf<TrackingEngine>()
+        val renders = mutableListOf<Boolean>()
+        var current = EngineWarmupRequest(1, InputLanguage.CHINESE, null, null, InputSessionState().privacy)
+        var connected = true
+        var accept = true
+        var before: () -> Unit = {}
+        var during: () -> Unit = {}
+        var adoptions = 0
+        private val descriptor = TrackingEngine().descriptor
+        private val state get() = InputSessionState(
+            language = current.language, privacy = current.privacy, engineDescriptor = descriptor,
+        )
+        val owner = EditorEngineWarmup(
+            worker, prepare = { TrackingEngine().also(engines::add) },
+            post = { main.addLast(it); true }, removePosted = { main.remove(it) },
+            matches = { it == current }, canAdopt = { connected }, beforeAdoption = { before() },
+            adopt = { adoptions++; during(); accept }, render = { renders.add(it) },
+        )
+        fun needsRequest(force: Boolean = false) = owner.needsRequest(state, force)
+        fun status(configurationPending: Boolean = false) = owner.status(state, configurationPending, nativeFailed = false)
+        fun start() {
+            assertTrue(needsRequest())
+            owner.request(current)
+        }
+        fun finish() {
+            worker.runNext()
+            main.removeFirst().run()
+        }
+    }
+
+    private class ManualExecutor : AbstractExecutorService() {
+        val tasks = ArrayDeque<Runnable>()
+        var reject = false
+        override fun execute(command: Runnable) {
+            if (reject) throw RejectedExecutionException()
+            tasks.addLast(command)
+        }
+        fun runNext() = tasks.removeFirst().run()
+        override fun shutdown() = Unit
+        override fun shutdownNow() = mutableListOf<Runnable>()
+        override fun isShutdown() = false
+        override fun isTerminated() = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
+    private class TrackingEngine : InputEngine {
+        var closes = 0
+        override val descriptor = EngineDescriptor("fixture", "Fixture", "1", setOf(InputLanguage.CHINESE))
+        override val snapshot = EngineSnapshot.Empty
+        override fun start(context: EditorContext) = snapshot
+        override fun handle(key: EngineKey) = EngineUpdate(snapshot, consumed = false)
+        override fun selectCandidate(index: Int) = EngineUpdate(snapshot, consumed = false)
+        override fun changePage(direction: PageDirection) = EngineUpdate(snapshot, consumed = false)
+        override fun reset() = snapshot
+        override fun close() { closes++ }
+    }
+}

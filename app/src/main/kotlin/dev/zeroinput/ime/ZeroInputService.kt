@@ -195,14 +195,7 @@ class ZeroInputService : InputMethodService() {
     private var personalizationObserver: AutoCloseable? = null
     private var personalCandidatesObserver: AutoCloseable? = null
     private var runtimeObserver: AutoCloseable? = null
-    private var engineWarmupCoordinator: EngineWarmupCoordinator? = null
-    private var engineWarmupDelivery: EngineWarmupResultDelivery? = null
-    private var engineWarmupTicket: Long? = null
-    private var engineWarmupContext: EngineWarmupRequest? = null
-    private var installedEngineWarmupContext: EngineWarmupRequest? = null
-    private var unavailableEngineWarmupContext: EngineWarmupRequest? = null
-    private var engineWarmupInFlight = false
-    private var engineWarmupRetry = false
+    private lateinit var editorWarmup: EditorEngineWarmup
     private var languagePackReloadPending = false
     private var sessionChineseOptions = ChineseInputOptions()
     private var nativeRetryRequested = false
@@ -344,24 +337,22 @@ class ZeroInputService : InputMethodService() {
             inputView?.renderClipboardGuard(state.options.listening && state.options.keyboardReminder, state.ticket != null)
             inputView?.let { it.renderImportAvailable(state.options.foregroundImport && eligibleForClipboardImport(it)) }
         }
-        engineWarmupDelivery = EngineWarmupResultDelivery(
-            post = { runnable -> mainHandler.post(runnable) },
-            removePosted = mainHandler::removeCallbacks,
-            deliver = ::handleEngineWarmupResult,
-        )
-        engineWarmupCoordinator = EngineWarmupCoordinator(
-            executor = graph.engineExecutor,
-            prepare = graph::prepareEngine,
-            dispatch = { result ->
-                // Engine results are never applied from the worker.  Keeping
-                // the handoff on the IME looper makes controller state and
-                // InputConnection ownership single-threaded.
-                val delivery = engineWarmupDelivery
-                if (delivery != null) {
-                    delivery.offer(result)
-                } else {
-                    (result as? EngineWarmupResult.Prepared)?.engine?.close()
-                }
+        editorWarmup = EditorEngineWarmup(
+            graph.engineExecutor, graph::prepareEngine, mainHandler::post, mainHandler::removeCallbacks,
+            matches = { activeSession?.matchesWarmup(it, sessionChineseOptions, nativeRetryRequested) == true },
+            canAdopt = {
+                sessionChineseOptions == configuredChineseOptions && inputView?.isTextStegoOpen != true &&
+                    activeSession?.connectionBinding?.resolve(currentInputConnection) != null
+            },
+            beforeAdoption = {
+                // Engine replacement revokes writes, while unused consents still require a fresh tap.
+                modelRanking.invalidate()
+                registerInteraction(preservePasteConsent = true, preserveCopyConfirmation = true, preserveStegoPaste = true)
+            },
+            adopt = { controller?.adoptPreparedEngine(it) == true },
+            render = { adopted ->
+                if (adopted) inputView?.let(::renderLocalPanels)
+                renderEngineStatus()
             },
         )
         // Language-pack discovery is deliberately asynchronous.  If the IME
@@ -775,13 +766,7 @@ class ZeroInputService : InputMethodService() {
         personalCandidatesObserver = null
         runtimeObserver?.close()
         runtimeObserver = null
-        // Close the owner of results already posted to the main looper before
-        // removing callbacks.  Otherwise a removed callback could orphan a
-        // prepared native engine after the coordinator has released it.
-        engineWarmupDelivery?.close()
-        engineWarmupDelivery = null
-        engineWarmupCoordinator?.close()
-        engineWarmupCoordinator = null
+        editorWarmup.close()
         cancelSecureClipboardRequest()
         sentenceCase.close()
         secureClipboardExecutor.shutdownNow()
@@ -1796,11 +1781,17 @@ class ZeroInputService : InputMethodService() {
             KeyboardAction.Space -> controller?.handle(InputCommand.Space)
             KeyboardAction.Enter -> controller?.handle(InputCommand.Enter)
             KeyboardAction.SwitchLanguage -> {
-                controller?.switchLanguage()
-                controller?.state?.language?.let {
-                    graph.settings.selectBuiltInLanguage(it)
+                activeSession?.let { session ->
+                    val previous = session.controller.state.language
+                    session.controller.switchLanguage()
+                    val language = session.controller.state.language
+                    if (session !== activeSession || language == previous) return@let
+                    // The immediate engine replaced the old one. Subtype callbacks may arrive much later.
+                    editorWarmup.cancel()
+                    graph.settings.selectBuiltInLanguage(language)
                     refreshConfiguredSettings()
-                    selectSystemSubtype(it)
+                    scheduleEngineWarmup(session)
+                    selectSystemSubtype(language)
                 }
             }
             KeyboardAction.OpenSettings -> launchActivity(MainActivity::class.java)
@@ -1849,8 +1840,7 @@ class ZeroInputService : InputMethodService() {
             (session.controller.state.language != configuredLanguage ||
                 session.controller.state.languagePackKey != configuredLanguagePackKey)
         ) maybeReloadLanguagePack()
-        if (engineWarmupRetry) {
-            engineWarmupRetry = false
+        if (editorWarmup.retryWhenIdle || sessionChineseOptions != configuredChineseOptions) {
             scheduleEngineWarmup(session, force = true)
         }
     }
@@ -1929,7 +1919,7 @@ class ZeroInputService : InputMethodService() {
             // A prepared engine carries the old policy. Invalidate it before
             // publishing the new state, then let the worker build a context
             // that matches the tightened policy.
-            cancelEngineWarmup(clearInstalled = true)
+            editorWarmup.cancel()
             invalidatePendingPersonalization()
             // A policy change can happen while the authentication activity is
             // in the foreground.  Invalidate any grant started under the old
@@ -2229,106 +2219,20 @@ class ZeroInputService : InputMethodService() {
         if (activeSession !== session ||
             (!hardwareEngineDemand && (!inputViewActive || pendingVisibleWarmup != null))) return
         reconcileChineseOptions()
-        if (!session.controller.state.privacy.suggestionsAllowed) {
-            cancelEngineWarmup(clearInstalled = true)
-            return
-        }
-        if (session.controller.state.engineDescriptor != null &&
-            session.matchesWarmup(installedEngineWarmupContext, sessionChineseOptions, nativeRetryRequested)) return
-        if (!force && session.matchesWarmup(unavailableEngineWarmupContext, sessionChineseOptions, nativeRetryRequested)) return
-        if (engineWarmupInFlight && session.matchesWarmup(engineWarmupContext, sessionChineseOptions, nativeRetryRequested)) return
+        if (activeSession !== session || sessionChineseOptions != configuredChineseOptions ||
+            !editorWarmup.needsRequest(session.controller.state, force)) return
         val request = session.warmupRequest(sessionChineseOptions, nativeRetryRequested)
-
         if (nativeRetryRequested && graph.rime.runtime.state == RimeRuntimeState.FAILED) {
             session.controller.reloadEngineIfIdle()
         }
-
-        unavailableEngineWarmupContext = null
-        engineWarmupRetry = false
-        engineWarmupContext = request
-        engineWarmupInFlight = true
         graph.requestNativeWarmup(request)
-        val ticket = engineWarmupCoordinator?.request(request)
-        if (ticket == null) {
-            engineWarmupInFlight = false
-            unavailableEngineWarmupContext = request
-        } else {
-            engineWarmupTicket = ticket
-        }
-        renderEngineStatus()
-    }
-
-    private fun handleEngineWarmupResult(result: EngineWarmupResult) {
-        val currentRequest = engineWarmupContext
-        if (!engineWarmupInFlight || result.ticket != engineWarmupTicket || result.request != currentRequest) {
-            (result as? EngineWarmupResult.Prepared)?.engine?.close()
-            return
-        }
-        engineWarmupInFlight = false
-        engineWarmupTicket = null
-        when (result) {
-            is EngineWarmupResult.Unavailable -> {
-                unavailableEngineWarmupContext = result.request
-            }
-
-            is EngineWarmupResult.Prepared -> {
-                val session = activeSession
-                // The isolated stego editor owns a separate engine. Defer external-engine
-                // adoption so its unrelated warmup cannot revoke a prepared one-shot commit.
-                if (session == null || !isWarmupSessionCurrent(session, result.request) || inputView?.isTextStegoOpen == true) {
-                    result.engine.close()
-                    engineWarmupRetry = true
-                    return
-                }
-                var transferred = false
-                try {
-                    // Engine replacement revokes editor writes. An unused paste consent
-                    // contains no engine state and still requires a new foreground tap.
-                    modelRanking.invalidate()
-                    registerInteraction(preservePasteConsent = true, preserveCopyConfirmation = true, preserveStegoPaste = true)
-                    transferred = session.controller.adoptPreparedEngine(result.engine)
-                    if (transferred) {
-                        installedEngineWarmupContext = result.request
-                        unavailableEngineWarmupContext = null
-                        engineWarmupRetry = false
-                        inputView?.let(::renderLocalPanels)
-                    } else {
-                        engineWarmupRetry = true
-                    }
-                } finally {
-                    if (!transferred) result.engine.close()
-                }
-            }
-        }
-        renderEngineStatus()
-    }
-
-    private fun isWarmupSessionCurrent(
-        session: InputSession?,
-        request: EngineWarmupRequest,
-    ): Boolean = session != null && activeSession === session &&
-        session.token == request.sessionToken &&
-        session.packageName == request.packageName &&
-        session.controller.state.language == request.language &&
-            session.controller.state.languagePackKey == request.languagePackKey &&
-            session.controller.state.privacy == request.privacy &&
-            sessionChineseOptions == request.chineseOptions &&
-            configuredChineseOptions == request.chineseOptions
-
-    private fun cancelEngineWarmup(clearInstalled: Boolean = false) {
-        engineWarmupCoordinator?.cancel()
-        engineWarmupTicket = null
-        engineWarmupContext = null
-        engineWarmupInFlight = false
-        engineWarmupRetry = false
-        unavailableEngineWarmupContext = null
-        if (clearInstalled) installedEngineWarmupContext = null
+        editorWarmup.request(request)
     }
 
     private fun switchTo(language: InputLanguage) {
         val languageChanged = controller?.state?.language != language
         if (languageChanged) {
-            cancelEngineWarmup(clearInstalled = true)
+            editorWarmup.cancel()
             val packKey = graph.settings.lastLanguagePackKey.takeIf {
                 graph.settings.lastLanguage == language
             }
@@ -2368,7 +2272,7 @@ class ZeroInputService : InputMethodService() {
         graph.securePaste.leaveEditor()
         nativeRetryRequested = false
         invalidatePendingPersonalization()
-        cancelEngineWarmup(clearInstalled = true)
+        editorWarmup.cancel()
         clearLocalPanelCaches()
         activeSession?.let { session ->
             if (reset) session.controller.reset()
@@ -2404,9 +2308,9 @@ class ZeroInputService : InputMethodService() {
         if (configuredLanguage != currentLanguage || configuredKey != currentKey) {
             if (session.controller.state.snapshot.isComposing) {
                 languagePackReloadPending = true
-                cancelEngineWarmup(clearInstalled = true)
+                editorWarmup.cancel()
             } else {
-                cancelEngineWarmup(clearInstalled = true)
+                editorWarmup.cancel()
                 session.controller.setLanguage(configuredLanguage, configuredKey)
                 languagePackReloadPending = false
                 scheduleEngineWarmup(session, force = true)
@@ -2438,7 +2342,7 @@ class ZeroInputService : InputMethodService() {
                 languagePackReloadPending = true
                 return
             }
-            cancelEngineWarmup(clearInstalled = true)
+            editorWarmup.cancel()
             session.controller.setLanguage(language, key)
             languagePackReloadPending = false
             scheduleEngineWarmup(session, force = true)
@@ -2471,7 +2375,7 @@ class ZeroInputService : InputMethodService() {
             renderEngineStatus()
             return
         }
-        cancelEngineWarmup(clearInstalled = true)
+        editorWarmup.cancel()
         sessionChineseOptions = configured
         if (session.controller.state.language == InputLanguage.CHINESE && session.controller.state.languagePackKey == null) {
             // Retire the native session before the worker can deploy a different prism.
@@ -2481,17 +2385,11 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun renderEngineStatus() {
-        val session = activeSession
-        val state = session?.controller?.state
-        val status = when {
-            state == null || !state.privacy.suggestionsAllowed || state.language != InputLanguage.CHINESE ||
-                state.languagePackKey != null -> InputEngineStatus.HIDDEN
-            sessionChineseOptions != configuredChineseOptions -> InputEngineStatus.PENDING_CONFIGURATION
-            state.engineDescriptor == null || graph.rime.runtime.state == RimeRuntimeState.FAILED ||
-                unavailableEngineWarmupContext != null -> InputEngineStatus.FAILED
-            session.matchesWarmup(installedEngineWarmupContext, sessionChineseOptions, nativeRetryRequested) -> InputEngineStatus.READY
-            else -> InputEngineStatus.PREPARING
-        }
+        val status = editorWarmup.status(
+            activeSession?.controller?.state,
+            configurationPending = sessionChineseOptions != configuredChineseOptions,
+            nativeFailed = graph.rime.runtime.state == RimeRuntimeState.FAILED,
+        )
         inputView?.renderEngineStatus(status)
         inputView?.renderChineseOptions(configuredChineseOptions)
         inputView?.renderActiveLayout(sessionChineseOptions.keyboardLayout)
@@ -2502,7 +2400,7 @@ class ZeroInputService : InputMethodService() {
         registerInteraction()
         val session = activeSession ?: return
         nativeRetryRequested = true
-        cancelEngineWarmup(clearInstalled = true)
+        editorWarmup.cancel()
         scheduleEngineWarmup(session, force = true)
         renderEngineStatus()
     }
@@ -2573,44 +2471,6 @@ class ZeroInputService : InputMethodService() {
         activeSession === session && session.token == sessionSequence &&
             session.connectionBinding.connection === connection &&
             currentInputConnection === connection
-
-    private data class InputSession(
-        val token: Long,
-        val controller: InputSessionController,
-        val connectionBinding: SessionConnectionBinding,
-        val packageName: String?,
-        var subtype: InputMethodSubtype?,
-    ) {
-        fun matchesWarmup(request: EngineWarmupRequest?, options: ChineseInputOptions, retry: Boolean): Boolean {
-            val state = controller.state
-            return request != null && request.sessionToken == token && request.packageName == packageName &&
-                request.language == state.language && request.languagePackKey == state.languagePackKey &&
-                request.privacy == state.privacy && request.chineseOptions == options && request.retryInitialization == retry
-        }
-
-        fun warmupRequest(options: ChineseInputOptions, retry: Boolean): EngineWarmupRequest = EngineWarmupRequest(
-            sessionToken = token,
-            language = controller.state.language,
-            languagePackKey = controller.state.languagePackKey,
-            packageName = packageName,
-            privacy = controller.state.privacy,
-            chineseOptions = options,
-            retryInitialization = retry,
-        )
-    }
-
-    private class SessionConnectionBinding(initial: InputConnection?) {
-        /**
-         * The connection is captured when the input session starts.  A null
-         * connection is deliberately not resolved later: doing so could bind
-         * an authentication result to a different editor after a client
-         * switch.
-         */
-        val connection: InputConnection? = initial
-
-        fun resolve(current: InputConnection?): InputConnection? =
-            connection?.takeIf { it === current }
-    }
 
     private data class SecureClipboardRequest(
         val id: String,

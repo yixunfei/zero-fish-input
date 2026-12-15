@@ -93,6 +93,39 @@ class ChineseInputAvailabilityTest {
         }
     }
 
+    @Test fun layoutChangeWaitsForTheCurrentCandidateAndAppliesWithoutAnExtraKey() {
+        withEditor(InputType.TYPE_CLASS_TEXT) { activity ->
+            await { panel().renderedEngineStatus == InputEngineStatus.READY }
+            typePinyin()
+            await { candidate() != null }
+            onMain { panel().onLayoutSwitchRequested() }
+            await { panel().renderedEngineStatus == InputEngineStatus.PENDING_CONFIGURATION }
+            onMain { checkNotNull(candidate()).performClick() }
+            await {
+                activity.editor.text.toString() == "你好" && panel().renderedEngineStatus == InputEngineStatus.READY &&
+                    views(panel()).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "6 MNO" }
+            }
+        }
+    }
+
+    @Test fun immediateLanguageRoundTripWaitsForANewChineseEngine() {
+        withEditor(InputType.TYPE_CLASS_TEXT) { activity ->
+            await { panel().renderedEngineStatus == InputEngineStatus.READY }
+            onMain {
+                // Stay in one main-thread turn so neither preparation can have been delivered.
+                panel().onKeyboardAction(KeyboardAction.SwitchLanguage)
+                assertEquals(InputEngineStatus.HIDDEN, panel().renderedEngineStatus)
+                panel().onKeyboardAction(KeyboardAction.SwitchLanguage)
+                assertEquals(InputEngineStatus.PREPARING, panel().renderedEngineStatus)
+            }
+            await { panel().renderedEngineStatus == InputEngineStatus.READY }
+            typePinyin()
+            await { candidate() != null }
+            onMain { checkNotNull(candidate()).performClick() }
+            await { activity.editor.text.toString() == "你好" }
+        }
+    }
+
     @Test fun noSuggestionsEditorConvertsWithCandidateAndSpaceButEnterCommitsRawInput() {
         withEditor(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE) { activity ->
