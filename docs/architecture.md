@@ -222,7 +222,10 @@ port participates. Model I/O and inference run on one bounded worker; see
 [ADR 0016](adr/0016-offline-chinese-handwriting.md).
 
 Glide recognition uses an Android-free `engine-api/GlideDecoder` contract.
-`ime-ui/GlideTouchTracker` snapshots bounded points and actual key geometry;
+`ime-ui/GlideTouchTracker` captures up to 256 points and the actual key geometry.
+It checks batched positions in order and cancels the stroke on a keyboard exit.
+Once full, it keeps both endpoints and removes an interior sample close to the
+segment between its neighbors, favoring closely spaced samples for removal.
 `engine-dictionary/DictionaryGlideDecoder` matches public templates on one
 application-owned worker. English/Rime adapters load pinned public word/readings
 off the input thread; double-pinyin and nine-key reuse the existing mappings.

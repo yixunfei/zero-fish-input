@@ -1,6 +1,7 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -121,14 +122,60 @@ class KeyboardPlacementAndGlideTest {
             var request: GlideRequest? = null
             keyboard.onAction = { taps += it }
             keyboard.onGlideRequest = { value, _ -> request = value }
-            trace(keyboard, "hello", cancel = false)
+            keyboard.traceGlide("hello", interval = 35L)
             assertTrue(taps.isEmpty())
             assertEquals(GlideLayout.ENGLISH_QWERTY, request?.layout)
             assertTrue(requireNotNull(request).keys.size >= 26)
             request = null
-            trace(keyboard, "world", cancel = true)
+            keyboard.traceGlide("world", interval = 35L, cancel = true)
             assertNull(request)
             assertTrue(taps.isEmpty())
+        }
+    }
+
+    @Test fun longGlideKeepsTurnsAfterThePointLimitWithoutSendingTapKeys() = withActivity { activity ->
+        instrumentation.waitForIdleSync()
+        onMain {
+            val keyboard = views(activity.keyboard).filterIsInstance<KeyboardPanel>().single()
+            keyboard.configureGlide(GlideLayout.ENGLISH_QWERTY)
+            val taps = mutableListOf<KeyboardAction>()
+            val strokes = mutableListOf<GlideRequest>()
+            keyboard.onAction = { taps += it }
+            keyboard.onGlideRequest = { request, _ -> strokes += request }
+            val steps = 160
+            val interval = 4L
+            val centers = keyboard.traceGlide("world", steps, interval)
+            assertTrue(taps.isEmpty())
+            val points = strokes.single().points
+            assertTrue(points.size <= GlideRequest.MAX_POINTS)
+            assertEquals(0L, points.first().elapsedMillis)
+            assertEquals((centers.lastIndex * steps + 1) * interval, points.last().elapsedMillis)
+            centers.forEachIndexed { index, (x, y) ->
+                assertTrue(points.any { kotlin.math.abs(it.elapsedMillis - index * steps * interval) <= 3 * interval &&
+                    kotlin.math.abs(it.x * keyboard.width - x) < 2 && kotlin.math.abs(it.y * keyboard.height - y) < 2 })
+            }
+        }
+    }
+
+    @Test fun batchedMoveOutsideTheKeyboardCancelsAnActiveGlide() = withActivity { activity ->
+        instrumentation.waitForIdleSync()
+        onMain {
+            val keyboard = views(activity.keyboard).filterIsInstance<KeyboardPanel>().single()
+            keyboard.configureGlide(GlideLayout.ENGLISH_QWERTY)
+            keyboard.onAction = { fail("Cancelled glide sent a key") }
+            keyboard.onGlideRequest = { _, _ -> fail("Cancelled glide reached recognition") }
+            val start = SystemClock.uptimeMillis()
+            val (x, y) = keyboard.glideKeyCenter('q')
+            val (endX, endY) = keyboard.glideKeyCenter('p')
+            send(keyboard, start, start, MotionEvent.ACTION_DOWN, x, y)
+            send(keyboard, start, start + 20, MotionEvent.ACTION_MOVE, endX, endY)
+            val move = MotionEvent.obtain(start, start + 30, MotionEvent.ACTION_MOVE, endX, -10f, 0)
+            try {
+                move.addBatch(start + 40, endX, endY, 1f, 1f, 0)
+                assertEquals(1, move.historySize)
+                keyboard.dispatchTouchEvent(move)
+            } finally { move.recycle() }
+            send(keyboard, start, start + 50, MotionEvent.ACTION_UP, endX, endY)
         }
     }
 
@@ -188,7 +235,7 @@ class KeyboardPlacementAndGlideTest {
             keyboard.configureGlide(GlideLayout.ENGLISH_QWERTY)
             val taps = mutableListOf<KeyboardAction>()
             keyboard.onAction = { taps += it }
-            trace(keyboard, "h", cancel = false)
+            keyboard.traceGlide("h", interval = 35L)
             assertEquals(listOf(KeyboardAction.Text("h")), taps)
         }
     }
@@ -205,33 +252,20 @@ class KeyboardPlacementAndGlideTest {
         }
     }
 
-    private fun trace(keyboard: KeyboardPanel, text: String, cancel: Boolean) {
-        val start = SystemClock.uptimeMillis()
-        val centers = text.map { code ->
-            val key = views(keyboard).filterIsInstance<TextView>().first { it.text.toString() == code.toString() }
-            val rect = android.graphics.Rect()
-            key.getDrawingRect(rect)
-            keyboard.offsetDescendantRectToMyCoords(key, rect)
-            assertTrue("Public key $code bounds $rect exceed ${keyboard.width}x${keyboard.height}",
-                rect.left >= 0 && rect.top >= 0 && rect.right <= keyboard.width && rect.bottom <= keyboard.height)
-            rect.exactCenterX() to rect.exactCenterY()
-        }
-        centers.forEachIndexed { index, (x, y) ->
-            send(keyboard, start, start + index * 35, if (index == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE, x, y)
-        }
-        val (x, y) = centers.last()
-        send(keyboard, start, start + centers.size * 35, if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, x, y)
-    }
-
     private fun send(view: View, down: Long, time: Long, action: Int, x: Float, y: Float) {
         val event = MotionEvent.obtain(down, time, action, x, y, 0)
         try { view.dispatchTouchEvent(event) } finally { event.recycle() }
     }
 
     private fun withActivity(action: (KeyboardPreviewFixtureActivity) -> Unit) {
+        val mode = instrumentation.targetContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
+            .putExtra("night", mode == Configuration.UI_MODE_NIGHT_YES)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
-        try { action(activity) } finally { onMain { activity.finish() } }
+        try {
+            assertEquals(mode, activity.keyboard.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            action(activity)
+        } finally { onMain { activity.finish() } }
     }
     private fun views(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()

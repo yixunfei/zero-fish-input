@@ -22,7 +22,7 @@ internal class GlideTouchTracker(
         set(value) { if (field != value) cancel(); field = value }
     var onStarted: () -> Unit = {}
     var onRecognize: (GlideRequest) -> Unit = {}
-    private val points = ArrayList<GlidePoint>()
+    private val points = ArrayList<GlidePoint>(GlideRequest.MAX_POINTS)
     private val path = Path()
     private var keys = emptyList<GlideKey>()
     private var startedAt = 0L
@@ -48,28 +48,28 @@ internal class GlideTouchTracker(
                 eligible = false
                 if (active) { swallowing = true; active = false; points.clear(); host.invalidate() }
             }
-            MotionEvent.ACTION_MOVE -> if (eligible) move(event)
+            MotionEvent.ACTION_MOVE -> if (eligible) {
+                if (!active && event.eventTime - startedAt >= ViewConfiguration.getLongPressTimeout()) {
+                    // Leave the original key's long press in charge, even with older batched samples.
+                    cancel()
+                } else if (!collect(event)) {
+                    cancel()
+                    swallowing = true
+                } else if (active) host.invalidate()
+            }
             MotionEvent.ACTION_CANCEL -> { val consumed = active || swallowing; cancel(); return consumed }
             MotionEvent.ACTION_UP -> {
                 val consumed = active || swallowing
-                if (active && eligible && validEnd(event)) {
-                    append(event.x, event.y, event.eventTime)
-                    val selectedLayout = layout
-                    val snapshot = points.toList()
-                    val capturedKeys = keys
+                if (active && eligible && collect(event)) {
+                    val request = layout?.let { GlideRequest(it, points, keys) }
                     cancel()
-                    if (selectedLayout != null && snapshot.size >= 2) {
-                        onRecognize(GlideRequest(selectedLayout, snapshot, capturedKeys))
-                    }
+                    if (request != null) onRecognize(request)
                 } else cancel()
                 return consumed
             }
         }
         return active || swallowing
     }
-
-    private fun validEnd(event: MotionEvent) = event.eventTime - startedAt in 0..GlidePoint.MAX_DURATION_MILLIS &&
-        event.x in 0f..host.width.toFloat() && event.y in 0f..host.height.toFloat()
 
     private fun begin(event: MotionEvent) {
         cancel()
@@ -83,53 +83,61 @@ internal class GlideTouchTracker(
             onStarted()
             if (!eligible) return
             startedAt = event.eventTime
-            append(event.x, event.y, event.eventTime)
+            if (!append(event.x, event.y, event.eventTime)) cancel()
         }
     }
 
-    private fun move(event: MotionEvent) {
-        if (event.eventTime - startedAt > GlidePoint.MAX_DURATION_MILLIS ||
-            event.x !in 0f..host.width.toFloat() || event.y !in 0f..host.height.toFloat()) {
-            val wasVisible = active
-            swallowing = active
-            eligible = false; active = false; points.clear()
-            if (wasVisible) host.invalidate()
-            return
+    private fun collect(event: MotionEvent): Boolean {
+        // A coalesced excursion must cancel the stroke just like a separate MOVE.
+        if (event.pointerCount != 1 || event.historySize > 32) return false
+        for (index in 0 until event.historySize) {
+            if (!append(event.getHistoricalX(index), event.getHistoricalY(index),
+                    event.getHistoricalEventTime(index))) return false
         }
-        val first = points.firstOrNull() ?: return
-        val distance = hypot(event.x - first.x * host.width, event.y - first.y * host.height)
-        if (!active && distance > slop) {
-            if (event.eventTime - startedAt >= ViewConfiguration.getLongPressTimeout()) {
-                eligible = false; points.clear(); return
-            }
+        return append(event.x, event.y, event.eventTime)
+    }
+
+    private fun append(x: Float, y: Float, time: Long): Boolean {
+        val elapsed = time - startedAt
+        val nx = x / host.width
+        val ny = y / host.height
+        if (nx !in 0f..1f || ny !in 0f..1f ||
+            elapsed !in (points.lastOrNull()?.elapsedMillis ?: 0L)..GlidePoint.MAX_DURATION_MILLIS) return false
+        val first = points.firstOrNull()
+        if (!active && first != null && hypot(x - first.x * host.width, y - first.y * host.height) > slop) {
             active = true
         }
-        for (index in 0 until minOf(event.historySize, 32)) {
-            append(event.getHistoricalX(index), event.getHistoricalY(index), event.getHistoricalEventTime(index))
-        }
-        append(event.x, event.y, event.eventTime)
-        if (active) host.invalidate()
+        val next = GlidePoint(nx, ny, elapsed)
+        if (points.size == GlideRequest.MAX_POINTS) removeRedundantPoint(next)
+        points += next
+        return true
     }
 
-    private fun append(x: Float, y: Float, time: Long) {
-        val elapsed = (time - startedAt).coerceIn(0L, GlidePoint.MAX_DURATION_MILLIS)
-        if (points.lastOrNull()?.elapsedMillis?.let { it > elapsed } == true) return
-        val next = GlidePoint((x / host.width).coerceIn(0f, 1f), (y / host.height).coerceIn(0f, 1f), elapsed)
-        if (points.size < GlideRequest.MAX_POINTS) {
-            points += next
-        } else {
-            // Resample the complete bounded stroke so the newest tail keeps
-            // the same temporal density as the rest of the gesture.
-            val combined = ArrayList<GlidePoint>(points.size + 1).apply {
-                addAll(points)
-                add(next)
-            }
-            val last = combined.lastIndex
-            points.clear()
-            repeat(GlideRequest.MAX_POINTS) { index ->
-                points += combined[index * last / (GlideRequest.MAX_POINTS - 1)]
+    /** Keep both endpoints. Prefer dropping dense samples that lie on a straight segment. */
+    private fun removeRedundantPoint(next: GlidePoint) {
+        var best = Float.POSITIVE_INFINITY
+        var remove = 1
+        for (index in 1 until points.size) {
+            val a = points[index - 1]
+            val b = points[index]
+            val c = if (index == points.lastIndex) next else points[index + 1]
+            val dx = c.x - a.x
+            val dy = c.y - a.y
+            val span = dx * dx + dy * dy
+            val bx = b.x - a.x
+            val by = b.y - a.y
+            val t = if (span == 0f) 0f else ((bx * dx + by * dy) / span).coerceIn(0f, 1f)
+            val ex = bx - dx * t
+            val ey = by - dy * t
+            // Squared distance to the segment protects turns, including a reversal back to a.
+            // A small spacing penalty breaks near-ties on straight runs.
+            val cost = ex * ex + ey * ey + span / 1024f
+            if (cost < best) {
+                best = cost
+                remove = index
             }
         }
+        points.removeAt(remove)
     }
 
     fun draw(canvas: Canvas) {

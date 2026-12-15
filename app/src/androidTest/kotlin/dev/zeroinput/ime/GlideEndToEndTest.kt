@@ -1,9 +1,7 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
-import android.graphics.Rect
 import android.os.SystemClock
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -23,7 +21,11 @@ import org.junit.runner.RunWith
 class GlideEndToEndTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun allFiveGlideLayoutsDecodeAndCommitThroughTheRealEditor() {
+    @Test fun allFiveGlideLayoutsDecodeAndCommitThroughTheRealEditor() = verifyLayouts(dense = false)
+
+    @Test fun denseGlidesStillDecodeAndCommitAfterThePointLimit() = verifyLayouts(dense = true)
+
+    private fun verifyLayouts(dense: Boolean) {
         val originalMethod = shell("settings get secure default_input_method").trim()
         val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
         val originalOptions = settings.chineseInputOptions
@@ -57,7 +59,11 @@ class GlideEndToEndTest {
                     GlideLayout.PINYIN_NINE_KEY -> "64426"
                     else -> "nihk"
                 }
-                onMain { trace(views(requireNotNull(panel())).filterIsInstance<KeyboardPanel>().single(), code) }
+                onMain {
+                    val keyboard = views(requireNotNull(panel())).filterIsInstance<KeyboardPanel>().single()
+                    if (dense) keyboard.traceGlide(code, stepsPerKey = 128, interval = 4L)
+                    else keyboard.traceGlide(code)
+                }
                 await {
                     visibleText().any { it.text.toString() == "hello" || it.text.toString().contains("ni hao") }
                 }
@@ -84,25 +90,6 @@ class GlideEndToEndTest {
         }
     }
 
-    private fun trace(keyboard: KeyboardPanel, code: String) {
-        val points = code.map { char ->
-            val key = views(keyboard).filterIsInstance<TextView>().first {
-                it.text.toString() == char.toString() || it.text.toString().startsWith("$char ") }
-            val bounds = Rect()
-            key.getDrawingRect(bounds)
-            keyboard.offsetDescendantRectToMyCoords(key, bounds)
-            bounds.exactCenterX() to bounds.exactCenterY()
-        }
-        val start = SystemClock.uptimeMillis()
-        points.forEachIndexed { index, point ->
-            send(keyboard, start, start + index * 30, if (index == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE, point)
-        }
-        send(keyboard, start, start + points.size * 30, MotionEvent.ACTION_UP, points.last())
-    }
-    private fun send(view: View, start: Long, time: Long, action: Int, point: Pair<Float, Float>) {
-        val event = MotionEvent.obtain(start, time, action, point.first, point.second, 0)
-        try { view.dispatchTouchEvent(event) } finally { event.recycle() }
-    }
     private fun panel() = WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<ZeroInputView>().firstOrNull { it.isShown }
     private fun visibleText() = panel()?.let(::views).orEmpty().filterIsInstance<TextView>().filter { it.isShown }
     private fun views(view: View): List<View> = listOf(view) + if (view is ViewGroup)
