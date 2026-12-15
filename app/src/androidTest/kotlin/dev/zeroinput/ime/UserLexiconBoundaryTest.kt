@@ -25,19 +25,50 @@ import org.junit.runner.RunWith
 class UserLexiconBoundaryTest {
     @Test fun widePublicPrefixProbe() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicWidePrefixBenchmark") == "true")
-        val repository = UserLexiconRepository(MemoryStore(document(20_000).toByteArray()))
-        check(repository.list().size == 20_000)
+        val store = MemoryStore(document(20_000).toByteArray())
+        val repository = UserLexiconRepository(store)
+        val start = System.nanoTime()
+        repository.warmUp { true }
+        val preparation = System.nanoTime() - start
+        try {
+            check(repository.list().size == 20_000)
+            val reads = store.reads
+            val wide = samplePrefix(repository, "word", 8)
+            val worker = samplePrefix(repository, "word", 50)
+            val narrow = samplePrefix(repository, "word12", 50)
+            check(store.reads == reads)
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                putLong("p2_prefix_prepare_ns", preparation)
+                putString("p2_prefix_query_ns", wide.joinToString(","))
+                putString("p2_prefix_worker_ns", worker.joinToString(","))
+                putString("p2_prefix_narrow_ns", narrow.joinToString(","))
+            })
+        } finally {
+            repository.releaseSnapshot()
+        }
+        val chinese = UserLexiconRepository(MemoryStore(document(20_000, chinese = true).toByteArray()))
+        chinese.warmUp { true }
+        try {
+            val samples = samplePrefix(chinese, "c", 50, InputLanguage.CHINESE)
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                putString("p2_prefix_chinese_ns", samples.joinToString(","))
+            })
+        } finally {
+            chinese.releaseSnapshot()
+        }
+    }
+
+    private fun samplePrefix(repository: UserLexiconRepository, prefix: String, limit: Int,
+        language: InputLanguage = InputLanguage.ENGLISH): LongArray {
         val samples = LongArray(120)
         repeat(140) { round ->
             val start = System.nanoTime()
-            val page = repository.suggestionPage("word", InputLanguage.ENGLISH, round % 5 * 8, 8)
+            val page = repository.suggestionPage(prefix, language, round % 5 * 8, limit)
             val elapsed = System.nanoTime() - start
-            check(page.items.size == 8 && page.hasMore)
+            check(page.items.size == limit && page.hasMore)
             if (round >= 20) samples[round - 20] = elapsed
         }
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
-            putString("p2_prefix_query_ns", samples.joinToString(","))
-        })
+        return samples
     }
 
     @Test fun completedUnknownPhraseIsLearnedWithItsWholeReadingAndAvailableAfterReload() {
@@ -297,19 +328,26 @@ class UserLexiconBoundaryTest {
         assertEquals(9_000, UserLexiconRepository(store).list().size)
     }
 
-    private fun document(count: Int): String = buildString {
+    private fun document(count: Int, chinese: Boolean = false): String = buildString {
         append("{\"format\":1,\"terms\":[")
         repeat(count) { index ->
             if (index > 0) append(',')
             append("{\"id\":\"00000000-0000-0000-0000-")
             append(index.toString().padStart(12, '0'))
-            append("\",\"shortcut\":\"word$index\",\"value\":\"word$index\",")
-            append("\"language\":\"ENGLISH\",\"frequency\":1,\"lastUsed\":0}")
+            if (chinese) {
+                val code = if (index % 997 == 0) "c" else "ceshi${index % 173}"
+                append("\",\"shortcut\":\"$code\",\"value\":\"公开$index\",")
+                append("\"language\":\"CHINESE\",\"frequency\":${1 + index * 97 % 503},\"lastUsed\":$index}")
+            } else {
+                append("\",\"shortcut\":\"word$index\",\"value\":\"word$index\",")
+                append("\"language\":\"ENGLISH\",\"frequency\":1,\"lastUsed\":0}")
+            }
         }
         append("]}")
     }
 
     private class MemoryStore(var bytes: ByteArray? = null) : EncryptedStore {
+        var reads = 0
         var writes = 0
         var failWrite = false
         var failDelete = false
@@ -317,7 +355,7 @@ class UserLexiconBoundaryTest {
         var lastRead: ByteArray? = null
         var lastWrite: ByteArray? = null
         var beforeWrite: () -> Unit = {}
-        override fun read(): ByteArray? = bytes?.copyOf().also { lastRead = it }
+        override fun read(): ByteArray? { reads++; return bytes?.copyOf().also { lastRead = it } }
         override fun write(plaintext: ByteArray) {
             lastWrite = plaintext
             beforeWrite()

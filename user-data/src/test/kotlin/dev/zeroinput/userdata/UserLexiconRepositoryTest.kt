@@ -51,6 +51,67 @@ class UserLexiconRepositoryTest {
         assertEquals(55, (first.items + second.items).map { it.id }.distinct().size)
     }
 
+    @Test fun preparedPagesMatchFullRankingAcrossExactMatchesTiesAndPartialRanges() {
+        val terms = List(1_507) { i ->
+            val shortcut = when {
+                i % 11 == 0 -> "C"
+                i % 17 == 0 -> "ca"
+                i % 13 == 0 -> "b"
+                i % 19 == 0 -> "d"
+                i % 29 == 0 -> "İ"
+                else -> "Ca${i % 103}"
+            }
+            UserTerm("00000000-0000-0000-0000-${i.toString().padStart(12, '0')}",
+                shortcut, "公开$i", if (i % 7 == 0) InputLanguage.ENGLISH else InputLanguage.CHINESE,
+                1 + i * 19 % 37, (i % 9).toLong())
+        }
+        val disk = MemoryStore().apply { bytes = UserLexiconFormat.serialize(terms).toString().toByteArray() }
+        val repository = UserLexiconRepository(disk)
+        repository.warmUp { true }
+        try {
+            for (language in InputLanguage.entries) {
+                for (prefix in listOf("c", "ca", "ca1", "ca100", "i", "i\u0307", "d", "missing")) {
+                    val expected = terms.filter {
+                        it.language == language && it.shortcut.lowercase(Locale.ROOT).startsWith(prefix)
+                    }.sortedWith(compareByDescending<UserTerm> { it.shortcut.equals(prefix, ignoreCase = true) }
+                        .thenByDescending { it.frequency }.thenByDescending { it.lastUsedEpochMillis }.thenBy { it.id })
+                    for (limit in listOf(8, 50)) {
+                        for (offset in 0..expected.size + limit step limit) {
+                            val page = repository.suggestionPage(" $prefix ", language, offset, limit)
+                            val slice = expected.drop(offset).take(limit)
+                            assertTrue(slice.map { it.id } == page.items.map { it.id })
+                            assertEquals(expected.size > offset + limit, page.hasMore)
+                        }
+                    }
+                }
+            }
+        } finally { repository.releaseSnapshot() }
+    }
+
+    @Test fun preparedRankingChangesOnlyAfterSuccessfulWritesAndIsReleasedWithTheSession() {
+        val language = InputLanguage.CHINESE
+        val terms = List(256) { i ->
+            UserTerm("00000000-0000-0000-0000-${i.toString().padStart(12, '0')}",
+                "c$i", "公开$i", language, 1, 0)
+        }
+        val disk = MemoryStore().apply { bytes = UserLexiconFormat.serialize(terms).toString().toByteArray() }
+        val repository = UserLexiconRepository(disk)
+        repository.warmUp { true }
+        fun first() = repository.suggestionsFor("c", language, 1).single().id
+        val last = terms.last().id
+        assertTrue(terms.first().id == first())
+        disk.failWrite = true
+        assertThrows(IOException::class.java) { repository.recordUse(last, true) }
+        assertTrue(terms.first().id == first())
+        disk.failWrite = false
+        repository.recordUse(last, true)
+        assertTrue(last == first())
+        disk.bytes = null
+        assertTrue(last == first())
+        repository.releaseSnapshot()
+        assertTrue(repository.suggestionsFor("c", language, 1).isEmpty())
+    }
+
     @Test fun `failed edit leaves the prior stored weight intact and successful edit survives reload`() {
         val store = MemoryStore()
         val repository = UserLexiconRepository(store)

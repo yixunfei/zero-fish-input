@@ -729,6 +729,14 @@ updates, and removes the ciphertext and dedicated key after any in-flight write.
 If deletion fails, the repository remains unavailable until deletion is retried.
 The IME continues to access only `QueuedPersonalizationStore` memory snapshots.
 
+Within each language, `ShortcutIndex` groups the sorted shortcuts into blocks
+of 32. Each block refers to its highest-ranked term by frequency, recency and
+ID and records the shortest original shortcut length. A prefix lookup starts
+at a binary lower bound. Once the worker has enough terms for the requested
+page and one lookahead item, it can skip a block if no exact match is possible
+and the best term cannot enter that set. Block metadata belongs to the same
+snapshot and expires with it. Dictionary overrides keep their own merge order.
+
 `UserLexiconFormat` uses Android's strict streaming `JsonReader` and accepts only
 the existing format-1 root object, terms array and flat term objects. It rejects
 unknown or duplicate fields, nested values, duplicate identities/IDs, invalid

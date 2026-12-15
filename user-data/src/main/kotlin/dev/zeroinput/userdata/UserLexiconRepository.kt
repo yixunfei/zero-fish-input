@@ -42,7 +42,7 @@ class UserLexiconRepository(
     private val session = java.util.concurrent.atomic.AtomicReference<SessionIndexes?>(null)
     private var persistedSize: Int? = null
     private class SessionIndexes { @Volatile var snapshot: Indexes? = null }
-    private class Indexes(val terms: List<UserTerm>, val shortcuts: Map<InputLanguage, List<IndexedTerm>>,
+    private class Indexes(val terms: List<UserTerm>, val shortcuts: Map<InputLanguage, ShortcutIndex>,
         val frequencies: PersonalFrequencyLookup, val byLanguage: Map<InputLanguage, List<UserTerm>>,
         val sorted: List<UserTerm>)
     private var deletionPending = false
@@ -78,25 +78,7 @@ class UserLexiconRepository(
             require(offset in 0..MAX_TERMS)
             val normalized = prefix.trim().lowercase(Locale.ROOT)
             if (normalized.isEmpty() || limit == 0) return@synchronized PersonalSuggestionPage()
-            val indexed = indexes().shortcuts[language].orEmpty()
-            val start = firstShortcutAtLeast(indexed, normalized)
-            val rank = compareByDescending<UserTerm> { it.shortcut.equals(normalized, ignoreCase = true) }.then(termRank)
-            val requested = offset + limit + 1
-            val best = java.util.PriorityQueue(rank.reversed())
-            for (position in start until indexed.size) {
-                val entry = indexed[position]
-                if (!entry.shortcut.startsWith(normalized)) break
-                if (best.size < requested) {
-                    best.add(entry.term)
-                } else if (rank.compare(entry.term, best.element()) < 0) {
-                    best.remove()
-                    best.add(entry.term)
-                }
-            }
-            val values = best.sortedWith(rank).asSequence().drop(offset)
-                .map { PersonalSuggestion(it.id, it.value, it.frequency, it.shortcut) }
-                .toList()
-            PersonalSuggestionPage(values.take(limit), values.size > limit)
+            indexes().shortcuts[language]?.page(normalized, offset, limit) ?: PersonalSuggestionPage()
         }
 
     /**
@@ -465,11 +447,10 @@ class UserLexiconRepository(
 
     private fun buildIndexes(values: List<UserTerm>): Indexes {
         val snapshot = values.toList()
-        val shortcuts = snapshot.groupBy { it.language }.mapValues { (_, languageTerms) ->
-            languageTerms.map { IndexedTerm(it.shortcut.lowercase(Locale.ROOT), it) }.sortedBy { it.shortcut }
-        }
+        val groups = snapshot.groupBy { it.language }
+        val shortcuts = groups.mapValues { (_, terms) -> ShortcutIndex(terms) }
         val frequencies = buildFrequencyLookup(snapshot)
-        val byLanguage = snapshot.groupBy { it.language }.mapValues { (_, languageTerms) ->
+        val byLanguage = groups.mapValues { (_, languageTerms) ->
             languageTerms.sortedWith(compareByDescending<UserTerm> { it.lastUsedEpochMillis }.thenBy { it.value })
         }
         val sorted = snapshot.sortedWith(compareByDescending<UserTerm> { it.lastUsedEpochMillis }.thenBy { it.value })
@@ -500,22 +481,8 @@ class UserLexiconRepository(
     private fun frequencyKey(value: String, language: InputLanguage): String =
         if (language == InputLanguage.ENGLISH) value.lowercase(Locale.ROOT) else value
 
-    private fun firstShortcutAtLeast(index: List<IndexedTerm>, prefix: String): Int {
-        var low = 0
-        var high = index.size
-        while (low < high) {
-            val middle = (low + high) / 2
-            if (index[middle].shortcut < prefix) low = middle + 1 else high = middle
-        }
-        return low
-    }
-
-    private data class IndexedTerm(val shortcut: String, val term: UserTerm)
-
     private companion object {
         const val MAX_SUGGESTION_LIMIT = 50
-        val termRank = compareByDescending<UserTerm> { it.frequency }
-            .thenByDescending { it.lastUsedEpochMillis }.thenBy { it.id }
         val EXPORT_ASSOCIATED_DATA = "zeroinput:user-lexicon-export:v1".toByteArray(StandardCharsets.UTF_8)
     }
 }
