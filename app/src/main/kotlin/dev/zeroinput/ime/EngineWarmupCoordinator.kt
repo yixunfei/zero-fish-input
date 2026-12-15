@@ -82,6 +82,13 @@ internal class EngineWarmupCoordinator(
         return ticket
     }
 
+    /** Owner thread only. A finished worker may still have a result waiting on the main queue. */
+    fun endedWithoutDelivery(ticket: Long, delivery: EngineWarmupResultDelivery): Boolean {
+        // Check completion first so the worker cannot offer its result between the two checks.
+        val finished = synchronized(lock) { currentTicket == ticket && currentTask?.isDone != false }
+        return finished && !delivery.holds(ticket)
+    }
+
     /** Cancels the current request without shutting down a shared executor. */
     fun cancel() = synchronized(lock) {
         currentTicket = ++nextTicket

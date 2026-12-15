@@ -12,6 +12,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorEngineWarmupTest {
+    @Test fun cancelledPreparationCannotBlockTheNextRetry() = withFixture {
+        prepare = { throw java.util.concurrent.CancellationException() }
+        start()
+        worker.runNext()
+        assertTrue(main.isEmpty())
+        assertEquals(InputEngineStatus.FAILED, status())
+        assertTrue(needsRequest(force = true))
+        prepare = {}
+        owner.request(current)
+        finish()
+        assertEquals(InputEngineStatus.READY, status())
+        assertEquals(1, adoptions)
+    }
+
+    @Test fun failedPostExposesFailureAndTheNextRetryCanInstallANewEngine() = withFixture {
+        rejectPost = true
+        start()
+        worker.runNext()
+        assertEquals(1, engines.single().closes)
+        assertTrue(main.isEmpty())
+        assertFalse(needsRequest())
+        assertEquals(InputEngineStatus.FAILED, status())
+        assertTrue(needsRequest(force = true))
+        rejectPost = false
+        owner.request(current)
+        finish()
+        assertEquals(InputEngineStatus.READY, status())
+        assertEquals(1, adoptions)
+    }
+
+    @Test fun finishedWorkerStillOwnsItsPostedAndInProgressHandoff() = withFixture {
+        start()
+        worker.runNext()
+        assertFalse(needsRequest(force = true))
+        before = { assertFalse(needsRequest(force = true)) }
+        during = { assertFalse(needsRequest(force = true)) }
+        main.removeFirst().run()
+        assertEquals(InputEngineStatus.READY, status())
+    }
+
     @Test fun repeatedKeysDoNotDuplicatePendingOrInstalledRequests() = withFixture {
         start()
         assertEquals(InputEngineStatus.PREPARING, status())
@@ -194,6 +234,8 @@ class EditorEngineWarmupTest {
         val renders = mutableListOf<Boolean>()
         var current = EngineWarmupRequest(1, InputLanguage.CHINESE, null, null, InputSessionState().privacy)
         var connected = true
+        var rejectPost = false
+        var prepare: () -> Unit = {}
         var accept = true
         var before: () -> Unit = {}
         var during: () -> Unit = {}
@@ -204,8 +246,8 @@ class EditorEngineWarmupTest {
             languagePackKey = current.languagePackKey,
         )
         val owner = EditorEngineWarmup(
-            worker, prepare = { TrackingEngine().also(engines::add) },
-            post = { main.addLast(it); true }, removePosted = { main.remove(it) },
+            worker, prepare = { prepare(); TrackingEngine().also(engines::add) },
+            post = { if (!rejectPost) main.addLast(it); !rejectPost }, removePosted = { main.remove(it) },
             matches = { it == current }, canAdopt = { connected }, beforeAdoption = { before() },
             adopt = { adoptions++; during(); accept }, render = { renders.add(it) },
         )

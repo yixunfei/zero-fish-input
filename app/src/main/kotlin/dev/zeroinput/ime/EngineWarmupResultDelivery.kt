@@ -21,10 +21,15 @@ internal class EngineWarmupResultDelivery(
 ) : AutoCloseable {
     private val lock = Any()
     private var pending: EngineWarmupResult? = null
+    private var deliveringTicket: Long? = null
     private var latestTicket = Long.MIN_VALUE
-    private var deliveryPosted = false
     private var deliveryRunnable: Runnable? = null
     private var closed = false
+
+    /** Adoption may synchronously reenter the owner's request check. */
+    fun holds(ticket: Long): Boolean = synchronized(lock) {
+        pending?.ticket == ticket || deliveringTicket == ticket
+    }
 
     /** Offers one result and coalesces delivery onto the owner thread. */
     fun offer(result: EngineWarmupResult) {
@@ -38,10 +43,7 @@ internal class EngineWarmupResultDelivery(
                 replaced = pending
                 pending = result
                 accepted = true
-                if (!deliveryPosted) {
-                    deliveryPosted = true
-                    runnableToPost = Runnable { deliverPending() }.also { deliveryRunnable = it }
-                }
+                if (deliveryRunnable == null) runnableToPost = newDelivery()
             }
         }
 
@@ -61,7 +63,6 @@ internal class EngineWarmupResultDelivery(
                 null to null
             } else {
                 closed = true
-                deliveryPosted = false
                 pending.also { pending = null } to deliveryRunnable.also { deliveryRunnable = null }
             }
         }
@@ -72,22 +73,23 @@ internal class EngineWarmupResultDelivery(
     /** Owner thread resumes a deferred handoff after its composition ends. */
     fun resume() {
         val runnable: Runnable? = synchronized(lock) {
-            if (closed || pending == null || deliveryPosted) null
-            else {
-                deliveryPosted = true
-                Runnable { deliverPending() }.also { deliveryRunnable = it }
-            }
+            if (closed || pending == null || deliveryRunnable != null) null else newDelivery()
         }
         if (runnable != null) postDelivery(runnable)
     }
 
-    private fun deliverPending() {
-        var wasClosed = false
+    private fun newDelivery(): Runnable = object : Runnable {
+        override fun run() = deliverPending(this)
+    }.also { deliveryRunnable = it }
+
+    private fun deliverPending(callback: Runnable) {
         val result = synchronized(lock) {
-            deliveryPosted = false
+            if (closed || deliveryRunnable !== callback) return
             deliveryRunnable = null
-            wasClosed = closed
-            pending.also { pending = null }
+            pending.also {
+                pending = null
+                deliveringTicket = it?.ticket
+            }
         }
         if (result == null) return
 
@@ -95,8 +97,9 @@ internal class EngineWarmupResultDelivery(
         // wrapper's close is a no-op.  Keeping this finally block means a
         // callback failure cannot leak a native session.
         try {
-            if (!wasClosed && recoverable(ready).getOrDefault(false)) deliver(result)
+            if (recoverable(ready).getOrDefault(false)) deliver(result)
         } finally {
+            synchronized(lock) { deliveringTicket = null }
             closePrepared(result)
         }
     }
@@ -104,19 +107,16 @@ internal class EngineWarmupResultDelivery(
     private fun postDelivery(runnable: Runnable) {
         var posted = false
         try { posted = recoverable { post(runnable) }.getOrDefault(false) }
-        finally { if (!posted) cancelPostedDelivery() }
+        finally { if (!posted) cancelPostedDelivery(runnable) }
     }
 
-    private fun cancelPostedDelivery() {
-        val (orphan, runnable) = synchronized(lock) {
-            if (!deliveryPosted) {
-                null to null
-            } else {
-                deliveryPosted = false
-                pending.also { pending = null } to deliveryRunnable.also { deliveryRunnable = null }
-            }
+    private fun cancelPostedDelivery(runnable: Runnable) {
+        val orphan = synchronized(lock) {
+            if (deliveryRunnable !== runnable) return
+            deliveryRunnable = null
+            pending.also { pending = null }
         }
-        try { runnable?.let { recoverable { removePosted?.invoke(it) } } }
+        try { recoverable { removePosted?.invoke(runnable) } }
         finally { closePrepared(orphan) }
     }
 

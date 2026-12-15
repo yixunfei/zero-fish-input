@@ -294,7 +294,7 @@ internal class LocalDraftInput(
         val request = EngineWarmupRequest(generation, state.language, null, null, state.privacy,
             chineseOptions = chineseOptions,
             retryInitialization = idleRetries > 0)
-        if (pendingWarmup?.second == request) return
+        if (pendingWarmup?.second == request && !lostPreparation()) return
         graph().requestNativeWarmup(request)
         pendingWarmup = warmup?.request(request)?.let { it to request }
     }
@@ -322,8 +322,17 @@ internal class LocalDraftInput(
         retryWhenIdle = true
     }
 
+    private fun lostPreparation(): Boolean {
+        val ticket = pendingWarmup?.first ?: return false
+        return warmup?.endedWithoutDelivery(ticket, delivery ?: return false) == true
+    }
+
     private fun resumePreparation() {
         delivery?.resume()
+        if (lostPreparation()) {
+            pendingWarmup = null
+            schedulePrepareRetry()
+        }
         if (retryWhenIdle && controller?.state?.snapshot?.isComposing == false) prepare()
     }
 

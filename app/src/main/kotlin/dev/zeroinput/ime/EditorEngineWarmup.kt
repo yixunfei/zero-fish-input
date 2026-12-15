@@ -38,7 +38,17 @@ internal class EditorEngineWarmup(
         }
         if (state.engineDescriptor != null && installed?.let(matches) == true) return false
         if (!force && unavailable?.let(matches) == true) return false
-        if (pending?.let(matches) == true) return false
+        if (pending?.let(matches) == true) {
+            if (!lostPreparation()) return false
+            // Interrupted preparation or a rejected main-thread post has no callback to retire it.
+            unavailable = pending
+            pending = null
+            ticket = null
+            if (!force) {
+                render(false)
+                return false
+            }
+        }
         // A pack cannot transfer its preedit. Keep the current word and retry once it ends.
         if (state.languagePackKey != null && state.snapshot.isComposing && (installed != null || retryWhenIdle)) {
             retryWhenIdle = true
@@ -61,11 +71,14 @@ internal class EditorEngineWarmup(
         render(false)
     }
 
+    private fun lostPreparation() = ticket?.let { coordinator.endedWithoutDelivery(it, delivery) } == true
+
     fun status(state: InputSessionState?, configurationPending: Boolean, nativeFailed: Boolean): InputEngineStatus = when {
         closed || state == null || !state.privacy.suggestionsAllowed || state.language != InputLanguage.CHINESE ||
             state.languagePackKey != null -> InputEngineStatus.HIDDEN
         configurationPending -> InputEngineStatus.PENDING_CONFIGURATION
         state.engineDescriptor == null || nativeFailed || unavailable?.let(matches) == true -> InputEngineStatus.FAILED
+        pending?.let(matches) == true && lostPreparation() -> InputEngineStatus.FAILED
         installed?.let(matches) == true -> InputEngineStatus.READY
         else -> InputEngineStatus.PREPARING
     }

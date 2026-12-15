@@ -7,6 +7,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineWarmupResultDeliveryTest {
+    @Test fun lateCallbackFromARejectedPostCannotConsumeTheRetry() {
+        val queued = mutableListOf<Runnable>()
+        var delivered = 0
+        val delivery = EngineWarmupResultDelivery({ queued += it; queued.size > 1 }) { delivered++ }
+        val first = TrackingEngine()
+        val second = TrackingEngine()
+        delivery.use {
+            it.offer(prepared(first))
+            assertEquals(1, first.closes)
+            it.offer(prepared(second).copy(ticket = 2))
+            queued.first().run()
+            assertEquals(0, delivered)
+            assertEquals(0, second.closes)
+            queued.last().run()
+            assertEquals(1, delivered)
+            assertEquals(1, second.closes)
+        }
+    }
+
     @Test fun lateOldTicketCannotReplaceTheCurrentUnavailableResult() {
         val queued = mutableListOf<Runnable>()
         val results = mutableListOf<EngineWarmupResult>()

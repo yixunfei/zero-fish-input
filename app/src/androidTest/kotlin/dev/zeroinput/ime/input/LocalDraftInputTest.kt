@@ -18,6 +18,44 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LocalDraftInputTest {
+    @Test fun rejectedDeliveryRetriesAtIdleWithoutLosingTheCurrentWord() {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        assertTrue(graph.engineExecutor.submit<Boolean> { graph.rime.warmUp() }.get(60, TimeUnit.SECONDS))
+        val handler = Handler(Looper.getMainLooper())
+        val reject = java.util.concurrent.atomic.AtomicBoolean(true)
+        val rejected = CountDownLatch(1)
+        var state = InputSessionState()
+        var committed = ""
+        val draft = LocalDraftInput({ graph }, { task ->
+            if (reject.get()) {
+                if (Looper.myLooper() != handler.looper) rejected.countDown()
+                false
+            } else handler.post(task)
+        }, handler::removeCallbacks, { text, _, next -> committed = text; state = next }, maxChars = 64)
+        try {
+            onMain { draft.start(InputLanguage.CHINESE) }
+            graph.engineExecutor.submit {}.get(20, TimeUnit.SECONDS)
+            assertEquals(0L, rejected.count)
+            reject.set(false)
+            onMain {
+                typePinyin(draft, "nihao")
+                assertTrue(state.engineDescriptor?.isFallback == true)
+                assertTrue(state.snapshot.rawInput == "nihao")
+                assertTrue(committed.isEmpty())
+                draft.handle(KeyboardAction.Space)
+                assertTrue(committed == "你好")
+            }
+            graph.engineExecutor.submit {}.get(20, TimeUnit.SECONDS)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            onMain {
+                assertEquals(graph.rime.descriptor.id, state.engineDescriptor?.id)
+                assertTrue(committed == "你好")
+                assertFalse(state.privacy.personalizationAllowed)
+                assertFalse(state.privacy.learningAllowed)
+            }
+        } finally { onMain { draft.close() } }
+    }
+
     @Test fun rejectedQuestionKeepsItsContentAndDismissalWorksAtTheFirstPosition() = onMain {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         var caret = dev.zeroinput.ime.ui.DraftCaretUi(0, 0)
