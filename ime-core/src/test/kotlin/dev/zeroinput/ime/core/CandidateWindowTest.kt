@@ -5,6 +5,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CandidateWindowTest {
+    @Test fun punctuationAfterPagingCommitsTheDisplayedHighlightBeforeTheSuffix() {
+        for ((command, suffix) in listOf(InputCommand.Text(",") to ",", InputCommand.LiteralText("。") to "。",
+            InputCommand.PairedText("（", "）") to "（）")) {
+            for (pages in listOf(1, CandidateWindow.MAX_PAGES + 1)) {
+                val editor = PageEditor()
+                browsing(editor, pages).use { controller ->
+                    val visible = controller.state.snapshot
+                    val highlighted = visible.candidates[visible.highlightedIndex].text
+                    controller.handle(command)
+                    assertEquals(listOf(highlighted, suffix), editor.attempts)
+                    assertFalse(controller.state.snapshot.isComposing)
+                    assertTrue(controller.state.snapshot.candidates.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test fun rejectedEnterKeepsEarlierPageSelectable() {
+        val editor = PageEditor()
+        browsing(editor, 2).use { controller ->
+            val first = controller.state.snapshot.candidates.first()
+            editor.accept = false
+            controller.handle(InputCommand.Enter)
+            assertEquals(CommitTextResult.REJECTED, controller.state.directCommitFailure)
+            editor.accept = true
+            controller.handle(InputCommand.SelectCandidate(0, first.id))
+            assertEquals(listOf("ni", first.text), editor.attempts)
+        }
+    }
+
+    private fun browsing(editor: PageEditor, pages: Int) =
+        InputSessionController(editor, { Pages() }, NoOpPersonalizationStore).apply {
+            start(android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
+                InputLanguage.CHINESE, dev.zeroinput.ime.core.privacy.PrivacyConfiguration())
+            repeat(pages) { handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT)) }
+        }
+
+    private class PageEditor : EditorConnection {
+        var accept = true
+        val attempts = mutableListOf<String>()
+        override fun setComposingText(text: String) = Unit
+        override fun finishComposingText() = Unit
+        override fun commitText(text: String): Boolean { attempts += text; return accept }
+        override fun deleteBeforeCursor() = Unit
+        override fun performEditorAction(actionId: Int) = false
+        override fun sendEnterKey() = Unit
+    }
+
     @Test fun `same text with different readings retains both routes through personalization`() {
         val delegate = Pages()
         val engine = object : InputEngine by delegate {
@@ -16,21 +64,7 @@ class CandidateWindowTest {
                 it.copy(snapshot = reading(it.snapshot))
             }
         }
-        val commits = mutableListOf<String>()
-        val editor = object : EditorConnection {
-            override fun setComposingText(text: String) = Unit
-            override fun finishComposingText() = Unit
-            override fun commitText(text: String): Boolean { commits += text; return true }
-            override fun deleteBeforeCursor() = Unit
-            override fun performEditorAction(actionId: Int) = false
-            override fun sendEnterKey() = Unit
-        }
-        val store = object : PersonalizationStore {
-            override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
-            override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) = Unit
-            override fun recordUse(id: String, learningAllowed: Boolean) = Unit
-        }
-        InputSessionController(editor, { engine }, store).use { controller ->
+        InputSessionController(PageEditor(), { engine }, NoOpPersonalizationStore).use { controller ->
             controller.start(android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
                 InputLanguage.CHINESE, dev.zeroinput.ime.core.privacy.PrivacyConfiguration())
             controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
@@ -77,60 +111,31 @@ class CandidateWindowTest {
     }
 
     @Test fun `space selects the displayed highlight after browsing instead of the last native page`() {
-        val engine = Pages()
-        var committed = ""
-        val editor = object : EditorConnection {
-            override fun setComposingText(text: String) = Unit
-            override fun finishComposingText() = Unit
-            override fun commitText(text: String): Boolean { committed = text; return true }
-            override fun deleteBeforeCursor() = Unit
-            override fun performEditorAction(actionId: Int) = false
-            override fun sendEnterKey() = Unit
+        val editor = PageEditor()
+        browsing(editor, 1).use { controller ->
+            val visible = controller.state.snapshot
+            val highlighted = visible.candidates[visible.highlightedIndex].text
+            controller.handle(InputCommand.Space)
+            assertEquals(listOf(highlighted), editor.attempts)
+            assertEquals("entry0", highlighted)
         }
-        val store = object : PersonalizationStore {
-            override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
-            override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) = Unit
-            override fun recordUse(id: String, learningAllowed: Boolean) = Unit
-        }
-        val controller = InputSessionController(editor, { engine }, store)
-        controller.start(android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
-            InputLanguage.CHINESE, dev.zeroinput.ime.core.privacy.PrivacyConfiguration())
-        controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
-        val highlighted = controller.state.snapshot.candidates[controller.state.snapshot.highlightedIndex].text
-        controller.handle(InputCommand.Space)
-        assertEquals(highlighted, committed)
-        assertEquals("entry0", committed)
-        controller.close()
     }
 
     @Test fun `enter after browsing commits raw input and removes cached candidates`() {
-        val engine = Pages()
-        val commits = mutableListOf<String>()
-        val editor = object : EditorConnection {
-            override fun setComposingText(text: String) = Unit
-            override fun finishComposingText() = Unit
-            override fun commitText(text: String): Boolean { commits += text; return true }
-            override fun deleteBeforeCursor() = Unit
-            override fun performEditorAction(actionId: Int) = false
-            override fun sendEnterKey() = Unit
+        val editor = PageEditor()
+        browsing(editor, 1).use { controller ->
+            assertTrue(controller.state.snapshot.candidates.isNotEmpty())
+            controller.handle(InputCommand.Enter)
+            assertEquals(listOf("ni"), editor.attempts)
+            assertFalse(controller.state.snapshot.isComposing)
+            assertTrue(controller.state.snapshot.candidates.isEmpty())
         }
-        val store = object : PersonalizationStore {
-            override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
-            override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) = Unit
-            override fun recordUse(id: String, learningAllowed: Boolean) = Unit
-        }
-        val controller = InputSessionController(editor, { engine }, store)
-        controller.start(android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
-            InputLanguage.CHINESE, dev.zeroinput.ime.core.privacy.PrivacyConfiguration())
-        controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
-        assertTrue(controller.state.snapshot.candidates.isNotEmpty())
+    }
 
-        controller.handle(InputCommand.Enter)
-
-        assertEquals(listOf("ni"), commits)
-        assertFalse(controller.state.snapshot.isComposing)
-        assertTrue(controller.state.snapshot.candidates.isEmpty())
-        controller.close()
+    private object NoOpPersonalizationStore : PersonalizationStore {
+        override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
+        override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) = Unit
+        override fun recordUse(id: String, learningAllowed: Boolean) = Unit
     }
 
     @Test fun `all pages remain reachable while only six pages stay resident`() {
@@ -186,7 +191,8 @@ class CandidateWindowTest {
             Candidate("entry$id", if (changed) "changed$id" else "entry$id")
         }, hasNextPage = page < 19, hasPreviousPage = page > 0)
         override fun start(context: EditorContext) = reset()
-        override fun handle(key: EngineKey) = EngineUpdate(snapshot, consumed = false)
+        override fun handle(key: EngineKey) =
+            EngineUpdate(if (selections > 0) EngineSnapshot.Empty else snapshot, consumed = false)
         override fun selectCandidate(index: Int): EngineUpdate {
             selections++
             return EngineUpdate(EngineSnapshot.Empty, snapshot.candidates[index].text)

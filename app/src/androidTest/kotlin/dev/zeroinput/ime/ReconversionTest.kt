@@ -19,6 +19,35 @@ import java.util.concurrent.TimeUnit
 class ReconversionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun pairedSymbolsAfterPagingReplaceOnlyThePreeditAndKeepTheCaretInside() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val engine = graph.engineExecutor.submit<InputEngine> {
+            check(graph.rime.warmUp())
+            checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions(candidatePageSize = 5)))
+        }.get(300, TimeUnit.SECONDS)
+        onMain {
+            val editor = editor("前缀后缀").apply { setSelection(2) }
+            val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+            val connection = checkNotNull(editor.onCreateInputConnection(info))
+            val adapter = AndroidEditorConnection(2, 2) { connection }
+            InputSessionController(adapter, { engine }, EmptyPersonalization).use { controller ->
+                controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration(learningEnabled = false))
+                "nihao".forEach { controller.handle(InputCommand.Text(it.toString())) }
+                val first = controller.state.snapshot
+                controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
+                val visible = controller.state.snapshot
+                assertTrue(visible.candidates.size > first.candidates.size)
+                assertEquals("你好", visible.candidates[visible.highlightedIndex].text)
+                controller.handle(InputCommand.PairedText("（", "）"))
+                assertEquals("前缀你好（）后缀", editor.text.toString())
+                assertEquals(5, editor.selectionStart)
+                assertEquals(5, editor.selectionEnd)
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertTrue(controller.state.snapshot.candidates.isEmpty())
+            }
+        }
+    }
+
     @Test fun nativeCommitCanBeReopenedAndReselectedWithoutDuplicatingOrDeletingSurroundingText() {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {

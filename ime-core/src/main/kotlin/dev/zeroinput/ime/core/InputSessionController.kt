@@ -150,8 +150,6 @@ class InputSessionController(
             else -> associations.clear()
         }
         if (command != InputCommand.ReconvertLast) invalidateReconversion(publishState = false)
-        if (command !is InputCommand.ChangeCandidatePage && command !is InputCommand.SelectCandidate &&
-            command != InputCommand.Space) candidateWindow.clear()
         if (privacy.isSensitive) {
             handleSensitive(command)
             return
@@ -212,7 +210,10 @@ class InputSessionController(
                     if (!rawEngineSnapshot.isComposing) return
                     if (personalPaging.changePage(command.direction, candidateWindow.snapshot(rawEngineSnapshot))) {
                         publish(rawEngineSnapshot)
-                    } else apply(engineOperation { candidateWindow.changePage(activeEngine, rawEngineSnapshot, command.direction) }, allowLearning = false)
+                    } else {
+                        val update = engineOperation { candidateWindow.changePage(activeEngine, rawEngineSnapshot, command.direction) }
+                        apply(update, browsing = true)
+                    }
                 }
                 is InputCommand.SelectReading -> (activeEngine as? ReadingSelectionEngine)?.let {
                     apply(engineOperation { it.selectReading(command.index) }, allowLearning = false)
@@ -597,14 +598,19 @@ class InputSessionController(
         fallbackBackspace: Boolean = false,
         allowLearning: Boolean = implicitLearningAllowed(),
     ) {
-        if ((state.modelRanked || personalPaging.editsApplied) && key is EngineKey.Character &&
+        val browsedChinese = language == InputLanguage.CHINESE && state.snapshot.candidates.isNotEmpty() &&
+            (candidateWindow.isBrowsing || personalPaging.isBrowsing)
+        if ((state.modelRanked || personalPaging.editsApplied || browsedChinese) && key is EngineKey.Character &&
             key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } } == true) {
             if (state.snapshot.candidates.isNotEmpty()) {
-                selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning)
+                if (!selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning)) return
             } else if (state.snapshot.isComposing) {
-                handleEnter(activeEngine, allowLearning = allowLearning)
+                if (!handleEnter(activeEngine, allowLearning = allowLearning)) return
             }
-            if (pendingCommit != null) return
+            if (engine !== activeEngine) {
+                if (engine == null) handleEditorFallback(InputCommand.Text(key.text))
+                return
+            }
         }
         // The published state is authoritative for the key's starting
         // point. Adapter properties may lag behind the EngineUpdate that was
@@ -650,7 +656,11 @@ class InputSessionController(
         update: EngineUpdate,
         learningShortcut: String = "",
         allowLearning: Boolean = false,
+        browsing: Boolean = false,
     ) {
+        // A compound key may need the current page to select its visible highlight first.
+        // Retire page routes only when the engine advances beyond browsing.
+        if (!browsing) candidateWindow.clear()
         if (update.committedText.isNotEmpty()) {
             val reading = update.committedInput.ifBlank { learningShortcut }
             // commitText replaces the active composing span.  Finishing first
@@ -724,7 +734,7 @@ class InputSessionController(
         return false
     }
 
-    private fun handleEnter(activeEngine: InputEngine, allowLearning: Boolean = implicitLearningAllowed()) {
+    private fun handleEnter(activeEngine: InputEngine, allowLearning: Boolean): Boolean {
         // The controller's published snapshot is the view shown to the user
         // and remains authoritative even when an adapter updates its mutable
         // property lazily.  Fall back to the adapter only for engines that
@@ -733,7 +743,7 @@ class InputSessionController(
         if (!before.isComposing) {
             performEnterAction()
             publish(EngineSnapshot.Empty)
-            return
+            return true
         }
 
         val rawComposition = before.rawInput.ifBlank { before.composition }
@@ -745,40 +755,32 @@ class InputSessionController(
                 personalization.prepareLearning(before.rawInput.ifBlank { rawComposition }, rawComposition, language)
             }
         } else null
-        val committed = commitRawComposition(rawComposition, learn)
-        if (!committed) return
+        if (!commitRawComposition(rawComposition, learn)) return false
         recoverableEngine { activeEngine.reset() }
             .onFailure { if (engine === activeEngine) closeEngine() }
         publish(EngineSnapshot.Empty)
+        return true
+    }
+
+    private fun prepareSymbol(activeEngine: InputEngine): Boolean {
+        val before = state.snapshot
+        if (!before.isComposing) return true
+        if (before.candidates.isNotEmpty() &&
+            !selectCandidate(activeEngine, before.highlightedIndex, learn = implicitLearningAllowed())) {
+            return false
+        }
+        return flushUnconsumedComposition(activeEngine, state.snapshot)
     }
 
     private fun commitLiteral(activeEngine: InputEngine, text: String) {
-        if (text.isEmpty()) return
-        if (state.modelRanked) selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = implicitLearningAllowed())
-        if (pendingCommit != null) return
-        if (state.snapshot.isComposing) {
-            val before = state.snapshot
-            if (before.candidates.isNotEmpty()) {
-                selectCandidate(activeEngine, before.highlightedIndex, learn = implicitLearningAllowed())
-            }
-            if (pendingCommit != null) return
-            if (!flushUnconsumedComposition(activeEngine, state.snapshot)) return
-        }
+        if (text.isEmpty() || !prepareSymbol(activeEngine)) return
         val result = connection.commitTextResult(text)
         associations.clear()
         publish(rawEngineSnapshot, directResult = result)
     }
 
     private fun commitPaired(activeEngine: InputEngine, opening: String, closing: String) {
-        if (opening.isEmpty() || closing.isEmpty()) return
-        if (state.modelRanked) selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = implicitLearningAllowed())
-        if (pendingCommit != null) return
-        if (state.snapshot.isComposing) {
-            val before = state.snapshot
-            if (before.candidates.isNotEmpty()) selectCandidate(activeEngine, before.highlightedIndex, learn = implicitLearningAllowed())
-            if (pendingCommit != null) return
-            if (!flushUnconsumedComposition(activeEngine, state.snapshot)) return
-        }
+        if (opening.isEmpty() || closing.isEmpty() || !prepareSymbol(activeEngine)) return
         val result = connection.commitPairedTextResult(opening + closing, opening.length)
         associations.clear()
         publish(rawEngineSnapshot, directResult = result)
@@ -792,28 +794,31 @@ class InputSessionController(
         }
     }
 
-    private fun selectCandidate(activeEngine: InputEngine, visibleIndex: Int, learn: Boolean) {
+    /** False stops a compound key before it can submit a second edit. */
+    private fun selectCandidate(activeEngine: InputEngine, visibleIndex: Int, learn: Boolean): Boolean {
         when (val route = routes.getOrNull(visibleIndex)) {
             is CandidateRoute.Engine -> {
                 // Use the last published state rather than the adapter's
                 // mutable property; native adapters may expose a stale
                 // snapshot between callbacks.
                 val learningShortcut = state.snapshot.rawInput
-                apply(engineOperation { candidateWindow.select(activeEngine, route.reference, rawEngineSnapshot) }, learningShortcut, learn)
+                val update = engineOperation { candidateWindow.select(activeEngine, route.reference, rawEngineSnapshot) }
+                apply(update, learningShortcut, learn)
+                if (!update.consumed && update.committedText.isEmpty()) return false
             }
             is CandidateRoute.Personal -> {
                 val reading = route.input.ifBlank { state.snapshot.rawInput }
                 val record = if (learn && canPersonalizeCandidates()) {
                     learnOnConfirmation { personalization.prepareUsageRecord(route.id) }
                 } else null
-                if (!commitLocalCandidate(activeEngine, route.text, record)) return
+                if (!commitLocalCandidate(activeEngine, route.text, record)) return false
                 if (language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine &&
                     connection is ReconversionEditorConnection) recentComposition.remember(reading, route.text)
                 publish(EngineSnapshot.Empty)
             }
             is CandidateRoute.Association -> {
-                if (!associationsAllowed() || rawEngineSnapshot.isComposing) return
-                val selected = associations.selection(route.id) ?: return
+                if (!associationsAllowed() || rawEngineSnapshot.isComposing) return false
+                val selected = associations.selection(route.id) ?: return false
                 candidateWindow.clear()
                 // ADR 0014: an explicitly selected and confirmed edit learns the word
                 // through the ordinary encrypted channel with the session's
@@ -824,21 +829,23 @@ class InputSessionController(
                 val record = if (learn && privacy.personalizationAllowed && privacy.learningAllowed) {
                     learnOnConfirmation { personalization.prepareLearning(selected.text, selected.text, language) }
                 } else null
-                if (!commitPredictableText(selected.commitText, record)) return
+                if (!commitPredictableText(selected.commitText, record)) return false
                 publish(EngineSnapshot.Empty)
             }
             is CandidateRoute.Kaomoji -> {
                 if (language != InputLanguage.CHINESE || !privacy.suggestionsAllowed ||
-                    route.personal && !privacy.personalizationAllowed) return
+                    route.personal && !privacy.personalizationAllowed) return false
                 val stillAvailable = recoverable {
                     kaomojiCandidates.suggestions(state.snapshot.rawInput, privacy.personalizationAllowed)
                         .any { it.id == route.id && it.text == route.text }
                 }.getOrDefault(false)
-                if (!stillAvailable) { publish(rawEngineSnapshot); return }
-                if (commitLocalCandidate(activeEngine, route.text)) publish(EngineSnapshot.Empty)
+                if (!stillAvailable) { publish(rawEngineSnapshot); return false }
+                if (!commitLocalCandidate(activeEngine, route.text)) return false
+                publish(EngineSnapshot.Empty)
             }
-            null -> Unit
+            null -> return false
         }
+        return pendingCommit == null
     }
 
     private fun commitLocalCandidate(activeEngine: InputEngine, text: String, onConfirmed: (() -> Unit)? = null): Boolean {
@@ -997,7 +1004,9 @@ class InputSessionController(
         associations.clear()
         // commitText replaces the composing span atomically. Clearing it first
         // destroys the unfinished input even when the replacement is rejected.
-        return rawComposition.isNotEmpty() && localCommitAccepted(rawComposition, commitWithLearning(rawComposition, onConfirmed))
+        if (rawComposition.isEmpty() || !localCommitAccepted(rawComposition, commitWithLearning(rawComposition, onConfirmed))) return false
+        candidateWindow.clear()
+        return true
     }
 
     private fun rebuildRoutes(snapshot: EngineSnapshot) {
