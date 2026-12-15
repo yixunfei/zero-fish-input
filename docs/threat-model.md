@@ -312,6 +312,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   Android restarted the editor. A pending
   keyboard touch could also type into public text after leaving a masked field.
   The workspace cancels keyboard gestures when its editable target changes.
+  A held Backspace in the AI title editor could also delete the end of the
+  restored question. The keyboard cancels both hardware and touch input when
+  switching between a title and a question or replacing the active conversation.
   The IME retires held hardware keys on these transitions
   and consumes matching repeats and releases without dispatching another edit.
   A repeat without an owned press cannot start an edit. A numeric keypad

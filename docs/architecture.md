@@ -1146,7 +1146,11 @@ ordinary draft editing stops output while preserving the user's context choices.
 
 `AiConversationListView`, `AiContextView` and `AiPageSelectionView` split presentation
 by responsibility within a bounded keyboard viewport. `AiConversationNameEditor`
-uses the isolated draft for a title, then restores the question. Encrypted rename
+uses the isolated draft for a title, then restores the question. Both transitions
+cancel held keys and pending touches even when the keyboard stays in editing
+mode. Opening a different conversation, starting a new one, resetting the AI
+session or applying a different model also retires the old input gestures.
+Refreshing the current title leaves key repeat active. Encrypted rename
 uses the existing title field and serial storage worker; there is no format change.
 Internal imported text becomes removable references. `AiComposeActivity` remains
 nonexported: earlier external sharing descriptions are superseded by this entry.

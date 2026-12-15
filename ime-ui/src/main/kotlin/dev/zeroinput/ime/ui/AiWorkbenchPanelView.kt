@@ -51,7 +51,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     var onPageRequested: () -> Unit = {}
     var onPageSelected: (List<Int>) -> Unit = {}
     var onPageCancelled: () -> Unit = {}
-    private var renaming = false
+    internal var renaming = false
+        private set
     private var detailMode = DetailMode.RESULT
     private enum class DetailMode { RESULT, CONTEXT, CONVERSATIONS, PAGE }
     var onModelSelected: (String) -> Unit = {}

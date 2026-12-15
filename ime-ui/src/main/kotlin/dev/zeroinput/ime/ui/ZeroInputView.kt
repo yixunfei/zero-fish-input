@@ -892,7 +892,11 @@ class ZeroInputView @JvmOverloads constructor(
         ai.renderPage(texts, incomplete, loading)
     }
     fun clearAiPage() { ai.clearPage() }
-    fun renderAiRenaming(value: Boolean) { ai.renderRenaming(value) }
+    fun renderAiRenaming(value: Boolean) {
+        // Title and question reuse the same draft view, even while editing stays active.
+        if (isAiOpen && ai.renaming != value) cancelPendingGestures()
+        ai.renderRenaming(value)
+    }
 
     fun renderAi(event: AiStreamEvent) { ai.render(event) }
 
@@ -923,7 +927,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun clearAiSession(keepLocalPanel: Boolean = false) {
-        if (isAiOpen) onCancelHardwareKeys()
+        if (isAiOpen) cancelPendingGestures()
         aiSnapshot = EngineSnapshot.Empty
         ai.reset()
         aiCandidatesExpanded = false
@@ -1163,9 +1167,9 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onCandidatesExpanded = { setAiCandidatesExpanded(!aiCandidatesExpanded) }
         ai.onThinkingVisibilityChanged = { onAiThinkingVisibilityChanged(it) }
         ai.onReasoningModeChanged = { onAiReasoningModeChanged(it) }
-        ai.onConversationSelected = { onAiConversationSelected(it) }
+        ai.onConversationSelected = { cancelPendingGestures(); onAiConversationSelected(it) }
         ai.onConversationDeleted = { onAiConversationDeleted(it) }
-        ai.onNewConversation = { onAiNewConversation() }
+        ai.onNewConversation = { cancelPendingGestures(); onAiNewConversation() }
         ai.onConversationsRequested = { onAiConversationsRequested() }
         ai.onContextAction = { onAiContextAction(it) }
         ai.onPageRequested = { onAiPageRequested() }

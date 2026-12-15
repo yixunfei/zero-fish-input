@@ -4,7 +4,10 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.ContextThemeWrapper
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
@@ -24,6 +27,7 @@ import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.ui.AiAssistantPanelView
 import dev.zeroinput.ime.ui.AiContextCommand
 import dev.zeroinput.ime.ui.AiWorkbenchPanelView
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.R as UiR
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
@@ -32,6 +36,81 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AiWorkbenchPanelTest {
+    @Test fun heldBackspaceCannotFollowTheTitleBackIntoTheQuestion() = withEditingPanel { panel ->
+        val router = HardwareKeyRouter(panel::dispatchKeyboardAction)
+        panel.onCancelHardwareKeys = router::cancel
+        var draft = "question"
+        val editor = dev.zeroinput.ime.ai.AiConversationNameEditor(
+            draftText = { draft }, replaceDraft = { draft = it; true }, stopRequest = {},
+            renameConversation = { _, _ -> fail() }, render = panel::renderAiRenaming, rejected = { fail() },
+        )
+        panel.onAiDraftChanged = {
+            assertEquals(KeyboardAction.Backspace, it)
+            draft = draft.dropLast(1)
+        }
+        editor.start("one", "title")
+        val down = SystemClock.uptimeMillis()
+        val held = KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0)
+        assertTrue(router.down(held, true, true, false))
+        panel.renderAiRenaming(true)
+        assertTrue(router.down(KeyEvent.changeTimeRepeat(held, down + 100, 1), true, true, false))
+        assertEquals("tit", draft)
+        editor.cancel()
+        assertTrue(router.down(KeyEvent.changeTimeRepeat(held, down + 200, 2), true, true, false))
+        assertEquals(HardwareKeyRouter.Release.CONSUME, router.up(KeyEvent.changeAction(held, KeyEvent.ACTION_UP)))
+        assertEquals("question", draft)
+        assertTrue(router.down(KeyEvent(down + 300, down + 300, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0),
+            true, true, false))
+        assertEquals("questio", draft)
+    }
+
+    @Test fun pressedLetterCannotFollowARenameOrANewConversation() = withEditingPanel { panel ->
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAiDraftChanged = { actions += it }
+        val letter = visible(panel).first { it.contentDescription?.toString() == "a" }
+        fun pressWhile(change: () -> Unit) {
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                    letter.width / 2f, letter.height / 2f, 0)
+                try { assertTrue(letter.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            change()
+            touch(MotionEvent.ACTION_UP)
+        }
+        pressWhile { panel.renderAiRenaming(true) }
+        assertTrue(actions.isEmpty())
+        pressWhile { panel.renderAiRenaming(false) }
+        assertTrue(actions.isEmpty())
+        var created = false
+        panel.onAiNewConversation = { created = true }
+        pressWhile {
+            visible(panel).filterIsInstance<TextView>().single {
+                it.text == panel.context.getString(UiR.string.ai_new_conversation)
+            }.performClick()
+        }
+        assertTrue(created)
+        assertTrue(actions.isEmpty())
+        pressWhile { panel.clearAiSession(keepLocalPanel = true) }
+        assertTrue(actions.isEmpty())
+        pressWhile { panel.renderAiRenaming(false) }
+        assertEquals(listOf(KeyboardAction.Text("a")), actions)
+    }
+
+    private fun withEditingPanel(test: (ZeroInputView) -> Unit) = onMain {
+        val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext,
+            R.style.Theme_ZeroInput_InputMethod)
+        val panel = ZeroInputView(context)
+        try {
+            panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE)))
+            visible(panel).first { it.contentDescription == context.getString(UiR.string.ai_open) }.performClick()
+            assertTrue(panel.isAiEditing)
+            measure(panel, 390, 700)
+            test(panel)
+        } finally { panel.release() }
+    }
+
     @Test fun rejectedLocalHistoryEditsKeepTheReviewedSelectionInBothPanels() = onMain {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val state = AiContextState(

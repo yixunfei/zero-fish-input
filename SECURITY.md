@@ -136,6 +136,8 @@ stops that submission. Hiding a private draft also cancels any tap that is
 still waiting for conversion to finish.
 Hardware key repeat stops when a draft closes or the editor restarts. Holding
 Backspace in search cannot continue deleting in the host editor after exit.
+Switching between a conversation title and the question cancels held keys
+and pending touches, as does starting a new conversation.
 During draft editing, both Enter keys target the draft. The IME consumes
 dedicated Cut, Copy and Paste keys without accessing the clipboard.
 Switching fields in the steganography panel also cancels held keys and pending

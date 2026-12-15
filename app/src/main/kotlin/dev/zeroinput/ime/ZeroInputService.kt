@@ -1207,6 +1207,7 @@ class ZeroInputService : InputMethodService() {
         view.onAiModelSelected = { model ->
             syncSessionPrivacy()
             if (aiWorkbench.selectModel(model)) {
+                view.cancelPendingGestures()
                 aiNameEditor.reset(); aiPages.invalidate(); clearAiAttachments(); aiDraft.clear()
             }
         }
@@ -1272,6 +1273,7 @@ class ZeroInputService : InputMethodService() {
             return
         }
         if (aiWorkbench.selectMode(local)) {
+            view.cancelPendingGestures()
             aiNameEditor.reset()
             aiPages.invalidate()
             clearAiAttachments()
