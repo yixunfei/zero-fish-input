@@ -11,6 +11,34 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class EditorLabelDeletionTest {
+    @Test fun clippedJoinerCannotAuthorizeDeletingOnlyTheLastPartOfAnEmoji() {
+        for (suffix in listOf("\u200D🚀", "\uDC69\u200D🚀", "🏿\u200D🚀", "\uFE0F\u200D🔥", "\u200D👩‍👧")) {
+            for (cursor in listOf(-1, suffix.length + 3)) {
+                val input = Fixture(suffix, accepted = false)
+                AndroidEditorConnection(cursor, cursor) { input }.deleteBeforeCursor()
+                assertEquals(listOf(KeyEvent.ACTION_DOWN), input.keys)
+                assertTrue(input.deletes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun completeCharacterAfterAClippedEmojiIsStillDeletedDirectly() {
+        val input = Fixture("\u200D🚀🙂")
+        AndroidEditorConnection(8, 8) { input }.deleteBeforeCursor()
+        assertEquals(listOf(2), input.deletes)
+        assertTrue(input.keys.isEmpty())
+    }
+
+    @Test fun replyLongerThanTheAcknowledgedCursorIsNotInspectedOrUsedAsADeletionLength() {
+        val inconsistent = object : CharSequence by "🙂" {
+            override fun toString(): String = throw AssertionError("Unexpected copy")
+        }
+        val input = Fixture(inconsistent, accepted = false)
+        AndroidEditorConnection(1, 1) { input }.deleteBeforeCursor()
+        assertEquals(listOf(KeyEvent.ACTION_DOWN), input.keys)
+        assertTrue(input.deletes.isEmpty())
+    }
+
     @Test fun incompleteCursorTextCannotAuthorizeFallbackAfterTheHostDeclinesDelete() {
         for ((index, value) in listOf("", "\uDE42", "\uDE42\uFE0F", "x\uD83D", "\u0301", "🏿").withIndex()) {
             val input = Fixture(value, accepted = false)

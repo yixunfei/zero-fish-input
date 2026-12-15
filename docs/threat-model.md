@@ -1932,6 +1932,9 @@ rejection of that gesture permits a one-character fallback. Null, empty and
 oversized results delegate one Delete gesture without inspecting characters
 or retrying a rejected key. The same no-retry rule applies when the proposed
 boundary splits a surrogate pair or the visible suffix lacks its base character.
+An editor reply longer than the acknowledged cursor offset is rejected before
+copying the text. A clipped joiner with no preceding base cannot authorize
+deletion of just the final pictograph of a compound emoji.
 A host can truncate even a short result. A replacement
 span at its left edge requires a window shorter than the limit and an acknowledged
 cursor position equal to its length before it can expand deletion. No cursor

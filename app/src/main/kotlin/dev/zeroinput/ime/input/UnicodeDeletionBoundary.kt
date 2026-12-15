@@ -16,7 +16,7 @@ internal object UnicodeDeletionBoundary {
     /** Null delegates one Delete gesture to the host, without a guessed fallback length. */
     fun editorDeletion(value: CharSequence?, cursor: Int?): EditorDeletion? {
         val size = value?.length ?: return null
-        if (size !in 1..LOOKBEHIND_LIMIT) return null
+        if (size !in 1..LOOKBEHIND_LIMIT || cursor != null && size > cursor) return null
         val text = value.toString()
         if (text.length != size || text.last().isHighSurrogate()) return null
         val length = precedingLength(value, text, mayBeTruncated = cursor != size)
@@ -26,8 +26,22 @@ internal object UnicodeDeletionBoundary {
         if (length !in 1..size || text[start].isLowSurrogate()) return null
         val missingBase = (start == 0 && cursor != size) || (start == 1 && text[0].isLowSurrogate())
         if (missingBase && continuesCluster(text.codePointAt(start))) return null
+        if (cursor != size && followsClippedJoiner(text, start)) return null
         // Label syntax is a dispatch hint only. It never authorizes deleting the label.
         return EditorDeletion(length, length == 1 && possibleLabel.containsMatchIn(text))
+    }
+
+    // With the left pictograph missing, ICU can put a boundary immediately after
+    // the joiner. A clipped surrogate, skin tone or variation selector is no base.
+    private fun followsClippedJoiner(text: String, start: Int): Boolean {
+        if (start == 0 || text[start - 1] != '\u200D') return false
+        var index = if (text[0].isLowSurrogate()) 1 else 0
+        while (index < start - 1) {
+            val codePoint = text.codePointAt(index)
+            if (!continuesCluster(codePoint)) return false
+            index += Character.charCount(codePoint)
+        }
+        return true
     }
 
     private fun continuesCluster(codePoint: Int): Boolean {

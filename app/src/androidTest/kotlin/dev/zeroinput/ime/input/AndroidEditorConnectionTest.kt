@@ -130,9 +130,10 @@ class AndroidEditorConnectionTest {
     }
 
     @Test fun truncatedEmojiBeforeCursorIsDeletedByTheHostWithoutSplittingIt() = onMain {
-        for (visible in listOf(1, 0)) {
-            val editor = editor("a🙂z")
-            editor.setSelection(3)
+        for ((sequence, visible) in listOf("🙂" to 1, "🙂" to 0, "👩‍🚀" to 3, "👩🏿‍🚀" to 5)) {
+            val editor = editor("a${sequence}z")
+            val cursor = 1 + sequence.length
+            editor.setSelection(cursor)
             val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
                 var reads = 0
                 val actions = mutableListOf<Int>()
@@ -146,7 +147,7 @@ class AndroidEditorConnectionTest {
                     return editor.dispatchKeyEvent(event)
                 }
             }
-            AndroidEditorConnection(3, 3) { connection }.deleteBeforeCursor()
+            AndroidEditorConnection(cursor, cursor) { connection }.deleteBeforeCursor()
             assertEquals("az", editor.text.toString())
             assertEquals(1, editor.selectionStart)
             assertEquals(1, connection.reads)

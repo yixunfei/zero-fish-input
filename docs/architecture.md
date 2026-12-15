@@ -1568,6 +1568,10 @@ Beyond that limit it uses the ordinary grapheme boundary. A label-like suffix
 can request a host Delete key with a one-character fallback on explicit rejection.
 For missing, empty or oversized responses, a split surrogate pair or an exposed
 combining mark with a missing base, only the host may determine what to delete.
+The same applies when the response exceeds the acknowledged cursor offset or
+a clipped emoji sequence leaves a joiner immediately before the proposed
+boundary with no visible base. A complete character after that sequence
+remains eligible for direct deletion.
 
 Backspace replaces an acknowledged selection with empty text. The adapter
 withdraws the range before dispatch. If both the replacement and the fallback
