@@ -105,7 +105,7 @@ class UserDictionaryActivity : AppCompatActivity() {
             },
             onSuccess = {
                 Toast.makeText(this, resources.getQuantityString(R.plurals.user_dictionary_imported, it, it), Toast.LENGTH_SHORT).show()
-                onDictionaryChanged()
+                refresh()
             },
         )
     }
@@ -298,7 +298,7 @@ class UserDictionaryActivity : AppCompatActivity() {
                 else graph.userLexicon.updatePhrase(term, edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
             }) {
                 dialog.dismiss()
-                onDictionaryChanged()
+                refresh()
             }
         }
     }
@@ -324,7 +324,7 @@ class UserDictionaryActivity : AppCompatActivity() {
             .setPositiveButton(R.string.delete) { _, _ ->
                 graph.personalization.invalidatePendingWrites()
                 runOperation({ current -> graph.userLexicon.remove(term, expected, current) }) { removed ->
-                    if (removed) onDictionaryChanged() else showFailure(UserDictionaryException(UserDictionaryFailure.ENTRY_CHANGED))
+                    if (removed) refresh() else showFailure(UserDictionaryException(UserDictionaryFailure.ENTRY_CHANGED))
                 }
             }
             .create()
@@ -358,11 +358,6 @@ class UserDictionaryActivity : AppCompatActivity() {
                 updatePaging()
             }
         }
-    }
-
-    private fun onDictionaryChanged() {
-        graph.personalization.invalidatePendingWrites()
-        refresh()
     }
 
     private fun <T> runOperation(operation: (() -> Boolean) -> T, listRead: Boolean = false, onSuccess: (T) -> Unit) {

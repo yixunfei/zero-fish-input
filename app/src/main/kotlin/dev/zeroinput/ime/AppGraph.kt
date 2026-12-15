@@ -384,6 +384,8 @@ class AppGraph(context: Context) : AutoCloseable {
     }
 
     init {
+        // A stopped management page drops its UI callback even after a durable change.
+        userLexicon.onManagementChange = queuedPersonalization::invalidatePendingWrites
         engineMaintenanceExecutor.execute(english::prepare)
         readAiConfiguration {}
     }

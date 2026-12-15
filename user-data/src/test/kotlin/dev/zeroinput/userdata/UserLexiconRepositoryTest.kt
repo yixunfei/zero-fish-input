@@ -14,6 +14,42 @@ import java.util.Locale
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28], manifest = org.robolectric.annotation.Config.NONE)
 class UserLexiconRepositoryTest {
+    @Test fun onlyCommittedManagementChangesInvalidatePreparedCandidates() {
+        val disk = MemoryStore()
+        val repository = UserLexiconRepository(disk, TrackingExportCipher())
+        val language = InputLanguage.ENGLISH
+        var changes = 0
+        repository.onManagementChange = { changes++ }
+        val term = repository.addPhrase("hi", "Hello", language)
+        assertEquals(1, changes)
+        repository.recordUse(term.id, true)
+        repository.learn("bye", "Goodbye", language, true)
+        assertFalse(repository.remove(term))
+        val latest = repository.search("hi").single()
+        disk.failWrite = true
+        assertThrows(IOException::class.java) { repository.updatePhrase(latest, "hi", "Hi", language, 3) }
+        assertThrows(IOException::class.java) { repository.remove(latest) }
+        disk.failWrite = false
+        assertEquals(1, changes)
+
+        val edited = repository.updatePhrase(latest, "hi", "Hi", language, 3)
+        assertEquals(2, changes)
+        val backup = repository.exportEncrypted()
+        try {
+            assertTrue(repository.remove(edited))
+            assertEquals(3, changes)
+            assertThrows(IllegalStateException::class.java) {
+                repository.importEncrypted(backup, replace = false, isCurrent = { false })
+            }
+            assertEquals(3, changes)
+            assertEquals(2, repository.importEncrypted(backup, replace = false))
+            assertEquals(4, changes)
+            assertEquals(3, repository.search("hi").single().frequency)
+        } finally { backup.fill(0) }
+        repository.clear()
+        assertEquals(4, changes)
+    }
+
     @Test fun `single Chinese character selections can accumulate a short code habit`() {
         val repository = UserLexiconRepository(MemoryStore())
         repeat(3) { repository.learn("c", "测", InputLanguage.CHINESE, true) }

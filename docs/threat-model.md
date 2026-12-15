@@ -1547,6 +1547,12 @@ The repository compares the displayed row with the current row while holding
 the write lock. A stale edit cannot restore an older weight, and an earlier
 deletion confirmation cannot remove a changed phrase. Reload performs no write.
 
+A settings page can stop after an encrypted phrase change commits and before
+the UI receives the result. The repository signals the committed change directly
+to the application. This revokes earlier learning confirmations and invalidates
+the cached phrase pages and frequency lookup independently of page lifetime.
+Failed writes and stale removal requests cannot announce a successful change.
+
 Redownload retains encrypted edits and enabled state. Bundled restore uses verified
 APK data; remote replacement requires the locked archive hash before selecting one
 bounded data entry. Archive paths never become output paths. Download cancellation,

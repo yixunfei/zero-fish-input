@@ -49,6 +49,9 @@ class UserLexiconRepository(
     private val writeFailureListeners = CopyOnWriteArrayList<(Throwable) -> Unit>()
     @Volatile private var writeFailure: UserDictionaryFailure? = null
 
+    /** After a management write, outside the lock. Learning and global clear own their queue updates. */
+    @Volatile var onManagementChange: () -> Unit = {}
+
     fun warmUp(current: () -> Boolean) = synchronized(lock) {
         if (!current()) return@synchronized
         val slot = SessionIndexes()
@@ -123,7 +126,7 @@ class UserLexiconRepository(
             if (index >= 0) current[index] = updated else current += updated
             persist(current, expected, isCurrent)
             updated
-        }
+        }.also { onManagementChange() }
     }
 
     /** Management queries run on a worker and expose at most one bounded page. */
@@ -181,7 +184,7 @@ class UserLexiconRepository(
             current[index] = updated
             persist(current, expected, isCurrent)
             updated
-        }
+        }.also { onManagementChange() }
     }
 
     override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) {
@@ -246,7 +249,7 @@ class UserLexiconRepository(
             val removed = current.remove(displayed)
             if (removed) persist(current, expected, isCurrent)
             removed
-        }
+        }.also { removed -> if (removed) onManagementChange() }
     }
 
     override fun clear() {
@@ -312,7 +315,7 @@ class UserLexiconRepository(
         } catch (_: Exception) {
             throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
         }
-        return try {
+        val count = try {
             if (plaintext.size > UserLexiconFormat.MAX_IMPORT_BYTES) {
                 throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
             }
@@ -332,6 +335,8 @@ class UserLexiconRepository(
         } finally {
             plaintext.fill(0)
         }
+        onManagementChange()
+        return count
     }
 
     fun lastWriteFailure(): UserDictionaryFailure? = writeFailure
@@ -363,6 +368,7 @@ class UserLexiconRepository(
             }
             persist(target.values.toList(), expected)
         }
+        onManagementChange()
         return imported.size
     }
 

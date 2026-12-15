@@ -1542,6 +1542,12 @@ operation intact. Exceptions and accepted keys are never replayed.
 For synthesized Delete and Enter gestures, the adapter rechecks the connection
 after key down. Unbinding stops the gesture before key up.
 
+After a phrase addition, edit, removal or import commits, the lexicon repository
+signals the application outside its write lock. The application invalidates
+queued learning, prepared frequencies and candidate pages even if the settings
+page has stopped. The page callback only updates the interface. Ordinary learning
+and global deletion retain their own queue completion paths.
+
 Dictionary replacement selections bind the original entry, displayed text and
 replacement reading in a transient ID. The personalization worker resolves the
 active edit and verifies the same text and reading before learning into the

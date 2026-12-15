@@ -109,6 +109,9 @@ already-produced native candidates in the prepared frequency mirror. It reuses
 existing encrypted usage across input codes without enumerating private words,
 changing the stored format or adding input-thread I/O. The existing editor
 privacy gate applies before both prefix suggestions and frequency reads.
+Committed phrase management changes invalidate prepared candidates, frequencies
+and pending learning even if the settings page has already closed. The change
+notification carries no phrase data.
 Model scoring cannot override a personal priority after native-route
 deduplication. Overlay ranking remains worker-bound and preserves query limits,
 disabled-dictionary filtering and deletion markers before pagination.

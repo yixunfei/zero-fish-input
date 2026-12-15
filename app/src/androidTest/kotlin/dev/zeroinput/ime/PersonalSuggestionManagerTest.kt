@@ -9,16 +9,70 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.engine.api.PagedPersonalizationStore
+import dev.zeroinput.ime.management.ManagementTaskRunner
 import dev.zeroinput.ime.settings.UserDictionaryActivity
 import dev.zeroinput.ime.settings.UserPhraseEdit
 import dev.zeroinput.ime.settings.UserPhraseEditor
 import dev.zeroinput.userdata.UserTerm
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PersonalSuggestionManagerTest {
+    @Test fun savedPhraseChangesReachCandidatesEvenWhenThePageDiscardsItsCallback() {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        val repository = graph.userLexicon
+        val queue = graph.personalization as PagedPersonalizationStore
+        val language = InputLanguage.CHINESE
+        val code = "fixture" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val ui = LinkedBlockingQueue<() -> Unit>()
+        val worker = Executors.newSingleThreadExecutor()
+        val tasks = ManagementTaskRunner(worker, { ui.add(it) }, { true }, {}, { throw it })
+        fun page() = queue.suggestionPage(code, language, 0, 8)
+        fun awaitCandidate(text: String) {
+            val end = android.os.SystemClock.uptimeMillis() + 5000
+            while (page().items.singleOrNull()?.text != text) {
+                assertTrue("Candidate did not load", android.os.SystemClock.uptimeMillis() < end)
+                android.os.SystemClock.sleep(20)
+            }
+        }
+        fun discardCompletion(write: (() -> Boolean) -> Unit) {
+            tasks.execute(write) { fail("Stopped page received a result") }
+            val posted = checkNotNull(ui.poll(5, TimeUnit.SECONDS))
+            tasks.cancel()
+            posted()
+        }
+        val original = repository.addPhrase(code, "公开甲", language, 3)
+        try {
+            queue.invalidatePendingWrites()
+            awaitCandidate(original.value)
+            val before = page().revision
+            val lateUse = queue.prepareUsageRecord(original.id)
+            discardCompletion { current ->
+                repository.updatePhrase(original, code, "公开乙", language, 7, isCurrent = current)
+            }
+            val edited = repository.search(code).single()
+            assertTrue(edited.value == "公开乙")
+            assertTrue(page().revision != before && page().items.none { it.text == original.value })
+            lateUse()
+            awaitCandidate(edited.value)
+            assertEquals(7, repository.search(code).single().frequency)
+            discardCompletion { current -> repository.remove(edited, isCurrent = current) }
+            assertTrue(repository.search(code).isEmpty())
+            assertTrue(page().items.isEmpty())
+        } finally {
+            tasks.close()
+            worker.shutdownNow()
+            repository.search(code).singleOrNull { it.id == original.id }?.let { repository.remove(it) }
+            queue.invalidatePendingWrites()
+        }
+    }
+
     @Test fun landscapeEditorKeepsFieldsScrollableAndActionsVisible() {
         ActivityScenario.launch(UserDictionaryActivity::class.java).use { scenario ->
             scenario.onActivity {
