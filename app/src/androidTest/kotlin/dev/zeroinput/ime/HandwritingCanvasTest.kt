@@ -33,22 +33,71 @@ class HandwritingCanvasTest {
             }
         }
         canvas.layout(0, 0, 400, 200)
-        val time = SystemClock.uptimeMillis()
-        fun event(action: Int, vararg ids: Int) {
-            val properties = Array(ids.size) { index -> MotionEvent.PointerProperties().apply { id = ids[index] } }
-            val coordinates = Array(ids.size) { index -> MotionEvent.PointerCoords().apply {
-                x = if (ids[index] == 0) 200f else 300f
-                y = 100f
-            } }
-            val touch = MotionEvent.obtain(time, time, action, ids.size, properties, coordinates, 0, 0, 1f, 1f, 0, 0,
-                android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
-            try { canvas.dispatchTouchEvent(touch) } finally { touch.recycle() }
-        }
         touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
-        event(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 0, 1)
-        event(MotionEvent.ACTION_POINTER_UP, 0, 1)
-        event(MotionEvent.ACTION_UP, 1)
+        pointerEvent(canvas, MotionEvent.ACTION_POINTER_DOWN, 0, 1, index = 1)
+        pointerEvent(canvas, MotionEvent.ACTION_POINTER_UP, 0, 1)
+        pointerEvent(canvas, MotionEvent.ACTION_UP, 1)
         assertEquals(1, callbacks)
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledPointerUpDiscardsOnlyTheWritingPointerAndKeepsCompletedStrokes() = withCanvas { panel, canvas ->
+        val sizes = mutableListOf<Int>()
+        panel.onHandwritingStrokesChanged = { sizes += it.size }
+        drawStroke(canvas)
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        pointerEvent(canvas, MotionEvent.ACTION_POINTER_DOWN, 0, 1, index = 1)
+        pointerEvent(canvas, MotionEvent.ACTION_POINTER_UP, 0, 1, flags = MotionEvent.FLAG_CANCELED)
+        pointerEvent(canvas, MotionEvent.ACTION_UP, 1)
+        assertEquals(listOf(0, 1, 0, 1), sizes)
+
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        pointerEvent(canvas, MotionEvent.ACTION_POINTER_DOWN, 0, 1, index = 1)
+        pointerEvent(canvas, MotionEvent.ACTION_POINTER_UP, 0, 1, index = 1, flags = MotionEvent.FLAG_CANCELED)
+        pointerEvent(canvas, MotionEvent.ACTION_UP, 0)
+        assertEquals(listOf(0, 1, 0, 1, 0, 2), sizes)
+
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        pointerEvent(canvas, MotionEvent.ACTION_UP, 0, flags = MotionEvent.FLAG_CANCELED)
+        assertEquals(2, sizes.last())
+    }
+
+    @Test fun cancellingGesturesRetiresTheUnfinishedStrokeBeforeALateLift() = withCanvas { panel, canvas ->
+        val sizes = mutableListOf<Int>()
+        panel.onHandwritingStrokesChanged = { sizes += it.size }
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        panel.cancelPendingGestures()
+        assertFalse(panel.containsHandwritingCandidate("十"))
+        assertEquals(listOf(0, 1, 0, 1), sizes)
+        touch(canvas, MotionEvent.ACTION_MOVE, 120f, 60f)
+        touch(canvas, MotionEvent.ACTION_UP, 200f, 100f)
+        assertEquals(listOf(0, 1, 0, 1), sizes)
+        drawStroke(canvas)
+        assertEquals(2, sizes.last())
+    }
+
+    @Test fun editorRestartCannotRestoreAnInterruptedStrokeOrItsCandidate() = withCanvas { panel, canvas ->
+        var selections = 0
+        panel.onHandwritingCandidateSelected = { selections++; CommitTextResult.ACCEPTED }
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        val old = candidate(panel)
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        panel.startEditor(dev.zeroinput.ime.core.EditorInputOptions(), restarting = true)
+        control(panel, UiR.string.handwriting_open).performClick()
+        val sizes = mutableListOf<Int>()
+        panel.onHandwritingStrokesChanged = { sizes += it.size }
+        touch(canvas, MotionEvent.ACTION_UP, 200f, 100f)
+        assertTrue(sizes.isEmpty())
+        drawStroke(canvas)
+        assertEquals(1, sizes.last())
+        panel.renderHandwritingCandidates(listOf("十"))
+        old.performClick()
+        assertEquals(0, selections)
+        candidate(panel).performClick()
+        assertEquals(1, selections)
     }
 
     @Test fun rectangularSurfacePreservesPhysicalAspectAndNewStrokeInvalidatesOldCandidates() = withCanvas { panel, canvas ->
@@ -274,6 +323,18 @@ class HandwritingCanvasTest {
                 afterIdle()
             }
         } finally { instrumentation.runOnMainSync { activity.keyboard.release(); activity.finish() } }
+    }
+
+    private fun pointerEvent(canvas: View, action: Int, vararg ids: Int, index: Int = 0, flags: Int = 0) {
+        val time = SystemClock.uptimeMillis()
+        val properties = Array(ids.size) { i -> MotionEvent.PointerProperties().apply { id = ids[i] } }
+        val coordinates = Array(ids.size) { i -> MotionEvent.PointerCoords().apply {
+            x = if (ids[i] == 0) 200f else 300f
+            y = 100f
+        } }
+        val event = MotionEvent.obtain(time, time, action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            ids.size, properties, coordinates, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, flags)
+        try { canvas.dispatchTouchEvent(event) } finally { event.recycle() }
     }
 
     private fun touch(view: View, action: Int, x: Float, y: Float) {

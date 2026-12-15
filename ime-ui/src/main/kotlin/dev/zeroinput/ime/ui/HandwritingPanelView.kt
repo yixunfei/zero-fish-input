@@ -54,6 +54,7 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         private set
     private var fullScreen = false
     private lateinit var fullScreenButton: MaterialButton
+    private val editControls = controls()
 
     init {
         orientation = VERTICAL
@@ -65,7 +66,7 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
             addView(failureRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         addView(canvas, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(controls(), LayoutParams(LayoutParams.MATCH_PARENT, dp(52)))
+        addView(editControls, LayoutParams(LayoutParams.MATCH_PARENT, dp(52)))
         renderCandidates(emptyList())
     }
 
@@ -135,7 +136,11 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     }
 
     private fun retireCandidates() {
-        cancelPendingGestures()
+        // Pen down retires the old controls without cancelling the stroke that just started.
+        revision++
+        candidateScroll.cancelPendingInputEvents()
+        failureRow.cancelPendingInputEvents()
+        editControls.cancelPendingInputEvents()
         for (index in 0 until candidateRow.childCount) candidateRow.getChildAt(index).setOnClickListener(null)
         candidateRow.removeAllViews()
     }

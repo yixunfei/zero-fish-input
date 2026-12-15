@@ -99,6 +99,10 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val pointer = event.actionIndex
                 if (event.getPointerId(pointer) != activePointer) return true
+                if (android.os.Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0) {
+                    cancelStroke()
+                    return true
+                }
                 addPoint(event.getX(pointer), event.getY(pointer))
                 if (currentSize > 0) strokes.add(current.copyOf(currentSize))
                 clearCurrent()
@@ -106,9 +110,8 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
                 performClick()
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (activePointer == MotionEvent.INVALID_POINTER_ID) return true
-                clearCurrent()
-                notifyStrokes()
+                cancelStroke()
+                return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> return true
             else -> return false
@@ -170,15 +173,25 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
         try { onChanged(copied) } finally { copied.forEach { it.fill(0f) } }
     }
 
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelStroke()
+    }
+
+    private fun cancelStroke(): Boolean {
+        if (activePointer == MotionEvent.INVALID_POINTER_ID) return false
+        clearCurrent()
+        notifyStrokes()
+        invalidate()
+        return true
+    }
+
     fun undo(): Boolean {
         // A second finger can press Delete before the writing finger lifts.
-        if (activePointer != MotionEvent.INVALID_POINTER_ID) {
-            clearCurrent()
-        } else {
-            if (strokes.isEmpty()) return false
-            strokes.removeAt(strokes.lastIndex).fill(0f)
-            path.reset()
-        }
+        if (cancelStroke()) return true
+        if (strokes.isEmpty()) return false
+        strokes.removeAt(strokes.lastIndex).fill(0f)
+        path.reset()
         notifyStrokes()
         invalidate()
         return true

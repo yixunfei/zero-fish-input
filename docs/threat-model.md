@@ -903,6 +903,8 @@ wiped, but native allocator copies cannot be verified as fully erased. Only a
 size/hash-verified public model is cached under `noBackupFilesDir`. A failed model
 shows an unavailable state and cannot insert an old candidate into a new editor.
 An unfinished stroke consumes a panel Delete before it can reach the editor.
+Cancelling pending input or lifting the writing pointer with Android's
+cancellation flag discards its unfinished points before recognition.
 Interrupted selections cannot clear newer handwriting or forward Space or Enter
 to a replacement editor. Uncertain writes cannot be retried from the old row.
 See [ADR 0016](adr/0016-offline-chinese-handwriting.md).

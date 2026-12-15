@@ -220,6 +220,9 @@ connection before and after dispatch. The panel keeps the strokes on rejection,
 clears the original character on accepted or uncertain delivery, and forwards
 Space or Enter only after acceptance with no intervening change. Replacing the
 candidate row retires its buttons even when the same glyph appears again.
+The panel cancels pending control presses separately when a stroke starts.
+Cancelling the writing pointer or the whole gesture retires the unfinished
+stroke and restores only completed strokes. A late lift cannot finish it.
 No Rime session, personal lookup or learning
 port participates. Model I/O and inference run on one bounded worker; see
 [ADR 0016](adr/0016-offline-chinese-handwriting.md).
