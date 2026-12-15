@@ -28,6 +28,29 @@ class AiImeInteractionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val graph get() = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
 
+    @Test fun queuedConfigurationResetCannotCloseANewEditorsDraft() = withEditor { activity ->
+        val saved = CountDownLatch(1)
+        instrumentation.waitForIdleSync()
+        onMain {
+            val service = panel().imeService()
+            val info = checkNotNull(service.currentInputEditorInfo)
+            graph.updateAiConfiguration(AiConfiguration()) { if (it) saved.countDown() }
+            service.onStartInput(info, restarting = true)
+            labelled(UiR.string.ai_open).performClick()
+            assertTrue(panel().isAiEditing)
+            panel().onAiDraftChanged(dev.zeroinput.ime.ui.KeyboardAction.Text("n"))
+        }
+        assertTrue(saved.await(10, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertTrue("Old configuration closed the new draft", panel().isAiEditing)
+            assertTrue(draft().text.isNotEmpty())
+            assertTrue(activity.editor.text.isEmpty())
+        }
+        configure(AiConfiguration())
+        await { !panel().isAiOpen }
+    }
+
     @Test fun hardwareKeysEditOnlyTheAiDraft() = withEditor { activity ->
         tap { labelled(UiR.string.ai_open) }
         await { panel().isAiEditing }

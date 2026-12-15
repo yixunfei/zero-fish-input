@@ -295,6 +295,8 @@ not regroup an unpaired final indicator with half of the preceding flag.
    交互序号；任一项变化都会取消待提交操作。认证导航期间仅保留短时的未消费授权，见下文。
 2. `InputSessionController` 根据编辑器类型应用隐私策略，再将按键交给当前引擎。设置变化会在
    当前会话的下一次交互和输入视图恢复时重新求值；若权限收紧，会取消组合文本并重建引擎状态。
+   设置、语言包和 AI 配置通知按收到通知时的会话令牌执行面板清理。输入框重启后，复用的键盘
+   仍应用最新按键偏好和屏幕保护设置，旧通知不会关闭新会话的查询或草稿。
    `onStartInput` 先安装纯内存的轻量降级引擎，不在 IME 主线程创建 Rime 会话或扫描语言包。
    会话初始语言优先读取 `InputMethodManager` 提供的当前 ZeroInput 子类型（`zh-CN`/`en-US`），
    再回退到本地设置；这样即使 Android 调整 subtype 回调时序，系统选择也不会被旧设置覆盖。

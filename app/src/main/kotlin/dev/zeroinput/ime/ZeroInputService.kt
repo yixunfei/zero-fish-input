@@ -362,19 +362,15 @@ class ZeroInputService : InputMethodService() {
         // registry publishes its snapshot instead of silently sticking to the
         // base engine for the lifetime of the session.
         languagePackObserver = graph.addLanguagePackListener {
-            mainHandler.post {
-                val session = activeSession ?: return@post
-                // Pack enable/disable/delete may be initiated from Settings
-                // while this IME session remains alive.  Reconciliation can
-                // replace the engine, so invalidate any pending authenticated
-                // action tied to the old UI/engine state first.
+            postForSession { session ->
+                // Revoke actions tied to this engine before reconciling its language pack.
                 invalidateAiRequest()
                 inputView?.clearExpressionSession()
                 registerInteraction()
                 reconcileLanguagePackSession(session)
             }
         }
-        aiObserver = graph.observeAiConfiguration { mainHandler.post { invalidateAiRequest() } }
+        aiObserver = graph.observeAiConfiguration { postForSession { invalidateAiRequest() } }
         localModelObserver = graph.localModels.observe { mainHandler.post {
             inputView?.let(::renderDictationAvailability)
             if (inputView?.isAiOpen == true) aiWorkbench.refreshModels()
@@ -382,11 +378,8 @@ class ZeroInputService : InputMethodService() {
         settingsObserver = graph.settings.addChangeListener(::handleSettingsChange)
         aiThinkingObserver = graph.settings.observeAiThinkingVisibility { inputView?.setAiThinkingVisible(it) }
         personalCandidatesObserver = graph.personalization.observeChanges {
-            val token = activeSession?.token ?: return@observeChanges
-            mainHandler.post {
-                val session = activeSession ?: return@post
-                if (session.token == token && inputViewActive &&
-                    session.connectionBinding.resolve(currentInputConnection) != null) {
+            postForSession { session ->
+                if (inputViewActive && session.connectionBinding.resolve(currentInputConnection) != null) {
                     syncSessionPrivacy()
                     if (activeSession === session) session.controller.refreshPersonalization()
                 }
@@ -395,10 +388,7 @@ class ZeroInputService : InputMethodService() {
         personalizationObserver = graph.addPersonalizationListener {
             val token = activeSession?.token
             invalidatePersonalizationSessionWork()
-            mainHandler.post {
-                // A restart can reuse the same connection. Only the original session needs resetting.
-                val session = activeSession ?: return@post
-                if (session.token != token) return@post
+            postForSession(token) { session ->
                 registerInteraction()
                 inputView?.clearExpressionSession()
                 session.controller.reset()
@@ -418,9 +408,16 @@ class ZeroInputService : InputMethodService() {
         }
     }
 
+    // A restart can reuse the connection. Carry only the token across the main-thread queue.
+    private fun postForSession(token: Long? = activeSession?.token, apply: (InputSession) -> Unit) {
+        if (token == null) return
+        mainHandler.post { activeSession?.takeIf { it.token == token }?.let(apply) }
+    }
+
     private fun handleSettingsChange() {
         // Revoke queued work before posting UI reconciliation; settings can also
         // change while an authentication activity owns the foreground.
+        val token = activeSession?.token
         val previousPrivacy = configuredPrivacy
         clipboardCopy.cancel()
         privateDraft.invalidate()
@@ -437,9 +434,17 @@ class ZeroInputService : InputMethodService() {
         graph.aiCoordinator.invalidate()
         graph.aiDataGeneration.invalidate()
         mainHandler.post {
+            // A reused view still needs the latest preferences, even after an editor restart.
+            inputView?.renderPrivateDraftSetting(privateDraftDefault)
+            inputView?.configureSoundEffects(configuredSoundEffects)
+            inputView?.configurePairedSymbols(configuredPairedSymbols)
+            if (activeSession?.token != token) {
+                inputView?.configureGlide(graph.settings.glideTypingEnabled)
+                updateScreenCapturePolicy()
+                return@post
+            }
             val reopenDraft = inputView?.isPrivateDraftOpen == true || privateDefaultChanged
             inputView?.closeAuxiliaryInput()
-            inputView?.renderPrivateDraftSetting(graph.settings.privateDraftEnabled)
             invalidateAiRequest()
             inputView?.clearExpressionSession()
             registerInteraction()
@@ -448,11 +453,6 @@ class ZeroInputService : InputMethodService() {
             inputView?.clearHandwriting()
             controller?.clearModelRanking()
             refreshKeyboardAppearance()
-            // These visual/input preferences are independent of privacy policy.
-            // Push them directly so an existing keyboard reflects changes without
-            // requiring an editor/session recreation.
-            inputView?.configureSoundEffects(configuredSoundEffects)
-            inputView?.configurePairedSymbols(configuredPairedSymbols)
             updateScreenCapturePolicy()
             val session = activeSession ?: return@post
             syncSessionPrivacy()

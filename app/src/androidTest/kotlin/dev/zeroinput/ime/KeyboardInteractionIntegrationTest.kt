@@ -113,6 +113,39 @@ class KeyboardInteractionIntegrationTest {
         }
     }
 
+    @Test fun queuedSettingsCannotCloseTheNewEditorsShapeQuery() = withEditor { activity ->
+        val settings = (activity.application as ZeroInputApplication).graph.settings
+        val sound = settings.soundEffectsEnabled
+        try {
+            for (betweenSessions in listOf(false, true)) {
+                instrumentation.waitForIdleSync()
+                onMain {
+                    val service = checkNotNull(panelOrNull()).imeService()
+                    val info = checkNotNull(service.currentInputEditorInfo)
+                    if (betweenSessions) service.onFinishInput()
+                    settings.soundEffectsEnabled = !sound
+                    service.onStartInput(info, restarting = !betweenSessions)
+                    checkNotNull(find(UiR.string.shape_open)).performClick()
+                    val panel = checkNotNull(panelOrNull())
+                    assertTrue(panel.isShapeLookupOpen)
+                    panel.onShapeAction(KeyboardAction.Text("q"))
+                }
+                instrumentation.waitForIdleSync()
+                onMain {
+                    val panel = checkNotNull(panelOrNull())
+                    assertTrue("Old settings closed the new query", panel.isShapeLookupOpen)
+                    assertEquals(!sound, views(panel).filterIsInstance<KeyboardPanel>().single().keySoundEffectsEnabled)
+                    assertTrue(activity.editor.text.isEmpty())
+                    settings.soundEffectsEnabled = sound
+                }
+                // A change belonging to this session must still clear the query.
+                await { panelOrNull()?.isShapeLookupOpen == false }
+            }
+        } finally {
+            onMain { settings.soundEffectsEnabled = sound }
+        }
+    }
+
     @Test fun dictionaryNotificationCannotResetInputStartedAfterItWasQueued() =
         checkDelayedNotification(betweenSessions = false)
 

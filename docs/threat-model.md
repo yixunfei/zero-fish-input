@@ -1146,6 +1146,11 @@ Dictionary updates and personal data clearing can post an editor reset just
 before input restarts. The reset is bound to the session active at notification
 time. It cannot target a later session on the same connection or attach to an
 editor that started while the notification was pending.
+Settings changes still revoke pending work immediately. The queued cleanup
+checks the original session token before closing panels or cancelling gestures.
+Language-pack and AI configuration callbacks also require that token, even
+when a restart reuses the editor connection. Screen protection continues
+to follow the current settings and visible panel across restarts.
 
 The settings model probe reuses the sole transport and sends only a fixed public
 prompt to the saved selected model after an explicit click and enabled network
