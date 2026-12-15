@@ -249,6 +249,11 @@ candidate row retires its buttons even when the same glyph appears again.
 The panel cancels pending control presses separately when a stroke starts.
 Cancelling the writing pointer or the whole gesture retires the unfinished
 stroke and restores only completed strokes. A late lift cannot finish it.
+The canvas takes the writing pointer's batched samples in order on moves
+and on a valid lift. At 512 points it removes 128 nonadjacent interior
+samples, favoring dense, nearly straight runs. Both endpoints survive.
+Handwriting and glide share the distance-to-segment calculation so that
+a hook doubling back along a line still counts as a turn.
 No Rime session, personal lookup or learning
 port participates. Model I/O and inference run on one bounded worker; see
 [ADR 0016](adr/0016-offline-chinese-handwriting.md).

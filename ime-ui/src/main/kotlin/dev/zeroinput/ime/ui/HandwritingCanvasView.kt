@@ -16,6 +16,7 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
     var onChanged: (List<FloatArray>) -> Unit = {}
     private val strokes = ArrayList<FloatArray>()
     private val current = FloatArray(MAX_POINTS * 2)
+    private val removalCosts = FloatArray((MAX_POINTS - 1) / 2)
     private var currentSize = 0
     private var activePointer = MotionEvent.INVALID_POINTER_ID
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -91,10 +92,7 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
             MotionEvent.ACTION_MOVE -> {
                 val pointer = event.findPointerIndex(activePointer)
                 if (pointer < 0 || currentSize == 0) return true
-                for (index in 0 until event.historySize) {
-                    addPoint(event.getHistoricalX(pointer, index), event.getHistoricalY(pointer, index))
-                }
-                addPoint(event.getX(pointer), event.getY(pointer))
+                addSamples(event, pointer)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val pointer = event.actionIndex
@@ -103,7 +101,7 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
                     cancelStroke()
                     return true
                 }
-                addPoint(event.getX(pointer), event.getY(pointer))
+                addSamples(event, pointer)
                 if (currentSize > 0) strokes.add(current.copyOf(currentSize))
                 clearCurrent()
                 notifyStrokes()
@@ -123,6 +121,13 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
     override fun performClick(): Boolean {
         super.performClick()
         return true
+    }
+
+    private fun addSamples(event: MotionEvent, pointer: Int) {
+        for (index in 0 until event.historySize) {
+            addPoint(event.getHistoricalX(pointer, index), event.getHistoricalY(pointer, index))
+        }
+        addPoint(event.getX(pointer), event.getY(pointer))
     }
 
     private fun addPoint(x: Float, y: Float) {
@@ -146,25 +151,35 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
     }
 
     private fun compactCurrent() {
-        // Keep both endpoints and distribute the remaining samples over the full gesture.
-        val sourcePoints = currentSize / 2
-        // Leave headroom for subsequent motion events so a long stroke is not
-        // compacted for every single point after reaching the hard limit.
-        val targetPoints = COMPACT_TARGET_POINTS
-        if (sourcePoints <= targetPoints) return
-        val lastSource = sourcePoints - 1
-        var targetPoint = 0
-        while (targetPoint < targetPoints) {
-            val sourcePoint = (targetPoint.toLong() * lastSource / (targetPoints - 1)).toInt()
-            val source = sourcePoint * 2
-            val target = targetPoint * 2
-            current[target] = current[source]
-            current[target + 1] = current[source + 1]
-            targetPoint++
+        // Only odd interior points compete. Their neighbors always survive this pass,
+        // so removing one cannot change another's cost or remove an endpoint.
+        val drop = MAX_POINTS - COMPACT_TARGET_POINTS
+        for (i in removalCosts.indices) removalCosts[i] = costAt(i * 4 + 2)
+        removalCosts.sort()
+        val cutoff = removalCosts[drop - 1]
+        var ties = drop - removalCosts.indexOfFirst { it == cutoff }
+        removalCosts.fill(0f)
+        var target = 0
+        for (source in 0 until currentSize step 2) {
+            if (source % 4 == 2 && source + 2 < currentSize) {
+                val cost = costAt(source)
+                if (cost < cutoff) continue
+                if (cost == cutoff && ties > 0) {
+                    ties--
+                    continue
+                }
+            }
+            current[target++] = current[source]
+            current[target++] = current[source + 1]
         }
-        current.fill(0f, targetPoints * 2, currentSize)
-        currentSize = targetPoints * 2
+        current.fill(0f, target, currentSize)
+        currentSize = target
     }
+
+    private fun costAt(offset: Int) = pointRemovalCost(
+        current[offset - 2], current[offset - 1], current[offset], current[offset + 1],
+        current[offset + 2], current[offset + 3],
+    )
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
 

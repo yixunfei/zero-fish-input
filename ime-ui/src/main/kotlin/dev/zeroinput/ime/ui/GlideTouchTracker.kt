@@ -121,17 +121,7 @@ internal class GlideTouchTracker(
             val a = points[index - 1]
             val b = points[index]
             val c = if (index == points.lastIndex) next else points[index + 1]
-            val dx = c.x - a.x
-            val dy = c.y - a.y
-            val span = dx * dx + dy * dy
-            val bx = b.x - a.x
-            val by = b.y - a.y
-            val t = if (span == 0f) 0f else ((bx * dx + by * dy) / span).coerceIn(0f, 1f)
-            val ex = bx - dx * t
-            val ey = by - dy * t
-            // Squared distance to the segment protects turns, including a reversal back to a.
-            // A small spacing penalty breaks near-ties on straight runs.
-            val cost = ex * ex + ey * ey + span / 1024f
+            val cost = pointRemovalCost(a.x, a.y, b.x, b.y, c.x, c.y)
             if (cost < best) {
                 best = cost
                 remove = index

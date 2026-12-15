@@ -1,6 +1,7 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -116,6 +117,84 @@ class HandwritingCanvasTest {
         touch(canvas, MotionEvent.ACTION_CANCEL, 250f, 80f)
         assertEquals(1, callbacks.last().size)
         callbacks.flatten().forEach { it.fill(0f) }
+    }
+
+    @Test fun denseStrokePreservesEarlyCornersAndReversals() = withCanvas { panel, canvas ->
+        canvas.layout(0, 0, 400, 200)
+        val turns = listOf(10 to 10, 90 to 10, 20 to 10, 20 to 100, 80 to 100)
+        var completed = 0
+        panel.onHandwritingStrokesChanged = { strokes ->
+            if (strokes.isNotEmpty()) {
+                completed++
+                val points = strokes.single()
+                assertTrue(points.size <= 1024)
+                var offset = 0
+                for ((x, y) in turns) {
+                    while (offset < points.size && (points[offset] != x / 400f || points[offset + 1] != y / 400f)) {
+                        offset += 2
+                    }
+                    assertTrue("An early turn was lost", offset < points.size)
+                    offset += 2
+                }
+                assertEquals(.95f, points[points.size - 2], .0001f)
+                assertEquals(.45f, points.last(), .0001f)
+            }
+        }
+        turns.forEachIndexed { index, (x, y) ->
+            touch(canvas, if (index == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE, x.toFloat(), y.toFloat())
+        }
+        repeat(7) { pass ->
+            repeat(300) { step ->
+                val x = if (pass % 2 == 0) 81 + step else 379 - step
+                touch(canvas, MotionEvent.ACTION_MOVE, x.toFloat(), 100f)
+            }
+        }
+        touch(canvas, MotionEvent.ACTION_UP, 380f, 180f)
+        assertEquals(1, completed)
+    }
+
+    @Test fun equalCostSamplesKeepBothEndsAndLeaveRoomForMoreInk() = withCanvas { panel, canvas ->
+        canvas.layout(0, 0, 512, 256)
+        var completed = 0
+        panel.onHandwritingStrokesChanged = { strokes ->
+            if (strokes.isNotEmpty()) {
+                completed++
+                val points = strokes.single()
+                assertEquals(385 * 2, points.size)
+                assertEquals(.25f, points.first(), 0f)
+                assertEquals(.75f, points[points.size - 4], 0f)
+                assertEquals(.5f, points[points.size - 2], 0f)
+            }
+        }
+        touch(canvas, MotionEvent.ACTION_DOWN, 128f, 100f)
+        repeat(511) { touch(canvas, MotionEvent.ACTION_MOVE, if (it % 2 == 0) 384f else 128f, 100f) }
+        touch(canvas, MotionEvent.ACTION_UP, 256f, 100f)
+        assertEquals(1, completed)
+    }
+
+    @Test fun liftIncludesBatchedPointsBeforeTheEndpoint() = withCanvas { panel, canvas ->
+        canvas.layout(0, 0, 400, 200)
+        var completed = 0
+        panel.onHandwritingStrokesChanged = { strokes ->
+            if (strokes.isNotEmpty()) {
+                completed++
+                val points = strokes.single()
+                val expected = floatArrayOf(.1f, .1f, .8f, .1f, .8f, .4f, .6f, .4f)
+                assertEquals(expected.size, points.size)
+                expected.indices.forEach { assertEquals(expected[it], points[it], .0001f) }
+            }
+        }
+        touch(canvas, MotionEvent.ACTION_DOWN, 40f, 40f)
+        val now = SystemClock.uptimeMillis()
+        val lift = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 320f, 40f, 0)
+        try {
+            lift.addBatch(now + 5, 320f, 160f, 1f, 1f, 0)
+            lift.addBatch(now + 10, 240f, 160f, 1f, 1f, 0)
+            lift.action = MotionEvent.ACTION_UP
+            assertEquals(2, lift.historySize)
+            canvas.dispatchTouchEvent(lift)
+        } finally { lift.recycle() }
+        assertEquals(1, completed)
     }
 
     @Test fun longStrokeKeepsItsEndpointAndCallbackBuffersAreWiped() = withCanvas { panel, canvas ->
@@ -305,13 +384,16 @@ class HandwritingCanvasTest {
     }
 
     private fun withCanvas(afterIdle: (() -> Unit)? = null, block: (ZeroInputView, View) -> Unit) {
+        val mode = instrumentation.targetContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
+            .putExtra("night", mode == Configuration.UI_MODE_NIGHT_YES)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
         try {
             var result: Result<Unit>? = null
             instrumentation.runOnMainSync {
                 result = runCatching {
                     val panel = activity.keyboard
+                    assertEquals(mode, panel.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
                     control(panel, UiR.string.handwriting_open).performClick()
                     assertTrue(panel.isHandwritingOpen)
                     block(panel, control(panel, UiR.string.handwriting_canvas))
