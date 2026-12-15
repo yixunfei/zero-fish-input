@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.ui.CandidateStripView
 import dev.zeroinput.ime.ui.EmojiPanelView
@@ -312,7 +313,9 @@ class InputPanelTest {
                 strokeUpdates.add(strokes.size)
                 strokes.forEach { it.fill(0f) }
             }
-            panel.onHandwritingCandidateSelected = { accept }
+            panel.onHandwritingCandidateSelected = {
+                if (accept) CommitTextResult.ACCEPTED else CommitTextResult.REJECTED
+            }
             panel.onKeyboardAction = { if (it == KeyboardAction.Space) spaceActions++ }
             measure(panel, width, if (landscape) 320 else 600)
             button(panel, panel.context.getString(dev.zeroinput.ime.ui.R.string.keyboard_tools)).performClick()
@@ -343,6 +346,7 @@ class InputPanelTest {
             accept = true
             button(panel, panel.context.getString(dev.zeroinput.ime.ui.R.string.handwriting_space)).performClick()
             assertTrue(spaceActions == 1)
+            assertFalse(panel.containsHandwritingCandidate("中"))
             measure(panel, width, if (landscape) 320 else 600)
             assertLabelsFit(panel)
             panel.release()

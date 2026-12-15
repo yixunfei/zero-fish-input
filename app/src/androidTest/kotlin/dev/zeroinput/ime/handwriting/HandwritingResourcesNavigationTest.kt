@@ -1,6 +1,8 @@
 package dev.zeroinput.ime.handwriting
 
 import android.content.ComponentName
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -49,6 +51,7 @@ class HandwritingResourcesNavigationTest {
                 checkManagementRow(R.string.public_resource_missing)
                 openKeyboard(fixture)
                 store.install(initial.pack, archive)
+                checkInstalledHandwriting(fixture)
                 store.setEnabled(id, false)
                 checkManagementRow(R.string.public_resource_disabled)
                 openKeyboard(fixture)
@@ -80,6 +83,76 @@ class HandwritingResourcesNavigationTest {
         var activity: InputFixtureActivity? = null
         fixture.onActivity { activity = it; it.editor.requestFocus() }
         Device.showFixtureKeyboard(checkNotNull(activity))
+    }
+
+    private fun checkInstalledHandwriting(fixture: ActivityScenario<InputFixtureActivity>) {
+        pressKeyboardAction(UiR.string.keyboard_tools)
+        pressKeyboardAction(UiR.string.handwriting_open)
+        var canvas: View? = null
+        Device.await("Writing surface did not settle") {
+            Device.onMain {
+                val panel = checkNotNull(keyboard())
+                canvas = descendants(panel).firstOrNull {
+                    it.isShown && it.width > 0 && it.height > 0 &&
+                        it.contentDescription == panel.context.getString(UiR.string.handwriting_canvas)
+                }
+            }
+            canvas != null
+        }
+        Device.onMain {
+            val surface = checkNotNull(canvas)
+            val side = minOf(surface.width, surface.height) * .7f
+            fun stroke(dx: Float, dy: Float) {
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val sign = if (action == MotionEvent.ACTION_DOWN) -1 else 1
+                    val event = MotionEvent.obtain(now, now, action,
+                        (surface.width + sign * dx * side) / 2, (surface.height + sign * dy * side) / 2, 0)
+                    try { assertTrue(surface.dispatchTouchEvent(event)) } finally { event.recycle() }
+                }
+            }
+            stroke(.85f, 0f)
+            stroke(0f, 1f)
+        }
+        val deadline = SystemClock.elapsedRealtime() + 60_000
+        var clicked = false
+        while (!clicked && SystemClock.elapsedRealtime() < deadline) {
+            Device.onMain {
+                val panel = checkNotNull(keyboard())
+                val label = panel.context.getString(UiR.string.handwriting_candidate_value, "十")
+                clicked = descendants(panel).firstOrNull { it.isShown && it.contentDescription == label }?.performClick() == true
+            }
+            if (!clicked) SystemClock.sleep(40)
+        }
+        assertTrue("Public handwriting fixture did not produce a selectable character", clicked)
+        fun awaitEditor(expected: String) = Device.await("Handwriting editor did not confirm the expected edit") {
+            var matches = false
+            fixture.onActivity { matches = it.editor.text.toString() == expected }
+            matches
+        }
+        awaitEditor("十")
+        Device.onMain {
+            val panel = checkNotNull(keyboard())
+            assertFalse(panel.containsHandwritingCandidate("十"))
+            val surface = checkNotNull(canvas)
+            val now = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(now, now, action, 32f, 32f, 0)
+                try { assertTrue(surface.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            val delete = panel.context.getString(UiR.string.handwriting_delete)
+            assertTrue(descendants(panel).first { it.isShown && it.contentDescription == delete }.performClick())
+            touch(MotionEvent.ACTION_UP)
+        }
+        // A subsequent edit confirms that the previous character survived the unfinished stroke.
+        pressKeyboardAction(UiR.string.handwriting_space)
+        awaitEditor("十 ")
+        pressKeyboardAction(UiR.string.handwriting_delete)
+        awaitEditor("十")
+        pressKeyboardAction(UiR.string.handwriting_delete)
+        awaitEditor("")
+        Device.onMain { checkNotNull(keyboard()).returnToKeyboard() }
     }
 
     private fun checkManagementRow(state: Int) {

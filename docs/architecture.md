@@ -209,8 +209,12 @@ Handwriting is a separate single-character panel. `ime-ui` owns bounded touch
 strokes, `app/handwriting` owns debouncing and editor-generation cancellation,
 and `model-scoring` owns verified public assets, aspect-preserving stroke features,
 Tegaki/Zinnia sparse scoring, rasterization, ONNX inference and Han-only fusion.
-The app commits an explicitly selected candidate only after
-checking the current input connection. No Rime session, personal lookup or learning
+The app checks the originating view, candidate revision, session and input
+connection before and after dispatch. The panel keeps the strokes on rejection,
+clears the original character on accepted or uncertain delivery, and forwards
+Space or Enter only after acceptance with no intervening change. Replacing the
+candidate row retires its buttons even when the same glyph appears again.
+No Rime session, personal lookup or learning
 port participates. Model I/O and inference run on one bounded worker; see
 [ADR 0016](adr/0016-offline-chinese-handwriting.md).
 

@@ -975,7 +975,7 @@ class ZeroInputService : InputMethodService() {
                 } else handwriting().request(strokes)
             } finally { strokes.forEach { it.fill(0f) } }
         }
-        view.onHandwritingCandidateSelected = ::commitHandwriting
+        view.onHandwritingCandidateSelected = { commitHandwriting(view, it) }
         view.onHandwritingVisibilityChanged = { open ->
             handwritingCoordinator?.invalidate()
             if (open) {
@@ -1336,26 +1336,29 @@ class ZeroInputService : InputMethodService() {
         },
     ).also { handwritingCoordinator = it }
 
-    private fun commitHandwriting(value: String): Boolean {
-        val view = inputView ?: return false
-        if (!inputViewActive || !view.containsHandwritingCandidate(value)) return false
+    private fun commitHandwriting(view: ZeroInputView, value: String): CommitTextResult {
+        if (!canUseHandwriting(view) || !view.containsHandwritingCandidate(value)) return CommitTextResult.REJECTED
+        val revision = view.handwritingRevision
+        val session = activeSession ?: return CommitTextResult.REJECTED
+        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return CommitTextResult.REJECTED
+        fun current() = inputViewActive && inputView === view && isSessionActive(session, connection) &&
+            view.handwritingRevision == revision && view.containsHandwritingCandidate(value)
         syncSessionPrivacy()
-        val session = activeSession ?: return false
-        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return false
-        if (!isSessionActive(session, connection) || !view.containsHandwritingCandidate(value)) return false
+        if (!current()) return CommitTextResult.REJECTED
         handwritingCoordinator?.invalidate()
         modelRanking.invalidate()
         registerInteraction()
+        if (!current()) return CommitTextResult.REJECTED
         session.controller.reset()
-        if (!isSessionActive(session, connection) || view !== inputView || !view.isHandwritingOpen) return false
-        val result = editorConnection?.commitPanelTextResult(value) ?: return false
-        if (result != CommitTextResult.REJECTED) view.clearHandwriting()
+        if (!current()) return CommitTextResult.REJECTED
+        val result = editorConnection?.commitPanelTextResult(value) ?: return CommitTextResult.REJECTED
+        if (!current()) return CommitTextResult.UNKNOWN
         if (result != CommitTextResult.ACCEPTED) {
             val message = if (result == CommitTextResult.UNKNOWN) dev.zeroinput.ime.ui.R.string.direct_commit_uncertain
                 else dev.zeroinput.ime.ui.R.string.direct_commit_rejected
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
-        return result == CommitTextResult.ACCEPTED
+        return result
     }
 
     private fun canUseShapeLookup(view: ZeroInputView): Boolean =

@@ -103,13 +103,12 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
                 if (currentSize > 0) strokes.add(current.copyOf(currentSize))
                 clearCurrent()
                 notifyStrokes()
-                parent?.requestDisallowInterceptTouchEvent(false)
                 performClick()
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (activePointer == MotionEvent.INVALID_POINTER_ID) return true
                 clearCurrent()
                 notifyStrokes()
-                parent?.requestDisallowInterceptTouchEvent(false)
             }
             MotionEvent.ACTION_POINTER_DOWN -> return true
             else -> return false
@@ -172,9 +171,14 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
     }
 
     fun undo(): Boolean {
-        if (strokes.isEmpty()) return false
-        clearCurrent()
-        strokes.removeAt(strokes.lastIndex).fill(0f)
+        // A second finger can press Delete before the writing finger lifts.
+        if (activePointer != MotionEvent.INVALID_POINTER_ID) {
+            clearCurrent()
+        } else {
+            if (strokes.isEmpty()) return false
+            strokes.removeAt(strokes.lastIndex).fill(0f)
+            path.reset()
+        }
         notifyStrokes()
         invalidate()
         return true
@@ -189,6 +193,7 @@ internal class HandwritingCanvasView @JvmOverloads constructor(context: Context,
     }
 
     private fun clearCurrent() {
+        if (activePointer != MotionEvent.INVALID_POINTER_ID) parent?.requestDisallowInterceptTouchEvent(false)
         current.fill(0f)
         currentSize = 0
         activePointer = MotionEvent.INVALID_POINTER_ID

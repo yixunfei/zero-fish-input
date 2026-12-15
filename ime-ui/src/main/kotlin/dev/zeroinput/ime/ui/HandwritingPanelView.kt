@@ -10,11 +10,12 @@ import android.widget.TextView
 import androidx.core.view.isVisible
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
+import dev.zeroinput.ime.core.CommitTextResult
 
 /** Single-character writing surface and explicit edit/commit controls. */
 internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     var onStrokesChanged: (List<FloatArray>) -> Unit = {}
-    var onCandidateSelected: (String) -> Boolean = { false }
+    var onCandidateSelected: (String) -> CommitTextResult = { CommitTextResult.REJECTED }
     var onEditAction: (KeyboardAction) -> Unit = {}
     var onFullScreenChanged: (Boolean) -> Unit = {}
     var onResourcesRequested: () -> Unit = {}
@@ -49,6 +50,8 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         addView(failureAction, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
     }
     private var candidates: List<String> = emptyList()
+    var revision = 0L
+        private set
     private var fullScreen = false
     private lateinit var fullScreenButton: MaterialButton
 
@@ -89,7 +92,12 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
 
     private fun weighted() = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
 
-    private fun button(label: Int, action: () -> Unit) = MaterialButton(context).apply {
+    private fun button(label: Int, action: () -> Unit) = object : MaterialButton(context) {
+        override fun onCancelPendingInputEvents() {
+            super.onCancelPendingInputEvents()
+            isPressed = false
+        }
+    }.apply {
         text = context.getString(label)
         contentDescription = text
         textSize = 13f
@@ -105,14 +113,38 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         val first = candidates.firstOrNull()
         if (first == null) {
             if (!canvas.hasStrokes()) onEditAction(action)
-        } else if (onCandidateSelected(first)) onEditAction(action)
+        } else select(first, action)
+    }
+
+    private fun select(value: String, followUp: KeyboardAction? = null) {
+        if (!containsCandidate(value)) return
+        val ticket = revision
+        val result = onCandidateSelected(value)
+        // A synchronous editor callback can replace the whole panel, even with the same glyph.
+        if (revision != ticket || result == CommitTextResult.REJECTED) return
+        // Clearing publishes one empty stroke update. Any further change retires the suffix.
+        canvas.clear()
+        if (result == CommitTextResult.ACCEPTED && followUp != null && revision == ticket + 1) {
+            onEditAction(followUp)
+        }
+    }
+
+    fun cancelPendingGestures() {
+        revision++
+        cancelPendingInputEvents()
+    }
+
+    private fun retireCandidates() {
+        cancelPendingGestures()
+        for (index in 0 until candidateRow.childCount) candidateRow.getChildAt(index).setOnClickListener(null)
+        candidateRow.removeAllViews()
     }
 
     fun renderCandidates(values: List<String>, completed: Boolean = false) {
+        retireCandidates()
         failureRow.isVisible = false
         candidateScroll.isVisible = true
         candidates = values.take(16)
-        candidateRow.removeAllViews()
         candidateScroll.scrollTo(0, 0)
         if (candidates.isEmpty()) {
             candidateRow.addView(TextView(context).apply {
@@ -133,8 +165,8 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun showFailure(resourceUnavailable: Boolean) {
+        retireCandidates()
         candidates = emptyList()
-        candidateRow.removeAllViews()
         this.resourceUnavailable = resourceUnavailable
         failureMessage.setText(if (resourceUnavailable) R.string.handwriting_resource_unavailable else R.string.handwriting_unavailable)
         failureAction.setText(if (resourceUnavailable) R.string.handwriting_manage_resources else R.string.handwriting_retry)
@@ -145,7 +177,7 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     }
 
     private fun buttonForCandidate(value: String) = button(R.string.handwriting_candidate) {
-        onCandidateSelected(value)
+        select(value)
     }.apply {
         text = value
         contentDescription = context.getString(R.string.handwriting_candidate_value, value)

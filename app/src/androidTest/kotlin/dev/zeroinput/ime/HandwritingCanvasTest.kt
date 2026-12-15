@@ -8,7 +8,9 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,17 +133,145 @@ class HandwritingCanvasTest {
         assertFalse(panel.isHandwritingOpen)
     }
 
-    private fun withCanvas(block: (ZeroInputView, View) -> Unit) {
+    @Test fun deletingAnUnfinishedFirstStrokeDoesNotBackspaceTheEditor() = withCanvas { panel, canvas ->
+        var edits = 0
+        var strokes = 0
+        panel.onKeyboardAction = { edits++ }
+        panel.onHandwritingStrokesChanged = { strokes = it.size }
+        canvas.layout(0, 0, 400, 200)
+        touch(canvas, MotionEvent.ACTION_DOWN, 80f, 50f)
+        control(panel, UiR.string.handwriting_delete).performClick()
+        touch(canvas, MotionEvent.ACTION_UP, 240f, 50f)
+        assertEquals(0, edits)
+        assertEquals(0, strokes)
+        panel.onKeyboardAction = { if (it == KeyboardAction.Backspace) edits++ }
+        control(panel, UiR.string.handwriting_delete).performClick()
+        assertEquals(1, edits)
+    }
+
+    @Test fun undoDuringWritingRestoresOnlyTheCompletedStrokes() = withCanvas { panel, canvas ->
+        val sizes = mutableListOf<Int>()
+        panel.onHandwritingStrokesChanged = { sizes += it.size }
+        drawStroke(canvas)
+        touch(canvas, MotionEvent.ACTION_DOWN, 140f, 20f)
+        control(panel, UiR.string.handwriting_undo).performClick()
+        touch(canvas, MotionEvent.ACTION_UP, 140f, 150f)
+        assertEquals(listOf(0, 1, 0, 1), sizes)
+        control(panel, UiR.string.handwriting_delete).performClick()
+        assertEquals(0, sizes.last())
+    }
+
+    @Test fun replacedCandidateCannotCommitEvenIfTheSameCharacterReturns() = withCanvas { panel, canvas ->
+        var selections = 0
+        panel.onHandwritingCandidateSelected = { selections++; CommitTextResult.ACCEPTED }
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        val old = candidate(panel)
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        old.performClick()
+        assertEquals(0, selections)
+        candidate(panel).performClick()
+        assertEquals(1, selections)
+    }
+
+    @Test fun synchronousPanelRestartDuringSelectionCannotSendSpaceOrEnterToTheNewInput() = withCanvas { panel, canvas ->
+        var selections = 0
+        var edits = 0
+        panel.onKeyboardAction = { edits++ }
+        panel.onHandwritingCandidateSelected = {
+            selections++
+            panel.returnToKeyboard()
+            control(panel, UiR.string.handwriting_open).performClick()
+            drawStroke(canvas)
+            panel.renderHandwritingCandidates(listOf("十"))
+            CommitTextResult.ACCEPTED
+        }
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        for (key in listOf(UiR.string.handwriting_space, UiR.string.handwriting_enter)) {
+            control(panel, key).performClick()
+            assertTrue(panel.containsHandwritingCandidate("十"))
+            assertEquals(0, edits)
+        }
+        assertEquals(2, selections)
+    }
+
+    @Test fun closedPanelCannotDeleteOrSubmitThroughOldControls() = withCanvas { panel, _ ->
+        var edits = 0
+        panel.onKeyboardAction = { edits++ }
+        val controls = listOf(UiR.string.handwriting_space, UiR.string.handwriting_enter,
+            UiR.string.handwriting_delete).map { control(panel, it) }
+        panel.returnToKeyboard()
+        controls.forEach { it.performClick() }
+        assertEquals(0, edits)
+    }
+
+    @Test fun postedDeleteCannotReachTheEditorAfterClosingAndReopeningHandwriting() {
+        var edits = 0
+        withCanvas(afterIdle = { assertEquals(0, edits) }) { panel, canvas ->
+            panel.onKeyboardAction = { edits++ }
+            remeasure(panel)
+            val delete = control(panel, UiR.string.handwriting_delete)
+            assertTrue(delete.width > 0 && delete.height > 0)
+            touch(delete, MotionEvent.ACTION_DOWN, 16f, 16f)
+            touch(delete, MotionEvent.ACTION_UP, 16f, 16f)
+            assertEquals(0, edits)
+            panel.returnToKeyboard()
+            control(panel, UiR.string.handwriting_open).performClick()
+            assertTrue(panel.isHandwritingOpen && canvas.isShown)
+        }
+    }
+
+    @Test fun rejectionPreservesTheCharacterAndUncertainDeliveryCannotBeResubmitted() = withCanvas { panel, canvas ->
+        var selections = 0
+        var edits = 0
+        panel.onKeyboardAction = { edits++ }
+        panel.onHandwritingCandidateSelected = {
+            if (++selections == 1) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
+        }
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        val item = candidate(panel)
+        control(panel, UiR.string.handwriting_enter).performClick()
+        assertTrue(panel.containsHandwritingCandidate("十"))
+        control(panel, UiR.string.handwriting_space).performClick()
+        assertFalse(panel.containsHandwritingCandidate("十"))
+        item.performClick()
+        assertEquals(2, selections)
+        assertEquals(0, edits)
+    }
+
+    private fun drawStroke(canvas: View) {
+        canvas.layout(0, 0, 400, 200)
+        touch(canvas, MotionEvent.ACTION_DOWN, 80f, 60f)
+        touch(canvas, MotionEvent.ACTION_UP, 220f, 60f)
+    }
+
+    private fun control(panel: ZeroInputView, label: Int) =
+        descendants(panel).first { it.contentDescription == panel.context.getString(label) }
+
+    private fun candidate(panel: ZeroInputView) = descendants(panel).first {
+        it.contentDescription == panel.context.getString(UiR.string.handwriting_candidate_value, "十")
+    }
+
+    private fun withCanvas(afterIdle: (() -> Unit)? = null, block: (ZeroInputView, View) -> Unit) {
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
         try {
+            var result: Result<Unit>? = null
             instrumentation.runOnMainSync {
-                val panel = activity.keyboard
-                val open = descendants(panel).first { it.contentDescription == panel.context.getString(UiR.string.handwriting_open) }
-                open.performClick()
-                assertTrue(panel.isHandwritingOpen)
-                val canvas = descendants(panel).first { it.contentDescription == panel.context.getString(UiR.string.handwriting_canvas) }
-                block(panel, canvas)
+                result = runCatching {
+                    val panel = activity.keyboard
+                    control(panel, UiR.string.handwriting_open).performClick()
+                    assertTrue(panel.isHandwritingOpen)
+                    block(panel, control(panel, UiR.string.handwriting_canvas))
+                }
+            }
+            checkNotNull(result).getOrThrow()
+            if (afterIdle != null) {
+                instrumentation.waitForIdleSync()
+                afterIdle()
             }
         } finally { instrumentation.runOnMainSync { activity.keyboard.release(); activity.finish() } }
     }

@@ -27,6 +27,7 @@ import dev.zeroinput.engine.api.GlideRequest
 import dev.zeroinput.engine.api.GlideCandidate
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.CommitRecoveryAction
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.EditorLayout
 import dev.zeroinput.ai.api.AiAction
@@ -172,10 +173,11 @@ class ZeroInputView @JvmOverloads constructor(
     var onUndoSelectionRequested: () -> Unit = {}
     var onCompositionSelection: (dev.zeroinput.engine.api.CompositionSelection, String) -> Unit = { _, _ -> }
     var onHandwritingStrokesChanged: (List<FloatArray>) -> Unit = {}
-    var onHandwritingCandidateSelected: (String) -> Boolean = { false }
+    var onHandwritingCandidateSelected: (String) -> CommitTextResult = { CommitTextResult.REJECTED }
     var onHandwritingVisibilityChanged: (Boolean) -> Unit = {}
     var onHandwritingResourcesRequested: () -> Unit = {}
     val isHandwritingOpen: Boolean get() = mode == PanelMode.HANDWRITING
+    val handwritingRevision: Long get() = handwriting.revision
     fun containsHandwritingCandidate(value: String): Boolean = isHandwritingOpen && handwriting.containsCandidate(value)
     fun renderHandwritingCandidates(values: List<String>) { if (isHandwritingOpen) handwriting.renderCandidates(values, completed = true) }
     fun renderHandwritingFailure(resourceUnavailable: Boolean) {
@@ -650,6 +652,7 @@ class ZeroInputView @JvmOverloads constructor(
         onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
         if (mode == PanelMode.EMOJI) emoji.cancelPendingGestures()
+        if (isHandwritingOpen) handwriting.cancelPendingGestures()
     }
 
     /** Retire both public bindings and callbacks before replacing the themed view. */
@@ -725,7 +728,7 @@ class ZeroInputView @JvmOverloads constructor(
         onUndoSelectionRequested = {}
         onCompositionSelection = { _, _ -> }
         onHandwritingStrokesChanged = {}
-        onHandwritingCandidateSelected = { false }
+        onHandwritingCandidateSelected = { CommitTextResult.REJECTED }
         onHandwritingVisibilityChanged = {}
         onHandwritingResourcesRequested = {}
         currentSnapshot = EngineSnapshot.Empty
@@ -1096,11 +1099,13 @@ class ZeroInputView @JvmOverloads constructor(
         emoji.onCaretRequested = { if (isSearchEditing) dispatchKeyboardAction(it) }
         emoji.onUserInteraction = { onUserInteraction() }
         handwriting.onStrokesChanged = { onHandwritingStrokesChanged(it) }
-        handwriting.onCandidateSelected = { onHandwritingCandidateSelected(it) }
+        handwriting.onCandidateSelected = {
+            if (isHandwritingOpen) onHandwritingCandidateSelected(it) else CommitTextResult.REJECTED
+        }
         handwriting.onResourcesRequested = { if (isHandwritingOpen) onHandwritingResourcesRequested() }
-        handwriting.onEditAction = { onKeyboardAction(it) }
+        handwriting.onEditAction = { if (isHandwritingOpen) onKeyboardAction(it) }
         handwriting.onFullScreenChanged = { fullScreen ->
-            changePanelExpansion(if (fullScreen) PanelExpansion.FULLSCREEN else PanelExpansion.COMPACT)
+            if (isHandwritingOpen) changePanelExpansion(if (fullScreen) PanelExpansion.FULLSCREEN else PanelExpansion.COMPACT)
         }
         secureClipboard.onItemSelected = { onSecureClipboardSelected(it) }
         shapeLookup.onChoice = { index, value -> if (isShapeLookupOpen) onShapeChoice(index, value) }
