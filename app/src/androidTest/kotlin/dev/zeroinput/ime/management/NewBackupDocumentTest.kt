@@ -57,6 +57,12 @@ class NewBackupDocumentTest {
             writeNewBackup(resolver, uri, replacement) { current }
             assertArrayEquals(replacement, file.readBytes())
             assertEquals(5, opens)
+            file.writeBytes(byteArrayOf())
+            assertThrows(UncertainBackupWrite::class.java) {
+                writeNewBackup(resolver, uri, replacement) { file.length() == 0L }
+            }
+            assertArrayEquals(replacement, file.readBytes())
+            assertEquals(6, opens)
         } finally { file.delete() }
     }
 }

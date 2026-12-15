@@ -73,6 +73,7 @@ class UserDictionaryActivity : AppCompatActivity() {
         if (expected == null || expected != graph.userLexicon.generation()) {
             showMessage(R.string.user_dictionary_export_expired)
         } else {
+            status.clear()
             transfer.writing = true
             runOperation({ current -> exportTo(uri, expected, current) }) {
                 transfer.writing = false
@@ -118,11 +119,11 @@ class UserDictionaryActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         active = true
-        refresh()
         if (transfer.interrupted) {
             transfer.interrupted = false
-            showMessage(R.string.user_dictionary_export_uncertain)
+            reportUncertainExport()
         }
+        refresh()
     }
 
     override fun onStop() {
@@ -383,11 +384,16 @@ class UserDictionaryActivity : AppCompatActivity() {
         nextPage.isEnabled = !busy && hasMore
     }
 
+    private fun reportUncertainExport() {
+        status.warnAboutExport(R.string.user_dictionary_export_uncertain, ::refresh)
+        showMessage(R.string.user_dictionary_export_uncertain)
+    }
+
     private fun showFailure(error: Throwable) {
         transfer.writing = false
+        searchPending = false
         if (error is UncertainBackupWrite) {
-            status.show(getString(R.string.user_dictionary_export_uncertain))
-            showMessage(R.string.user_dictionary_export_uncertain)
+            reportUncertainExport()
             return
         }
         val failure = (error as? UserDictionaryException)?.failure
@@ -404,7 +410,6 @@ class UserDictionaryActivity : AppCompatActivity() {
             hasMore = false
             updatePaging()
         }
-        searchPending = false
         status.failure(resource) { refresh() }
         showMessage(resource)
     }

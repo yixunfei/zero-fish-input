@@ -80,6 +80,22 @@ class ManagementFeedbackPlatformTest {
             val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
             try { root.draw(Canvas(bitmap)); file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
             finally { bitmap.recycle() }
+            var reloads = 0
+            feedback.warnAboutExport(R.string.user_dictionary_export_uncertain) { reloads++ }
+            feedback.loading()
+            assertEquals(View.GONE, reload.visibility)
+            feedback.show(ctx.getString(R.string.user_dictionary_empty))
+            measure(feedback, 320, 1200)
+            val message = feedback.findViewById<TextView>(R.id.management_status_message)
+            assertTrue(message.text.contains(ctx.getString(R.string.user_dictionary_export_uncertain)))
+            assertTrue(message.text.contains(ctx.getString(R.string.user_dictionary_empty)))
+            assertTrue(message.layout.height <= message.height)
+            assertEquals(View.VISIBLE, reload.visibility)
+            assertEquals(0, reloads)
+            assertTrue(reload.performClick())
+            assertEquals(1, reloads)
+            feedback.show(ctx.getString(R.string.user_dictionary_empty))
+            assertEquals(View.GONE, reload.visibility)
         }
     }
 

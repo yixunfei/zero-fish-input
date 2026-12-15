@@ -91,6 +91,9 @@ foreground task queue drains picker results before refreshing the list, or after
 an existing list operation. Export bytes and I/O stay on the bounded worker.
 Recreation, cancellation and uncertain writes never automatically retry; recreation
 retains only a nonsecret failure flag so the user can start a fresh export.
+The personal dictionary and expression pages keep export warnings visible alongside
+automatic list updates while the page is active. The reload action dismisses the
+warning and reads local rows without opening the destination.
 
 StegoFieldUi carries the displayed composition length alongside the committed-text
 caret. StegoWorkspace inserts formatted preedit at that caret, and DraftTextView

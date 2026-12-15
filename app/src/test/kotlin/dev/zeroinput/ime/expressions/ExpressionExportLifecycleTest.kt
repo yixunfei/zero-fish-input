@@ -5,6 +5,8 @@ import android.content.Intent
 import dev.zeroinput.ime.management.fixtureBackupDocument
 import android.os.Bundle
 import android.os.Looper
+import android.view.View
+import android.widget.TextView
 import dev.zeroinput.ime.R
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.EncryptedExportCipher
@@ -183,6 +185,17 @@ class ExpressionExportLifecycleTest {
         settle(recreated.get())
         assertEquals(0, recreated.get().encryptions)
         assertEquals(recreated.get().getString(R.string.expression_export_failed), org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        val status = field(recreated.get(), "status") as View
+        val message = status.findViewById<TextView>(R.id.management_status_message)
+        val warning = recreated.get().getString(R.string.expression_export_failed)
+        assertTrue(message.text.contains(warning))
+        val retry = status.findViewById<View>(R.id.management_status_retry)
+        assertEquals(View.VISIBLE, retry.visibility)
+        assertTrue(retry.performClick())
+        settle(recreated.get())
+        assertFalse(message.text.contains(warning))
+        assertEquals(View.GONE, retry.visibility)
+        assertEquals(0, recreated.get().encryptions)
         recreated.pause().stop().destroy()
     }
 

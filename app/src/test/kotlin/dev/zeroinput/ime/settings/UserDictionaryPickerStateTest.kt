@@ -7,7 +7,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import androidx.activity.result.ActivityResultLauncher
+import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.management.UncertainBackupWrite
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,6 +64,21 @@ class UserDictionaryPickerStateTest {
     }
 
     @Test fun exportSupersedingAnUnfinishedListReadRefreshesTheRows() {
+        verifyExportDuringListRead(ExportResult.SUCCESS)
+    }
+
+    @Test fun uncertainWriteAllowsReloadingTheListWithoutRepeatingTheExport() {
+        verifyExportDuringListRead(ExportResult.UNCERTAIN)
+    }
+
+    @Test fun stoppedExportWarningSurvivesAutomaticListRefresh() {
+        verifyExportDuringListRead(ExportResult.STOPPED)
+    }
+
+    private enum class ExportResult { SUCCESS, UNCERTAIN, STOPPED }
+
+    private fun verifyExportDuringListRead(result: ExportResult) {
+        var encryptions = 0
         val application = org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication
         val graph = application.graph
         val slot = graph.javaClass.getDeclaredField("userLexicon").apply { isAccessible = true }
@@ -72,7 +89,11 @@ class UserDictionaryPickerStateTest {
             override fun write(plaintext: ByteArray) { stored = plaintext.copyOf() }
             override fun delete(deleteKey: Boolean) = Unit
         }, object : dev.zeroinput.userdata.EncryptedExportCipher {
-            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray) = byteArrayOf(42)
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray {
+                encryptions++
+                if (result == ExportResult.UNCERTAIN) throw UncertainBackupWrite()
+                return byteArrayOf(42)
+            }
             override fun decrypt(payload: ByteArray, associatedData: ByteArray) = error("Unexpected import")
         })
         slot.set(graph, repository)
@@ -94,9 +115,22 @@ class UserDictionaryPickerStateTest {
                 assertEquals(0, rows.adapter?.itemCount)
                 activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
                     Intent().setData(dev.zeroinput.ime.management.fixtureBackupDocument(file)))
+                if (result == ExportResult.STOPPED) page.pause().stop().restart().start().resume()
             } finally { release.countDown() }
-            repeat(4) { worker.submit {}.get(); shadowOf(android.os.Looper.getMainLooper()).idle() }
-            assertArrayEquals(byteArrayOf(42), file.readBytes())
+            fun settle() = repeat(4) { worker.submit {}.get(); shadowOf(android.os.Looper.getMainLooper()).idle() }
+            settle()
+            val retry = activity.findViewById<View>(R.id.management_status_retry)
+            if (result != ExportResult.SUCCESS) {
+                val status = activity.findViewById<android.widget.TextView>(R.id.management_status_message)
+                assertTrue(status.text.contains(activity.getString(R.string.user_dictionary_export_uncertain)))
+                assertEquals(View.VISIBLE, retry.visibility)
+                assertTrue(retry.performClick())
+                settle()
+                assertFalse(status.text.contains(activity.getString(R.string.user_dictionary_export_uncertain)))
+            }
+            assertEquals(View.GONE, retry.visibility)
+            assertEquals(if (result == ExportResult.STOPPED) 0 else 1, encryptions)
+            assertArrayEquals(if (result == ExportResult.SUCCESS) byteArrayOf(42) else byteArrayOf(), file.readBytes())
             val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
             while (rows.adapter?.itemCount == 0 && System.nanoTime() < deadline) {
                 shadowOf(android.os.Looper.getMainLooper()).idle()

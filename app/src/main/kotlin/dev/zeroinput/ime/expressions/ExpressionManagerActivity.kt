@@ -89,8 +89,8 @@ open class ExpressionManagerActivity : AppCompatActivity() {
                     form?.dialog?.dismiss()
                     form = null
                     confirmation?.dismiss()
-                    refresh()
                     reportInterruptedExport()
+                    refresh()
                 }
             }
         }
@@ -206,6 +206,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         val export = pendingExportUri
         if (export != null) {
             pendingExportUri = null
+            status.clear()
             exportInFlight = true
             val deletion = exportGeneration
             runOperation({ current ->
@@ -248,7 +249,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     private fun reportInterruptedExport() {
         if (!exportInterrupted) return
         exportInterrupted = false
-        status.failure(R.string.expression_export_failed) { refresh() }
+        status.warnAboutExport(R.string.expression_export_failed, ::refresh)
         Toast.makeText(this, R.string.expression_export_failed, Toast.LENGTH_LONG).show()
     }
 
@@ -316,7 +317,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             else -> if (loadingList) R.string.management_load_failed else R.string.management_operation_failed
         }
         if (loadingList || failure == ExpressionFailure.ENTRY_CHANGED) adapter.submit(emptyList())
-        status.failure(message) { refresh() }
+        if (failedExport) status.warnAboutExport(message, ::refresh) else status.failure(message, ::refresh)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         drainPendingDocuments()
     }
