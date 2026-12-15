@@ -668,9 +668,13 @@ and synthetic evaluation fixtures live in separate main/test resources.
 IME commits and at most eight public continuations. Editor acceptance is reported
 by `EditorConnection.commitText`; failed writes do not seed associations or
 learning. Empty-composition predictions have `NEXT_WORD` routes, independent of
-engine paging and personal-candidate overlays. Click identities are rechecked,
-and Space/Enter never accept a prediction. English spacing and Chinese script
-normalization happen before committing the selected public word.
+engine paging and personal-candidate overlays. A click must carry the current
+candidate ID and index. Space and Enter never accept a prediction. A frequency
+refresh preserves an in-progress press only if the ordered labels and exact
+commit strings (including English separators) remain identical. A disabled
+or empty result removes the row. Each new commit starts a separate round,
+even if the same public words appear again. Chinese suggestions use the
+active engine's script normalizer.
 
 The default-on setting remains subject to conservative editor and personalization
 policies. Lifecycle, cursor, settings, direct insertion and engine boundaries

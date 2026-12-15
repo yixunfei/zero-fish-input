@@ -47,6 +47,52 @@ class WordAssociationControllerTest {
         assertEquals(learns + 1, f.learning)
     }
 
+    @Test fun `an index alone cannot commit or learn an idle prediction`() {
+        val f = Fixture()
+        f.commit("hello")
+        val before = f.controller.state
+        val learns = f.learning
+        f.controller.handle(InputCommand.SelectCandidate(0))
+        assertSame(before, f.controller.state)
+        assertEquals(listOf("hello"), f.editor.commits)
+        assertEquals(learns, f.learning)
+        assertEquals(1, f.queries)
+        f.controller.handle(InputCommand.SelectCandidate(0, before.snapshot.candidates.single().id))
+        assertEquals(listOf("hello", " world"), f.editor.commits)
+    }
+
+    @Test fun `an unchanged frequency refresh preserves a press until the word is accepted`() {
+        val f = Fixture()
+        f.commit("hello")
+        val before = f.controller.state
+        val click = InputCommand.SelectCandidate(0, before.snapshot.candidates.single().id)
+        f.controller.refreshPersonalization()
+        assertSame(before, f.controller.state)
+        f.controller.handle(click)
+        f.controller.handle(click)
+        assertEquals(listOf("hello", " world"), f.editor.commits)
+    }
+
+    @Test fun `a disabled or failed refresh removes the visible row and never revives it`() {
+        for (disable in listOf(true, false)) {
+            val f = Fixture()
+            f.commit("hello")
+            val old = f.controller.state.snapshot.candidates.single()
+            if (disable) f.enabled = false else f.failLookup = true
+            f.controller.refreshPersonalization()
+            assertTrue(f.controller.state.snapshot.candidates.isEmpty())
+            assertEquals(if (disable) 1 else 2, f.queries)
+            f.enabled = true
+            f.failLookup = false
+            f.controller.refreshPersonalization()
+            f.controller.handle(InputCommand.SelectCandidate(0, old.id))
+            assertTrue(f.controller.state.snapshot.candidates.isEmpty())
+            assertEquals(listOf("hello"), f.editor.commits)
+            f.commit("again")
+            assertEquals(if (disable) "again" else "helloagain", f.contexts.last())
+        }
+    }
+
     @Test fun `failed commit never reaches the predictor`() {
         val f = Fixture()
         f.editor.accept = false
@@ -175,7 +221,7 @@ class WordAssociationControllerTest {
         assertEquals(listOf("hello", "!", "again"), f.editor.commits)
     }
 
-    private class Fixture(editorInfo: EditorInfo = editor(), failLookup: Boolean = false, declinePunctuation: Boolean = false) {
+    private class Fixture(editorInfo: EditorInfo = editor(), var failLookup: Boolean = false, declinePunctuation: Boolean = false) {
         val editor = RecordingEditor()
         var enabled = true
         var learning = 0

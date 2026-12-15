@@ -3,6 +3,7 @@ package dev.zeroinput.ime
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -22,6 +23,7 @@ import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Real IME/editor round trips with public constructed phrases only. */
@@ -49,6 +51,38 @@ class WordAssociationIntegrationTest {
             onMain { panel().onKeyboardAction(KeyboardAction.Enter) }
             await { activity.editorActions.contains(EditorInfo.IME_ACTION_DONE) && words().isEmpty() }
             onMain { assertEquals("thank you very good ", activity.editor.text.toString()) }
+        }
+
+    @Test fun unrelatedPersonalQueryDoesNotCancelAPressOnAnUnchangedWord() =
+        withEditor(InputLanguage.ENGLISH) { activity ->
+            type("thank")
+            onMain { panel().onKeyboardAction(KeyboardAction.Space) }
+            await { activity.editor.text.toString() == "thank " && "you" in words() }
+            instrumentation.waitForIdleSync()
+            val store = graph.personalization as QueuedPersonalizationStore
+            val changed = CountDownLatch(1)
+            lateinit var word: View
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                    word.width / 2f, word.height / 2f, 0)
+                try { assertTrue(word.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            store.observeChanges { changed.countDown() }.use {
+                onMain {
+                    word = candidates().first { it.text.toString() == "you" }
+                    assertTrue(word.width > 0 && word.height > 0)
+                    touch(MotionEvent.ACTION_DOWN)
+                    store.suggestionPage("fixture", InputLanguage.ENGLISH, 0, 1)
+                }
+                assertTrue(changed.await(5, TimeUnit.SECONDS))
+                instrumentation.waitForIdleSync()
+                onMain {
+                    assertTrue(word.isPressed)
+                    touch(MotionEvent.ACTION_UP)
+                }
+            }
+            await { activity.editor.text.toString() == "thank you" && "very" in words() }
         }
 
     @Test fun chineseAssociationsClearOnCursorSettingPrivacyAndEditorRestart() =

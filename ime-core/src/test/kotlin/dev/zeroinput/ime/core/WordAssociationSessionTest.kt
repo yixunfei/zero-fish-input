@@ -25,6 +25,19 @@ class WordAssociationSessionTest {
         assertTrue(session.candidates.isEmpty())
     }
 
+    @Test fun `changed spacing revokes the old click even when the label stays the same`() {
+        var commit = " world"
+        val session = WordAssociationSession(NextWordPredictor { _, _, _ ->
+            listOf(NextWordSuggestion("world", commit))
+        })
+        session.committed("hello", InputLanguage.ENGLISH)
+        val old = session.candidates.single().id
+        commit = "world"
+        session.refresh(InputLanguage.ENGLISH) { it }
+        assertNull(session.selection(old))
+        assertEquals(commit, session.selection(session.candidates.single().id)?.commitText)
+    }
+
     @Test fun `context is bounded and clearing wipes the predictor view`() {
         var captured: CharSequence? = null
         val session = WordAssociationSession(NextWordPredictor { _, context, limit ->

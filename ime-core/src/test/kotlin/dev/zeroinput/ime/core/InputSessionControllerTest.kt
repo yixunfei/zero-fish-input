@@ -1205,7 +1205,7 @@ class InputSessionControllerTest {
         controller.handle(InputCommand.Space)
         // The static table order 朋友→世界 is reranked by the learned frequency.
         assertEquals(listOf("世界", "朋友"), controller.state.snapshot.candidates.map { it.text })
-        controller.handle(InputCommand.SelectCandidate(0))
+        controller.handle(InputCommand.SelectCandidate(0, controller.state.snapshot.candidates.first().id))
         assertEquals(listOf("你好", "世界"), connection.commits)
         // The typed commit learns through apply(); the association click then
         // writes itself back.  ADR 0014 phase 1: the Chinese value itself is
@@ -1233,7 +1233,7 @@ class InputSessionControllerTest {
         controller.handle(InputCommand.Text("ni"))
         controller.handle(InputCommand.Space)
         assertEquals(listOf("朋友"), controller.state.snapshot.candidates.map { it.text })
-        controller.handle(InputCommand.SelectCandidate(0))
+        controller.handle(InputCommand.SelectCandidate(0, controller.state.snapshot.candidates.single().id))
         assertEquals(listOf("你好", "朋友"), connection.commits)
         assertEquals(1, controller.learningFailureCount)
         controller.close()

@@ -146,8 +146,11 @@ class InputSessionController(
         if (command is InputCommand.SelectComposition &&
             (command.expectedInput != state.snapshot.rawInput ||
                 !command.selection.isValidFor(command.expectedInput))) return
-        if (command is InputCommand.SelectCandidate && command.candidateId != null &&
-            state.snapshot.candidates.getOrNull(command.visibleIndex)?.id != command.candidateId) return
+        if (command is InputCommand.SelectCandidate) {
+            val candidate = state.snapshot.candidates.getOrNull(command.visibleIndex)
+            if (command.candidateId != null && candidate?.id != command.candidateId) return
+            if (command.candidateId == null && candidate?.kind == CandidateKind.NEXT_WORD) return
+        }
         if (command == InputCommand.InsertPinyinSeparator && !canInsertPinyinSeparator()) return
         editRevision++
         if (handlePendingCommit(command)) return
@@ -362,19 +365,28 @@ class InputSessionController(
 
     /** Cursor, panel, settings and external-commit boundaries discard all prediction context. */
     fun invalidateWordAssociations() {
-        val visible = associations.candidates.isNotEmpty()
+        val visible = showingAssociations
         associations.clear()
         if (visible) publish(rawEngineSnapshot, preserveModelRanking = true)
     }
 
-    /** Republishes the active composition after an asynchronous personal query completes. */
+    private val showingAssociations: Boolean
+        get() = state.snapshot.candidates.firstOrNull()?.kind == CandidateKind.NEXT_WORD
+
+    /** Refresh the active composition or the still-visible next-word choices. */
     fun refreshPersonalization() {
         if (pendingCommit != null) return
         if (engine == null || !canPersonalizeCandidates()) return
-        if (associationsAllowed()) associations.refresh(language) { value ->
-            (engine as? CandidateTextNormalizer)?.normalizeCandidateText(value) ?: value
-        } else associations.clear()
-        if (state.snapshot.isComposing || associations.candidates.isNotEmpty()) publish(rawEngineSnapshot, preserveModelRanking = true)
+        if (!associationsAllowed()) {
+            associations.clear()
+        } else if (showingAssociations) {
+            associations.refresh(language) { value ->
+                (engine as? CandidateTextNormalizer)?.normalizeCandidateText(value) ?: value
+            }
+        }
+        if (state.snapshot.isComposing || (showingAssociations && state.snapshot.candidates != associations.candidates)) {
+            publish(rawEngineSnapshot, preserveModelRanking = true)
+        }
     }
 
     private fun hasReroutedHighlight(): Boolean {

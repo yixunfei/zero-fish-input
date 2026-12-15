@@ -32,11 +32,10 @@ internal class WordAssociationSession(
         hide()
     }
 
-    fun hide() { generation++; suggestions = emptyList(); candidates = emptyList() }
+    fun hide() { suggestions = emptyList(); candidates = emptyList() }
 
     fun refresh(language: InputLanguage, normalize: (String) -> String) {
         if (candidates.isEmpty()) return
-        generation++
         rebuild(language, normalize)
     }
 
@@ -54,7 +53,7 @@ internal class WordAssociationSession(
 
     private fun rebuild(language: InputLanguage, normalize: (String) -> String) {
         val view = CharBuffer.wrap(context, 0, length).asReadOnlyBuffer()
-        suggestions = try {
+        val offered = try {
             predictor.suggest(language, view, NextWordPredictor.MAX_SUGGESTIONS)
                 .take(NextWordPredictor.MAX_SUGGESTIONS).filter {
                 it.text.length in 1..24 && it.text.all(Char::isLetter) &&
@@ -68,7 +67,12 @@ internal class WordAssociationSession(
             Thread.currentThread().interrupt()
             throw interrupted
         } catch (_: Exception) { emptyList() }
-        suggestions = rerank(language, suggestions)
+        val ranked = rerank(language, offered)
+        // A frequency notification can arrive during a press. Compare the exact edits,
+        // including the English separator. A new commit has already cleared the old list.
+        if (ranked == suggestions) return
+        generation++
+        suggestions = ranked
         candidates = suggestions.mapIndexed { index, value ->
             Candidate("association:$generation:$index", value.text, kind = CandidateKind.NEXT_WORD)
         }
