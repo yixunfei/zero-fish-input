@@ -208,7 +208,8 @@ class SettingsPanelTest {
         panel.render(SettingsScreenState(false, false, true, false, false, true,
             engineStatus = context.getString(R.string.engine_status_ready),
             languagePacks = listOf(dev.zeroinput.ime.settings.LanguagePackScreenState(
-                "public-fixture", "Public language pack with a long display name", "en", "1.0", true, false, true) {})))
+                "Public language pack with a long display name", "en", "1.0", true, false, true,
+                onSelected = {}, onRemoveRequested = {}, onEnabledChanged = {}))))
         panel.navigateTo(SettingsCategory.INPUT)
         val width = (320 * context.resources.displayMetrics.density).toInt()
         panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),

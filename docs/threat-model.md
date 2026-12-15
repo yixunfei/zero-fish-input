@@ -1465,6 +1465,10 @@ The resource catalog validates its format version and byte counts as exact JSON
 numbers before checking their ranges. Fractional values and quoted numbers fail
 validation. Imported language-pack toggles compare the displayed manifest with
 the verified installed manifest under the installer lock before changing state.
+An old settings row cannot select a replacement or open its removal dialog
+solely because the key and version still match. The activity also rejects
+late confirmations from dismissed or superseded dialogs. The worker checks
+the displayed manifest under the installer lock before removing any files.
 
 Registry writes confirm the atomic rename before emitting a revision or
 collecting blobs. A malformed resource registry makes all packs unavailable

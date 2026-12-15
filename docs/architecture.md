@@ -1195,6 +1195,13 @@ never extracts files. Multi-disk, ZIP64 and inconsistent central-directory layou
 are rejected. The installer uses the same fail-closed enablement fallback as scans
 when saved enablement state is corrupt.
 
+Language pack settings bind each row to the displayed package, including its
+file hashes. Selection and removal compare that package with both the settings
+snapshot and the installer's latest in-memory list. This covers the interval
+between same-version replacement and registry refresh without file access on
+the UI thread. Only the currently displayed removal dialog can submit once.
+The installer verifies the manifest again under its lock before removal.
+
 AI storage errors have a distinct user-visible classification; failed mutations
 do not claim history loading failed. All stream failures show the result pane.
 Page-reference binding accepts the broker and enablement query directly, preserving

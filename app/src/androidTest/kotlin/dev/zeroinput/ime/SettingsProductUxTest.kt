@@ -226,6 +226,108 @@ class SettingsProductUxTest {
         }
     }
 
+    @Test fun oldUseButtonCannotSelectDifferentContentsUnderTheSameNameAndVersion() =
+        withReplacedRow { scenario, originalUse, _, replacement ->
+            scenario.onActivity { originalUse.performClick() }
+            assertNull(graph.settings.lastLanguagePackKey)
+            graph.refreshLanguagePacks()
+            scenario.onActivity { activity ->
+                originalUse.performClick()
+                assertNull(graph.settings.lastLanguagePackKey)
+                useButton(activity, replacement).performClick()
+                assertEquals(replacement.key, graph.settings.lastLanguagePackKey)
+            }
+        }
+
+    @Test fun oldRemoveButtonCannotOpenConfirmationForReplacementContents() =
+        withReplacedRow { scenario, _, originalRemove, replacement ->
+            graph.refreshLanguagePacks()
+            scenario.onActivity { activity ->
+                originalRemove.performClick()
+                assertNull(dialog())
+                openRemoval(activity, replacement.manifest.version).findViewById<View>(android.R.id.button2).performClick()
+            }
+            assertInstalled(replacement)
+        }
+
+    private fun assertInstalled(expected: InstalledLanguagePack) {
+        val stored = graph.languagePacks.listInstalled().singleOrNull { it.key == expected.key }
+        assertNotNull("The displayed language pack was removed", stored)
+        checkNotNull(stored)
+        assertTrue("The verified dictionary changed", stored.manifest == expected.manifest)
+        assertEquals(expected.enabled, stored.enabled)
+        assertTrue("Dictionary location changed", java.nio.file.Files.isSameFile(
+            expected.directory.toPath(), stored.directory.toPath()))
+    }
+
+    private fun useButton(activity: MainActivity, pack: InstalledLanguagePack): View {
+        val label = activity.getString(R.string.language_pack_remove_action, pack.manifest.displayName, pack.manifest.version)
+        val remove = descendants(activity.window.decorView).single { it.contentDescription == label }
+        return descendants(remove.parent as View).filterIsInstance<TextView>()
+            .single { it.text == activity.getString(R.string.language_pack_use) }
+    }
+
+    private fun withReplacedRow(check: (ActivityScenario<MainActivity>, View, View, InstalledLanguagePack) -> Unit) {
+        val language = graph.settings.lastLanguage
+        val key = graph.settings.lastLanguagePackKey
+        val original = install("row")
+        try {
+            graph.settings.selectBuiltInLanguage(InputLanguage.CHINESE)
+            graph.refreshLanguagePacks()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var use: View
+                lateinit var remove: View
+                scenario.onActivity { activity ->
+                    screen(activity).navigateTo(SettingsCategory.DICTIONARIES)
+                    use = useButton(activity, original)
+                    val label = activity.getString(R.string.language_pack_remove_action, original.manifest.displayName, "row")
+                    remove = descendants(activity.window.decorView).single { it.contentDescription == label }
+                }
+                val replacement = archive("row", original.manifest.displayName, "替换词")
+                    .inputStream().use(graph.languagePacks::install)
+                assertEquals(original.key, replacement.key)
+                assertNotEquals(original.manifest, replacement.manifest)
+                check(scenario, use, remove, replacement)
+            }
+        } finally {
+            graph.languagePacks.removeByKey(original.key)
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(language, key)
+        }
+    }
+
+    @Test fun retiredConfirmationCannotRemoveThePackAfterOpeningAnotherDialog() {
+        val pack = install("dialog")
+        try {
+            graph.refreshLanguagePacks()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var toggle: MaterialSwitch
+                scenario.onActivity { activity ->
+                    screen(activity).navigateTo(SettingsCategory.DICTIONARIES)
+                    toggle = descendants(activity.window.decorView).filterIsInstance<MaterialSwitch>()
+                        .single { it.text == pack.manifest.displayName }
+                    val old = openRemoval(activity, "dialog").findViewById<View>(android.R.id.button1)
+                    openRemoval(activity, "dialog")
+                    old.performClick()
+                }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                assertInstalled(pack)
+                scenario.onActivity {
+                    checkNotNull(dialog()).findViewById<View>(android.R.id.button2).performClick()
+                    // The switch runs on the same serial worker, after any queued removal.
+                    toggle.performClick()
+                }
+                Device.await("A fresh switch should disable the pack without removing it") {
+                    graph.installedLanguagePacks().none { it.key == pack.key && it.enabled }
+                }
+                assertInstalled(pack.copy(enabled = false))
+            }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+        }
+    }
+
     @Test fun displayedSwitchCannotDisableAPackReplacedBeforeTheClick() {
         val original = install("toggle")
         var installed = original

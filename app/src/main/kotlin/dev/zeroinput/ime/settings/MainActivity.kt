@@ -259,25 +259,25 @@ class MainActivity : AppCompatActivity() {
         screen.onLanguagePackRequested = {
             languagePackPicker.launch(arrayOf("application/zip", "application/octet-stream"))
         }
-        screen.onLanguagePackSelected = { key ->
-            if (graph.languagePackRegistry.contains(key)) {
-                val pack = graph.installedLanguagePacks().firstOrNull { it.key == key }
-                val language = pack?.manifest?.languageTag?.let(LanguagePackLanguage::fromTag)
-                if (language == null) {
-                    // The registry normally filters these packages out. Keep
-                    // this guard at the UI boundary as well so a stale
-                    // snapshot can never silently turn an unsupported pack
-                    // into an English session.
-                    Toast.makeText(this, R.string.language_pack_unsupported, Toast.LENGTH_SHORT).show()
-                    render()
-                } else {
-                    graph.settings.selectLanguage(language, key)
-                    Toast.makeText(this, R.string.language_pack_selected, Toast.LENGTH_SHORT).show()
-                    render()
-                }
-            }
+    }
+
+    // A same-version import can already be installed while the registry still serves the old dictionary.
+    private fun languagePackRowCurrent(pack: InstalledLanguagePack): Boolean {
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return false
+        fun matches(current: InstalledLanguagePack) = current.enabled == pack.enabled && current.manifest == pack.manifest
+        return graph.installedLanguagePacks().any(::matches) && graph.languagePacks.installedSnapshot().any(::matches)
+    }
+
+    private fun selectLanguagePack(pack: InstalledLanguagePack) {
+        if (!pack.enabled || !languagePackRowCurrent(pack) || !graph.languagePackRegistry.contains(pack.key)) return
+        val language = LanguagePackLanguage.fromTag(pack.manifest.languageTag)
+        if (language == null) {
+            Toast.makeText(this, R.string.language_pack_unsupported, Toast.LENGTH_SHORT).show()
+        } else {
+            graph.settings.selectLanguage(language, pack.key)
+            Toast.makeText(this, R.string.language_pack_selected, Toast.LENGTH_SHORT).show()
         }
-        screen.onLanguagePackDeleteRequested = ::confirmRemoveLanguagePack
+        render()
     }
 
     private fun setLanguagePackEnabled(pack: InstalledLanguagePack, enabled: Boolean) {
@@ -289,8 +289,9 @@ class MainActivity : AppCompatActivity() {
         }) { if (ticket == languagePackOperationGeneration) render() }
     }
 
-    private fun confirmRemoveLanguagePack(key: String) {
-        val pack = graph.installedLanguagePacks().firstOrNull { it.key == key } ?: return
+    private fun confirmRemoveLanguagePack(pack: InstalledLanguagePack) {
+        if (!languagePackRowCurrent(pack)) return
+        val key = pack.key
         val selected = graph.settings.lastLanguagePackKey == key
         val message = buildString {
             if (selected) {
@@ -306,8 +307,11 @@ class MainActivity : AppCompatActivity() {
             .setTitle(getString(R.string.language_pack_remove_title, pack.manifest.displayName, pack.manifest.version))
             .setMessage(message)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.language_pack_remove_confirm) { _, _ ->
-                if (languagePackIsInstalled(pack) && selected == (graph.settings.lastLanguagePackKey == key)) {
+            .setPositiveButton(R.string.language_pack_remove_confirm) { source, _ ->
+                val current = languagePackRemoval?.second ?: return@setPositiveButton
+                if (source !== current || !current.isShowing) return@setPositiveButton
+                languagePackRemoval = null
+                if (languagePackRowCurrent(pack) && selected == (graph.settings.lastLanguagePackKey == key)) {
                     removeLanguagePack(pack)
                 }
             }
@@ -631,13 +635,14 @@ class MainActivity : AppCompatActivity() {
                 engineCapabilities = graph.rime.descriptor.capabilities,
                 languagePacks = graph.installedLanguagePacks().map { pack ->
                     LanguagePackScreenState(
-                        key = pack.key,
                         displayName = pack.manifest.displayName,
                         languageTag = pack.manifest.languageTag,
                         version = pack.manifest.version,
                         enabled = pack.enabled,
                         selected = selectedPackKey == pack.key,
                         available = graph.languagePackRegistry.contains(pack.key),
+                        onSelected = { selectLanguagePack(pack) },
+                        onRemoveRequested = { confirmRemoveLanguagePack(pack) },
                         onEnabledChanged = { enabled -> setLanguagePackEnabled(pack, enabled) },
                     )
                 },

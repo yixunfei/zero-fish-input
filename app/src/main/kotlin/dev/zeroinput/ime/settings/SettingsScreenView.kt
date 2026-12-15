@@ -50,13 +50,14 @@ data class SettingsScreenState(
 )
 
 data class LanguagePackScreenState(
-    val key: String,
     val displayName: String,
     val languageTag: String,
     val version: String,
     val enabled: Boolean,
     val selected: Boolean,
     val available: Boolean,
+    val onSelected: () -> Unit,
+    val onRemoveRequested: () -> Unit,
     val onEnabledChanged: (Boolean) -> Unit,
 )
 
@@ -86,8 +87,6 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     var onGuideRequested: () -> Unit = {}
     var onClipboardGuardRequested: () -> Unit = {}
     var onLanguagePackRequested: () -> Unit = {}
-    var onLanguagePackSelected: (String) -> Unit = {}
-    var onLanguagePackDeleteRequested: (String) -> Unit = {}
     var onChineseOptionsChanged: (ChineseInputOptions) -> Unit = {}
     var onModelRankingChanged: (Boolean) -> Unit = {}
     var onBuiltInEngineSelected: () -> Unit = {}
@@ -572,11 +571,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         addView(LinearLayout(context).apply {
             isBaselineAligned = false
             val use = commandButton(context.getString(if (pack.selected) R.string.language_pack_in_use else R.string.language_pack_use)) {
-                if (pack.available) onLanguagePackSelected(pack.key)
+                if (pack.available) pack.onSelected()
             }.apply { isEnabled = pack.available }
-            val remove = commandButton(context.getString(R.string.language_pack_delete)) {
-                onLanguagePackDeleteRequested(pack.key)
-            }.apply {
+            val remove = commandButton(context.getString(R.string.language_pack_delete), pack.onRemoveRequested).apply {
                 contentDescription = context.getString(R.string.language_pack_remove_action, pack.displayName, pack.version)
             }
             listOf(use, remove).forEach { button ->
