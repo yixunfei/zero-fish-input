@@ -139,7 +139,7 @@ class PersonalExpressionRepository(
             val bytes = PersonalExpressionFormat.encode(updated)
             try {
                 ensureCurrent(expected, isCurrent)
-                store.write(bytes)
+                store.writeGuarded(bytes) { ensureCurrent(expected, isCurrent) }
                 revision.incrementAndGet()
             } catch (error: ExpressionException) {
                 throw error
