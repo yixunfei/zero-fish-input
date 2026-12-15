@@ -125,6 +125,24 @@ class InputPanelTest {
     }
 
     @Test
+    fun reusedStripCandidateRequiresANewTouchAfterInputChanges() = onMain {
+        val panel = panel(false)
+        val before = candidateState()
+        panel.renderSession(before)
+        measure(panel, 320)
+        var clicks = 0
+        panel.onCandidateSelected = { _, _ -> clicks++ }
+        val target = button(panel, panel.context.getString(dev.zeroinput.ime.ui.R.string.candidate_description, "你好"))
+        touch(target, MotionEvent.ACTION_DOWN)
+        panel.renderSession(before.copy(snapshot = before.snapshot.copy(rawInput = "nihao", composition = "ni hao")))
+        touch(target, MotionEvent.ACTION_UP)
+        assertEquals(0, clicks)
+        touch(target, MotionEvent.ACTION_DOWN)
+        touch(target, MotionEvent.ACTION_UP)
+        assertEquals(1, clicks)
+    }
+
+    @Test
     fun holdingBackspaceRepeatsUntilTheGestureIsCancelled() {
         lateinit var panel: ZeroInputView
         val repeated = CountDownLatch(2)

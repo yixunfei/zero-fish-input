@@ -123,6 +123,7 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
             }
         }
         buttons.forEachIndexed { index, button ->
+            if (changedInput) button.cancelPendingTouch()
             val candidate = snapshot.candidates.getOrNull(index)
             button.visibility = if (candidate == null) View.GONE else View.VISIBLE
             if (candidate != null) button.bind(candidate, index, index == snapshot.highlightedIndex) else button.clear()

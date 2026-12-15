@@ -113,6 +113,7 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         val position = layout.findFirstVisibleItemPosition()
         val offset = layout.findViewByPosition(position)?.top ?: 0
         scroll.stopScroll()
+        cancelStaleTouches()
         appearance = updated
         textPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
             updated.textSize.toFloat(), resources.displayMetrics)
@@ -141,6 +142,9 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         val position = layout.findFirstVisibleItemPosition()
         val old = adapter.items
         val sameInput = snapshot.rawInput == lastSnapshot.rawInput && snapshot.composition == lastSnapshot.composition
+        if (!sameInput || old != snapshot.candidates) {
+            cancelStaleTouches(if (sameInput) snapshot.candidates else null)
+        }
         pendingAnchor = if (sameInput && !resetPending) pendingAnchor ?: old.getOrNull(position)?.let {
             it.id to (layout.findViewByPosition(position)?.top ?: 0)
         } else null
@@ -167,6 +171,14 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
         // eviction so a viewport larger than the bounded window cannot drain it.
         val evicted = if (browseDirection == PageDirection.NEXT) removedHead else removedTail
         if (!evicted || scroll.scrollState != RecyclerView.SCROLL_STATE_IDLE) schedulePrefetch()
+    }
+
+    private fun cancelStaleTouches(retained: List<Candidate>? = null) {
+        // DiffUtil may deliver several windows before RecyclerView rebinds the old cells.
+        for (index in 0 until scroll.childCount) {
+            val cell = scroll.getChildAt(index) as? CandidateItemView ?: continue
+            if (retained == null || !cell.matches(retained)) cell.cancelPendingTouch()
+        }
     }
 
     private fun schedulePrefetch() {
@@ -274,8 +286,13 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
                 ellipsize = null
                 applyExpandedAppearance(appearance)
                 layoutParams = RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                onSelected = { onCandidateSelected(it) }
-            })
+            }).also { holder ->
+                holder.view.onSelected = { index ->
+                    if (!resetPending && holder.bindingAdapterPosition == index && holder.view.matches(items)) {
+                        onCandidateSelected(index)
+                    }
+                }
+            }
 
         override fun onBindViewHolder(holder: CandidateHolder, position: Int) {
             holder.view.applyExpandedAppearance(appearance)

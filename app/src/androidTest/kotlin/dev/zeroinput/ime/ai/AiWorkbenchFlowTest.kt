@@ -147,15 +147,25 @@ class AiWorkbenchFlowTest {
             f.panel.onCandidateSelected = { _, id -> hostSelections += id }
         }
         DeviceTouch.tap { f.labelled(UiR.string.ai_open) }
-        onMain {
-            f.panel.renderAiDraft("public question", ready.copy(snapshot = EngineSnapshot(
-                rawInput = "ni", candidates = listOf(Candidate("ai-candidate", "你")), hasNextPage = true,
-            )))
-        }
+        fun render(input: String) = f.panel.renderAiDraft("public question", ready.copy(snapshot = EngineSnapshot(
+            rawInput = input, candidates = listOf(Candidate("ai-candidate", "你")), hasNextPage = true,
+        )))
+        onMain { render("n") }
         val candidate = onMain {
             visible(f.panel).filterIsInstance<TextView>().single {
                 it.contentDescription == f.panel.context.getString(UiR.string.candidate_description, "你")
             }
+        }
+        onMain {
+            val start = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 5f, 5f, 0)
+                try { candidate.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            render("ni")
+            touch(MotionEvent.ACTION_UP)
+            assertTrue(aiSelections.isEmpty())
         }
         DeviceTouch.tap { candidate }
         onMain {

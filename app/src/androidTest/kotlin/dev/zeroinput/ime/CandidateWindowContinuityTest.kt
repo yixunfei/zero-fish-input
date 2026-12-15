@@ -1,6 +1,8 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.GridLayoutManager
@@ -69,6 +71,83 @@ class CandidateWindowContinuityTest {
             checkNotNull(grid.findViewHolderForAdapterPosition(position)).itemView.performClick()
             assertEquals(position to candidates[5 + position].id, selected)
         }
+    }
+
+    @Test fun evictedWindowCannotRedirectAnOldCellClickBeforeLayout() = withPanel { panel ->
+        onMain {
+            val (_, target) = firstCell(panel)
+            var clicks = 0
+            panel.onCandidateSelected = { _, _ -> clicks++ }
+            touch(target, MotionEvent.ACTION_DOWN)
+            panel.renderSession(state(5))
+            touch(target, MotionEvent.ACTION_UP)
+            target.performClick()
+            assertEquals(0, clicks)
+        }
+    }
+
+    @Test fun changedTextWithTheSameIdRejectsClicksUntilRebound() = withPanel { panel ->
+        onMain {
+            val (index, target) = firstCell(panel)
+            val before = state(0)
+            val updated = before.snapshot.candidates.toMutableList()
+            updated[index] = updated[index].copy(text = "新词")
+            var clicks = 0
+            panel.onCandidateSelected = { _, _ -> clicks++ }
+            panel.renderSession(before.copy(snapshot = before.snapshot.copy(candidates = updated)))
+            target.performClick()
+            assertEquals(0, clicks)
+        }
+    }
+
+    @Test fun reusedCandidatesCannotCarryAPressAcrossInputChanges() = withPanel { panel ->
+        onMain {
+            val (_, target) = firstCell(panel)
+            var clicks = 0
+            panel.onCandidateSelected = { _, _ -> clicks++ }
+            touch(target, MotionEvent.ACTION_DOWN)
+            val before = state(0)
+            panel.renderSession(before.copy(snapshot = before.snapshot.copy(rawInput = "nin", composition = "nin")))
+            touch(target, MotionEvent.ACTION_UP)
+            assertEquals(0, clicks)
+        }
+    }
+
+    @Test fun restoringTheWindowBeforeLayoutDoesNotReviveAnOldPress() = withPanel { panel ->
+        onMain {
+            val (_, target) = firstCell(panel)
+            var clicks = 0
+            panel.onCandidateSelected = { _, _ -> clicks++ }
+            touch(target, MotionEvent.ACTION_DOWN)
+            panel.renderSession(state(5))
+            panel.renderSession(state(0))
+            touch(target, MotionEvent.ACTION_UP)
+            assertEquals(0, clicks)
+        }
+    }
+
+    @Test fun appendingAndHighlightingKeepAPressOnAnUnchangedCell() = withPanel { panel ->
+        onMain {
+            val (index, target) = firstCell(panel)
+            var selected: Pair<Int, String?>? = null
+            panel.onCandidateSelected = { position, id -> selected = position to id }
+            touch(target, MotionEvent.ACTION_DOWN)
+            panel.renderSession(InputSessionState(snapshot = EngineSnapshot("ni", "ni", candidates.take(60), index)))
+            touch(target, MotionEvent.ACTION_UP)
+            assertEquals(index to candidates[index].id, selected)
+        }
+    }
+
+    private fun firstCell(panel: ZeroInputView): Pair<Int, View> {
+        val grid = grid(panel)
+        val index = (grid.layoutManager as GridLayoutManager).findFirstCompletelyVisibleItemPosition()
+        return index to checkNotNull(grid.findViewHolderForAdapterPosition(index)).itemView
+    }
+
+    private fun touch(view: View, action: Int) {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, view.width / 2f, view.height / 2f, 0)
+        try { view.dispatchTouchEvent(event) } finally { event.recycle() }
     }
 
     private data class Cell(val id: String, val left: Int, val top: Int, val width: Int, val height: Int)

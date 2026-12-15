@@ -60,6 +60,7 @@ internal class AiCandidateSuggestionsView(context: Context) : LinearLayout(conte
             }
         }
         buttons.forEachIndexed { index, button ->
+            if (changedInput) button.cancelPendingTouch()
             val candidate = value.candidates.getOrNull(index)
             button.visibility = if (candidate == null) GONE else VISIBLE
             if (candidate == null) button.clear()

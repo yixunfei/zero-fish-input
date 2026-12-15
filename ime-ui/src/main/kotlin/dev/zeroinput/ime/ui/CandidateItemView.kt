@@ -33,8 +33,6 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
     }
 
     private var index = -1
-    private var identity = ""
-    private var identityText = ""
     private var bindingRevision = 0L
     private var touchRevision: Long? = null
     private var holding = false
@@ -69,12 +67,23 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
         return true
     }
 
+    fun matches(candidates: List<Candidate>): Boolean =
+        index >= 0 && boundCandidate == candidates.getOrNull(index)
+
+    fun cancelPendingTouch() {
+        if (touchRevision == null) return
+        // Keep the old revision until release so a delayed performClick is rejected too.
+        bindingRevision++
+        removeCallbacks(longPress)
+        holding = false
+        isPressed = false
+    }
+
     fun bind(candidate: Candidate, visibleIndex: Int, highlighted: Boolean) {
-        if (boundCandidate == candidate && index == visibleIndex && isSelected == highlighted) return
+        val unchanged = boundCandidate == candidate && index == visibleIndex
+        if (unchanged && isSelected == highlighted) return
+        if (!unchanged) cancelPendingTouch()
         boundCandidate = candidate
-        if (identity != candidate.id || identityText != candidate.text || index != visibleIndex) bindingRevision++
-        identity = candidate.id
-        identityText = candidate.text
         index = visibleIndex
         val label = if (candidate.kind == CandidateKind.RELATED_READING)
             context.getString(R.string.related_candidate, candidate.text) else candidate.text
@@ -87,10 +96,8 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
     fun clear() {
         onHold = null
         if (index < 0) return
+        cancelPendingTouch()
         boundCandidate = null
-        bindingRevision++
-        identity = ""
-        identityText = ""
         index = -1
         text = ""
         contentDescription = null
@@ -99,6 +106,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
 
     fun setCompactLayout(value: Boolean) {
         if (compactLayout == value) return
+        cancelPendingTouch()
         compactLayout = value
         // Keep the 48dp row height while using the available width efficiently
         // on narrow screens; 44dp cells let four short choices fit the row.
@@ -111,10 +119,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
     fun applyExpandedAppearance(appearance: ExpandedCandidateAppearance) {
         if (expandedAppearance == appearance) return
         expandedAppearance = appearance
-        // A layout change during a held touch must not select a newly positioned item.
-        bindingRevision++
-        holding = false
-        isPressed = false
+        cancelPendingTouch()
         val density = appearance.density
         minHeight = dp(density.minimumHeight)
         textSize = appearance.textSize.toFloat()
