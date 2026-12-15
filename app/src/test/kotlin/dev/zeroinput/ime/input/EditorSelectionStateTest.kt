@@ -6,6 +6,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun `a delayed composition near the offset limit cannot authorize a wrapped replacement`() {
+        val state = EditorSelectionState(-1, -1)
+        state.replaced(1, composing = true)
+        state.replaced(2, composing = false)
+        val end = Int.MAX_VALUE
+        state.updated(end, end, end - 1, end)
+        assertFalse(state.hasCommitAt(end - 1, 2))
+        assertNull(state.insertionStart())
+        state.updated(4, 4)
+        assertEquals(4, state.insertionStart())
+    }
+
+    @Test fun `a replacement ending exactly at the offset limit remains valid`() {
+        val end = Int.MAX_VALUE
+        val state = EditorSelectionState(end - 2, end - 2)
+        state.replaced(2, composing = false)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(end, end))
+        assertEquals(EditorSelectionState.CommitRange(end - 2, end), state.verifiedRange(2))
+    }
+
+    @Test fun `a host span locates replacements without granting preedit cleanup`() {
+        val state = EditorSelectionState(7, 7)
+        assertEquals(CursorUpdate.MOVED, state.updated(7, 7, 2, 5, 7, 7))
+        assertFalse(state.expectsPreedit())
+        assertEquals(2, state.insertionStart())
+        state.replaced(4, composing = true)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(6, 6, 2, 6, 7, 7))
+        assertTrue(state.expectsPreedit())
+        state.replaced(1, composing = false)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(3, 3, previousStart = 6, previousEnd = 6))
+        assertEquals(EditorSelectionState.CommitRange(2, 3), state.verifiedRange(1))
+    }
+
+    @Test fun `an invalid span cannot authorize a caret move or a guessed commit range`() {
+        for (span in listOf(-1 to 2, 0 to -1, 1 to 1, 3 to 2, -2 to -2)) {
+            val state = EditorSelectionState(7, 7)
+            state.updated(7, 7, span.first, span.second, 7, 7)
+            assertNull(state.insertionStart())
+            state.replaced(2, composing = false)
+            assertFalse(state.hasCommitAt(7, 2))
+            state.updated(9, 9, previousStart = 7, previousEnd = 7)
+            assertNull(state.verifiedRange(2))
+            assertEquals(9, state.insertionStart())
+        }
+    }
+
     @Test fun `selection after an unanchored commit retires the old cursor expectation`() {
         for ((start, end) in listOf(2 to 5, 5 to 2)) {
             val state = EditorSelectionState(-1, -1)

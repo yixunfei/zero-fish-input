@@ -15,6 +15,23 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun pairReplacesTheReportedComposingRegionAndKeepsTypingInside() = onMain {
+        for (cursor in listOf(0, 3, 5, 7)) {
+            val editor = editor("abXYZcd")
+            editor.setSelection(cursor)
+            val connection = checkNotNull(editor.onCreateInputConnection(EditorInfo()))
+            val adapter = AndroidEditorConnection(cursor, cursor) { connection }
+            assertTrue(connection.setComposingRegion(2, 5))
+            adapter.updateSelection(editor.selectionStart, editor.selectionEnd, 2, 5, cursor, cursor)
+            assertTrue(adapter.commitPairedText("()", 1))
+            assertTrue(editor.text.toString() == "ab()cd")
+            assertEquals(3, editor.selectionStart)
+            assertEquals(3, editor.selectionEnd)
+            assertTrue(adapter.commitText("x"))
+            assertTrue(editor.text.toString() == "ab(x)cd")
+        }
+    }
+
     @Test fun movingFromASelectionAfterAnUnanchoredCommitInvalidatesEachOldTarget() = onMain {
         val editor = editor("abcdef")
         editor.setSelection(6)

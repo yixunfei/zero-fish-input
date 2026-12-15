@@ -1686,6 +1686,10 @@ The UI owns a curated offline catalog of 13 named groups, starting with a
 The previous and next buttons and horizontal swipes share continuous paging.
 The editor adapter places the caret inside a pair using its tracked insertion
 range and checks that the range and bound connection still match after commit.
+The replacement starts at the composing region when the host reports one,
+even if the selection lies elsewhere. Only an IME-owned preedit may be cleared
+on cancellation. Malformed span coordinates or an unrepresentable end offset
+leave the caret with the host until a usable selection update arrives.
 If placement fails, only the original edit can lose its cursor prediction.
 A selection or edit reported synchronously during placement remains available
 for the next Backspace or reconversion. The accepted pair is never replayed.

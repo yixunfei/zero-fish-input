@@ -14,7 +14,8 @@ internal class EditorSelectionState(start: Int, end: Int) {
     // Retain only this guard across unknown(), never the old range or read authority.
     var mayHaveSelection = start >= 0 && end >= 0 && start != end
         private set
-    private var composingStart: Int? = null
+    // A host-reported span locates a replacement but does not grant permission to erase it.
+    private var ownsPreedit = false
     private val pending = ArrayDeque<Selection>()
     private val acknowledged = ArrayDeque<Selection>()
     private val discardedCompositions = ArrayDeque<DiscardedComposition>()
@@ -23,18 +24,19 @@ internal class EditorSelectionState(start: Int, end: Int) {
 
     fun replaced(length: Int, composing: Boolean) {
         committed = null
-        if (predicted.start < 0 || predicted.end < 0) {
+        val start = insertionStart()
+        if (start == null || length > Int.MAX_VALUE - start) {
+            if (predicted.start >= 0 && predicted.end >= 0) unknown()
             if (unanchored.size == 32) unanchored.removeFirst()
             unanchored.addLast(length to composing)
             return
         }
-        val start = composingStart ?: minOf(predicted.start, predicted.end)
-        predicted = Selection(start + length, start + length,
-            if (composing && length > 0) start else -1, if (composing && length > 0) start + length else -1)
+        val end = start + length
+        ownsPreedit = composing && length > 0
+        predicted = if (ownsPreedit) Selection(end, end, start, end) else Selection(end, end)
         if (pending.size == 32) recordDiscarded(pending.removeFirst())
         pending.addLast(predicted)
-        composingStart = start.takeIf { composing && length > 0 }
-        if (!composing && length > 0) committed = CommitRange(start, start + length)
+        if (!composing && length > 0) committed = CommitRange(start, end)
     }
 
     fun updated(start: Int, end: Int, composingStart: Int = -1, composingEnd: Int = -1,
@@ -75,7 +77,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         }
         if (observed == predicted) return CursorUpdate.ACKNOWLEDGED
         predicted = observed
-        composingStart = null
+        ownsPreedit = false
         discardExpectations()
         return CursorUpdate.MOVED
     }
@@ -95,7 +97,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
     fun reportedSelection(): Selection = reported
 
     /** A synchronous cursor move may already have retired the replacement we just dispatched. */
-    fun expectsPreedit(): Boolean = composingStart != null ||
+    fun expectsPreedit(): Boolean = ownsPreedit ||
         unanchored.lastOrNull()?.let { (length, composing) -> composing && length > 0 } == true
 
     fun confirmsCommit(range: CommitRange, before: Selection, oldStart: Int, oldEnd: Int): Boolean {
@@ -122,11 +124,8 @@ internal class EditorSelectionState(start: Int, end: Int) {
     fun hasCommitAt(start: Int, length: Int): Boolean =
         committed?.let { it.start == start && it.end - it.start == length } == true
 
-    /** Returns the best known insertion anchor for an immediate cursor move. */
-    fun insertionStart(): Int? {
-        if (predicted.start < 0 || predicted.end < 0) return null
-        return composingStart ?: minOf(predicted.start, predicted.end)
-    }
+    /** Android replaces a composing region before considering the selection. */
+    fun insertionStart(): Int? = predicted.replacementStart().takeIf { it >= 0 }
 
     /** Registers a selection that may be acknowledged synchronously by Android. */
     fun expectSelection(position: Int) {
@@ -134,7 +133,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         predicted = Selection(position, position)
         if (pending.size == 32) recordDiscarded(pending.removeFirst())
         pending.addLast(predicted)
-        composingStart = null
+        ownsPreedit = false
         committed = null
     }
 
@@ -153,32 +152,28 @@ internal class EditorSelectionState(start: Int, end: Int) {
         predicted = Selection(range.end, range.end, range.start, range.end)
         if (pending.size == 32) recordDiscarded(pending.removeFirst())
         pending.addLast(predicted)
-        composingStart = range.start
+        ownsPreedit = true
     }
 
     /** Register the no-span selection before Android can synchronously acknowledge it. */
     fun finishComposition() {
+        ownsPreedit = false
         if (predicted.start < 0 || predicted.end < 0) {
             unanchored.lastOrNull()?.let { (length, _) ->
                 if (unanchored.size == 32) unanchored.removeFirst()
                 unanchored.addLast(length to false)
             }
-            composingStart = null
             return
         }
-        if (predicted.composingStart < 0 && predicted.composingEnd < 0 && composingStart == null) {
-            composingStart = null
-            return
-        }
+        if (predicted.composingStart < 0 && predicted.composingEnd < 0) return
         predicted = Selection(predicted.start, predicted.end)
         if (pending.size == 32) recordDiscarded(pending.removeFirst())
         pending.addLast(predicted)
-        composingStart = null
     }
     fun invalidate() { committed = null }
     fun unknown() {
         discardExpectations()
-        composingStart = null
+        ownsPreedit = false
         predicted = Selection(-1, -1)
         observed = predicted
         reported = observed
@@ -201,7 +196,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
             // A final cursor alone cannot prove where an unknown edit began.
             // Keep normal typing anchored, but do not authorize reconversion.
             predicted = observed
-            composingStart = null
+            ownsPreedit = false
             unanchored.clear()
             return true
         }
@@ -213,13 +208,18 @@ internal class EditorSelectionState(start: Int, end: Int) {
         if (match < 0) return false
         val origin = observed.composingStart
         pending.clear()
-        expectations.take(match + 1).filter { it.second && it.first > 0 }.forEach { (length, _) ->
+        expectations.take(match + 1).filter { it.second && it.first in 1..(Int.MAX_VALUE - origin) }.forEach { (length, _) ->
             remember(Selection(origin + length, origin + length, origin, origin + length))
         }
         var cursor = observed.start
         var activeComposition = true
         expectations.drop(match + 1).forEach { (length, composing) ->
             val start = if (activeComposition) origin else cursor
+            if (length > Int.MAX_VALUE - start) {
+                // The earlier span was acknowledged, but later edits have no usable anchor.
+                unknown()
+                return true
+            }
             cursor = start + length
             pending.addLast(Selection(cursor, cursor,
                 if (composing && length > 0) start else -1,
@@ -228,7 +228,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         }
         val (latestLength, latestComposing) = expectations.last()
         predicted = pending.lastOrNull() ?: observed
-        this.composingStart = predicted.composingStart.takeIf { latestComposing && latestLength > 0 }
+        ownsPreedit = latestComposing && latestLength > 0
         if (!latestComposing && latestLength > 0) {
             committed = CommitRange(predicted.start - latestLength, predicted.start)
         }
