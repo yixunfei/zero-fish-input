@@ -873,8 +873,14 @@ Raster decoding accepts only PNG/JPEG/WebP signatures, at most 12 MiB, 40 millio
 source pixels and a 16384-pixel edge. Sampling caps the decoded edge at 1280 pixels.
 AndroidX EXIF orientation parsing and re-encoding strip metadata before persistence.
 The byte count is enforced against the stream, independent of provider metadata.
-Malformed, truncated, oversized, denied, stalled and cancelled imports fail closed
-and preserve the previous selected image. Decode/blur/storage run on a bounded serial
+If the provider specifies an asset length, an early EOF also rejects the import.
+The importer checks PNG chunk lengths and CRCs through IEND, skips length-delimited
+JPEG segments to find the main image's end marker, and bounds padded WebP chunks
+within the RIFF length. These checks cover container truncation. Pixel decoding
+and dimension checks still apply, and the platform may tolerate damaged pixel data
+inside a complete container.
+Detected format errors, short reads, oversized files, denied access, timeouts and
+cancellation leave the selected image unchanged. Decode/blur/storage run on a bounded serial
 worker; a 15-second UI deadline and descriptor cancellation revoke stale publication.
 A provider or native decoder that ignores cancellation can occupy that single worker;
 queue limits prevent unbounded work, and ordinary keyboard input remains usable.

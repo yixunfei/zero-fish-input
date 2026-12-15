@@ -69,6 +69,45 @@ class KeyboardBackgroundTest {
         loadedAgain?.recycle()
     }
 
+    @Test fun missingPngEndChunkCannotReplaceTheSavedImage() = fixture { f ->
+        val image = publicImage()
+        assertRejectedReplacement(f, image, image.copyOf(image.size - 12))
+    }
+
+    @Test fun missingJpegEndMarkerCannotReplaceTheSavedImage() = fixture { f ->
+        val image = publicImage(format = Bitmap.CompressFormat.JPEG)
+        assertRejectedReplacement(f, image, image.copyOf(image.size - 2))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun missingWebpTailCannotReplaceTheSavedImage() = fixture { f ->
+        val image = publicImage(format = Bitmap.CompressFormat.WEBP)
+        // The raster is intact, but the RIFF container promises another eight bytes.
+        val incomplete = image.copyOf()
+        java.nio.ByteBuffer.wrap(incomplete).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, image.size)
+        assertRejectedReplacement(f, image, incomplete)
+    }
+
+    @Test fun prematureProviderEofCannotReplaceTheSavedImage() = fixture { f ->
+        val image = publicImage()
+        f.declaredLength = image.size.toLong()
+        assertRejectedReplacement(f, image, image, declaredLength = image.size + 1L)
+    }
+
+    private fun assertRejectedReplacement(f: Fixture, valid: ByteArray, incomplete: ByteArray,
+        declaredLength: Long = AssetFileDescriptor.UNKNOWN_LENGTH) {
+        f.file.writeBytes(valid)
+        assertTrue(import(f))
+        val saved = f.settings.keyboardAppearance
+        val ciphertext = f.imageFile(saved).readBytes()
+        f.declaredLength = declaredLength
+        f.file.writeBytes(incomplete)
+        assertFalse(import(f))
+        assertEquals(saved, f.settings.keyboardAppearance)
+        assertArrayEquals(ciphertext, f.imageFile(saved).readBytes())
+        checkNotNull(load(f, saved)).recycle()
+    }
+
     @Test fun corruptedCiphertextAndMissingKeyReturnNoImage() = fixture { f ->
         f.file.writeBytes(publicImage())
         assertTrue(import(f))
@@ -143,9 +182,10 @@ class KeyboardBackgroundTest {
         }
     }
 
-    private fun publicImage(width: Int = 80, height: Int = 40): ByteArray {
+    private fun publicImage(width: Int = 80, height: Int = 40,
+        format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
-        return try { ByteArrayOutputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it); it.toByteArray() } }
+        return try { ByteArrayOutputStream().use { check(bitmap.compress(format, 100, it)); it.toByteArray() } }
         finally { bitmap.recycle() }
     }
 
@@ -162,6 +202,7 @@ class KeyboardBackgroundTest {
         val file = File.createTempFile("public-background", ".png", base.cacheDir)
         val opened = CountDownLatch(1)
         @Volatile var block: CountDownLatch? = null
+        @Volatile var declaredLength = AssetFileDescriptor.UNKNOWN_LENGTH
         private val context = object : ContextWrapper(base) {
             override fun getApplicationContext(): Context = this
             override fun getNoBackupFilesDir() = directory
@@ -177,7 +218,7 @@ class KeyboardBackgroundTest {
                 opened.countDown()
                 check(block?.await(10, TimeUnit.SECONDS) != false)
                 return AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY),
-                    0, AssetFileDescriptor.UNKNOWN_LENGTH)
+                    0, declaredLength)
             }
             override fun insert(uri: Uri, values: ContentValues?): Uri? = null
             override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0

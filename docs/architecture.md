@@ -973,6 +973,9 @@ preserving existing palette/height keys with defaults for the additional fields.
 import, and a dedicated AES-GCM file/key under noBackupFilesDir. It normalizes and
 re-encodes bounded PNG/JPEG/WebP rasters, strips metadata and atomically writes an
 independent revision before publishing its identifier. No URI permission is retained.
+`BackgroundImageCodec` checks the bounded stream against any declared asset length.
+`BackgroundImageContainer` checks the framing of the bytes actually read before
+decoding, since a platform decoder may return pixels for an incomplete file.
 Deletion revokes pending imports, clears the selected identifier, then removes files
 and the isolated key on the serial worker. Orphans are cleaned on startup/mutation.
 A separate bounded cancellation worker closes stalled provider descriptors; requests

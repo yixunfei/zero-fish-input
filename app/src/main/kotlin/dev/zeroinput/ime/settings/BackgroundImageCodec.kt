@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.settings
 
 import android.content.ContentResolver
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -20,6 +21,7 @@ internal object BackgroundImageCodec {
         val buffer = ByteArray(MAX_BYTES + 1)
         try {
             val descriptor = requireNotNull(resolver.openAssetFileDescriptor(uri, "r", signal))
+            val declared = descriptor.declaredLength
             signal.setOnCancelListener { runCatching { descriptor.close() } }
             var size = 0
             descriptor.use { it.createInputStream().use { input ->
@@ -32,6 +34,9 @@ internal object BackgroundImageCodec {
                 }
             } }
             require(size in 1..MAX_BYTES)
+            require(declared == AssetFileDescriptor.UNKNOWN_LENGTH || declared == size.toLong())
+            signal.throwIfCanceled()
+            BackgroundImageContainer.requireComplete(buffer, size)
             val bitmap = orient(decode(buffer, size), buffer, size)
             try {
                 signal.throwIfCanceled()
