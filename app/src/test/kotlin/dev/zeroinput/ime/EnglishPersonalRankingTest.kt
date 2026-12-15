@@ -20,8 +20,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class EnglishPersonalRankingTest {
-    @Test fun symbolAfterPromotedCompletionKeepsTheChoiceWithoutAnAutomaticSeparator() {
-        for (symbol in listOf(InputCommand.LiteralText("!"), InputCommand.PairedText("(", ")"))) {
+    @Test fun spaceAndSymbolsKeepTheSpellingEvenAfterACompletionIsPromoted() {
+        for ((command, commits) in listOf(
+            InputCommand.Space to listOf("th "),
+            InputCommand.LiteralText("!") to listOf("th", "!"),
+            InputCommand.PairedText("(", ")") to listOf("th", "()"),
+        )) {
             val store = Store().apply { learn("th", "their", InputLanguage.ENGLISH, true) }
             val connection = Connection()
             InputSessionController(connection, { EnglishInputEngine(listOf("the", "their")) }, store).use { input ->
@@ -29,10 +33,12 @@ class EnglishPersonalRankingTest {
                     InputLanguage.ENGLISH, PrivacyConfiguration())
                 input.handle(InputCommand.Text("t"))
                 input.handle(InputCommand.Text("h"))
-                assertEquals("their", input.state.snapshot.candidates.first().text)
-                input.handle(symbol)
-                assertEquals(listOf("their", if (symbol is InputCommand.PairedText) "()" else "!"), connection.commits)
+                assertEquals(listOf("th", "their", "the"), input.state.snapshot.candidates.map { it.text })
+                assertEquals(0, input.state.snapshot.highlightedIndex)
+                input.handle(command)
+                assertEquals(commits, connection.commits)
                 assertEquals(1, store.frequency("their"))
+                assertEquals(0, store.personalRouteUses)
             }
         }
     }
@@ -55,18 +61,16 @@ class EnglishPersonalRankingTest {
 
         repeat(3) {
             "th".forEach { controller.handle(InputCommand.Text(it.toString())) }
-            if (store.frequency("their") < 3) {
-                assertEquals(listOf("th", "the", "there", "their"),
-                    controller.state.snapshot.candidates.map { it.text })
-            } else {
-                assertEquals("their", controller.state.snapshot.candidates.first().text)
-            }
+            assertEquals(listOf("th", "the", "there", "their"),
+                controller.state.snapshot.candidates.map { it.text })
             controller.handle(InputCommand.SelectCandidate(
                 controller.state.snapshot.candidates.indexOfFirst { it.text == "their" }))
         }
         "th".forEach { controller.handle(InputCommand.Text(it.toString())) }
-        assertEquals("their", controller.state.snapshot.candidates.first().text)
-        controller.handle(InputCommand.SelectCandidate(0))
+        val promoted = controller.state.snapshot
+        assertEquals(listOf("th", "their", "the", "there"), promoted.candidates.map { it.text })
+        assertEquals(0, promoted.highlightedIndex)
+        controller.handle(InputCommand.SelectCandidate(1, promoted.candidates[1].id))
 
         assertEquals(List(4) { "th" }, store.learnedShortcuts)
         assertEquals(List(4) { "their" }, store.learnedValues)
@@ -92,8 +96,10 @@ class EnglishPersonalRankingTest {
                 controller.state.snapshot.candidates.indexOfFirst { it.text == "there" }))
         }
         "th".forEach { controller.handle(InputCommand.Text(it.toString())) }
-        assertEquals("there", controller.state.snapshot.candidates.first().text)
-        controller.handle(InputCommand.SelectCandidate(0))
+        val promoted = controller.state.snapshot
+        assertEquals(listOf("th", "there", "the", "their"), promoted.candidates.map { it.text })
+        assertEquals(0, promoted.highlightedIndex)
+        controller.handle(InputCommand.SelectCandidate(1, promoted.candidates[1].id))
 
         assertEquals(List(4) { "there " }, connection.commits)
         assertEquals(List(4) { "th" }, store.learnedShortcuts)
