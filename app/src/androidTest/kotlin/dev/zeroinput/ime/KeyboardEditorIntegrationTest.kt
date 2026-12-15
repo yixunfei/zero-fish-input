@@ -29,6 +29,51 @@ import dev.zeroinput.ime.ui.R as UiR
 class KeyboardEditorIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun movingBetweenWordAndSentenceEndAppliesOnlyTheCurrentEnglishHint() {
+        val original = shell("settings get secure default_input_method").trim()
+        val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
+        var activity: InputFixtureActivity? = null
+        var switched = false
+        try {
+            shell("ime enable $method")
+            shell("ime set $method")
+            val fixture = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("ordinary_fixture", true)
+                .putExtra("input_type", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+            ) as InputFixtureActivity
+            activity = fixture
+            await { findKey(UiR.string.key_language) != null }
+            onMain {
+                val language = checkNotNull(findKey(UiR.string.key_language)) as TextView
+                if (language.text.toString() != "En") switched = language.performClick()
+            }
+            await { (findKey(UiR.string.key_language) as? TextView)?.text.toString() == "En" }
+            fun hasLetter(letter: String) = views(panel()).any {
+                it.isShown && it is TextView && it.text.toString() == letter
+            }
+            onMain {
+                fixture.editor.setText("Word. ")
+                fixture.editor.setSelection(2)
+            }
+            await { hasLetter("q") }
+            onMain { fixture.editor.setSelection(6) }
+            await { hasLetter("Q") }
+            onMain { fixture.editor.setSelection(3) }
+            await { hasLetter("q") }
+            onMain { fixture.editor.setSelection(6) }
+            await { hasLetter("Q") }
+            onMain { key(panel(), "Q").performClick() }
+            await { fixture.editor.text.toString() == "Word. Q" && hasLetter("q") }
+        } finally {
+            onMain {
+                if (switched) findKey(UiR.string.key_language)?.performClick()
+                activity?.finish()
+            }
+            if (original.isNotBlank() && original != "null") shell("ime set $original")
+        }
+    }
+
     @Test fun symbolPagePeriodFollowsTheEnglishWordWithoutInsertingASpace() {
         val original = shell("settings get secure default_input_method").trim()
         val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"

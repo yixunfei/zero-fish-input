@@ -466,6 +466,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        sentenceCase.cancel()
         hardwareKeys.cancel()
         glideInput?.invalidate()
         invalidateAiRequest()
@@ -2279,6 +2280,7 @@ class ZeroInputService : InputMethodService() {
         activeSession = null
         controller = null
         editorConnection = null
+        sentenceCase.cancel()
         inputView?.renderEngineStatus(InputEngineStatus.HIDDEN)
         mainHandler.removeCallbacks(reconversionExpiry)
         reconversionExpiryScheduled = false
@@ -2415,6 +2417,7 @@ class ZeroInputService : InputMethodService() {
     /** Revokes work authorized in an older UI state. Called only on the IME main thread. */
     private fun registerInteraction(preserveReconversion: Boolean = false, preservePasteConsent: Boolean = false,
         preserveWordAssociations: Boolean = false, preserveCopyConfirmation: Boolean = false, preserveStegoPaste: Boolean = false) {
+        sentenceCase.cancel()
         cancelLocalDictation()
         editorConnection?.cancelPendingEditorWork()
         if (!preserveStegoPaste) graph.stegoHandoff.cancelPaste()
