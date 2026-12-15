@@ -29,6 +29,42 @@ import dev.zeroinput.ime.ui.R as UiR
 class KeyboardEditorIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun symbolPagePeriodFollowsTheEnglishWordWithoutInsertingASpace() {
+        val original = shell("settings get secure default_input_method").trim()
+        val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
+        var activity: InputFixtureActivity? = null
+        var switched = false
+        try {
+            shell("ime enable $method")
+            shell("ime set $method")
+            val fixture = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
+            activity = fixture
+            await { findKey(UiR.string.key_language) != null }
+            onMain {
+                val language = checkNotNull(findKey(UiR.string.key_language)) as TextView
+                if (language.text.toString() != "En") switched = language.performClick()
+            }
+            await { (findKey(UiR.string.key_language) as? TextView)?.text.toString() == "En" }
+            onMain { for (letter in "hello") key(panel(), letter.toString()).performClick() }
+            await { fixture.editor.text.toString() == "hello" }
+            onMain { checkNotNull(findKey(UiR.string.key_symbols)).performClick() }
+            await { findKey(UiR.string.key_previous_symbols) != null }
+            onMain { key(panel(), ".").performClick() }
+            await { fixture.editor.text.endsWith(".") }
+            onMain {
+                assertEquals("hello.", fixture.editor.text.toString())
+                assertEquals(6, fixture.editor.selectionStart)
+            }
+        } finally {
+            onMain {
+                if (switched) findKey(UiR.string.key_language)?.performClick()
+                activity?.finish()
+            }
+            if (original.isNotBlank() && original != "null") shell("ime set $original")
+        }
+    }
+
     @Test fun pairedSymbolsPutTheNextEditInsideAndTheSettingCanDisablePairing() {
         val original = shell("settings get secure default_input_method").trim()
         val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"

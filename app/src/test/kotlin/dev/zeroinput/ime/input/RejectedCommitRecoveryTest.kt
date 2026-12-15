@@ -25,6 +25,24 @@ class RejectedCommitRecoveryTest {
         override fun recordUse(id: String, learningAllowed: Boolean) = Unit
     }
 
+    @Test fun rejectedWordStopsTheSymbolAndRetryDoesNotIntroduceASpace() {
+        val editor = RejectingEditor()
+        InputSessionController(editor, { EnglishInputEngine() }, noStore).use { controller ->
+            controller.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
+                InputLanguage.ENGLISH, PrivacyConfiguration())
+            "abc".forEach { controller.handle(InputCommand.Text(it.toString())) }
+            controller.handle(InputCommand.LiteralText("!"))
+            assertEquals(listOf("abc"), editor.attempts)
+            assertEquals(CommitTextResult.REJECTED, controller.state.commitFailure)
+            editor.accept = true
+            controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+            assertEquals("abc", editor.committed)
+            assertNull(controller.state.commitFailure)
+            controller.handle(InputCommand.LiteralText("!"))
+            assertEquals("abc!", editor.committed)
+        }
+    }
+
     @Test fun retryUsesTheSavedPartialUpdateOnceAndThenResumesTheAdvancedEngine() {
         val editor = RejectingEditor()
         val engine = object : InputEngine {

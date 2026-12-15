@@ -58,14 +58,14 @@ internal class CandidateWindow {
 
     fun route(id: String): Route? = routes[id]
 
-    fun select(engine: InputEngine, route: Route, current: EngineSnapshot): EngineUpdate {
+    fun select(engine: InputEngine, route: Route, current: EngineSnapshot, beforeSymbol: Boolean = false): EngineUpdate {
         val moved = moveTo(engine, route.page, current)
         val candidate = moved.snapshot.candidates.getOrNull(route.index)
         if (cursor != route.page || candidate?.id != route.id || candidate.text != route.text) {
             return moved.copy(consumed = false)
         }
         clear()
-        return engine.selectCandidate(route.index)
+        return if (beforeSymbol) engine.selectCandidateBeforeSymbol(route.index) else engine.selectCandidate(route.index)
     }
 
     private fun moveTo(engine: InputEngine, target: Int, current: EngineSnapshot): EngineUpdate {

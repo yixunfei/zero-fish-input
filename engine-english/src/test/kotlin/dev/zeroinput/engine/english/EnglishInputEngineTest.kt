@@ -155,6 +155,22 @@ class EnglishInputEngineTest {
         assertEquals("hello ", engine.selectCandidate(helloIndex).committedText)
     }
 
+    @Test fun symbolCompletionPreservesCaseAndPageWithoutAddingAWordSpace() {
+        EnglishInputEngine(('a'..'z').map { "an$it" }).use { engine ->
+            engine.start(context)
+            for (prefix in listOf("an", "An", "AN")) {
+                prefix.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                val page = engine.changePage(PageDirection.NEXT).snapshot
+                assertFalse(engine.selectCandidateBeforeSymbol(page.candidates.size).consumed)
+                assertEquals(page, engine.snapshot)
+                val selected = engine.selectCandidateBeforeSymbol(2)
+                assertEquals(page.candidates[2].text, selected.committedText)
+                assertFalse(selected.snapshot.isComposing)
+                assertFalse(engine.selectCandidateBeforeSymbol(2).consumed)
+            }
+        }
+    }
+
     @Test fun literalReplacesTheExactWordWithoutChangingRanksAcrossFullPages() {
         val completions = ('a'..'o').map { "an$it" }
         val words = completions.take(7) + listOf("an", "AN", "ana") + completions.drop(7)

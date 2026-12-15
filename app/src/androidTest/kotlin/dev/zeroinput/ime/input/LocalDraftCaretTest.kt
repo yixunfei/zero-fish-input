@@ -9,6 +9,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalDraftCaretTest {
+    @Test fun literalDigitDoesNotLoseTheLastSlotToAnAutomaticWordSpace() = onMain {
+        withDraft(maxChars = 4) { draft, cursor ->
+            draft.start(InputLanguage.ENGLISH)
+            "abc".forEach { draft.handle(KeyboardAction.Text(it.toString())) }
+            draft.handle(KeyboardAction.LiteralText("1"))
+            assertEquals("abc1", draft.committedText())
+            assertEquals("abc1", draft.submittedText())
+            assertEquals(4, cursor().offset)
+        }
+    }
+
+    @Test fun pairedSymbolTouchesTheEnglishWordAndPreservesTheDraftSuffix() = onMain {
+        withDraft { draft, cursor ->
+            draft.start(InputLanguage.ENGLISH)
+            draft.appendImported("tail")
+            draft.handle(KeyboardAction.MoveDraftCaret(0, cursor().revision))
+            "call".forEach { draft.handle(KeyboardAction.Text(it.toString())) }
+            draft.handle(KeyboardAction.PairedText("(", ")"))
+            assertEquals("call()tail", draft.committedText())
+            assertEquals(5, cursor().offset)
+        }
+    }
+
     @Test fun deletionPreservesCompleteLongGraphemesAndRegionalIndicatorParity() = onMain {
         withDraft(maxChars = 256) { draft, cursor ->
             draft.start(InputLanguage.ENGLISH)

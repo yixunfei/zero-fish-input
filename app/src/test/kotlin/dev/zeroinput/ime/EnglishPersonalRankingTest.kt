@@ -20,6 +20,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class EnglishPersonalRankingTest {
+    @Test fun symbolAfterPromotedCompletionKeepsTheChoiceWithoutAnAutomaticSeparator() {
+        for (symbol in listOf(InputCommand.LiteralText("!"), InputCommand.PairedText("(", ")"))) {
+            val store = Store().apply { learn("th", "their", InputLanguage.ENGLISH, true) }
+            val connection = Connection()
+            InputSessionController(connection, { EnglishInputEngine(listOf("the", "their")) }, store).use { input ->
+                input.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
+                    InputLanguage.ENGLISH, PrivacyConfiguration())
+                input.handle(InputCommand.Text("t"))
+                input.handle(InputCommand.Text("h"))
+                assertEquals("their", input.state.snapshot.candidates.first().text)
+                input.handle(symbol)
+                assertEquals(listOf("their", if (symbol is InputCommand.PairedText) "()" else "!"), connection.commits)
+                assertEquals(1, store.frequency("their"))
+            }
+        }
+    }
+
     @Test
     fun `third English choice promotes through the controller and keeps the native learning route`() {
         val store = Store()

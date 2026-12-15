@@ -866,6 +866,12 @@ Text editors in English, sensitive editors and engines without the capability ke
 keyboard. Number, phone and date/time editors use a literal numeric layout.
 Literal digits from the symbols page finish composition before direct
 commit, so they cannot accidentally become nine-key spelling codes.
+When a symbol follows a highlighted candidate, the controller verifies its
+page and identity before calling `InputEngine.selectCandidateBeforeSymbol`.
+The built-in English engine omits its automatic word space in this path.
+An explicit selection still adds a space. Other engines use their ordinary
+selection behavior. A rejected word stops the symbol and freezes only the
+word for recovery.
 
 Keyboard rows allocate cumulative pixel boundaries across the full available
 width. Rectangular keys dispatch on release in the current event, support

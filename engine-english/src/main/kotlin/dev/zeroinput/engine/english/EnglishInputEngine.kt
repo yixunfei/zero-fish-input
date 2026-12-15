@@ -36,9 +36,13 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
         EngineKey.Enter -> if (snapshot.rawInput.isEmpty()) unhandled() else commitWithSuffix("")
     }
 
-    override fun selectCandidate(index: Int): EngineUpdate {
+    override fun selectCandidate(index: Int): EngineUpdate = commitCandidate(index, " ")
+
+    override fun selectCandidateBeforeSymbol(index: Int): EngineUpdate = commitCandidate(index, "")
+
+    private fun commitCandidate(index: Int, suffix: String): EngineUpdate {
         val selected = snapshot.candidates.getOrNull(index) ?: return unhandled()
-        return EngineUpdate(reset(), committedText = selected.text + " ")
+        return EngineUpdate(reset(), committedText = selected.text + suffix)
     }
 
     override fun changePage(direction: PageDirection): EngineUpdate {

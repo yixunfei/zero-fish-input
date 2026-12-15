@@ -15,6 +15,9 @@ interface InputEngine : AutoCloseable {
 
     fun selectCandidate(index: Int): EngineUpdate
 
+    /** Finish the selected candidate without automatic spacing when a symbol follows immediately. */
+    fun selectCandidateBeforeSymbol(index: Int): EngineUpdate = selectCandidate(index)
+
     fun changePage(direction: PageDirection): EngineUpdate
 
     fun reset(): EngineSnapshot

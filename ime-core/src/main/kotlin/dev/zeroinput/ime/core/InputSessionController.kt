@@ -685,7 +685,7 @@ class InputSessionController(
         if ((state.modelRanked || personalPaging.editsApplied || reroutedChinese) && key is EngineKey.Character &&
             key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } } == true) {
             if (state.snapshot.candidates.isNotEmpty()) {
-                if (!selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning)) return
+                if (!selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning, beforeSymbol = true)) return
             } else if (state.snapshot.isComposing) {
                 if (!handleEnter(activeEngine, allowLearning = allowLearning)) return
             }
@@ -852,7 +852,7 @@ class InputSessionController(
         val before = state.snapshot
         if (!before.isComposing) return true
         if (before.candidates.isNotEmpty() &&
-            !selectCandidate(activeEngine, before.highlightedIndex, learn = implicitLearningAllowed())) {
+            !selectCandidate(activeEngine, before.highlightedIndex, learn = implicitLearningAllowed(), beforeSymbol = true)) {
             return false
         }
         return flushUnconsumedComposition(activeEngine, state.snapshot)
@@ -881,14 +881,21 @@ class InputSessionController(
     }
 
     /** False stops a compound key before it can submit a second edit. */
-    private fun selectCandidate(activeEngine: InputEngine, visibleIndex: Int, learn: Boolean): Boolean {
+    private fun selectCandidate(
+        activeEngine: InputEngine,
+        visibleIndex: Int,
+        learn: Boolean,
+        beforeSymbol: Boolean = false,
+    ): Boolean {
         when (val route = routes.getOrNull(visibleIndex)) {
             is CandidateRoute.Engine -> {
                 // Use the last published state rather than the adapter's
                 // mutable property; native adapters may expose a stale
                 // snapshot between callbacks.
                 val learningShortcut = state.snapshot.rawInput
-                val update = engineOperation { candidateWindow.select(activeEngine, route.reference, rawEngineSnapshot) }
+                val update = engineOperation {
+                    candidateWindow.select(activeEngine, route.reference, rawEngineSnapshot, beforeSymbol)
+                }
                 apply(update, learningShortcut, learn)
                 if (!update.consumed && update.committedText.isEmpty()) return false
             }
