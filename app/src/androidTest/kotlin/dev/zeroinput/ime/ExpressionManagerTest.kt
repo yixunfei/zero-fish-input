@@ -44,7 +44,7 @@ class ExpressionManagerTest {
             val item = repository.save(null, "(public-import)", "Public fixture", "", "happy")
             val bytes = repository.exportEncrypted()
             try { source.writeBytes(bytes) } finally { bytes.fill(0) }
-            repository.remove(item.id)
+            repository.remove(item)
             activity = launch()
             fun menu() = roots().filterIsInstance<com.google.android.material.appbar.MaterialToolbar>().singleOrNull()?.menu
             fun importItem(menu: android.view.Menu) = (0 until menu.size()).map(menu::getItem).single {
@@ -109,6 +109,47 @@ class ExpressionManagerTest {
             assertTrue(repository.read().custom.none { it.id == saved.id })
         } finally {
             activity?.let { onMain { it.finish() } }
+            repository.clear()
+        }
+    }
+
+    @Test fun staleEditKeepsDraftAndNewerFavorite() = verifyConflict(edit = true)
+
+    @Test fun staleDeleteKeepsNewerFavorite() = verifyConflict(edit = false)
+
+    private fun verifyConflict(edit: Boolean) {
+        repository.clear()
+        val original = repository.save(null, "(public-original)", "Original", "", "happy")
+        val activity = launch(if (edit) original.id else null)
+        try {
+            if (edit) {
+                await { roots().filterIsInstance<EditText>().size == 3 && dev.zeroinput.ime.ui.EmojiCatalog.isReady }
+                onMain { roots().filterIsInstance<EditText>().first().setText("(public-draft)") }
+            } else {
+                val label = activity.getString(R.string.expression_delete_custom)
+                await { roots().any { it.contentDescription == label } }
+                onMain { roots().first { it.contentDescription == label }.performClick() }
+                await { roots().filterIsInstance<TextView>().any { it.text == activity.getString(R.string.delete) } }
+            }
+            val newer = repository.save(original, "(public-updated)", "Updated", "", "happy")
+            repository.favorite(newer.value, true)
+            val expected = repository.snapshot()
+            onMain { button(activity.getString(if (edit) R.string.save else R.string.delete)).performClick() }
+            await { repository.revision() != expected.revision || roots().any { it.id == R.id.management_status_retry } }
+            assertTrue(repository.snapshot() == expected)
+            onMain {
+                val message = activity.findViewById<TextView>(R.id.management_status_message)
+                assertTrue(message.text == activity.getString(R.string.expression_entry_changed))
+                if (edit) {
+                    assertTrue(roots().filterIsInstance<EditText>().first().text.toString() == "(public-draft)")
+                    button(activity.getString(R.string.cancel)).performClick()
+                }
+                activity.findViewById<View>(R.id.management_status_retry).performClick()
+            }
+            await { roots().filterIsInstance<TextView>().any { it.text.toString() == newer.value } }
+            assertTrue(repository.snapshot() == expected)
+        } finally {
+            onMain { activity.finish() }
             repository.clear()
         }
     }

@@ -228,6 +228,7 @@
     <string name="expression_required">Enter a name</string>
     <string name="expression_builtin_duplicate">This expression is already included. Add it to favorites.</string>
     <string name="expression_duplicate">This kaomoji already exists</string>
+    <string name="expression_entry_changed">This kaomoji changed or was removed. No changes were made. Reload the list and check the entry before trying again.</string>
     <string name="expression_capacity">Limit reached: 256 custom kaomoji or 256 favorites.</string>
     <string name="expression_operation_failed">Expression data could not be updated. Try again.</string>
     <string name="expression_custom_empty">No custom kaomoji</string>

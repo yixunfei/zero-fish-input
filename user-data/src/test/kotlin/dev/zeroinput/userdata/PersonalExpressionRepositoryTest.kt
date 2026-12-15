@@ -26,20 +26,48 @@ class PersonalExpressionRepositoryTest {
         val repo = PersonalExpressionRepository(MemoryStore())
         val old = repo.save(null, "(^_^)", "Happy", "happy", "happy")
         repo.favorite(old.value, true)
-        repo.save(old.id, "(^o^)", "Joy", "joy", "happy")
+        val edited = repo.save(old, "(^o^)", "Joy", "joy", "happy")
         assertEquals(setOf("(^o^)"), repo.read().favorites)
-        repo.remove(old.id)
+        repo.remove(edited)
         assertEquals(PersonalExpressions(), repo.read())
     }
 
-    @Test fun duplicateValuesAndMissingEditIdsAreRejectedWithoutMutation() {
+    @Test fun duplicateValuesAndDeletedEntriesAreRejectedWithoutMutation() {
         val repo = PersonalExpressionRepository(MemoryStore())
         val entry = repo.save(null, "(^_^)", "Happy", "", "happy")
         failure(ExpressionFailure.DUPLICATE) { repo.save(null, entry.value, "Other", "", "happy") }
-        failure(ExpressionFailure.CANCELLED) {
-            repo.save("00000000-0000-0000-0000-000000000000", "other", "Other", "", "happy")
-        }
         assertEquals(listOf(entry), repo.read().custom)
+        repo.remove(entry)
+        val replacement = repo.save(null, entry.value, entry.name, entry.keywords, entry.group)
+        val before = repo.snapshot()
+        failure(ExpressionFailure.ENTRY_CHANGED) { repo.save(entry, "other", "Other", "", "happy") }
+        failure(ExpressionFailure.ENTRY_CHANGED) { repo.remove(entry) }
+        assertTrue(repo.snapshot() == before && before.data.custom.single() == replacement)
+    }
+
+    @Test fun metadataChangesRejectStaleEditsAndDeletesBeforeWritingOrMovingFavorites() {
+        val store = MemoryStore()
+        val repo = PersonalExpressionRepository(store)
+        val displayed = repo.save(null, "(^_^)", "Happy", "", "happy")
+        repo.favorite(displayed.value, true)
+        repo.save(displayed, displayed.value, displayed.name, "new keyword", displayed.group)
+        val before = repo.snapshot()
+        store.onWrite = { fail("Unexpected stale write") }
+        failure(ExpressionFailure.ENTRY_CHANGED) { repo.save(displayed, "(^o^)", "Joy", "", "happy") }
+        failure(ExpressionFailure.ENTRY_CHANGED) { repo.remove(displayed) }
+        assertTrue(repo.snapshot() == before)
+    }
+
+    @Test fun unrelatedEditsAndUnfavoritingDoNotBlockEditingTheDisplayedEntry() {
+        val repo = PersonalExpressionRepository(MemoryStore())
+        val entry = repo.save(null, "(^_^)", "Happy", "", "happy")
+        repo.favorite(entry.value, true)
+        val displayed = repo.read().custom.single()
+        val other = repo.save(null, "(^o^)", "Joy", "", "happy")
+        repo.favorite(other.value, true)
+        repo.favorite(entry.value, false)
+        val edited = repo.save(displayed, "(^.^)", "Smile", "", "happy")
+        assertTrue(repo.read() == PersonalExpressions(listOf(other, edited), setOf(other.value)))
     }
 
     @Test fun invalidUnicodeControlsAndOversizedFieldsCannotBeStored() {
@@ -59,7 +87,7 @@ class PersonalExpressionRepositoryTest {
         val old = repo.save(null, "(^_^)", "Happy", "", "happy")
         store.failWrite = true
         failure(ExpressionFailure.STORAGE) { repo.favorite(old.value, true) }
-        failure(ExpressionFailure.STORAGE) { repo.remove(old.id) }
+        failure(ExpressionFailure.STORAGE) { repo.remove(old) }
         assertEquals(PersonalExpressions(listOf(old)), repo.read())
         assertTrue(checkNotNull(store.lastWrite).all { it == 0.toByte() })
     }

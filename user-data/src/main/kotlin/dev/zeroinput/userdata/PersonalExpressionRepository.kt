@@ -76,28 +76,27 @@ class PersonalExpressionRepository(
         }
 
     fun save(
-        id: String?, value: String, name: String, keywords: String, group: String,
+        displayed: PersonalExpression?, value: String, name: String, keywords: String, group: String,
         expected: Long = generation(), isCurrent: () -> Boolean = { true },
     ): PersonalExpression {
-        val entry = PersonalExpression(id ?: UUID.randomUUID().toString(), value, name.trim(), keywords.trim(), group)
+        val entry = PersonalExpression(displayed?.id ?: UUID.randomUUID().toString(), value, name.trim(), keywords.trim(), group)
         ExpressionLimits.validate(entry)
         update(expected, isCurrent) { current ->
-            if (current.custom.any { it.value == value && it.id != entry.id }) fail(ExpressionFailure.DUPLICATE)
-            if (id != null && current.custom.none { it.id == id }) fail(ExpressionFailure.CANCELLED)
-            val previous = current.custom.firstOrNull { it.id == entry.id }
-            val custom = current.custom.filterNot { it.id == entry.id } + entry
-            val favorites = if (previous != null && previous.value in current.favorites) {
-                current.favorites - previous.value + value
+            if (displayed != null && displayed !in current.custom) fail(ExpressionFailure.ENTRY_CHANGED)
+            if (current.custom.any { it.value == value && it != displayed }) fail(ExpressionFailure.DUPLICATE)
+            val custom = current.custom.filterNot { it == displayed } + entry
+            val favorites = if (displayed != null && displayed.value in current.favorites) {
+                current.favorites - displayed.value + value
             } else current.favorites
             PersonalExpressions(custom, favorites)
         }
         return entry
     }
 
-    fun remove(id: String, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
+    fun remove(displayed: PersonalExpression, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
         update(expected, isCurrent) { current ->
-            val entry = current.custom.firstOrNull { it.id == id } ?: return@update current
-            current.copy(custom = current.custom.filterNot { it.id == id }, favorites = current.favorites - entry.value)
+            if (displayed !in current.custom) fail(ExpressionFailure.ENTRY_CHANGED)
+            current.copy(custom = current.custom - displayed, favorites = current.favorites - displayed.value)
         }
     }
 

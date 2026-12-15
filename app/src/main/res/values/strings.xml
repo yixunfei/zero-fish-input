@@ -223,6 +223,7 @@
     <string name="expression_required">请输入名称</string>
     <string name="expression_builtin_duplicate">该颜文字已内置，可直接加入收藏。</string>
     <string name="expression_duplicate">已存在相同的颜文字</string>
+    <string name="expression_entry_changed">这条颜文字已更改或移除，本次操作未生效。请重新加载列表，核对后再试。</string>
     <string name="expression_capacity">已达到上限：256 条自定义颜文字或 256 项收藏。</string>
     <string name="expression_operation_failed">表情数据操作失败，请重试。</string>
     <string name="expression_custom_empty">暂无自定义颜文字</string>

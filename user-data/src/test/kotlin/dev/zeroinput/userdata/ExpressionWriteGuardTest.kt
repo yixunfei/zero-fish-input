@@ -43,7 +43,7 @@ class ExpressionWriteGuardTest {
         assertTrue(store.pending.all { it == 0.toByte() })
         current = true
         val edit = assertThrows(ExpressionException::class.java) {
-            library.save(item.id, "(^o^)", "Edited", "", "happy", isCurrent = { current })
+            library.save(item, "(^o^)", "Edited", "", "happy", isCurrent = { current })
         }
         assertEquals(ExpressionFailure.CANCELLED, edit.failure)
         assertTrue(store.pending.all { it == 0.toByte() })

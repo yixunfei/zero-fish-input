@@ -80,7 +80,7 @@ class SettingsProductUxTest {
         } finally {
             setLocales(originalLocale)
             graph.userLexicon.remove(term)
-            graph.expressions.remove(expression.id)
+            if (expression in graph.expressions.read().custom) graph.expressions.remove(expression)
             lexiconFile.delete()
             expressionFile.delete()
         }

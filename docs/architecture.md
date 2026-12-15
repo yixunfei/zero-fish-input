@@ -750,7 +750,10 @@ Menu requests are checked again after the host reevaluates privacy.
 
 `PersonalExpressionRepository` serializes favorites/custom edits through the
 existing encrypted store port, with a separate Keystore alias and a bounded
-versioned binary format. There is no repository plaintext cache. Only the visible
+versioned binary format. Edits and deletions compare the full displayed entry
+with the stored entry under the write lock. Changes to other entries and
+favorites remain independent. A successful edit carries the current favorite
+state over to the new value. There is no repository plaintext cache. Only the visible
 management page or active permitted IME holds personal display snapshots.
 `EmojiHistoryRepository` retains JSON format 1 and its dedicated key, extends
 valid text length to 128 UTF-16 units, and checks strict decoding, cancellation

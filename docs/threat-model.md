@@ -832,6 +832,10 @@ callbacks have been delayed.
   under noBackupFilesDir. They are excluded from phrase exports and Android
   backups. The new management Activity is nonexported, excluded from recents and
   FLAG_SECURE; it disables autofill, content capture and saved drafts.
+- A stale management dialog could overwrite a newer edit or delete its favorite.
+  Under the repository lock, edits and deletions require an exact match for the
+  displayed entry, including its ID and metadata. A mismatch leaves storage and
+  revision unchanged. Reloading the list never retries the rejected operation.
 - The fixed binary decoder limits bytes, entries and every UTF-8 string before
   allocation. Invalid lengths, malformed UTF-8, duplicate entries, controls,
   trailing data and unknown versions fail closed with content-free errors.

@@ -258,7 +258,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         form?.dialog?.dismiss()
         form = ExpressionEditorDialog(this, entry) { draft ->
             runOperation({ current ->
-                repository.save(entry?.id, draft.value, draft.name, draft.keywords, draft.group, deletion, current)
+                repository.save(entry, draft.value, draft.name, draft.keywords, draft.group, deletion, current)
             }) {
                 form?.dialog?.dismiss()
                 form = null
@@ -275,7 +275,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             .setMessage(R.string.expression_delete_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
-                runOperation({ current -> repository.remove(entry.id, deletion, current) }) { graph.notifyExpressionsChanged() }
+                runOperation({ current -> repository.remove(entry, deletion, current) }) { graph.notifyExpressionsChanged() }
             }.show().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 
@@ -307,13 +307,15 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     private fun showFailure(error: Throwable) {
         val failedExport = exportInFlight
         exportInFlight = false
-        val message = if (failedExport) R.string.expression_export_failed else when ((error as? ExpressionException)?.failure) {
+        val failure = (error as? ExpressionException)?.failure
+        val message = if (failedExport) R.string.expression_export_failed else when (failure) {
             ExpressionFailure.INVALID -> R.string.expression_invalid
             ExpressionFailure.DUPLICATE -> R.string.expression_duplicate
+            ExpressionFailure.ENTRY_CHANGED -> R.string.expression_entry_changed
             ExpressionFailure.CAPACITY -> R.string.expression_capacity
             else -> if (loadingList) R.string.management_load_failed else R.string.management_operation_failed
         }
-        if (loadingList) adapter.submit(emptyList())
+        if (loadingList || failure == ExpressionFailure.ENTRY_CHANGED) adapter.submit(emptyList())
         status.failure(message) { refresh() }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         drainPendingDocuments()

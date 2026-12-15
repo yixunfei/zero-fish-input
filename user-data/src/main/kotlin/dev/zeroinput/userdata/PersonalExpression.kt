@@ -15,7 +15,7 @@ data class PersonalExpressions(
 
 data class PersonalExpressionSnapshot(val data: PersonalExpressions, val revision: Long)
 
-enum class ExpressionFailure { INVALID, DUPLICATE, CAPACITY, CORRUPT, CANCELLED, STORAGE }
+enum class ExpressionFailure { INVALID, DUPLICATE, ENTRY_CHANGED, CAPACITY, CORRUPT, CANCELLED, STORAGE }
 
 class ExpressionException(val failure: ExpressionFailure) : Exception(failure.name)
 
