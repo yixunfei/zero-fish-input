@@ -7,10 +7,13 @@ import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ime.core.CommitRecoveryAction
 import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.core.InputSessionState
 
 /** Occupies the existing candidate header while the editor's submission needs attention. */
 internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
-    var onAction: (CommitRecoveryAction) -> Unit = {}
+    var onAction: (InputSessionState, CommitRecoveryAction) -> Unit = { _, _ -> }
+    private var pending: InputSessionState? = null
+    val hasPendingEdit: Boolean get() = pending != null
     private val status = TextView(context).apply {
         gravity = Gravity.CENTER
         textSize = 13f
@@ -27,7 +30,7 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         addView(retry, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(dismiss, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.25f))
     }
-    private var outcome: CommitTextResult? = null
+    private val outcome: CommitTextResult? get() = pending?.commitFailure
     private var inline = false
     private var compact = false
 
@@ -39,12 +42,22 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         setInline(false)
     }
 
-    fun render(result: CommitTextResult?) {
-        if (outcome == result) return
+    fun render(state: InputSessionState?) {
+        if (pending === state) return
+        // Identical labels can belong to a new attempt or a different editor.
         cancelPendingInputEvents()
-        outcome = result
+        val previous = outcome
+        pending = state
+        if (previous == outcome) return
         if (inline) setInline(true)
         updateLabels()
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        // Android removes posted clicks, but a held button can still click on UP.
+        retry.isPressed = false
+        dismiss.isPressed = false
     }
 
     fun setInline(inline: Boolean) {
@@ -90,7 +103,7 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         insetBottom = 0
         setPadding(dp(2), 0, dp(2), 0)
         filterTouchesWhenObscured = true
-        setOnClickListener { onAction(action) }
+        setOnClickListener { if (isShown) pending?.let { onAction(it, action) } }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

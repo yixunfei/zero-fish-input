@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.os.SystemClock
 import android.text.InputType
 import android.view.ContextThemeWrapper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
@@ -30,6 +31,104 @@ import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class CommitRecoveryPanelTest {
+    @Test fun heldRetryCannotSubmitAReplacementEditorsPendingCommit() = withEditor { panel, controller, editor ->
+        editor.result = CommitTextResult.REJECTED
+        Device.onMain { submitHello(controller) }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        lateinit var pending: InputSessionState
+        var attempts = 0
+        Device.onMain {
+            val retry = checkNotNull(label(panel, UiR.string.commit_retry))
+            val start = SystemClock.uptimeMillis()
+            touch(retry, start, MotionEvent.ACTION_DOWN)
+            startEditor(controller, InputType.TYPE_CLASS_TEXT)
+            submitHello(controller)
+            pending = controller.state
+            attempts = editor.attempts
+            editor.result = CommitTextResult.ACCEPTED
+            touch(retry, start, MotionEvent.ACTION_UP)
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        Device.onMain {
+            assertEquals(attempts, editor.attempts)
+            assertTrue(pending === controller.state)
+            val retry = checkNotNull(label(panel, UiR.string.commit_retry))
+            assertTrue(retry.performClick())
+            assertEquals(attempts + 1, editor.attempts)
+            assertNull(controller.state.commitFailure)
+        }
+    }
+
+    @Test fun onlyAFreshPressCanEndAnUncertainEditAfterGestureCancellation() = withEditor { panel, controller, editor ->
+        editor.result = CommitTextResult.UNKNOWN
+        Device.onMain { submitHello(controller) }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        for (cancel in listOf(true, false)) {
+            Device.onMain {
+                val end = checkNotNull(label(panel, UiR.string.commit_end_wait))
+                val start = SystemClock.uptimeMillis()
+                touch(end, start, MotionEvent.ACTION_DOWN)
+                if (cancel) panel.cancelPendingGestures() else panel.renderSession(controller.state)
+                touch(end, start, MotionEvent.ACTION_UP)
+            }
+            instrumentation.waitForIdleSync()
+            Device.onMain {
+                assertEquals(if (cancel) CommitTextResult.UNKNOWN else null, controller.state.commitFailure)
+                assertEquals(1, editor.attempts)
+            }
+        }
+    }
+
+    @Test fun queuedDiscardCannotCancelANewlyRejectedRetry() = withEditor { panel, controller, editor ->
+        editor.result = CommitTextResult.REJECTED
+        Device.onMain { submitHello(controller) }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        lateinit var pending: InputSessionState
+        Device.onMain {
+            val discard = checkNotNull(label(panel, UiR.string.commit_discard))
+            val start = SystemClock.uptimeMillis()
+            touch(discard, start, MotionEvent.ACTION_DOWN)
+            touch(discard, start, MotionEvent.ACTION_UP)
+            controller.handle(InputCommand.Space)
+            pending = controller.state
+            assertEquals(CommitTextResult.REJECTED, pending.commitFailure)
+            assertEquals(2, editor.attempts)
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        Device.onMain {
+            assertTrue(pending === controller.state)
+            assertTrue(checkNotNull(label(panel, UiR.string.commit_discard)).performClick())
+            assertNull(controller.state.commitFailure)
+        }
+    }
+
+    @Test fun glideWaitsForRecoveryAndDoesNotRestoreAnOldChoice() = withEditor { panel, controller, editor ->
+        Device.onMain {
+            panel.configureGlide(true)
+            for (result in listOf(CommitTextResult.REJECTED, CommitTextResult.UNKNOWN)) {
+                assertNotNull(panel.availableGlideLayout)
+                panel.renderGlideCandidates(emptyList(), busy = true)
+                assertNotNull(label(panel, UiR.string.glide_recognizing))
+                editor.result = result
+                submitHello(controller)
+                assertNull(panel.availableGlideLayout)
+                panel.configureGlide(true)
+                assertNull(panel.availableGlideLayout)
+                panel.renderGlideCandidates(emptyList(), busy = true)
+                controller.handle(InputCommand.Backspace)
+                assertNotNull(panel.availableGlideLayout)
+                assertNull(label(panel, UiR.string.glide_recognizing))
+            }
+        }
+    }
+
+    private fun touch(view: View, start: Long, action: Int) {
+        assertTrue(view.width > 0 && view.height > 0)
+        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, view.width / 2f, view.height / 2f, 0)
+        try { assertTrue(view.dispatchTouchEvent(event)) } finally { event.recycle() }
+    }
+
     @Test fun dictationWaitsUntilTheFailedEditIsResolved() = withEditor { panel, controller, editor ->
         Device.onMain {
             panel.renderDictationAvailability(true)

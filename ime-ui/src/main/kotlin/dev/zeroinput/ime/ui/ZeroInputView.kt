@@ -84,7 +84,7 @@ class ZeroInputView @JvmOverloads constructor(
     private var glidePolicyAllowed = true
     private var glideSuggestionsActive = false
     val availableGlideLayout: GlideLayout? get() = when {
-        !glideEnabled || !glidePolicyAllowed || sensitive || currentPack != null ||
+        !glideEnabled || !glidePolicyAllowed || sensitive || currentPack != null || commitRecovery.hasPendingEdit ||
             mode != PanelMode.KEYBOARD || editorOptions.layout != EditorLayout.TEXT -> null
         currentLanguage == InputLanguage.ENGLISH -> GlideLayout.ENGLISH_QWERTY
         chineseLayout == ChineseKeyboardLayout.NINE_KEY && EngineCapability.NINE_KEY_PINYIN in capabilities -> GlideLayout.PINYIN_NINE_KEY
@@ -212,11 +212,8 @@ class ZeroInputView @JvmOverloads constructor(
         dispatchKeyboardAction(KeyboardAction.SwitchLanguage)
     }
     private val candidateStrip = CandidateStripView(context)
-    private var commitRecoveryState: InputSessionState? = null
     private val commitRecovery = CommitRecoveryView(context).apply {
-        onAction = { action ->
-            if (isShown) commitRecoveryState?.let { onCommitRecoveryRequested(it, action) }
-        }
+        onAction = { state, action -> onCommitRecoveryRequested(state, action) }
     }
     private val glideSuggestions = GlideSuggestionsView(context).apply {
         visibility = GONE
@@ -399,9 +396,8 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     fun renderSession(state: InputSessionState) {
-        commitRecoveryState = state.takeIf { it.commitFailure != null && !it.privacy.isSensitive }
-        commitRecovery.render(commitRecoveryState?.commitFailure)
-        commitFailureNotice.render(state, pendingInHeader = commitRecoveryState != null)
+        commitRecovery.render(state.takeIf { it.commitFailure != null && !it.privacy.isSensitive })
+        commitFailureNotice.render(state, pendingInHeader = commitRecovery.hasPendingEdit)
         if (currentLanguage != state.language || currentPack != state.languagePackKey || sensitive != state.privacy.isSensitive) {
             cancelPendingGestures()
             if (mode == PanelMode.CANDIDATES) showMode(PanelMode.KEYBOARD)
@@ -426,12 +422,13 @@ class ZeroInputView @JvmOverloads constructor(
         if (mode != PanelMode.AI) readings.render(state.snapshot)
         updateKeyboardLayout()
         if (mode == PanelMode.CANDIDATES) {
-            if (commitRecoveryState != null || state.snapshot.candidates.isEmpty()) {
+            if (commitRecovery.hasPendingEdit || state.snapshot.candidates.isEmpty()) {
                 showMode(PanelMode.KEYBOARD, userInitiated = false)
             }
             else expandedCandidates.render(state.snapshot)
         }
         if (mode != PanelMode.AI && !isSearchEditing && !state.snapshot.isComposing) expandedCandidates.clear()
+        if (commitRecovery.hasPendingEdit) clearGlideCandidates()
         refreshHeader()
     }
 
@@ -465,7 +462,6 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun startEditor(options: EditorInputOptions, restarting: Boolean = false) {
         val preservePage = restarting && mode == PanelMode.KEYBOARD
-        commitRecoveryState = null
         commitRecovery.render(null)
         enginePreparation.resetEditor()
         editorOptions = options
@@ -651,6 +647,7 @@ class ZeroInputView @JvmOverloads constructor(
     fun cancelPendingGestures() {
         onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
+        if (commitRecovery.hasPendingEdit) commitRecovery.cancelPendingInputEvents()
         if (mode == PanelMode.EMOJI) emoji.cancelPendingGestures()
         if (isHandwritingOpen) handwriting.cancelPendingGestures()
     }
@@ -697,7 +694,6 @@ class ZeroInputView @JvmOverloads constructor(
         onSettingsRequested = {}
         onHideKeyboardRequested = {}
         onCommitRecoveryRequested = { _, _ -> }
-        commitRecoveryState = null
         commitRecovery.render(null)
         commitRecovery.visibility = GONE
         onToolsNavigation = {}
@@ -902,7 +898,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun updateSpaceDictation() {
-        val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive && commitRecoveryState == null
+        val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive && !commitRecovery.hasPendingEdit
         keyboard.spaceDictation = if (visible) dictationTouch else null
         if (!visible) renderDictationProgress(null)
     }
@@ -1374,7 +1370,7 @@ class ZeroInputView @JvmOverloads constructor(
             snapshot.canUndoSelection, snapshot.selection != null && snapshot.canSelectSyllable,
             snapshot.isComposing || snapshot.candidates.isNotEmpty(), engineStatus, currentLanguage,
             currentPack != null, sensitive, capabilities, editorOptions.layout, ai.editing, isSearchEditing,
-            glideSuggestionsActive, canNavigateBack, commitRecoveryState != null)
+            glideSuggestionsActive, canNavigateBack, commitRecovery.hasPendingEdit)
         if (renderedHeader == state) return
         renderedHeader = state
         if (additionalToolsFirst != manualTools) {

@@ -356,7 +356,11 @@ separate edge-swipe gesture. The stacked header reserves a stable 48 dp pinyin
 editing row and 48 dp candidate row; short/wide windows retain a 48 dp header.
 While a composition is pending, the same header presents recovery actions.
 Each action is bound to the displayed session state and the active editor
-connection. A definite rejection can retry the saved edit. An unknown result
+connection. Changing the pending state cancels held and queued button clicks,
+even if the next attempt has the same outcome. Rendering the same state again
+keeps a fresh press valid. Recovery clears glide suggestions and suspends glide
+recognition and dictation until the user resolves the edit.
+A definite rejection can retry the saved edit. An unknown result
 can finish the composing span and resume input without submitting text again.
 
 Secondary panels have a fixed expand/collapse action outside the scrolling toolbar.
