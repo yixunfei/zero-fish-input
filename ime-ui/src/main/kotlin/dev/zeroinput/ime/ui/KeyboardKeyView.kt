@@ -98,7 +98,7 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
                 gestureAction = action
                 if (isLongClickable || dictation != null) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> if (!inside(event) || dictation != null && !onKey(event)) cancelTouch()
+            MotionEvent.ACTION_MOVE -> if (!inside(event) || dictation != null && !stayedOnKey(event)) cancelTouch()
             MotionEvent.ACTION_POINTER_DOWN -> disarmVoice()
             MotionEvent.ACTION_UP -> {
                 val click = holding && !longPressed && inside(event)
@@ -106,7 +106,7 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
                 isPressed = false
                 removeCallbacks(longPress)
                 // View's posted PerformClick can sit behind another frame and queued keys.
-                finishVoice(onKey(event))
+                if (activeVoice != null) finishVoice(stayedOnKey(event))
                 if (click) performClick()
                 cancelTouch()
             }
@@ -115,7 +115,17 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
         return true
     }
 
-    private fun onKey(event: MotionEvent) = event.x >= 0 && event.y >= 0 && event.x < width && event.y < height
+    private fun stayedOnKey(event: MotionEvent): Boolean {
+        // A batched move can leave the key and return before the next frame.
+        // Cancel if the entire path cannot be checked within the input budget.
+        if (event.historySize > 32 || !onKey(event.x, event.y)) return false
+        for (i in 0 until event.historySize) {
+            if (!onKey(event.getHistoricalX(i), event.getHistoricalY(i))) return false
+        }
+        return true
+    }
+
+    private fun onKey(x: Float, y: Float) = x >= 0 && y >= 0 && x < width && y < height
 
     fun disarmVoice() {
         if (dictation != null) removeCallbacks(longPress)

@@ -5,7 +5,9 @@ cursor update omits the previous position, the IME can use the new position for
 later edits. It skips learning from the incomplete transition and does not
 inspect surrounding text to fill the gap.
 
-Local dictation appends the transcript to unfinished typing in the active
+Local dictation requires a continuous single-finger hold on Space. Sliding
+off the key or touching the keyboard with another finger cancels the hold.
+The keyboard appends the transcript to unfinished typing in the active
 input session. The recognizer receives no typed text. The keyboard delivers
 the combined edit once, without learning it or replaying an uncertain write.
 Resolve any pending editor commit before starting another recording.

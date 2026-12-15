@@ -183,9 +183,11 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             return true
         }
         if (revision != gestureRevision) return true
-        val handled = super.dispatchTouchEvent(event)
-        if (event.pointerCount > 1 && spaceDictation != null) keys.forEach { it.disarmVoice() }
-        return handled
+        return super.dispatchTouchEvent(event)
+    }
+
+    internal fun disarmSpaceDictation() {
+        if (spaceDictation != null) keys.forEach { it.disarmVoice() }
     }
 
     override fun dispatchDraw(canvas: Canvas) { super.dispatchDraw(canvas); glide.draw(canvas) }

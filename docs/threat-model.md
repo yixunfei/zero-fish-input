@@ -65,7 +65,12 @@ The enable guide displays static local text. Continuing starts the original auth
 
 Only a sustained touch on the enabled space key can request capture. A tap,
 a synthetic click and the permission result cannot start the recorder. Leaving
-the key or adding a second pointer revokes the hold. The caller
+the key or adding a second pointer revokes the hold. The keyboard root checks
+for a second pointer even when Android routes it to the header and sends the
+key rows only one pointer. Space checks each batched move for excursions
+outside its bounds, including when the finger has already returned. A batch
+with more than 32 historical samples cancels the hold to bound input work.
+The caller
 must supply a current, separately enabled keyboard session and revoke it on focus,
 editor, settings, lock or model changes. A permission result grants no gesture.
 The editor policy rejects credentials, unknown fields, incognito mode and an
