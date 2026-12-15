@@ -100,6 +100,49 @@ class PersonalLearningControllerTest {
         assertEquals(4, store.count)
     }
 
+    @Test fun punctuationUsesThePromotedNativeOrPersonalChoiceAndKeepsEngineFormatting() {
+        for (personal in listOf(false, true)) for (optIn in listOf(false, true)) {
+            val store = Store().apply { count = 3; personalOnly = personal }
+            val attempts = mutableListOf<String>()
+            controller(store, optIn = optIn, attempts = attempts).use { controller ->
+                controller.handle(InputCommand.Text("cs"))
+                val choice = if (personal) "私有词" else "测试"
+                assertEquals(choice, controller.state.snapshot.candidates.first().text)
+                controller.handle(InputCommand.Text(","))
+                assertEquals(listOf(choice, "，"), attempts)
+                assertFalse(controller.state.snapshot.isComposing)
+                assertEquals(if (optIn) 1 else 0, store.writes)
+            }
+        }
+    }
+
+    @Test fun rejectedPromotionStopsPunctuationAndDoesNotLearn() {
+        for (personal in listOf(false, true)) {
+            val store = Store().apply { count = 3; personalOnly = personal }
+            val attempts = mutableListOf<String>()
+            controller(store, optIn = true, accepted = false, attempts = attempts).use { controller ->
+                controller.handle(InputCommand.Text("cs"))
+                controller.handle(InputCommand.Text(","))
+                assertEquals(listOf(if (personal) "私有词" else "测试"), attempts)
+                assertEquals(0, store.writes)
+            }
+        }
+    }
+
+    @Test fun extendingTheSpellingDoesNotAcceptAPromotedChoice() {
+        val store = Store().apply { count = 3 }
+        val attempts = mutableListOf<String>()
+        controller(store, optIn = true, attempts = attempts).use { controller ->
+            for (key in listOf("h", "'")) {
+                controller.handle(InputCommand.Text("cs"))
+                controller.handle(InputCommand.Text(key))
+                assertTrue(controller.state.snapshot.isComposing)
+            }
+            assertTrue(attempts.isEmpty())
+            assertEquals(0, store.writes)
+        }
+    }
+
     @Test fun `three explicit short code choices change the next candidate order`() {
         val store = Store()
         val controller = controller(store, threshold = 3)
@@ -252,11 +295,14 @@ class PersonalLearningControllerTest {
     }
 
     private fun controller(store: Store, optIn: Boolean = false, accepted: Boolean = true,
-        threshold: Int = 1): InputSessionController {
+        threshold: Int = 1, attempts: MutableList<String>? = null): InputSessionController {
         val connection = object : EditorConnection {
             override fun setComposingText(text: String) = Unit
             override fun finishComposingText() = Unit
-            override fun commitText(text: String) = accepted
+            override fun commitText(text: String): Boolean {
+                attempts?.add(text)
+                return accepted
+            }
             override fun deleteBeforeCursor() = Unit
             override fun performEditorAction(actionId: Int) = false
             override fun sendEnterKey() = Unit
@@ -337,8 +383,13 @@ class PersonalLearningControllerTest {
         override fun start(context: EditorContext) = reset()
         override fun handle(key: EngineKey): EngineUpdate = when (key) {
             is EngineKey.Character -> {
-                snapshot = EngineSnapshot(key.text, key.text, listOf(Candidate("a", "产生"), Candidate("b", "测试")))
-                EngineUpdate(snapshot)
+                if (key.text == ",") {
+                    val prefix = snapshot.candidates.firstOrNull()?.text.orEmpty()
+                    EngineUpdate(reset(), prefix + "，", learnable = false)
+                } else {
+                    snapshot = EngineSnapshot(key.text, key.text, listOf(Candidate("a", "产生"), Candidate("b", "测试")))
+                    EngineUpdate(snapshot)
+                }
             }
             EngineKey.Space -> selectCandidate(0)
             else -> EngineUpdate(snapshot, consumed = false)

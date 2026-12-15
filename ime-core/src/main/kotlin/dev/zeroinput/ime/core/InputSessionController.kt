@@ -180,9 +180,7 @@ class InputSessionController(
                         return
                     }
                     if (state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() &&
-                        (candidateWindow.isBrowsing || personalPaging.isBrowsing || personalPaging.editsApplied ||
-                            state.modelRanked || promotedChineseCandidate() ||
-                            routes.getOrNull(state.snapshot.highlightedIndex) is CandidateRoute.Personal)) {
+                        (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight())) {
                         selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = implicitLearningAllowed())
                     } else handleKey(activeEngine, EngineKey.Space, allowLearning = implicitLearningAllowed())
                 }
@@ -316,10 +314,13 @@ class InputSessionController(
         if (state.snapshot.isComposing || associations.candidates.isNotEmpty()) publish(rawEngineSnapshot, preserveModelRanking = true)
     }
 
-    private fun promotedChineseCandidate(): Boolean {
+    private fun hasReroutedHighlight(): Boolean {
+        if (candidateWindow.isBrowsing || personalPaging.isBrowsing) return true
+        val route = routes.getOrNull(state.snapshot.highlightedIndex)
+        if (route is CandidateRoute.Personal) return true
         if (language != InputLanguage.CHINESE || languagePackKey != null) return false
-        val route = routes.getOrNull(state.snapshot.highlightedIndex) as? CandidateRoute.Engine ?: return false
-        return route.reference.id != rawEngineSnapshot.candidates.getOrNull(rawEngineSnapshot.highlightedIndex)?.id
+        return route is CandidateRoute.Engine &&
+            route.reference.id != rawEngineSnapshot.candidates.getOrNull(rawEngineSnapshot.highlightedIndex)?.id
     }
 
     /** Requests private frequency preparation only when this editor may use associations. */
@@ -598,9 +599,10 @@ class InputSessionController(
         fallbackBackspace: Boolean = false,
         allowLearning: Boolean = implicitLearningAllowed(),
     ) {
-        val browsedChinese = language == InputLanguage.CHINESE && state.snapshot.candidates.isNotEmpty() &&
-            (candidateWindow.isBrowsing || personalPaging.isBrowsing)
-        if ((state.modelRanked || personalPaging.editsApplied || browsedChinese) && key is EngineKey.Character &&
+        // Resolve the displayed choice first, then let the engine format punctuation.
+        val reroutedChinese = key is EngineKey.Character && language == InputLanguage.CHINESE &&
+            state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() && hasReroutedHighlight()
+        if ((state.modelRanked || personalPaging.editsApplied || reroutedChinese) && key is EngineKey.Character &&
             key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } } == true) {
             if (state.snapshot.candidates.isNotEmpty()) {
                 if (!selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning)) return

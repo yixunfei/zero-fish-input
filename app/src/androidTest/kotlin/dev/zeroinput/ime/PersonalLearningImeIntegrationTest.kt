@@ -137,6 +137,13 @@ class PersonalLearningImeIntegrationTest {
             // composition with committed context; a transient first place is insufficient.
             SystemClock.sleep(200)
             onMain { assertEquals(word, words().firstOrNull()) }
+            if (screenTouches) {
+                DeviceTouch.tapVisible {
+                    views(panel()).single { it.isShown && it.javaClass.simpleName == "KeyboardKeyView" &&
+                        it.contentDescription == it.context.getString(dev.zeroinput.ime.ui.R.string.key_comma) }
+                }
+                await { editor.editor.text.toString() == word.repeat(promotionThreshold + 2) + "，" }
+            }
         } finally {
             activity?.let { onMain { it.finish() } }
             runCatching { (graph.personalization as QueuedPersonalizationStore).clearAndAwait() }
