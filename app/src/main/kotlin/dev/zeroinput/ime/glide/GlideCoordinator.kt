@@ -34,6 +34,15 @@ internal class GlideCoordinator(
     private var delivery: Runnable? = null
     @Volatile private var closed = false
 
+    /** Registration advances once. A nested interaction or privacy reset invalidates the gesture. */
+    fun beginInteraction(register: () -> Unit): GlideSessionIdentity? {
+        if (closed) return null
+        val previous = currentIdentity() ?: return null
+        register()
+        if (closed) return null
+        return currentIdentity()?.takeIf { it == previous.copy(interaction = previous.interaction + 1) }
+    }
+
     fun request(request: GlideRequest, case: GlideLetterCase) {
         invalidate()
         val identity = currentIdentity() ?: return

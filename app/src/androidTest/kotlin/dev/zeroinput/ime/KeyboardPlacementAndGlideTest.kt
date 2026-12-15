@@ -6,13 +6,16 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.GlideLayout
 import dev.zeroinput.engine.api.GlideRequest
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
 import dev.zeroinput.ime.ui.*
@@ -26,6 +29,36 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class KeyboardPlacementAndGlideTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @SdkSuppress(minSdkVersion = 30)
+    @Test fun dismissedAndReboundLongPressAlternativesCannotInsertText() = withActivity { activity ->
+        instrumentation.waitForIdleSync()
+        onMain {
+            val keyboard = views(activity.keyboard).filterIsInstance<KeyboardPanel>().single()
+            val actions = mutableListOf<KeyboardAction>()
+            keyboard.onAction = { actions += it }
+            fun alternative(): View {
+                val existing = WindowInspector.getGlobalWindowViews().toSet()
+                val key = views(keyboard).filterIsInstance<TextView>().single { it.text.toString() == "q" }
+                assertTrue(key.performLongClick())
+                return WindowInspector.getGlobalWindowViews().filterNot { it in existing }.flatMap(::views)
+                    .single { it.contentDescription == "1" }
+            }
+            val old = alternative()
+            keyboard.startEditor(EditorInputOptions())
+            val current = alternative()
+            old.performClick()
+            assertTrue(actions.isEmpty())
+            keyboard.onUserInteraction = { keyboard.startEditor(EditorInputOptions()) }
+            current.performClick()
+            assertTrue(actions.isEmpty())
+            keyboard.onUserInteraction = {}
+            val fresh = alternative()
+            fresh.performClick()
+            fresh.performClick()
+            assertEquals(listOf(KeyboardAction.LiteralText("1")), actions)
+        }
+    }
 
     @Test fun allModesStayInsideViewportAndRestoreFromMinimizedState() = withActivity { activity ->
         lateinit var host: KeyboardLayoutHost

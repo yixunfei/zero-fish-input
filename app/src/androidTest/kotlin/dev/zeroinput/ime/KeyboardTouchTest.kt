@@ -9,8 +9,11 @@ import androidx.core.view.children
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
+import dev.zeroinput.engine.api.GlideLayout
+import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
+import dev.zeroinput.ime.ui.R as imeUiR
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +73,85 @@ class KeyboardTouchTest {
         pointers(panel, MotionEvent.ACTION_UP, listOf(0 to x0), y)
         assertTrue(actions.isEmpty())
     }
+
+    @Test fun editorRestartDropsBothPendingAndActiveSymbolSwipes() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        assertTrue(panel.key(imeUiR.string.key_symbols).performClick())
+        measure(panel)
+        var changes = 0
+        var actions = 0
+        panel.onPageChanged = { changes++ }
+        panel.onAction = { actions++ }
+        fun send(action: Int, x: Float) = pointers(panel, action, listOf(0 to panel.width * x),
+            panel.getChildAt(0).height / 2f)
+        for (active in listOf(false, true)) {
+            send(MotionEvent.ACTION_DOWN, 0.8f)
+            if (active) send(MotionEvent.ACTION_MOVE, 0.5f)
+            panel.startEditor(EditorInputOptions(), restarting = true)
+            send(MotionEvent.ACTION_MOVE, 0.3f)
+            send(MotionEvent.ACTION_UP, 0.2f)
+            assertEquals(0, changes)
+        }
+        send(MotionEvent.ACTION_DOWN, 0.8f)
+        send(MotionEvent.ACTION_MOVE, 0.3f)
+        send(MotionEvent.ACTION_UP, 0.2f)
+        assertEquals(1, changes)
+        assertEquals(0, actions)
+    }
+
+    @Test fun restartingDuringGlideStartDoesNotTurnTheOldDownIntoANewTap() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        panel.configureGlide(GlideLayout.PINYIN_QWERTY)
+        var taps = 0
+        panel.onAction = { taps++ }
+        var starts = 0
+        panel.onGlideStarted = {
+            if (++starts == 1) panel.startEditor(EditorInputOptions())
+        }
+        val y = panel.getChildAt(0).height / 2f
+        tap(panel, panel.width * 0.05f, y)
+        assertEquals(1, starts)
+        assertEquals(0, taps)
+        tap(panel, panel.width * 0.05f, y)
+        assertEquals(1, taps)
+    }
+
+    @Test fun pageChangeCannotResumeAfterInteractionRestartsEditor() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        var changes = 0
+        panel.onPageChanged = { changes++ }
+        panel.onUserInteraction = { panel.startEditor(EditorInputOptions()) }
+        assertTrue(panel.key(imeUiR.string.key_symbols).performClick())
+        assertEquals(0, changes)
+        assertFalse(panel.canNavigateBack)
+    }
+
+    @Test fun backspaceChecksReleasePositionEvenWithoutAMove() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        val key = panel.key(imeUiR.string.key_backspace)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        pointers(key, MotionEvent.ACTION_DOWN, listOf(0 to 5f), 5f)
+        pointers(key, MotionEvent.ACTION_UP, listOf(0 to key.width.toFloat()), 5f)
+        assertTrue(actions.isEmpty())
+        tap(key, 5f, 5f)
+        assertEquals(listOf(KeyboardAction.Backspace), actions)
+    }
+
+    @Test fun accessibleLongDeleteCannotFallThroughAfterEditorRestart() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        var actions = 0
+        panel.onAction = { actions++ }
+        panel.onClearComposition = { panel.startEditor(EditorInputOptions()); false }
+        assertTrue(panel.key(imeUiR.string.key_backspace).performLongClick())
+        assertEquals(0, actions)
+        panel.onClearComposition = { false }
+        assertTrue(panel.key(imeUiR.string.key_backspace).performLongClick())
+        assertEquals(1, actions)
+    }
+
+    private fun KeyboardPanel.key(description: Int) = children.filterIsInstance<ViewGroup>()
+        .flatMap { it.children }.single { it.contentDescription == context.getString(description) }
 
     @Test fun symbolDigitsRemainLiteralInNineKeyMode() = onMain {
         val panel = panel(ChineseKeyboardLayout.NINE_KEY)

@@ -72,7 +72,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private var symbolSwipeStartX = 0f
     private var symbolSwipeStartY = 0f
     private var symbolSwipeActive = false
-    private var symbolSwipeCancelled = false
+    private var gestureRevision = 0L
+    private var touchRevision = -1L
     private var geometry = emptyList<List<Float>>()
     private val keys = mutableListOf<KeyboardKeyView>()
     internal var spaceDictation: DictationTouch? = null
@@ -112,8 +113,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         glide.onStarted = { onGlideStarted() }
         glide.onRecognize = { request ->
             val letterCase = when (shift) { Shift.OFF -> GlideLetterCase.LOWER; Shift.ON -> GlideLetterCase.INITIAL_CAPITAL; Shift.LOCKED -> GlideLetterCase.UPPER }
-            onGlideRequest(request, letterCase)
-            if (shift == Shift.ON || manualCase && shift == Shift.OFF) { resetCase(); render() }
+            dispatchWithCase { onGlideRequest(request, letterCase) }
         }
     }
 
@@ -132,13 +132,18 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A replacement editor may reuse all the same child views, even during DOWN.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touchRevision = gestureRevision
+        val revision = touchRevision
+        if (revision != gestureRevision) return true
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.actionMasked == MotionEvent.ACTION_UP) {
+            touchRevision = -1L
+        }
         if (page == KeyboardPage.SYMBOLS || page == KeyboardPage.MORE_SYMBOLS) {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) symbolSwipeCancelled = false
             if (event.pointerCount > 1) {
-                symbolSwipeCancelled = true
                 cancelPendingGestures()
+                return true
             }
-            if (symbolSwipeCancelled) return true
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     symbolSwipeStartX = event.x
@@ -150,7 +155,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                     val dy = event.y - symbolSwipeStartY
                     if (!symbolSwipeActive && kotlin.math.abs(dx) > dp(24) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f) {
                         symbolSwipeActive = true
-                        cancelPendingGestures()
+                        cancelKeyGestures()
                         val cancel = MotionEvent.obtain(event)
                         try { cancel.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(cancel) }
                         finally { cancel.recycle() }
@@ -177,6 +182,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             }
             return true
         }
+        if (revision != gestureRevision) return true
         val handled = super.dispatchTouchEvent(event)
         if (event.pointerCount > 1 && spaceDictation != null) keys.forEach { it.disarmVoice() }
         return handled
@@ -288,19 +294,30 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
 
     fun showNumbers() = changePage(KeyboardPage.NUMERIC)
 
+    private fun beginInteraction(): Boolean {
+        val revision = gestureRevision
+        onUserInteraction()
+        return revision == gestureRevision
+    }
+
     private fun showSymbolGroups() {
         val anchor = keys.firstOrNull { it.boundAction == KeyboardAction.ShowSymbolGroups } ?: return
-        onUserInteraction()
+        if (!beginInteraction()) return
         symbolGroupsPopup?.dismiss()
-        symbolGroupsPopup = android.widget.PopupMenu(context, anchor).apply {
+        val popup = android.widget.PopupMenu(context, anchor).apply {
             SymbolPages.groups.forEachIndexed { index, group -> menu.add(0, index, index, group.label) }
-            setOnMenuItemClickListener { item -> showSymbolPage(SymbolPages.firstPage(item.itemId)); true }
-            show()
+            setOnMenuItemClickListener { item ->
+                if (symbolGroupsPopup === this) showSymbolPage(SymbolPages.firstPage(item.itemId))
+                true
+            }
+            setOnDismissListener { if (symbolGroupsPopup === it) symbolGroupsPopup = null }
         }
+        symbolGroupsPopup = popup
+        popup.show()
     }
 
     private fun showSymbolPage(index: Int) {
-        onUserInteraction()
+        if (!beginInteraction()) return
         symbolPage = Math.floorMod(index, SymbolPages.entries.size)
         page = if (symbolPage == 0) KeyboardPage.SYMBOLS else KeyboardPage.MORE_SYMBOLS
         render()
@@ -308,9 +325,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     private fun changePage(target: KeyboardPage) {
+        if (page == target || !beginInteraction()) return
         if (target == KeyboardPage.SYMBOLS) symbolPage = 0
-        if (page == target) return
-        onUserInteraction()
         page = target
         render()
         onPageChanged()
@@ -410,7 +426,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                     return@setOnLongClickListener true
                 }
                 if (boundAction != KeyboardAction.Shift) return@setOnLongClickListener false
-                onUserInteraction()
+                if (!beginInteraction()) return@setOnLongClickListener true
                 manualCase = true
                 automaticShift = false
                 shift = if (shift == Shift.LOCKED) Shift.OFF else Shift.LOCKED
@@ -431,11 +447,16 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     private fun showAlternatives(anchor: View, values: List<String>) {
-        onUserInteraction()
+        if (!beginInteraction()) return
         symbolGroupsPopup?.dismiss()
         symbolGroupsPopup = null
         alternativesPopup?.dismiss()
-        var popup: PopupWindow? = null
+        val height = dp(56)
+        val popup = PopupWindow(ViewGroup.LayoutParams.WRAP_CONTENT, height).apply {
+            elevation = dp(8).toFloat()
+            setBackgroundDrawable(surfaceColor.toDrawable())
+            isOutsideTouchable = true
+        }
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -451,26 +472,23 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                     minHeight = dp(48)
                     isClickable = true
                     setOnClickListener {
-                        onUserInteraction()
+                        if (alternativesPopup !== popup || !beginInteraction() || alternativesPopup !== popup) {
+                            return@setOnClickListener
+                        }
+                        alternativesPopup = null
+                        popup.dismiss()
                         onAction(KeyboardAction.LiteralText(value))
-                        popup?.dismiss()
                     }
                 })
             }
         }
-        val height = dp(56)
-        val shown = PopupWindow(row, ViewGroup.LayoutParams.WRAP_CONTENT, height, false).apply {
-            elevation = dp(8).toFloat()
-            setBackgroundDrawable(surfaceColor.toDrawable())
-            isOutsideTouchable = true
-        }
-        popup = shown
-        alternativesPopup = shown
-        shown.setOnDismissListener { if (alternativesPopup === shown) alternativesPopup = null }
+        popup.contentView = row
+        alternativesPopup = popup
+        popup.setOnDismissListener { if (alternativesPopup === popup) alternativesPopup = null }
         val available = Rect().also(anchor::getWindowVisibleDisplayFrame)
         val location = IntArray(2).also(anchor::getLocationOnScreen)
         val spaceAbove = location[1] - available.top
-        shown.showAsDropDown(anchor, 0, if (spaceAbove >= height + dp(8)) -anchor.height - height - dp(8) else 0)
+        popup.showAsDropDown(anchor, 0, if (spaceAbove >= height + dp(8)) -anchor.height - height - dp(8) else 0)
     }
 
     private fun bind(view: KeyboardKeyView, original: KeySpec, preserveCaseGesture: Boolean = false) {
@@ -527,10 +545,20 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         EnterAction.PREVIOUS -> R.string.key_previous
     }
 
+    private inline fun dispatchWithCase(preserveCaseGestures: Boolean = false, dispatch: () -> Unit) {
+        val revision = gestureRevision
+        dispatch()
+        if (gestureRevision == revision && page == KeyboardPage.LETTERS &&
+            (shift == Shift.ON || manualCase && shift == Shift.OFF)) {
+            resetCase()
+            render(preserveCaseGestures)
+        }
+    }
+
     private fun handleAction(action: KeyboardAction) {
         when (action) {
             KeyboardAction.Shift -> {
-                onUserInteraction()
+                if (!beginInteraction()) return
                 manualCase = true
                 automaticShift = false
                 shift = if (shift == Shift.OFF) Shift.ON else Shift.OFF
@@ -542,14 +570,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             KeyboardAction.ShowSymbolGroups -> showSymbolGroups()
             KeyboardAction.ShowMoreSymbols -> showSymbolPage(symbolPage + 1)
             KeyboardAction.ShowPreviousSymbols -> showSymbolPage(symbolPage - 1)
-            is KeyboardAction.Text -> {
-                onAction(action)
-                if (shift == Shift.ON || manualCase && shift == Shift.OFF) { resetCase(); render(preserveCaseGestures = true) }
-            }
-            is KeyboardAction.LiteralText -> {
-                onAction(action)
-                if (page == KeyboardPage.LETTERS && (shift == Shift.ON || manualCase && shift == Shift.OFF)) { resetCase(); render() }
-            }
+            is KeyboardAction.Text -> dispatchWithCase(preserveCaseGestures = true) { onAction(action) }
+            is KeyboardAction.LiteralText -> dispatchWithCase { onAction(action) }
             is KeyboardAction.PairedText -> {
                 // An apostrophe inside an active Chinese composition is the
                 // pinyin segment delimiter.  Treating the symbol as a paired
@@ -567,6 +589,12 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     fun cancelPendingGestures() {
+        gestureRevision++
+        symbolSwipeActive = false
+        cancelKeyGestures()
+    }
+
+    private fun cancelKeyGestures() {
         symbolGroupsPopup?.dismiss()
         symbolGroupsPopup = null
         alternativesPopup?.dismiss()

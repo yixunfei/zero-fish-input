@@ -65,6 +65,26 @@ class GlideCoordinatorTest {
         }
     }
 
+    @Test fun interactionCanAdvanceOnlyOnceOnTheOriginalEditorAndLayout() {
+        Harness(GlideDecoder { _, _ -> listOf(candidate) }).use { test ->
+            val original = requireNotNull(test.identity)
+            val expected = original.copy(interaction = original.interaction + 1)
+            fun register(next: GlideSessionIdentity?): GlideSessionIdentity? {
+                test.identity = original
+                return test.coordinator.beginInteraction {
+                    test.coordinator.invalidate()
+                    test.identity = next
+                }
+            }
+            assertNull(register(null))
+            assertNull(register(original))
+            assertNull(register(expected.copy(session = 2)))
+            assertNull(register(expected.copy(layout = GlideLayout.PINYIN_QWERTY)))
+            assertNull(register(expected.copy(interaction = expected.interaction + 1)))
+            assertEquals(expected, register(expected))
+        }
+    }
+
     @Test fun newEditorRejectsAlreadyPostedResult() {
         Harness(GlideDecoder { _, _ -> listOf(candidate) }).use { test ->
             test.coordinator.request(request(), GlideLetterCase.LOWER)

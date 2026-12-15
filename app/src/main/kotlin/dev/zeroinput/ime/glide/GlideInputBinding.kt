@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import dev.zeroinput.engine.api.GlideCandidate
 import dev.zeroinput.engine.api.GlideLayout
-import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionController
 import dev.zeroinput.ime.ui.GlideLetterCase
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -35,24 +34,24 @@ internal class GlideInputBinding(
     fun bind(target: ZeroInputView) {
         invalidate()
         view = target
-        target.onGlideStarted = beforeAction
-        target.onGlideRequested = { request, letterCase ->
-            beforeAction()
-            if (view === target && identity()?.layout == request.layout) {
-                target.renderGlideCandidates(emptyList(), busy = true)
-                coordinator.request(request, letterCase)
-            }
+        target.onGlideStarted = { if (view === target) beforeAction() }
+        target.onGlideRequested = decode@{ request, letterCase ->
+            if (view !== target) return@decode
+            val binding = coordinator.beginInteraction(beforeAction) ?: return@decode
+            if (view !== target || binding.layout != request.layout) return@decode
+            target.renderGlideCandidates(emptyList(), busy = true)
+            coordinator.request(request, letterCase)
         }
-        target.onGlideCandidateSelected = ::select
+        target.onGlideCandidateSelected = { candidate -> if (view === target) select(target, candidate) }
     }
 
-    private fun select(candidate: GlideCandidate) {
+    private fun select(source: ZeroInputView, candidate: GlideCandidate) {
         val selection = coordinator.consume(candidate) ?: return
-        beforeAction()
+        val target = controller() ?: return
+        val binding = coordinator.beginInteraction(beforeAction) ?: return
+        if (view !== source || controller() !== target) return
         replay?.cancel()
         replay = null
-        val binding = identity() ?: return
-        val target = controller() ?: return
         val ticket = revision.get()
         val code = when {
             binding.layout != GlideLayout.ENGLISH_QWERTY -> candidate.inputCode

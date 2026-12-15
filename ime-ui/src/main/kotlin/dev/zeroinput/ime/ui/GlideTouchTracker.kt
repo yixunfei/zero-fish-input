@@ -81,6 +81,7 @@ internal class GlideTouchTracker(
         eligible = originalKey != null
         if (eligible) {
             onStarted()
+            if (!eligible) return
             startedAt = event.eventTime
             append(event.x, event.y, event.eventTime)
         }

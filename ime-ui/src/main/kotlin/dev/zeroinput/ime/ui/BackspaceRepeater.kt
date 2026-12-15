@@ -12,29 +12,39 @@ internal class BackspaceRepeater(
     private val backspace: () -> Unit,
 ) : View.OnTouchListener {
     private val handler = Handler(Looper.getMainLooper())
+    private var revision = 0L
     private var holding = false
     private var longPressed = false
     private val repeat = object : Runnable {
         override fun run() {
             if (!holding) return
+            val current = revision
             backspace()
-            if (holding) handler.postDelayed(this, REPEAT_MILLIS)
+            if (revision == current) handler.postDelayed(this, REPEAT_MILLIS)
         }
     }
     private val start = Runnable {
         if (holding) {
             longPressed = true
-            if (!clearComposition() && holding) repeat.run()
+            if (shouldDelete()) repeat.run()
         }
     }
 
     init {
         key.setOnTouchListener(this)
         key.setOnLongClickListener {
-            if (!clearComposition()) backspace()
+            if (shouldDelete()) backspace()
             true
         }
     }
+
+    private fun shouldDelete(): Boolean {
+        val current = revision
+        return !clearComposition() && revision == current
+    }
+
+    private fun inside(view: View, event: MotionEvent) =
+        event.x >= 0 && event.y >= 0 && event.x < view.width && event.y < view.height
 
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -45,11 +55,9 @@ internal class BackspaceRepeater(
                 view.isPressed = true
                 handler.postDelayed(start, ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (event.x < 0 || event.y < 0 || event.x >= view.width || event.y >= view.height) cancel()
-            }
+            MotionEvent.ACTION_MOVE -> if (!inside(view, event)) cancel()
             MotionEvent.ACTION_UP -> {
-                val click = holding && !longPressed
+                val click = holding && !longPressed && inside(view, event)
                 cancel()
                 if (click) view.performClick()
             }
@@ -59,6 +67,7 @@ internal class BackspaceRepeater(
     }
 
     fun cancel() {
+        revision++
         holding = false
         handler.removeCallbacks(start)
         handler.removeCallbacks(repeat)
