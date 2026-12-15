@@ -19,6 +19,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.InputEngineStatus
 import dev.zeroinput.ime.ui.KeyboardAction
@@ -51,8 +52,14 @@ class KeyboardInteractionIntegrationTest {
     @Test fun repeatedSubtypeCallbackCannotReplayUncertainCommitOrSaveTargetLanguage() =
         checkInterruptedSubtypeSwitch(Interruption.UNKNOWN)
 
+    @Test fun subtypeCallbackDuringRejectedWriteCannotSubmitTheSamePreeditTwice() =
+        checkInterruptedSubtypeSwitch(Interruption.REJECT, repeatDuringWrite = true)
+
+    @Test fun subtypeCallbackBeforeLostReplyCannotReplayOrPersistTargetLanguage() =
+        checkInterruptedSubtypeSwitch(Interruption.UNKNOWN, repeatDuringWrite = true)
+
     @Suppress("DEPRECATION") // Deliver system callbacks synchronously to the running IME.
-    private fun checkInterruptedSubtypeSwitch(interruption: Interruption) = withEditor { activity ->
+    private fun checkInterruptedSubtypeSwitch(interruption: Interruption, repeatDuringWrite: Boolean = false) = withEditor { activity ->
         val settings = (activity.application as ZeroInputApplication).graph.settings
         instrumentation.waitForIdleSync()
         onMain {
@@ -64,6 +71,7 @@ class KeyboardInteractionIntegrationTest {
             var preedit = ""
             var attempts = 0
             var accepted = ""
+            var duringWrite: (() -> Unit)? = null
             val editor = object : InputConnectionWrapper(original, false) {
                 override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
                     preedit = text.toString()
@@ -72,10 +80,13 @@ class KeyboardInteractionIntegrationTest {
 
                 override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                     attempts++
-                    if (attempts == 1) when (interruption) {
-                        Interruption.REJECT -> return false
-                        Interruption.RESTART -> ime.restartInput(original, info)
-                        Interruption.UNKNOWN -> throw IllegalStateException()
+                    if (attempts == 1) {
+                        duringWrite?.invoke()
+                        when (interruption) {
+                            Interruption.REJECT -> return false
+                            Interruption.RESTART -> ime.restartInput(original, info)
+                            Interruption.UNKNOWN -> throw IllegalStateException()
+                        }
                     }
                     accepted = text.toString()
                     return true
@@ -88,6 +99,7 @@ class KeyboardInteractionIntegrationTest {
                 val subtype = InputMethodSubtype.InputMethodSubtypeBuilder()
                     .setLanguageTag(if (target == InputLanguage.ENGLISH) "en-US" else "zh-CN")
                     .setSubtypeMode("keyboard").build()
+                if (repeatDuringWrite) duringWrite = { ime.changeInputMethodSubtype(subtype) }
                 panel.onKeyboardAction(KeyboardAction.Text("n"))
                 assertTrue(preedit == "n")
                 ime.changeInputMethodSubtype(subtype)
@@ -269,6 +281,7 @@ class KeyboardInteractionIntegrationTest {
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("input_type", InputType.TYPE_CLASS_TEXT)
                 .putExtra("ime_options", EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)) as InputFixtureActivity
+            ClipboardDeviceTestSupport.showFixtureKeyboard(activity)
             await { panelOrNull() != null }
             action(activity)
         } finally {

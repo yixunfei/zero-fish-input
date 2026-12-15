@@ -29,6 +29,7 @@ class AndroidEditorConnection(
     private var canClearPreedit = false
     // A host callback may move the caret away and back, or start another edit on the same connection.
     private var editRevision = 0L
+    private var lastEditBoundary = 0L
     private val expiryHandler by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
     private val expireConfirmation = Runnable { pendingConfirmation = null }
 
@@ -160,8 +161,11 @@ class AndroidEditorConnection(
         } catch (_: RuntimeException) {
             null
         }
+        // A subtype notification revokes learning and follow-up actions but does not edit
+        // the span. Only a definite refusal on the same edit can still be acted upon.
         if (revision != editRevision) {
-            return if (result == true) CommitTextResult.ACCEPTED else CommitTextResult.UNKNOWN
+            if (result == true) return CommitTextResult.ACCEPTED
+            if (result == null || lastEditBoundary != revision || current() !== connection) return CommitTextResult.UNKNOWN
         }
         if (result == true) {
             // Dispatch succeeded even if a synchronous callback ended this session.
@@ -227,6 +231,13 @@ class AndroidEditorConnection(
     }
 
     override fun cancelPendingEditorWork() {
+        revokePendingWork()
+        lastEditBoundary = editRevision
+    }
+
+    internal fun cancelForSubtypeChange() = revokePendingWork()
+
+    private fun revokePendingWork() {
         editRevision++
         reopening = null
         if (pendingConfirmation == null) return

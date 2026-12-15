@@ -114,6 +114,32 @@ class EditorCommitConfirmationTest {
         }
     }
 
+    @Test fun subtypeNotificationRevokesLearningButPreservesAnExplicitRejectionOnlyOnTheSameEdit() = onMain {
+        for (change in listOf("accepted", "rejected", "rebound", "moved", "cancelled", "unknown")) {
+            val fixture = Fixture()
+            var confirmed = 0
+            fixture.input = connection {
+                fixture.editor.cancelForSubtypeChange()
+                when (change) {
+                    "rebound" -> fixture.input = connection()
+                    "moved" -> fixture.editor.updateSelection(7, 7)
+                    "cancelled" -> fixture.editor.cancelPendingEditorWork()
+                    "unknown" -> throw IllegalStateException()
+                }
+                fixture.editor.cancelForSubtypeChange()
+                change == "accepted"
+            }
+            val expected = when (change) {
+                "accepted" -> CommitTextResult.ACCEPTED
+                "rejected" -> CommitTextResult.REJECTED
+                else -> CommitTextResult.UNKNOWN
+            }
+            assertEquals(change, expected, fixture.editor.commitTextWithConfirmation("你好") { confirmed++ })
+            fixture.editor.updateSelection(2, 2, previousStart = 0, previousEnd = 0)
+            assertEquals(0, confirmed)
+        }
+    }
+
     @Test fun missingReceiptExpiresWithoutChangingTheDispatchResult() {
         val fixture = Fixture()
         var confirmed = 0

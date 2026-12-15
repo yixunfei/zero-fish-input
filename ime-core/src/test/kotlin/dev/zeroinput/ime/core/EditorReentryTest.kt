@@ -8,6 +8,90 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorReentryTest {
+    @Test fun languageSwitchOwnsThePreeditUntilTheFirstReply() {
+        for (result in CommitTextResult.entries) {
+            val editor = Editor().apply { outcome = result }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("ni"))
+                editor.duringCommit = {
+                    controller.refreshPersonalization()
+                    controller.setLanguage(InputLanguage.ENGLISH)
+                    controller.handle(InputCommand.Enter)
+                    controller.handle(InputCommand.Backspace)
+                }
+                controller.switchLanguage()
+                assertEquals(1, editor.commits)
+                assertEquals(0, editor.deletes)
+                assertEquals(0, editor.learning)
+                assertEquals(0, editor.actions)
+                assertEquals(if (result == CommitTextResult.ACCEPTED) InputLanguage.ENGLISH else InputLanguage.CHINESE,
+                    controller.state.language)
+                when (result) {
+                    CommitTextResult.ACCEPTED -> assertFalse(controller.state.snapshot.isComposing)
+                    CommitTextResult.REJECTED -> {
+                        assertEquals("ni", controller.state.snapshot.rawInput)
+                        controller.handle(InputCommand.Text("ma"))
+                        assertEquals("ma", controller.state.snapshot.rawInput)
+                    }
+                    CommitTextResult.UNKNOWN -> {
+                        assertEquals(result, controller.state.commitFailure)
+                        controller.switchLanguage()
+                        assertEquals(1, editor.commits)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun subtypeChangeCannotResubmitThePreeditDuringCandidateCommit() {
+        for (result in CommitTextResult.entries) {
+            val editor = Editor().apply { outcome = result }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("ni"))
+                editor.duringCommit = controller::switchLanguage
+                controller.handle(InputCommand.SelectCandidate(0))
+                assertEquals(1, editor.commits)
+                assertEquals(InputLanguage.CHINESE, controller.state.language)
+                assertEquals(result.takeUnless { it == CommitTextResult.ACCEPTED }, controller.state.commitFailure)
+                assertEquals(if (result == CommitTextResult.ACCEPTED) 1 else 0, editor.learning)
+            }
+        }
+    }
+
+    @Test fun idleEngineCannotBeReplacedUntilTheEditReturns() {
+        val editor = Editor()
+        input(editor).use { controller ->
+            val prepared = Engine()
+            editor.duringCommit = {
+                assertFalse(controller.reloadEngineIfIdle())
+                assertFalse(controller.adoptPreparedEngine(PreparedInputEngine(
+                    InputLanguage.CHINESE, null, null, controller.state.privacy, EngineSnapshot.Empty, prepared,
+                )))
+                assertTrue(prepared.closed)
+            }
+            controller.handle(InputCommand.Space)
+            assertTrue(prepared.closed)
+            assertTrue(controller.canAdoptPreparedEngine())
+            assertTrue(controller.reloadEngineIfIdle())
+        }
+    }
+
+    @Test fun privacyChangeDuringSwitchRetiresTheOldEditAndAllowsFreshInput() {
+        val editor = Editor()
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Text("ni"))
+            editor.duringCommit = {
+                assertTrue(controller.updatePrivacy(PrivacyConfiguration(incognitoMode = true)))
+                controller.handle(InputCommand.Text("ma"))
+            }
+            controller.switchLanguage()
+            assertEquals(1, editor.commits)
+            assertFalse(controller.state.privacy.learningAllowed)
+            assertEquals(InputLanguage.CHINESE, controller.state.language)
+            assertEquals("ma", controller.state.snapshot.rawInput)
+        }
+    }
+
     @Test fun repeatedRejectionsNeverTurnRecoveryTextIntoAnEditorSpan() {
         for (ending in listOf("dismiss", "backspace", "cursor", "privacy", "close", "restart")) {
             val editor = Editor().apply { outcome = CommitTextResult.REJECTED }

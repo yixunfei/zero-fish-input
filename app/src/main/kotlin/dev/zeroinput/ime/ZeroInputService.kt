@@ -940,7 +940,7 @@ class ZeroInputService : InputMethodService() {
         // A subtype change is an input-surface interaction even when the
         // locale is not one of our built-in labels.  It must invalidate a
         // pending authenticated paste just like a keyboard-page change.
-        registerInteraction()
+        registerInteraction(subtypeChange = true)
         invalidatePendingPersonalization()
         if (session == null || session !== activeSession) return
         if (language != null) applySubtypeLanguage(session, language)
@@ -2427,10 +2427,11 @@ class ZeroInputService : InputMethodService() {
 
     /** Revokes work authorized in an older UI state. Called only on the IME main thread. */
     private fun registerInteraction(preserveReconversion: Boolean = false, preservePasteConsent: Boolean = false,
+        subtypeChange: Boolean = false,
         preserveWordAssociations: Boolean = false, preserveCopyConfirmation: Boolean = false, preserveStegoPaste: Boolean = false) {
         sentenceCase.cancel()
         cancelLocalDictation()
-        editorConnection?.cancelPendingEditorWork()
+        if (subtypeChange) editorConnection?.cancelForSubtypeChange() else editorConnection?.cancelPendingEditorWork()
         if (!preserveStegoPaste) graph.stegoHandoff.cancelPaste()
         glideInput?.invalidate()
         if (!preserveWordAssociations) controller?.invalidateWordAssociations()

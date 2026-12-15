@@ -46,6 +46,23 @@ class LocalDictationCommitTest {
         }
     }
 
+    @Test fun nestedDictationAndSubtypeChangesCannotReuseThePendingPrefix() {
+        val editor = Editor()
+        controller(editor).use { input ->
+            editor.duringCommit = {
+                editor.duringCommit = {}
+                assertFalse(input.commitLocalDictation("另一次"))
+                input.switchLanguage()
+                assertFalse(input.handoffComposition(16) { true })
+            }
+            assertTrue(input.commitLocalDictation("后文"))
+            assertTrue(editor.edits == listOf("ni后文"))
+            assertEquals(InputLanguage.CHINESE, input.state.language)
+            assertFalse(input.state.snapshot.isComposing)
+            assertEquals(0, editor.spanChanges)
+        }
+    }
+
     @Test fun anUncertainEditCannotReplayTheTranscriptOrThePrefix() {
         val editor = Editor().apply { result = CommitTextResult.UNKNOWN }
         controller(editor).use { input ->
