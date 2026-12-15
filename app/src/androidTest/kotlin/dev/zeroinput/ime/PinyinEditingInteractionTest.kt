@@ -74,6 +74,89 @@ class PinyinEditingInteractionTest {
         }
     }
 
+    @Test fun releasePositionFinishesACaretDragOrRangeEvenWithoutAnotherMove() = withPanel { panel ->
+        onMain {
+            val selections = mutableListOf<CompositionSelection>()
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            panel.renderSession(InputSessionState(snapshot = snapshot()))
+            measure(panel)
+            val editor = editor(panel)
+            touch(editor, MotionEvent.ACTION_DOWN, 1)
+            touch(editor, MotionEvent.ACTION_UP, 4)
+            assertEquals(CompositionSelection(4), selections.single())
+
+            panel.renderSession(InputSessionState(snapshot = snapshot(range = CompositionSelection(2, 4))))
+            touch(editor, MotionEvent.ACTION_DOWN, 4)
+            touch(editor, MotionEvent.ACTION_MOVE, 3)
+            touch(editor, MotionEvent.ACTION_UP, 1)
+            assertEquals(CompositionSelection(2, 1), selections.last())
+            touch(editor, MotionEvent.ACTION_DOWN, 2)
+            touch(editor, MotionEvent.ACTION_CANCEL, 5)
+            touch(editor, MotionEvent.ACTION_UP, 5)
+            assertEquals(2, selections.size)
+        }
+    }
+
+    @Test fun scrollBetweenLastMoveAndReleaseDoesNotMoveTheCaretTwice() = withPanel { panel ->
+        onMain {
+            val selections = mutableListOf<CompositionSelection>()
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            panel.renderSession(InputSessionState(snapshot = snapshot("chaxun".repeat(8))))
+            measure(panel)
+            val editor = editor(panel)
+            editor.scrollTo(0, 0)
+            touch(editor, MotionEvent.ACTION_DOWN, 1)
+            val x = editor.totalPaddingLeft + editor.layout.getPrimaryHorizontal(3)
+            touchAt(editor, MotionEvent.ACTION_MOVE, x)
+            // The viewport shifts underneath a stationary finger while revealing the preview.
+            editor.scrollTo(editor.layout.getPrimaryHorizontal(3).toInt(), 0)
+            assertTrue(editor.getOffsetForPosition(x, editor.height / 2f) > 3)
+            touchAt(editor, MotionEvent.ACTION_UP, x)
+            assertEquals(CompositionSelection(3), selections.single())
+        }
+    }
+
+    @Test fun stationaryLongPressKeepsOneCharacterSelectedDespiteSmallMoves() = withPanel { panel ->
+        val selections = mutableListOf<CompositionSelection>()
+        onMain {
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            panel.renderSession(InputSessionState(snapshot = snapshot()))
+            measure(panel)
+            touch(editor(panel), MotionEvent.ACTION_DOWN, 2)
+        }
+        Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        onMain {
+            touch(editor(panel), MotionEvent.ACTION_MOVE, 2)
+            touch(editor(panel), MotionEvent.ACTION_UP, 2)
+            assertEquals(CompositionSelection(2, 3), selections.single())
+        }
+    }
+
+    @Test fun returningWithinABatchedMoveCannotTriggerLongPressSelection() = withPanel { panel ->
+        val selections = mutableListOf<CompositionSelection>()
+        onMain {
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            panel.renderSession(InputSessionState(snapshot = snapshot()))
+            measure(panel)
+            val editor = editor(panel)
+            touch(editor, MotionEvent.ACTION_DOWN, 1)
+            val now = SystemClock.uptimeMillis()
+            val x = editor.totalPaddingLeft + editor.layout.getPrimaryHorizontal(1) - editor.scrollX
+            val y = editor.height / 2f
+            val drag = android.view.ViewConfiguration.get(editor.context).scaledTouchSlop + 2f
+            val move = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, x, y + drag, 0)
+            try {
+                move.addBatch(now + 1, x, y, 1f, 1f, 0)
+                editor.dispatchTouchEvent(move)
+            } finally { move.recycle() }
+        }
+        Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        onMain {
+            touch(editor(panel), MotionEvent.ACTION_UP, 1)
+            assertEquals(CompositionSelection(1), selections.single())
+        }
+    }
+
     @Test fun apostropheFromTheSymbolsPageSplitsAnActiveChineseComposition() = withPanel { panel ->
         val actions = mutableListOf<KeyboardAction>()
         onMain {
@@ -210,6 +293,10 @@ class PinyinEditingInteractionTest {
 
     private fun touch(view: TextView, action: Int, offset: Int) {
         val x = view.totalPaddingLeft + view.layout.getPrimaryHorizontal(offset) - view.scrollX
+        touchAt(view, action, x)
+    }
+
+    private fun touchAt(view: TextView, action: Int, x: Float) {
         MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), action, x, view.height / 2f, 0).also {
             view.dispatchTouchEvent(it); it.recycle()
         }

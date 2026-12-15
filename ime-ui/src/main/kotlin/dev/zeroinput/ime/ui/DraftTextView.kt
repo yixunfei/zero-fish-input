@@ -6,7 +6,6 @@ import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.appcompat.widget.AppCompatTextView
-import kotlin.math.abs
 
 /** Focus-free caret intent; never creates an InputConnection or changes draft text itself. */
 internal class DraftTextView(context: Context) : AppCompatTextView(context) {
@@ -56,18 +55,18 @@ internal class DraftTextView(context: Context) : AppCompatTextView(context) {
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pressed = caret
+                pressed = if (isEnabled && event.pointerCount == 1) caret else null
                 pressedVersion = renderVersion
                 downX = event.x; downY = event.y; downAt = event.eventTime
             }
-            MotionEvent.ACTION_MOVE -> if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) pressed = null
-            MotionEvent.ACTION_CANCEL -> pressed = null
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP ->
+                if (pressed != null && !event.withinCaretSlop(downX, downY, slop)) pressed = null
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> pressed = null
         }
         val request = if (event.actionMasked == MotionEvent.ACTION_UP) pressed.also { pressed = null } else null
         val handled = super.dispatchTouchEvent(event)
         if (handled && request != null && pressedVersion == renderVersion && request == caret &&
-            abs(event.x - downX) <= slop && abs(event.y - downY) <= slop &&
-            event.eventTime - downAt < ViewConfiguration.getLongPressTimeout() &&
+            event.eventTime - downAt in 0L until ViewConfiguration.getLongPressTimeout().toLong() &&
             isEnabled && layout != null) {
             val displayOffset = getOffsetForPosition(event.x, event.y)
             val offset = when {

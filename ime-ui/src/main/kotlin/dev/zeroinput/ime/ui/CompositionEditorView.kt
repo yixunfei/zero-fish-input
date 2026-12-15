@@ -28,11 +28,15 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
     private var selecting = false
     private var anchor = 0
     private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var heldCharacter = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val marker = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hold = Runnable {
         if (touching) {
             selecting = true
+            heldCharacter = true
             anchor = anchor.coerceAtMost((input.length - 1).coerceAtLeast(0))
             preview = CompositionSelection(anchor, (anchor + 1).coerceAtMost(input.length))
             invalidate()
@@ -121,8 +125,11 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
         if (event.pointerCount > 1) { cancelGesture(); return true }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelGesture()
                 touching = true
                 downX = event.x
+                downY = event.y
+                lastX = event.x
                 anchor = offset(event)
                 val range = selection
                 selecting = range != null && range.start != range.end &&
@@ -133,13 +140,13 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
                 if (!selecting) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (touching) {
-                if (kotlin.math.abs(event.x - downX) > slop) removeCallbacks(hold)
-                val position = offset(event)
-                preview = if (selecting) CompositionSelection(anchor, position) else CompositionSelection(position)
+                updateDrag(event)
                 revealCaret()
             }
             MotionEvent.ACTION_UP -> if (touching) {
                 removeCallbacks(hold)
+                // A final move may be missing. Reusing the same x after auto-scroll would move twice.
+                if (event.x != lastX) updateDrag(event)
                 performClick()
                 cancelGesture()
             }
@@ -147,6 +154,17 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
         }
         invalidate()
         return true
+    }
+
+    private fun updateDrag(event: MotionEvent) {
+        lastX = event.x
+        if (!event.withinCaretSlop(downX, downY, slop)) {
+            removeCallbacks(hold)
+            heldCharacter = false
+        }
+        if (heldCharacter) return
+        val position = offset(event)
+        preview = if (selecting) CompositionSelection(anchor, position) else CompositionSelection(position)
     }
 
     override fun performClick(): Boolean {
@@ -159,6 +177,7 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
     fun cancelGesture() {
         touching = false
         selecting = false
+        heldCharacter = false
         preview = null
         removeCallbacks(hold)
         invalidate()

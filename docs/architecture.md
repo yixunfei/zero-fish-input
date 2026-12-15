@@ -183,7 +183,10 @@ batch on the original connection. A nested edit owns its own confirmation
 even if the previous batch fails to close.
 `CompositionCursorEngine` exposes an optional selection over bounded raw pinyin.
 The candidate header owns focus-free cursor/range gestures, without platform
-text menus or clipboard access. Commands carry the expected raw input; the core
+text menus or clipboard access. A drag uses the release position even if the
+last move event is missing. After auto-scroll, releasing at the same horizontal
+position keeps the previewed offset. A stationary long press selects one
+character until a drag starts. Commands carry the expected raw input; the core
 rejects stale input and invalid offsets. Editing selected segments restores the
 raw reading before replacement. Cursor movement never sets the external editor
 selection. Prepared engines wait while the cursor/range is away from the end.
@@ -388,6 +391,10 @@ connection. Composing text is projected at the caret in AI/search; a tap finishe
 conversion before positioning. Pair insertion and middle deletion retain the
 suffix. Masked private prefixes remain unpositionable until explicit reveal.
 Caret drawing uses content coordinates; Android applies the view scroll offset.
+Both caret views check the path of a touch, including up to 32 historical
+samples per event. A larger batch or a path outside the touch slop cancels
+draft tap positioning and disarms pending long-press selection in the
+pinyin header. A second pointer in the same view cancels the gesture.
 See [ADR 0037](adr/0037-isolated-draft-caret.md).
 It uses full pinyin/English and an empty personalization port. Search is limited
 to 64 UTF-16 units. Keys, candidates, paging, language switching and composition

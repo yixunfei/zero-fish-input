@@ -221,6 +221,59 @@ class LocalDraftCaretPanelTest {
         panel.reset()
     }
 
+    @Test fun batchedDragsCannotMoveTheDraftCaretButFreshTapsStillWork() = onMain {
+        val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext, R.style.Theme_ZeroInput_InputMethod)
+        val panel = AiWorkbenchPanelView(context)
+        val moves = mutableListOf<KeyboardAction.MoveDraftCaret>()
+        panel.onDraftCaretRequested = { moves += it }
+        panel.renderDraftCaret(DraftCaretUi(2, 10))
+        panel.renderDraft("abcdefgh", InputLanguage.ENGLISH)
+        layout(panel)
+        val body = descendants(panel).filterIsInstance<TextView>().single { it.id == dev.zeroinput.ime.ui.R.id.ai_draft_text }
+        val x = body.totalPaddingLeft + body.layout.getPrimaryHorizontal(0) - body.scrollX
+        val y = body.totalPaddingTop + body.layout.getLineBottom(0) / 2f - body.scrollY
+        fun gesture(dx: Float, dy: Float, samples: Int = 1) {
+            val now = SystemClock.uptimeMillis()
+            touch(body, 0, MotionEvent.ACTION_DOWN, now)
+            val event = MotionEvent.obtain(now, now + 1, MotionEvent.ACTION_MOVE, x + dx, y + dy, 0)
+            try {
+                repeat(samples) { event.addBatch(now + 2 + it, x, y, 1f, 1f, 0) }
+                assertEquals(samples, event.historySize)
+                body.dispatchTouchEvent(event)
+            } finally { event.recycle() }
+            touch(body, 0, MotionEvent.ACTION_UP, now + samples + 3)
+        }
+        val drag = android.view.ViewConfiguration.get(context).scaledTouchSlop + 2f
+        gesture(drag, 0f)
+        gesture(0f, drag)
+        gesture(0f, 0f, 33)
+        secondFingerDuringTap(body, x, y)
+        assertTrue(moves.isEmpty())
+        gesture(1f, 0f)
+        tap(body, 4)
+        assertEquals(listOf(0, 4), moves.map { it.offset })
+        panel.reset()
+    }
+
+    private fun secondFingerDuringTap(body: TextView, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        touch(body, 0, MotionEvent.ACTION_DOWN, now)
+        val pointers = Array(2) { index -> MotionEvent.PointerProperties().apply {
+            id = index
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        } }
+        val coords = Array(2) { index -> MotionEvent.PointerCoords().apply {
+            this.x = x + index * 10f
+            this.y = y
+        } }
+        for (action in listOf(MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP)) {
+            val event = MotionEvent.obtain(now, now + 1, action or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2, pointers, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { body.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        touch(body, 0, MotionEvent.ACTION_UP, now + 3)
+    }
+
     private fun layout(view: View) {
         val density = view.resources.displayMetrics.density
         view.measure(View.MeasureSpec.makeMeasureSpec((320 * density).toInt(), View.MeasureSpec.EXACTLY),
