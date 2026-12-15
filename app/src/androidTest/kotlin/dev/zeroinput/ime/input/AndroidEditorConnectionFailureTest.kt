@@ -154,13 +154,51 @@ class AndroidEditorConnectionFailureTest {
         var finishes = 0
         val input = object : Fixture("") {
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                bound = false
+                if (text.isNullOrEmpty()) bound = false
                 return true
             }
             override fun finishComposingText(): Boolean { finishes++; return true }
         }
-        assertFalse(AndroidEditorConnection { input.takeIf { bound } }.clearComposingText())
+        val adapter = AndroidEditorConnection { input.takeIf { bound } }
+        adapter.setComposingText("n")
+        assertFalse(adapter.clearComposingText())
+        assertFalse(bound)
         assertEquals(0, finishes)
+    }
+
+    @Test fun rejectedUpdateStillAllowsOneCancellationOfAnEarlierPreedit() {
+        for (rejectCommit in listOf(false, true)) {
+            val writes = mutableListOf<String>()
+            val input = object : Fixture("") {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    writes += text.toString()
+                    return text != "ni"
+                }
+                override fun commitText(text: CharSequence?, newCursorPosition: Int) = false
+            }
+            val adapter = AndroidEditorConnection { input }
+            adapter.setComposingText("n")
+            if (rejectCommit) assertFalse(adapter.commitText("你")) else adapter.setComposingText("ni")
+            assertTrue(adapter.clearComposingText())
+            assertFalse(adapter.clearComposingText())
+            assertEquals(if (rejectCommit) listOf("n", "") else listOf("n", "ni", ""), writes)
+        }
+    }
+
+    @Test fun synchronousMoveDuringPreeditCancelsThePendingReplacement() {
+        lateinit var adapter: AndroidEditorConnection
+        var writes = 0
+        val input = object : Fixture("") {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                writes++
+                assertTrue(adapter.updateSelection(2, 5, previousStart = 0, previousEnd = 0))
+                return true
+            }
+        }
+        adapter = AndroidEditorConnection(0, 0) { input }
+        adapter.setComposingText("n")
+        assertFalse(adapter.clearComposingText())
+        assertEquals(1, writes)
     }
 
     @Test fun backspaceDoesNotFollowARebindDuringInvalidation() {
@@ -207,7 +245,7 @@ class AndroidEditorConnectionFailureTest {
         val operations: List<Pair<String, (AndroidEditorConnection) -> Unit>> = listOf(
             "compose" to { it.setComposingText("fixture") },
             "finish" to { it.finishComposingText() },
-            "compose" to { assertFalse(it.clearComposingText()) },
+            "clear" to { it.setComposingText("n"); assertFalse(it.clearComposingText()) },
             "action" to { assertFalse(it.performEditorAction(1)) },
             "key" to { it.sendEnterKey() },
         )
@@ -407,7 +445,8 @@ class AndroidEditorConnectionFailureTest {
             if (failure == operation) throw IllegalStateException("Fixture editor failure")
             return true
         }
-        override fun setComposingText(text: CharSequence?, newCursorPosition: Int) = accept("compose")
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int) =
+            accept(if (text.isNullOrEmpty()) "clear" else "compose")
         override fun finishComposingText() = accept("finish")
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             commits++

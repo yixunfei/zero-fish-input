@@ -91,6 +91,10 @@ internal class EditorSelectionState(start: Int, end: Int) {
 
     fun reportedSelection(): Selection = reported
 
+    /** A synchronous cursor move may already have retired the replacement we just dispatched. */
+    fun expectsPreedit(): Boolean = composingStart != null ||
+        unanchored.lastOrNull()?.let { (length, composing) -> composing && length > 0 } == true
+
     fun confirmsCommit(range: CommitRange, before: Selection, oldStart: Int, oldEnd: Int): Boolean {
         return followsObservation(before, oldStart, oldEnd) && before.replacementStart() == range.start &&
             reported == Selection(range.end, range.end)
