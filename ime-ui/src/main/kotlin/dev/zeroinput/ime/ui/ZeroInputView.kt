@@ -816,6 +816,8 @@ class ZeroInputView @JvmOverloads constructor(
         if (!isShapeLookupOpen) return
         shapeLookup.render(query, seed, choices, loading, failed)
         if (shapeEditing != (seed == null)) {
+            // Neither a query press nor a key held while browsing can resume on return.
+            cancelPendingGestures()
             shapeEditing = seed == null
             setPanelVisible(keyboardColumn, shapeEditing)
             updatePanelLayout()
@@ -1105,7 +1107,13 @@ class ZeroInputView @JvmOverloads constructor(
         }
         secureClipboard.onItemSelected = { onSecureClipboardSelected(it) }
         shapeLookup.onChoice = { index, value -> if (isShapeLookupOpen) onShapeChoice(index, value) }
-        shapeLookup.onReset = { if (isShapeLookupOpen) onShapeReset() }
+        shapeLookup.onReset = {
+            if (isShapeLookupOpen) {
+                // Clearing a query keeps the keyboard visible and skips the mode transition.
+                if (shapeEditing) cancelPendingGestures()
+                onShapeReset()
+            }
+        }
         privateDraft.onPreview = { if (isPrivateDraftOpen) onPrivateDraftPreview() }
         privateDraft.onCaretRequested = { if (isPrivateDraftOpen) dispatchKeyboardAction(it) }
         privateDraft.onFinish = { if (isPrivateDraftOpen) onPrivateDraftFinished(it) }

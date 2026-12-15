@@ -4,16 +4,19 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.HorizontalScrollView
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardPanel
@@ -28,6 +31,83 @@ import dev.zeroinput.ime.ui.R as UiR
 @SdkSuppress(minSdkVersion = 30)
 class InternalSearchInputTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun heldKeysDoNotResumeWhenReturningFromShapeResults() = withEditor { activity ->
+        onMain {
+            labelled(UiR.string.shape_open).performClick()
+            "qingaa".forEach { letter -> letterKey(letter).performClick() }
+        }
+        val held = physicalKey(KeyEvent.KEYCODE_DEL)
+        val ime = onMain {
+            inputService().also {
+                assertTrue(it.onKeyDown(held.keyCode, held))
+                assertTrue(it.onKeyDown(held.keyCode, KeyEvent.changeTimeRepeat(held, SystemClock.uptimeMillis(), 1)))
+            }
+        }
+        awaitShapeChoice("qing", "青")
+        onMain { assertTrue(checkNotNull(shapeChoice("青")).performClick()) }
+        awaitShapeChoice("青", "清")
+        val paused = physicalKey(KeyEvent.KEYCODE_A)
+        onMain {
+            assertTrue(ime.onKeyDown(paused.keyCode, paused))
+            labelled(UiR.string.shape_reset).performClick()
+        }
+        await { hasShapeStatus("qing") }
+        onMain {
+            for (press in listOf(held, paused)) {
+                assertTrue(ime.onKeyDown(press.keyCode, KeyEvent.changeTimeRepeat(press, SystemClock.uptimeMillis(), 2)))
+                assertTrue(ime.onKeyUp(press.keyCode, KeyEvent.changeAction(press, KeyEvent.ACTION_UP)))
+                assertTrue(hasShapeStatus("qing"))
+            }
+            val fresh = physicalKey(KeyEvent.KEYCODE_DEL)
+            assertTrue(ime.onKeyDown(fresh.keyCode, fresh))
+            assertTrue(ime.onKeyUp(fresh.keyCode, KeyEvent.changeAction(fresh, KeyEvent.ACTION_UP)))
+        }
+        await { hasShapeStatus("qin") }
+        onMain { assertTrue(activity.editor.text.isEmpty()) }
+    }
+
+    @Test fun clearingShapeQueryCancelsPressedLettersUntilANewTap() = withEditor { activity ->
+        onMain { labelled(UiR.string.shape_open).performClick() }
+        await { letterKey('q').width > 0 }
+        onMain {
+            "qing".forEach { letterKey(it).performClick() }
+            val key = letterKey('a')
+            val down = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, key.width / 2f, key.height / 2f, 0)
+                try { assertTrue(key.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            assertTrue(key.isPressed)
+            labelled(UiR.string.shape_reset).performClick()
+            touch(MotionEvent.ACTION_UP)
+            assertTrue(hasShapeStatus(key.context.getString(UiR.string.shape_choose_radical)))
+            "qing".forEach { letterKey(it).performClick() }
+        }
+        awaitShapeChoice("qing", "青")
+        onMain { assertTrue(activity.editor.text.isEmpty()) }
+    }
+
+    private fun physicalKey(code: Int) = SystemClock.uptimeMillis().let { KeyEvent(it, it, KeyEvent.ACTION_DOWN, code, 0) }
+    private fun letterKey(letter: Char) = keys().filterIsInstance<TextView>().first { it.text.toString() == letter.toString() }
+    private fun hasShapeStatus(text: String) = views(checkNotNull(panel())).filterIsInstance<TextView>()
+        .any { it.isShown && it.text.toString() == text }
+    private fun shapeChoice(value: String) = views(checkNotNull(panel())).firstOrNull {
+        it.isShown && it.contentDescription?.toString()?.substringBefore(' ') == value
+    }
+
+    private fun awaitShapeChoice(status: String, value: String) {
+        await({ "Shape query did not settle" }) { hasShapeStatus(status) }
+        await({ "Shape choice was not reachable by scrolling" }) {
+            if (shapeChoice(value) != null) return@await true
+            val list = views(checkNotNull(panel())).filterIsInstance<RecyclerView>().firstOrNull {
+                it.isShown && it.height > 0 && !it.isLayoutRequested && it.canScrollVertically(1)
+            }
+            if (list != null) list.scrollBy(0, (list.height / 2).coerceAtLeast(1))
+            false
+        }
+    }
 
     @Test fun heldBackspaceCannotFollowSearchBackIntoTheHostEditor() = withEditor { activity ->
         shell("input keyevent KEYCODE_1 KEYCODE_2")
@@ -183,6 +263,7 @@ class InternalSearchInputTest {
             shell("ime set dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
+            ClipboardDeviceTestSupport.showFixtureKeyboard(activity)
             await { panel() != null }
             action(activity)
         } finally {

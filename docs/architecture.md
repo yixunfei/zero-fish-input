@@ -1484,7 +1484,9 @@ insertion. See [ADR 0036](adr/0036-private-temporary-input.md).
 The shape lookup panel routes pinyin keys into an isolated query. It loads the
 verified bundled Han shape index on a single worker, ranks direct and shared
 components, and presents results in a recycled scrolling list using the expanded
-candidate styling. The selected result alone can be
+candidate styling. Entering or leaving the results and explicitly clearing a
+query retire held hardware and on-screen keys. Refreshing matches while typing
+preserves key repeat. The selected result alone can be
 committed into the currently bound editor. No Rime contract changes are needed.
 
 Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
