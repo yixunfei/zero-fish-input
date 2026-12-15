@@ -486,6 +486,8 @@ permission or authentication boundary changes in these review fixes.
 
 Dictionary management keeps local names and entry edits in a dedicated encrypted
 store, never in public/native dictionary files. Private input bypasses the overlay.
+Learning from a selected replacement requires an active edit with matching
+displayed text and reading when the worker resolves the selection.
 Restore-original and global personal-data deletion revoke old saves; global deletion
 also removes the dedicated key. Redownload keeps edits and uses only the approved
 public transport. Editor forms retain their original deletion generation, so a

@@ -2,6 +2,7 @@ package dev.zeroinput.ime.personalization
 
 import dev.zeroinput.engine.api.*
 import dev.zeroinput.engine.rime.DictionaryEditReading
+import dev.zeroinput.userdata.DictionaryEdit
 import dev.zeroinput.userdata.DictionaryEditRepository
 import dev.zeroinput.userdata.UserLexiconRepository
 import dev.zeroinput.userdata.UserTerm
@@ -66,7 +67,7 @@ internal class DictionaryPersonalizationStore(
             if (!DictionaryEditReading.matches(word.reading, input, configuration)) return@mapNotNull null
             val text = DictionaryEditReading.displayText(word.text, configuration.script)
             val learnedFrequency = frequencies.frequenciesFor(listOf(text), language)[text] ?: 0
-            PersonalSuggestion("dictionary:${entry.dictionaryId}:${entry.key}",
+            PersonalSuggestion(entry.selectionId(text),
                 text, maxOf(word.weight, learnedFrequency), word.reading.replace(" ", ""))
         }
         val rank = compareByDescending<PersonalSuggestion> { it.input.equals(input, ignoreCase = true) }
@@ -103,15 +104,22 @@ internal class DictionaryPersonalizationStore(
             lexicon.recordUseIfCurrent(id, current)
             return
         }
-        // Resolve the opaque route against current active edits on the existing
-        // serialized worker. Never mutate public dictionary weights to learn.
+        // Convert only the matching edit. Its original key survives replacement changes.
         val active = activeIds()
-        val word = edits.read().entries.firstOrNull {
-            it.dictionaryId in active && "dictionary:${it.dictionaryId}:${it.key}" == id
-        }?.replacement ?: return
-        lexicon.learnIfCurrent(word.reading.replace(" ", "").replace("'", ""),
-            DictionaryEditReading.displayText(word.text, options().script), InputLanguage.CHINESE, current)
+        val entry = edits.read().entries.firstOrNull {
+            it.dictionaryId in active && id.startsWith(it.selectionPrefix)
+        } ?: return
+        val word = entry.replacement ?: return
+        val displayed = DictionaryEditReading.displayText(word.text, options().script)
+        if (id != entry.selectionId(displayed)) return
+        lexicon.learnIfCurrent(word.reading.replace(" ", ""), displayed, InputLanguage.CHINESE, current)
     }
+
+    // Dictionary fields cannot contain tabs. Weight changes do not change what was selected.
+    private val DictionaryEdit.selectionPrefix get() = "dictionary:$dictionaryId:$key\t"
+    private fun DictionaryEdit.selectionId(displayed: String) =
+        "$selectionPrefix${requireNotNull(replacement).reading}\t$displayed"
+
     override fun frequenciesFor(words: List<String>, language: InputLanguage) = lexicon.frequenciesFor(words, language)
     override fun frequencyLookupSnapshot() = lexicon.frequencyLookupSnapshot()
     override fun clear() {

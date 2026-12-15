@@ -1542,9 +1542,11 @@ operation intact. Exceptions and accepted keys are never replayed.
 For synthesized Delete and Enter gestures, the adapter rechecks the connection
 after key down. Unbinding stops the gesture before key up.
 
-Dictionary replacement selections now resolve their opaque ID against current
-active edits on the existing personalization worker and learn into the encrypted
-lexicon. Their displayed frequency uses the maximum of the public weight and
+Dictionary replacement selections bind the original entry, displayed text and
+replacement reading in a transient ID. The personalization worker resolves the
+active edit and verifies the same text and reading before learning into the
+encrypted lexicon. A weight-only edit preserves the selection.
+Their displayed frequency uses the maximum of the public weight and
 learned word frequency. Public dictionary weights and persisted formats do not
 change.
 

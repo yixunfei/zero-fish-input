@@ -1527,6 +1527,10 @@ checked before private reads and opening public originals; retained overrides
 stay manageable even if their upstream original disappears after redownload.
 Malformed, truncated, duplicate, oversized or unauthenticated edit data fails closed.
 
+A queued selection can outlive a change to a replacement under the same original
+dictionary key. The worker discards the selection if the current display text or
+reading differs. The selection ID stays in memory and must never be logged.
+
 Management worker exceptions and executor rejection produce localized,
 content-free failure states rather than empty lists or raw exception strings.
 The reload action reads the list only: uncertain writes, deletes, imports and

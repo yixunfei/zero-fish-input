@@ -151,6 +151,37 @@ class DictionaryPersonalizationStoreTest {
         assertEquals(3, lexicon.frequenciesFor(listOf("测试"), InputLanguage.CHINESE)["测试"])
     }
 
+    @Test fun queuedSelectionCannotLearnAChangedReplacementOrReading() {
+        val disk = MemoryStore()
+        val lexicon = UserLexiconRepository(disk)
+        val edits = DictionaryEditRepository(MemoryStore())
+        val original = DictionaryWord("原词", "yuan ci", 1)
+        val chosen = DictionaryWord("重新", "chong xin", 2)
+        val edit = DictionaryEdit("ice_fixture", original, chosen)
+        edits.save(edit)
+        val delegate = DictionaryPersonalizationStore(lexicon, edits, { setOf("ice_fixture") }, { ChineseInputOptions() })
+        val worker = QueuedPersonalizationStoreTest.TestExecutorService()
+        QueuedPersonalizationStore(delegate, { current -> delegate.prepare(); lexicon.warmUp(current) }, worker).use { queue ->
+            edits.onPublished = queue::invalidatePreparedData
+            fun selectThenEdit(replacement: DictionaryWord) {
+                val selected = delegate.suggestionsFor("chongxin", InputLanguage.CHINESE, 8).single()
+                queue.recordUse(selected.id, true)
+                edits.save(edit.copy(replacement = replacement))
+                while (worker.hasTasks()) worker.runNext()
+            }
+            selectThenEdit(chosen.copy(text = "重心"))
+            assertNull(disk.read())
+            edits.save(edit)
+            selectThenEdit(chosen.copy(reading = "zhong xin"))
+            assertNull(disk.read())
+            edits.save(edit)
+            selectThenEdit(chosen.copy(weight = 3))
+            val learned = UserLexiconRepository(disk).list().single()
+            assertTrue(learned.value == chosen.text && learned.shortcut == "chongxin")
+            assertEquals(1, learned.frequency)
+        }
+    }
+
     @Test fun disabledOrRemovedReplacementDoesNotLearnFromOldSelectionId() {
         val lexicon = UserLexiconRepository(MemoryStore())
         val edits = DictionaryEditRepository(MemoryStore())

@@ -2,18 +2,49 @@ package dev.zeroinput.ime
 
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.dictionary.importer.RimeTextDictionaryParser
+import dev.zeroinput.ime.personalization.DictionaryPersonalizationStore
 import dev.zeroinput.languagepack.BuiltInDictionaryStore
 import dev.zeroinput.languagepack.PublicDictionaryStore
 import dev.zeroinput.security.EncryptedFileStore
 import dev.zeroinput.userdata.DictionaryEdit
 import dev.zeroinput.userdata.DictionaryEditRepository
 import dev.zeroinput.userdata.DictionaryWord
+import dev.zeroinput.userdata.UserLexiconRepository
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 
 class DictionaryManagementPlatformTest {
+    @Test fun oldSelectionCannotIncrementTheNewReadingOfAnEncryptedOverride() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "selection-").toFile()
+        val isolated = object : ContextWrapper(context) { override fun getNoBackupFilesDir() = root }
+        val edits = DictionaryEditRepository(EncryptedFileStore(isolated, "edit.bin", "zeroinput.test.selection-edits"))
+        val disk = EncryptedFileStore(isolated, "terms.bin", "zeroinput.test.selection-terms")
+        val store = DictionaryPersonalizationStore(UserLexiconRepository(disk), edits,
+            { setOf("fixture") }, { ChineseInputOptions() })
+        val original = DictionaryWord("原词", "yuan ci", 1)
+        val word = DictionaryWord("重", "chong", 1)
+        try {
+            edits.save(DictionaryEdit("fixture", original, word))
+            val old = store.suggestionsFor("chong", InputLanguage.CHINESE, 8).single()
+            edits.save(DictionaryEdit("fixture", original, word.copy(reading = "zhong")))
+            store.recordUse(old.id, true)
+            assertTrue(UserLexiconRepository(disk).list().isEmpty())
+            val fresh = store.suggestionsFor("zhong", InputLanguage.CHINESE, 8).single()
+            store.recordUse(fresh.id, true)
+            val term = UserLexiconRepository(disk).list().single()
+            assertTrue(term.shortcut == "zhong" && term.value == fresh.text && term.frequency == 1)
+        } finally {
+            try { edits.clear() } finally {
+                try { disk.delete(deleteKey = true) } finally { root.deleteRecursively() }
+            }
+        }
+    }
+
     @Test fun builtInDeletionKeepsBaseCharactersAndRestoresOfflineWhileDownloadsRetainEditsAndDisabledState() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "dictionary-management-test")
