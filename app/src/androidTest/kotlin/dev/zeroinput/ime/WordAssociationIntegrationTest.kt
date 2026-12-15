@@ -178,7 +178,7 @@ class WordAssociationIntegrationTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("input_type", InputType.TYPE_CLASS_TEXT)
                 .putExtra("ime_options", EditorInfo.IME_ACTION_DONE)) as InputFixtureActivity
             activity = editor
-            await { panelOrNull() != null }
+            awaitKeyboard(editor)
             onMain {
                 // Opt this public fixture into the normal-editor context policy.
                 editor.editor.imeOptions = EditorInfo.IME_ACTION_DONE
@@ -212,6 +212,27 @@ class WordAssociationIntegrationTest {
         }
     }
 
+    private fun awaitKeyboard(activity: InputFixtureActivity) {
+        val field = activity.editor
+        val manager = activity.getSystemService(InputMethodManager::class.java)
+        // Instrumentation restarts the selected IME's own process. Its initial
+        // show request can precede the system reconnecting that service.
+        var requests = 0
+        var nextRequest = 0L
+        await {
+            if (!field.hasWindowFocus() || !field.hasFocus()) return@await false
+            if (panelOrNull() != null && manager.isActive(field)) return@await true
+            val now = SystemClock.uptimeMillis()
+            if (requests < 3 && now >= nextRequest) {
+                requests++
+                nextRequest = now + 3_000
+                manager.restartInput(field)
+                manager.showSoftInput(field, 0)
+            }
+            false
+        }
+    }
+
     private fun type(value: String) = onMain {
         value.forEach { panel().onKeyboardAction(KeyboardAction.Text(it.toString())) }
     }
@@ -219,7 +240,7 @@ class WordAssociationIntegrationTest {
         try {
             await { value in words() }
         } catch (failure: AssertionError) {
-            throw AssertionError("Missing candidate '$value'", failure)
+            throw AssertionError("Expected association did not appear", failure)
         }
         onMain { candidates().first { it.text.toString() == value }.performClick() }
     }
@@ -243,8 +264,7 @@ class WordAssociationIntegrationTest {
         onMain {
             val view = panelOrNull()
             if (view != null) {
-                diagnostics = "words=${words()} engine=${view.renderedEngineStatus} " +
-                    "text=${runCatching { view.rootView?.findFocus()?.toString() }.getOrNull()}"
+                diagnostics = "candidates=${candidates().size} engine=${view.renderedEngineStatus}"
             }
         }
         fail("Association fixture did not reach expected state: $diagnostics")
