@@ -494,6 +494,19 @@ class InputSessionController(
     /** Backwards-compatible name for callers interested specifically in packs. */
     fun reloadLanguagePackIfIdle(): Boolean = reloadEngineIfIdle()
 
+    /** Check before revoking editor work. The actual handoff rechecks this and the prepared context. */
+    fun canAdoptPreparedEngine(): Boolean {
+        if (evaluatedFor == null || !privacy.suggestionsAllowed || pendingCommit != null) return false
+        val snapshot = state.snapshot
+        if (!snapshot.isComposing) return true
+        // Selected segments, cursor edits and package engines carry state that raw pinyin cannot restore.
+        val input = snapshot.rawInput
+        return language == InputLanguage.CHINESE && languagePackKey == null &&
+            state.engineDescriptor?.isFallback == true && engine is CompositionEditingEngine &&
+            !snapshot.canUndoSelection && snapshot.selection?.isAtEnd(input) != false &&
+            input.length in 1..MAX_PINYIN_LENGTH && ChinesePreeditCode.accepts(input)
+    }
+
     /**
      * Installs an engine that was prepared for this exact editor context.
      * Sensitive/session changes reject the result and close it, preventing
@@ -503,12 +516,12 @@ class InputSessionController(
      * The caller retains no ownership after this method returns.
      */
     fun adoptPreparedEngine(prepared: PreparedInputEngine): Boolean {
-        if (evaluatedFor == null || pendingCommit != null || !matches(prepared)) {
+        if (!canAdoptPreparedEngine() || !matches(prepared)) {
             prepared.close()
             return false
         }
         val previous = state.snapshot
-        if (previous.isComposing) return adoptPreparedComposition(prepared, previous)
+        if (previous.isComposing) return adoptPreparedComposition(prepared, previous.rawInput)
         val candidate = prepared.takeEngine()
         if (candidate == null) return false
         closeEngine()
@@ -519,21 +532,7 @@ class InputSessionController(
         return true
     }
 
-    /**
-     * Transfers only a plain fallback pinyin pre-edit. Selected segments and
-     * package engines can carry engine-specific state, so retaining the
-     * existing engine is safer than attempting a lossy migration.
-     */
-    private fun adoptPreparedComposition(
-        prepared: PreparedInputEngine,
-        previous: EngineSnapshot,
-    ): Boolean {
-        val current = engine
-        val input = previous.rawInput
-        if (!canRestorePreparedComposition(current, input, previous)) {
-            prepared.close()
-            return false
-        }
+    private fun adoptPreparedComposition(prepared: PreparedInputEngine, input: String): Boolean {
         val candidate = prepared.takeEngine() ?: return false
         val restored = try {
             recoverableEngine { (candidate as? CompositionEditingEngine)?.restoreComposition(input) }.getOrNull()
@@ -553,19 +552,6 @@ class InputSessionController(
         apply(requireNotNull(restored))
         return true
     }
-
-    private fun canRestorePreparedComposition(
-        current: InputEngine?,
-        input: String,
-        snapshot: EngineSnapshot,
-    ): Boolean = language == InputLanguage.CHINESE &&
-        languagePackKey == null &&
-        current?.descriptor?.isFallback == true &&
-        current is CompositionEditingEngine &&
-        !snapshot.canUndoSelection &&
-        (snapshot.selection?.isAtEnd(input) != false) &&
-        input.length in 1..MAX_PINYIN_LENGTH &&
-        ChinesePreeditCode.accepts(input)
 
     private fun isRestoredComposition(update: EngineUpdate?, input: String): Boolean =
         update != null && update.consumed && update.committedText.isEmpty() &&

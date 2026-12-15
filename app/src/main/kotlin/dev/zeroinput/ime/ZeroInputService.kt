@@ -344,7 +344,10 @@ class ZeroInputService : InputMethodService() {
             matches = { activeSession?.matchesWarmup(it, sessionChineseOptions, nativeRetryRequested) == true },
             canAdopt = {
                 sessionChineseOptions == configuredChineseOptions && inputView?.isTextStegoOpen != true &&
-                    activeSession?.connectionBinding?.resolve(currentInputConnection) != null
+                    activeSession?.let { session ->
+                        session.connectionBinding.resolve(currentInputConnection) != null &&
+                            session.controller.canAdoptPreparedEngine()
+                    } == true
             },
             beforeAdoption = {
                 // Engine replacement revokes writes, while unused consents still require a fresh tap.

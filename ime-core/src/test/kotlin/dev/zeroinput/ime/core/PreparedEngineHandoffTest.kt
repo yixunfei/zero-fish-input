@@ -4,6 +4,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.CompositionEditingEngine
+import dev.zeroinput.engine.api.CompositionSelection
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.EngineKey
@@ -51,6 +52,7 @@ class PreparedEngineHandoffTest {
         val native = HandoffEngine("native")
         val prepared = prepared(controller, native)
 
+        assertTrue(controller.canAdoptPreparedEngine())
         assertTrue(controller.adoptPreparedEngine(prepared))
         assertTrue(fallback.closed)
         assertFalse(native.closed)
@@ -86,6 +88,28 @@ class PreparedEngineHandoffTest {
     }
 
     @Test
+    fun `moving the caret away from the end prevents handoff before the editor is disturbed`() {
+        for (selection in listOf(CompositionSelection(1), CompositionSelection(0, 2))) {
+            val connection = ComposingConnection()
+            val fallback = HandoffEngine("fallback", fallback = true, selection = selection)
+            controller(connection, fallback).use { input ->
+                input.start(textEditor(), InputLanguage.CHINESE, PrivacyConfiguration())
+                assertTrue(input.canAdoptPreparedEngine())
+                input.handle(InputCommand.Text("ni"))
+                assertFalse(input.canAdoptPreparedEngine())
+                val replacement = HandoffEngine("native")
+                assertFalse(input.adoptPreparedEngine(prepared(input, replacement)))
+                assertTrue(replacement.closed)
+                assertFalse(fallback.closed)
+                assertEquals(selection, input.state.snapshot.selection)
+                assertTrue(connection.commits.isEmpty())
+                input.reset()
+                assertTrue(input.canAdoptPreparedEngine())
+            }
+        }
+    }
+
+    @Test
     fun `selected fallback segments are not handed to a new engine`() {
         val connection = ComposingConnection()
         val fallback = HandoffEngine("fallback", fallback = true, selected = true)
@@ -95,6 +119,7 @@ class PreparedEngineHandoffTest {
 
         val native = HandoffEngine("native")
 
+        assertFalse(controller.canAdoptPreparedEngine())
         assertFalse(controller.adoptPreparedEngine(prepared(controller, native)))
         assertTrue(native.closed)
         assertFalse(fallback.closed)
@@ -119,6 +144,7 @@ class PreparedEngineHandoffTest {
         fallback: Boolean = false,
         private val restoreConsumed: Boolean = true,
         private val selected: Boolean = false,
+        private val selection: CompositionSelection? = null,
     ) : InputEngine, CompositionEditingEngine {
         private var current = EngineSnapshot.Empty
         var closed = false
@@ -169,6 +195,7 @@ class PreparedEngineHandoffTest {
                 composition = input,
                 candidates = if (input == "nihao") listOf(Candidate("native:0", "你好")) else emptyList(),
                 canUndoSelection = selected,
+                selection = selection,
             )
             return EngineUpdate(current)
         }

@@ -20,6 +20,18 @@ import java.util.concurrent.FutureTask
 
 @RunWith(AndroidJUnit4::class)
 class EnglishLiteralInputTest {
+    @Test fun engineHandoffWaitsForTheOriginalSpellingToReachTheEditor() = withEditor(rejectFirst = true) { input, editor, _ ->
+        assertTrue(input.canAdoptPreparedEngine())
+        input.type("Hel")
+        assertFalse(input.canAdoptPreparedEngine())
+        input.handle(InputCommand.Space)
+        assertEquals(CommitTextResult.REJECTED, input.state.commitFailure)
+        assertFalse(input.canAdoptPreparedEngine())
+        input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
+        assertTrue(editor.text.toString() == "Hel ")
+        assertTrue(input.canAdoptPreparedEngine())
+    }
+
     @Test fun frequencyRefreshKeepsTheOriginalSpellingAheadOfCompletions() = withEditor { input, editor, store ->
         input.type("Hel")
         val original = input.state.snapshot.candidates.first().id

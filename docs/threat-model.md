@@ -591,7 +591,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 
 - Chinese preferences are immutable snapshots included in warm-up identity.
   Changing options invalidates old preparation results and authenticated actions.
-  Adopting a prepared engine cancels queued editor writes before ownership changes.
+  The IME checks whether the current composition can transfer before cancelling
+  pending interactions. If that check fails, the IME closes the incoming
+  engine without interrupting dictation. Otherwise it cancels queued
+  editor writes and rechecks eligibility before attempting the handoff.
   An unused paste consent has no engine state and still requires a fresh user tap;
   neither engine adoption nor an idle native-session release can trigger a paste.
   Non-private settings wait for the current composition to finish; privacy

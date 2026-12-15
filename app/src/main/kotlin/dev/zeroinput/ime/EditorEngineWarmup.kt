@@ -49,8 +49,8 @@ internal class EditorEngineWarmup(
                 return false
             }
         }
-        // A pack cannot transfer its preedit. Keep the current word and retry once it ends.
-        if (state.languagePackKey != null && state.snapshot.isComposing && (installed != null || retryWhenIdle)) {
+        // A rejected restoration must not create and discard another engine on every key.
+        if (state.snapshot.isComposing && (retryWhenIdle || state.languagePackKey != null || !canAdopt())) {
             retryWhenIdle = true
             return false
         }

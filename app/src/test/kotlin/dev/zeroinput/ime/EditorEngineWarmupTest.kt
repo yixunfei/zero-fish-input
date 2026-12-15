@@ -66,6 +66,63 @@ class EditorEngineWarmupTest {
         assertTrue(needsRequest())
     }
 
+    @Test fun deferredEnglishHandoffDoesNotRestartTheWorkerOnEveryLetter() = withFixture {
+        current = current.copy(language = InputLanguage.ENGLISH)
+        start()
+        worker.runNext()
+        val word = InputSessionState(language = current.language, privacy = current.privacy,
+            snapshot = EngineSnapshot("h", "h"), engineDescriptor = engines.single().descriptor)
+        var invalidations = 0
+        before = { invalidations++ }
+        // The first letter arrived after preparation but before the main-thread delivery.
+        transferable = false
+        main.removeFirst().run()
+        assertTrue(owner.retryWhenIdle)
+        assertEquals(1, engines.single().closes)
+        assertEquals(0, invalidations)
+
+        repeat(20) { index ->
+            val typed = "h" + "e".repeat(index)
+            val state = word.copy(snapshot = EngineSnapshot(typed, typed))
+            if (owner.needsRequest(state, force = index % 2 == 0)) {
+                owner.request(current)
+                finish()
+            }
+        }
+        assertEquals(1, engines.size)
+        assertEquals(0, invalidations)
+        transferable = true
+        start()
+        finish()
+        assertEquals(2, engines.size)
+        assertEquals(1, invalidations)
+        assertFalse(owner.retryWhenIdle)
+        assertFalse(needsRequest())
+    }
+
+    @Test fun nontransferableCompositionDefersEvenBeforeTheFirstRequest() = withFixture {
+        val composing = InputSessionState(privacy = current.privacy,
+            snapshot = EngineSnapshot("ni", "ni", canUndoSelection = true))
+        transferable = false
+        assertFalse(owner.needsRequest(composing, force = true))
+        assertTrue(owner.retryWhenIdle)
+        transferable = true
+        start()
+        finish()
+        assertEquals(InputEngineStatus.READY, status())
+    }
+
+    @Test fun failedRestorationWaitsForIdleButPlainPinyinCanStillStartPreparation() = withFixture {
+        val composing = InputSessionState(privacy = current.privacy, snapshot = EngineSnapshot("ni", "ni"))
+        assertTrue(owner.needsRequest(composing, force = false))
+        accept = false
+        owner.request(current)
+        finish()
+        assertTrue(owner.retryWhenIdle)
+        assertFalse(owner.needsRequest(composing, force = true))
+        assertTrue(needsRequest())
+    }
+
     @Test fun replacementPackWaitsForTheCurrentWordAndDoesNotStartWorkOnEveryKey() = withFixture {
         current = current.copy(languagePackKey = "fixture@1", languagePackRevision = 1)
         start()
@@ -234,6 +291,7 @@ class EditorEngineWarmupTest {
         val renders = mutableListOf<Boolean>()
         var current = EngineWarmupRequest(1, InputLanguage.CHINESE, null, null, InputSessionState().privacy)
         var connected = true
+        var transferable = true
         var rejectPost = false
         var prepare: () -> Unit = {}
         var accept = true
@@ -248,7 +306,7 @@ class EditorEngineWarmupTest {
         val owner = EditorEngineWarmup(
             worker, prepare = { prepare(); TrackingEngine().also(engines::add) },
             post = { if (!rejectPost) main.addLast(it); !rejectPost }, removePosted = { main.remove(it) },
-            matches = { it == current }, canAdopt = { connected }, beforeAdoption = { before() },
+            matches = { it == current }, canAdopt = { connected && transferable }, beforeAdoption = { before() },
             adopt = { adoptions++; during(); accept }, render = { renders.add(it) },
         )
         fun needsRequest(force: Boolean = false) = owner.needsRequest(state, force)
