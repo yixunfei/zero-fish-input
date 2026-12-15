@@ -10,10 +10,11 @@ internal class EditorSelectionState(start: Int, end: Int) {
     private var predicted = Selection(start, end)
     private var observed = predicted
     private var reported = observed
-    // Losing the cursor prediction does not prove that the host removed a selection.
-    // Retain only this guard across unknown(), never the old range or read authority.
+    // Losing the cursor prediction does not prove the host removed a selection or span.
+    // Keep only these guards across unknown(), never the old ranges or read authority.
     var mayHaveSelection = start >= 0 && end >= 0 && start != end
         private set
+    private var mayHaveComposition = false
     // A host-reported span locates a replacement but does not grant permission to erase it.
     private var ownsPreedit = false
     private val pending = ArrayDeque<Selection>()
@@ -43,7 +44,12 @@ internal class EditorSelectionState(start: Int, end: Int) {
         previousStart: Int = -1, previousEnd: Int = -1): CursorUpdate {
         val next = Selection(start, end, composingStart, composingEnd)
         val update = updateCursor(next, previousStart, previousEnd)
-        if (update != CursorUpdate.IGNORED && start >= 0 && end >= 0) mayHaveSelection = start != end
+        if (update != CursorUpdate.IGNORED) {
+            val knownSelection = start >= 0 && end >= 0
+            if (knownSelection) mayHaveSelection = start != end
+            if (composingStart != -1 || composingEnd != -1) mayHaveComposition = true
+            else if (knownSelection) mayHaveComposition = false
+        }
         // A remote editor may reset after rejecting an edit. Its continuous reported chain
         // still matters even if the speculative cursor ignores a delayed update. A new
         // accepted anchor can start a chain, but cannot itself prove a missing transition.
@@ -142,6 +148,14 @@ internal class EditorSelectionState(start: Int, end: Int) {
     }
 
     fun selectedLength(): Int? = acknowledgedSelection()?.let { kotlin.math.abs(it.end - it.start) }
+
+    fun requiresHostBackspace(): Boolean {
+        val range = acknowledgedSelection() ?: return mayHaveSelection || mayHaveComposition
+        // Empty commit replaces the composing region. Surrounding deletion can start
+        // before that region, even when the cursor lies outside it.
+        return mayHaveComposition && (range.composingStart != minOf(range.start, range.end) ||
+            range.composingEnd != maxOf(range.start, range.end))
+    }
 
     fun acknowledgedCursor(): Int? = observed.start.takeIf {
         pending.isEmpty() && observed == predicted && it >= 0 && it == observed.end

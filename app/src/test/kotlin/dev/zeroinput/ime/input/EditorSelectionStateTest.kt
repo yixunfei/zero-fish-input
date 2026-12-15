@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun `only a current cursor report can retire the composing deletion guard`() {
+        val state = EditorSelectionState(5, 5)
+        state.updated(5, 5, 1, 3, 5, 5)
+        assertTrue(state.requiresHostBackspace())
+        assertEquals(CursorUpdate.IGNORED, state.updated(5, 5, previousStart = 9, previousEnd = 9))
+        assertTrue(state.requiresHostBackspace())
+        state.unknown()
+        state.updated(-1, -1)
+        assertTrue(state.requiresHostBackspace())
+        state.updated(4, 4)
+        assertFalse(state.requiresHostBackspace())
+        assertEquals(CursorUpdate.IGNORED, state.updated(4, 4, 1, 3, 9, 9))
+        assertFalse(state.requiresHostBackspace())
+    }
+
     @Test fun `a delayed composition near the offset limit cannot authorize a wrapped replacement`() {
         val state = EditorSelectionState(-1, -1)
         state.replaced(1, composing = true)

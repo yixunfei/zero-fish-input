@@ -11,6 +11,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class EditorLabelDeletionTest {
+    @Test fun conflictingCompositionCannotAuthorizeDirectDeletionEvenIfTheKeyIsRejected() {
+        for ((start, end) in listOf(1 to 3, -1 to 3, 1 to -1, 3 to 1, 2 to 2)) {
+            val input = Fixture("abc", accepted = false)
+            val adapter = AndroidEditorConnection(5, 5) { input }
+            adapter.updateSelection(5, 5, start, end, 5, 5)
+            repeat(2) { adapter.deleteBeforeCursor() }
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_DOWN), input.keys)
+            assertEquals(0, input.reads)
+            assertTrue(input.deletes.isEmpty())
+            adapter.updateSelection(5, 5)
+            adapter.deleteBeforeCursor()
+            assertEquals(listOf(1), input.deletes)
+        }
+    }
+
+    @Test fun selectionAndCompositionMustMatchExactlyForEmptyReplacement() {
+        for ((start, end) in listOf(4 to 6, 6 to 4)) {
+            for (span in listOf(1 to 3, 4 to 5, 3 to 6, 4 to 6)) {
+                val input = Fixture("abc")
+                val adapter = AndroidEditorConnection(start, end) { input }
+                adapter.updateSelection(start, end, span.first, span.second, start, end)
+                adapter.deleteBeforeCursor()
+                val matches = span == (4 to 6)
+                assertEquals(if (matches) 1 else 0, input.commits)
+                assertEquals(if (matches) emptyList() else listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), input.keys)
+                assertTrue(input.deletes.isEmpty())
+                assertEquals(0, input.reads)
+            }
+        }
+    }
+
     @Test fun clippedJoinerCannotAuthorizeDeletingOnlyTheLastPartOfAnEmoji() {
         for (suffix in listOf("\u200D🚀", "\uDC69\u200D🚀", "🏿\u200D🚀", "\uFE0F\u200D🔥", "\u200D👩‍👧")) {
             for (cursor in listOf(-1, suffix.length + 3)) {
@@ -150,7 +181,15 @@ class EditorLabelDeletionTest {
         private val throws: Boolean = false) : InputConnectionWrapper(null, false) {
         val keys = mutableListOf<Int>()
         val deletes = mutableListOf<Int>()
+        var reads = 0
+        var commits = 0
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            assertEquals("", text)
+            commits++
+            return true
+        }
         override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
+            reads++
             assertEquals(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT, n)
             return text
         }

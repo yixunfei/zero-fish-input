@@ -321,12 +321,11 @@ class AndroidEditorConnection(
     override fun deleteWithoutReading() = dispatchKey(KeyEvent.KEYCODE_DEL)
 
     override fun deleteBeforeCursor() {
-        val selected = selection.acknowledgedSelection()
-        if (selected == null && selection.mayHaveSelection) {
-            // An earlier replacement may still be pending. Only the host knows the current range.
+        if (selection.requiresHostBackspace()) {
             dispatchKey(KeyEvent.KEYCODE_DEL)
             return
         }
+        val selected = selection.acknowledgedSelection()
         val connection = current()
         val cursor = selection.acknowledgedCursor()
         // Keep the cursor prediction until dispatch so an unchanged notification during the

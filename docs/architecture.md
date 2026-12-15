@@ -1650,8 +1650,16 @@ a clipped emoji sequence leaves a joiner immediately before the proposed
 boundary with no visible base. A complete character after that sequence
 remains eligible for direct deletion.
 
-Backspace replaces an acknowledged selection with empty text. The adapter
-withdraws the range before dispatch. If both the replacement and the fallback
+Backspace replaces an acknowledged selection with empty text when no composing
+region is reported or the region exactly matches that selection in either
+direction. Otherwise the composing region can redirect either a replacement
+or a surrounding-text deletion away from the selection or cursor. With a
+conflicting or malformed region the adapter sends one Delete gesture without
+reading text or retrying by length. Only a current, valid selection report
+can release this protection.
+
+Before replacing a selection, the adapter withdraws the range. If both
+the replacement and the fallback
 Delete key are explicitly rejected and the edit is still current, the next
 press can target the same selection. When a replacement is unconfirmed, the
 host may still have selected text. Until a valid selection update arrives,

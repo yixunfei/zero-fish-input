@@ -15,6 +15,33 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun backspaceTargetsTheSelectionInsteadOfADifferentComposingRegion() = onMain {
+        for ((start, end) in listOf(4 to 6, 6 to 4, 2 to 4, 4 to 2, 1 to 3, 3 to 1)) {
+            val expected = "aBCdefg".removeRange(minOf(start, end), maxOf(start, end))
+            checkComposingBackspace(start, end, expected)
+        }
+    }
+
+    @Test fun backspaceTargetsTheCursorInsteadOfTheStartOfAComposingRegion() = onMain {
+        checkComposingBackspace(6, 6, "aBCdeg")
+        checkComposingBackspace(2, 2, "aCdefg")
+    }
+
+    private fun checkComposingBackspace(start: Int, end: Int, expected: String) {
+        val editor = editor("aBCdefg")
+        editor.setSelection(start, end)
+        val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+            override fun sendKeyEvent(event: KeyEvent) = editor.dispatchKeyEvent(event)
+        }
+        assertTrue(connection.setComposingRegion(1, 3))
+        val adapter = AndroidEditorConnection(start, end) { connection }
+        adapter.updateSelection(start, end, 1, 3, start, end)
+        adapter.deleteBeforeCursor()
+        assertTrue("Backspace changed unrelated text", editor.text.toString() == expected)
+        assertEquals(if (start == end) start - 1 else minOf(start, end), editor.selectionStart)
+        assertEquals(editor.selectionStart, editor.selectionEnd)
+    }
+
     @Test fun pairReplacesTheReportedComposingRegionAndKeepsTypingInside() = onMain {
         for (cursor in listOf(0, 3, 5, 7)) {
             val editor = editor("abXYZcd")
