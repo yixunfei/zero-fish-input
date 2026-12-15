@@ -116,7 +116,7 @@ class PublicInputBenchmarkTest {
                 assertEquals(1, accepted)
             }
         } finally {
-            terms().forEach { check(graph.userLexicon.remove(it.id)) }
+            terms().forEach { check(graph.userLexicon.remove(it)) }
             onMain { settings.learningEnabled = prior.learningEnabled; settings.incognitoMode = prior.incognitoMode }
         }
     }

@@ -1496,6 +1496,11 @@ phrase/expression bindings reject stale clicks. The public association scene
 fixtures and before reports contain synthetic public samples only and remain in
 test resources. No personal format, permission or network boundary is extended.
 
+An open phrase dialog can outlive an edit or a learning update to the same ID.
+The repository compares the displayed row with the current row while holding
+the write lock. A stale edit cannot restore an older weight, and an earlier
+deletion confirmation cannot remove a changed phrase. Reload performs no write.
+
 Redownload retains encrypted edits and enabled state. Bundled restore uses verified
 APK data; remote replacement requires the locked archive hash before selecting one
 bounded data entry. Archive paths never become output paths. Download cancellation,

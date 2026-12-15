@@ -782,6 +782,11 @@ updates, and removes the ciphertext and dedicated key after any in-flight write.
 If deletion fails, the repository remains unavailable until deletion is retried.
 The IME continues to access only `QueuedPersonalizationStore` memory snapshots.
 
+The phrase editor and delete dialog pass the immutable row from the displayed
+page. Under the same repository lock, a mutation must still match that entire
+row, including frequency and recency. Changes to other rows do not invalidate
+the operation. A conflict clears outdated rows and offers a read-only reload.
+
 Within each language, `ShortcutIndex` groups the sorted shortcuts into blocks
 of 32. Each block refers to its highest-ranked term by frequency, recency and
 ID and records the shortest original shortcut length. A prefix lookup starts

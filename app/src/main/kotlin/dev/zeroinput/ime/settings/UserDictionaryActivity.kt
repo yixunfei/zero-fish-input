@@ -294,7 +294,7 @@ class UserDictionaryActivity : AppCompatActivity() {
             graph.personalization.invalidatePendingWrites()
             runOperation({ current ->
                 if (term == null) graph.userLexicon.addPhrase(edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
-                else graph.userLexicon.updatePhrase(term.id, edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
+                else graph.userLexicon.updatePhrase(term, edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
             }) {
                 dialog.dismiss()
                 onDictionaryChanged()
@@ -322,7 +322,9 @@ class UserDictionaryActivity : AppCompatActivity() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
                 graph.personalization.invalidatePendingWrites()
-                runOperation({ current -> graph.userLexicon.remove(term.id, expected, current) }) { onDictionaryChanged() }
+                runOperation({ current -> graph.userLexicon.remove(term, expected, current) }) { removed ->
+                    if (removed) onDictionaryChanged() else showFailure(UserDictionaryException(UserDictionaryFailure.ENTRY_CHANGED))
+                }
             }
             .create()
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -388,14 +390,20 @@ class UserDictionaryActivity : AppCompatActivity() {
             showMessage(R.string.user_dictionary_export_uncertain)
             return
         }
-        val resource = when ((error as? UserDictionaryException)?.failure) {
+        val failure = (error as? UserDictionaryException)?.failure
+        val resource = when (failure) {
+            UserDictionaryFailure.ENTRY_CHANGED -> R.string.user_dictionary_entry_changed
             UserDictionaryFailure.CAPACITY_EXCEEDED -> R.string.user_dictionary_full
             UserDictionaryFailure.IMPORT_TOO_LARGE -> R.string.user_dictionary_too_large
             UserDictionaryFailure.INVALID_FORMAT -> R.string.user_dictionary_invalid
             UserDictionaryFailure.WRITE_FAILED -> R.string.user_dictionary_write_failed
             null -> if (loadingList) R.string.management_load_failed else R.string.management_operation_failed
         }
-        if (loadingList) { adapter.submit(emptyList()); hasMore = false; updatePaging() }
+        if (loadingList || failure == UserDictionaryFailure.ENTRY_CHANGED) {
+            adapter.submit(emptyList())
+            hasMore = false
+            updatePaging()
+        }
         searchPending = false
         status.failure(resource) { refresh() }
         showMessage(resource)

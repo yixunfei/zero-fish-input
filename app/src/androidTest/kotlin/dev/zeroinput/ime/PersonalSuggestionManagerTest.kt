@@ -121,10 +121,10 @@ class PersonalSuggestionManagerTest {
             for (query in listOf("ceshi", "ce shi", "cs")) {
                 assertTrue(repository.search(query).any { it.id == term.id })
             }
-            repository.updatePhrase(term.id, "zz-personal-search-fixture", "测试", InputLanguage.CHINESE, 6)
+            repository.updatePhrase(term, "zz-personal-search-fixture", "测试", InputLanguage.CHINESE, 6)
             assertEquals(6, repository.search("ceshi").first { it.id == term.id }.frequency)
         } finally {
-            repository.remove(term.id)
+            repository.search(term.shortcut).singleOrNull { it.id == term.id }?.let { repository.remove(it) }
             application.graph.personalization.invalidatePendingWrites()
         }
     }

@@ -235,7 +235,7 @@ class UserLexiconBoundaryTest {
         store.failWrite = true
         val operations = listOf<() -> Unit>(
             { repository.addPhrase("extra", "extra", InputLanguage.ENGLISH) },
-            { repository.remove(original.single().id) },
+            { repository.remove(original.single()) },
             { repository.learn("word0", "word0", InputLanguage.ENGLISH, true) },
             { repository.recordUse(original.single().id, true) },
             { repository.importJson(document(1).replace("word0", "extra").toByteArray(), true) },

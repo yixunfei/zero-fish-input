@@ -147,8 +147,10 @@ class UserLexiconRepository(
             UserTermPage(page.take(limit), page.size > limit)
         }
     }
+
+    /** Compare the displayed row under the write lock, including any newly learned frequency. */
     fun updatePhrase(
-        id: String,
+        displayed: UserTerm,
         shortcut: String,
         value: String,
         language: InputLanguage,
@@ -162,10 +164,10 @@ class UserLexiconRepository(
         return synchronized(lock) {
             ensureCurrent(expected)
             val current = loadTerms().toMutableList()
-            val index = current.indexOfFirst { it.id == id }
-            if (index < 0) throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
+            val index = current.indexOf(displayed)
+            if (index < 0) throw UserDictionaryException(UserDictionaryFailure.ENTRY_CHANGED)
             val duplicate = current.any {
-                it.id != id && it.shortcut.equals(cleanShortcut, ignoreCase = true) &&
+                it.id != displayed.id && it.shortcut.equals(cleanShortcut, ignoreCase = true) &&
                     it.value == cleanValue && it.language == language
             }
             if (duplicate) throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
@@ -236,11 +238,12 @@ class UserLexiconRepository(
         }
     }
 
-    fun remove(id: String, expected: Long = generation(), isCurrent: () -> Boolean = { true }): Boolean {
+    /** Confirmation covers only the displayed version of this row. */
+    fun remove(displayed: UserTerm, expected: Long = generation(), isCurrent: () -> Boolean = { true }): Boolean {
         return synchronized(lock) {
             ensureCurrent(expected)
             val current = loadTerms().toMutableList()
-            val removed = current.removeAll { it.id == id }
+            val removed = current.remove(displayed)
             if (removed) persist(current, expected, isCurrent)
             removed
         }

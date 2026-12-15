@@ -76,10 +76,10 @@ class SettingsProductUxTest {
             }
             val replacement = graph.userLexicon.addPhrase("next", "new public fixture", InputLanguage.ENGLISH)
             assertEquals(replacement, graph.userLexicon.list().single())
-            graph.userLexicon.remove(replacement.id)
+            graph.userLexicon.remove(replacement)
         } finally {
             setLocales(originalLocale)
-            graph.userLexicon.remove(term.id)
+            graph.userLexicon.remove(term)
             graph.expressions.remove(expression.id)
             lexiconFile.delete()
             expressionFile.delete()

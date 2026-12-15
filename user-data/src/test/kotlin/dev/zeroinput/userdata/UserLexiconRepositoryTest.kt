@@ -3,6 +3,7 @@ package dev.zeroinput.userdata
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.security.EncryptedStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -117,10 +118,10 @@ class UserLexiconRepositoryTest {
         val repository = UserLexiconRepository(store)
         val first = repository.addPhrase("cs", "测试", InputLanguage.CHINESE, 3)
         store.failWrite = true
-        assertThrows(IOException::class.java) { repository.updatePhrase(first.id, "cs", "测试", InputLanguage.CHINESE, 9) }
+        assertThrows(IOException::class.java) { repository.updatePhrase(first, "cs", "测试", InputLanguage.CHINESE, 9) }
         assertEquals(3, repository.list().single().frequency)
         store.failWrite = false
-        repository.updatePhrase(first.id, "cs", "测试", InputLanguage.CHINESE, 9)
+        repository.updatePhrase(first, "cs", "测试", InputLanguage.CHINESE, 9)
         assertEquals(9, UserLexiconRepository(store).list().single().frequency)
     }
 
@@ -141,12 +142,53 @@ class UserLexiconRepositoryTest {
         repository.addPhrase("csc", "测试词", InputLanguage.CHINESE, 1)
         assertEquals(1, repository.search("CS", limit = 1).size)
         assertEquals(setOf("测试", "测试词"), repository.search("CS").map { it.value }.toSet())
-        val updated = repository.updatePhrase(first.id, "ceshi", "测试", InputLanguage.CHINESE, 7)
+        val updated = repository.updatePhrase(first, "ceshi", "测试", InputLanguage.CHINESE, 7)
         assertEquals(first.id, updated.id)
         assertEquals(7, repository.search("ceshi").single().frequency)
         assertEquals(listOf("测试词"), repository.search("cs").map { it.value })
-        repository.remove(first.id)
+        repository.remove(updated)
         assertTrue(repository.search("ceshi").isEmpty())
+    }
+
+    @Test fun staleManagementActionsCannotRollBackLearningOrRemoveTheUpdatedEntry() {
+        val store = MemoryStore()
+        val repository = UserLexiconRepository(store)
+        val language = InputLanguage.CHINESE
+        val displayed = repository.addPhrase("cs", "测试", language, 3)
+        repository.warmUp { true }
+        repository.recordUse(displayed.id, true)
+        val latest = repository.search("cs").single()
+        assertEquals(4, latest.frequency)
+        store.failWrite = true
+        val conflict = assertThrows(UserDictionaryException::class.java) {
+            repository.updatePhrase(displayed, "ceshi", "测试", language, 3)
+        }
+        assertEquals(UserDictionaryFailure.ENTRY_CHANGED, conflict.failure)
+        assertFalse(repository.remove(displayed))
+        assertNull(repository.lastWriteFailure())
+        assertTrue(repository.search("cs").single() == latest)
+        assertTrue(UserLexiconRepository(store).list().single() == latest)
+        store.failWrite = false
+        assertTrue(repository.remove(latest))
+        assertTrue(UserLexiconRepository(store).list().isEmpty())
+    }
+
+    @Test fun unrelatedWritesDoNotExpireAnEditButClearingTheDictionaryDoes() {
+        val repository = UserLexiconRepository(MemoryStore(), TrackingExportCipher())
+        val language = InputLanguage.CHINESE
+        val displayed = repository.addPhrase("cs", "测试", language)
+        val generation = repository.generation()
+        val other = repository.addPhrase("cc", "尝尝", language)
+        val edited = repository.updatePhrase(displayed, "ceshi", "测试", language, 5, generation)
+        assertTrue(repository.remove(other, generation))
+        assertEquals(5, edited.frequency)
+        repository.clear()
+        val replacement = repository.addPhrase("ceshi", "测试", language, 5)
+        assertThrows(IllegalStateException::class.java) {
+            repository.updatePhrase(replacement, "cs", "测试", language, 6, generation)
+        }
+        assertThrows(IllegalStateException::class.java) { repository.remove(replacement, generation) }
+        assertEquals(5, repository.list().single().frequency)
     }
 
     @Test fun `management search matches uppercase phrase text by lowercase prefix`() {
@@ -163,15 +205,15 @@ class UserLexiconRepositoryTest {
         val first = repository.addPhrase("cs", "测试", InputLanguage.CHINESE, 3)
         val second = repository.addPhrase("cs", "产生", InputLanguage.CHINESE, 1)
         assertThrows(IllegalArgumentException::class.java) {
-            repository.updatePhrase(first.id, "cs", "测试", InputLanguage.CHINESE, 0)
+            repository.updatePhrase(first, "cs", "测试", InputLanguage.CHINESE, 0)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            repository.updatePhrase(second.id, "cs", "测试", InputLanguage.CHINESE, 5)
+            repository.updatePhrase(second, "cs", "测试", InputLanguage.CHINESE, 5)
         }
         assertEquals(3, repository.search("cs").first { it.id == first.id }.frequency)
         repository.clear()
         assertThrows(IllegalArgumentException::class.java) {
-            repository.updatePhrase(first.id, "cs", "测试", InputLanguage.CHINESE, 5)
+            repository.updatePhrase(first, "cs", "测试", InputLanguage.CHINESE, 5)
         }
         assertTrue(repository.list().isEmpty())
     }

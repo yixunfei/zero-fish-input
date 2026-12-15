@@ -393,9 +393,9 @@ class LocalDraftInputTest {
                 it.language == InputLanguage.ENGLISH && it.shortcut == "th" && it.value == "there"
             }
         }.get(60, TimeUnit.SECONDS)
-        graph.engineExecutor.submit {
+        val fixture = graph.engineExecutor.submit<UserTerm> {
             if (previous == null) graph.userLexicon.addPhrase("th", "there", InputLanguage.ENGLISH, 100)
-            else graph.userLexicon.updatePhrase(previous.id, "th", "there", InputLanguage.ENGLISH, 100)
+            else graph.userLexicon.updatePhrase(previous, "th", "there", InputLanguage.ENGLISH, 100)
         }.get(60, TimeUnit.SECONDS)
         var committed = ""
         var state = InputSessionState()
@@ -418,10 +418,9 @@ class LocalDraftInputTest {
             onMain { draft.close() }
             graph.engineExecutor.submit {
                 if (previous == null) {
-                    graph.userLexicon.list().filter { it.shortcut == "th" && it.value == "there" }
-                        .forEach { graph.userLexicon.remove(it.id) }
+                    graph.userLexicon.remove(fixture)
                 } else {
-                    graph.userLexicon.updatePhrase(previous.id, previous.shortcut, previous.value, previous.language, previous.frequency)
+                    graph.userLexicon.updatePhrase(fixture, previous.shortcut, previous.value, previous.language, previous.frequency)
                 }
                 Unit
             }.get(60, TimeUnit.SECONDS)

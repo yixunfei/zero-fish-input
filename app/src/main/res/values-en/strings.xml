@@ -126,6 +126,7 @@
     <string name="user_dictionary_full">Dictionary capacity reached (20,000 phrases or 5 MiB). Delete some phrases first.</string>
     <string name="user_dictionary_too_large">Import files must be at most 5 MiB</string>
     <string name="user_dictionary_invalid">Invalid phrase data. No changes were made.</string>
+    <string name="user_dictionary_entry_changed">This phrase changed or was removed. No changes were made. Reload the dictionary and check the entry before trying again.</string>
     <string name="user_dictionary_write_failed">Could not save learned phrases. Try again later.</string>
     <string name="user_dictionary_export_warning">This encrypted file contains only Chinese and English phrases, input codes, frequencies and usage times. You can use it to merge entries on this device while ZeroInput’s app data is intact. If you clear personalization data or uninstall the app, the file can no longer restore your phrases, even if it stays on this device. Choose a new, empty file.</string>
     <string name="user_dictionary_import_notice">Import a ZeroInput-encrypted dictionary file (up to 5 MiB) and merge it into this dictionary. Matching language, input code and phrase entries have their frequency and usage time updated. The combined limit is 20,000 phrases. Invalid, undecryptable or oversized imports are cancelled in full.</string>

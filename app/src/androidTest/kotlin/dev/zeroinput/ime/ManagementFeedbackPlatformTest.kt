@@ -109,6 +109,63 @@ class ManagementFeedbackPlatformTest {
         } finally { onMain { activity.finish() }; instrumentation.waitForIdleSync() }
     }
 
+    @Test fun oldEditCannotOverwriteAChangedPhrase() = checkReplacedPhrase(delete = false)
+
+    @Test fun oldConfirmationCannotDeleteAChangedPhrase() = checkReplacedPhrase(delete = true)
+
+    private fun checkReplacedPhrase(delete: Boolean) {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val repository = graph.userLexicon
+        val code = "public-" + java.util.UUID.randomUUID()
+        val term = repository.addPhrase(code, "公开词条", InputLanguage.CHINESE, 3)
+        try {
+            ActivityScenario.launch(UserDictionaryActivity::class.java).use { scenario ->
+                lateinit var root: View
+                scenario.onActivity { activity ->
+                    root = activity.window.decorView
+                    descendants(root).filterIsInstance<EditText>().single().setText(code)
+                }
+                fun row() = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text == term.value }
+                await { row() != null }
+                onMain {
+                    val texts = checkNotNull(row()).parent as View
+                    val target = if (delete) (texts.parent as ViewGroup).getChildAt(1) else texts
+                    assertTrue(target.performClick())
+                }
+                instrumentation.waitForIdleSync()
+                val changed = repository.updatePhrase(term, code, "更新后的词条", InputLanguage.CHINESE, 7)
+                onMain {
+                    val dialog = android.view.inspector.WindowInspector.getGlobalWindowViews().single {
+                        it.findViewById<View>(android.R.id.button1) != null
+                    }
+                    if (!delete) descendants(dialog).filterIsInstance<EditText>()[1].setText("未保存的编辑")
+                    assertTrue(dialog.findViewById<View>(android.R.id.button1).performClick())
+                }
+                await { descendants(root).filterIsInstance<androidx.appcompat.widget.Toolbar>()
+                    .single().menu.getItem(0).isEnabled }
+                assertTrue(repository.search(code).singleOrNull() == changed)
+                onMain {
+                    val reload = root.findViewById<View>(R.id.management_status_retry)
+                    assertTrue(reload.isShown)
+                    assertNull(row())
+                    if (!delete) {
+                        val dialog = android.view.inspector.WindowInspector.getGlobalWindowViews().single {
+                            it.findViewById<View>(android.R.id.button2) != null
+                        }
+                        assertTrue(descendants(dialog).filterIsInstance<EditText>()[1].text.toString() == "未保存的编辑")
+                        dialog.findViewById<View>(android.R.id.button2).performClick()
+                    }
+                    reload.performClick()
+                }
+                await { descendants(root).filterIsInstance<TextView>().any { it.text == changed.value } }
+                assertTrue(repository.search(code).singleOrNull() == changed)
+            }
+        } finally {
+            repository.search(code).singleOrNull { it.id == term.id }?.let { repository.remove(it) }
+            graph.personalization.invalidatePendingWrites()
+        }
+    }
+
     @Test fun stoppedPersonalPageClearsRowsSearchAndUnsavedDraftsBeforeItResumes() {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val code = "zzmanagementpublicfixture"
@@ -152,7 +209,7 @@ class ManagementFeedbackPlatformTest {
                 }
             }
         } finally {
-            graph.userLexicon.remove(term.id)
+            graph.userLexicon.remove(term)
             graph.personalization.invalidatePendingWrites()
         }
     }
