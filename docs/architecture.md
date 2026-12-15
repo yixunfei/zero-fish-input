@@ -398,8 +398,9 @@ eviction, while idle filling stops at eviction within the same composition.
 The horizontal strip yields page loading to the expanded viewport, preventing
 competing edge requests. The editor and AI draft strips each use a separate
 `CandidateScrollView` to own queued page requests. Cancelling gestures
-removes queued requests and stops scrolling in the strips and the expanded
-grid. A fresh touch, accessibility scroll or new snapshot can resume paging.
+removes queued requests and stops scrolling in the strips, reading column
+and expanded grid. Resetting a viewport must leave the first tap available
+for selection. A fresh touch, accessibility scroll or new snapshot can resume paging.
 `CandidateItemView` updates the label, accessibility description, tooltip and
 highlight independently. Rebinding a different candidate or position cancels
 the previous touch even when the displayed text stays the same. The view uses
@@ -991,11 +992,16 @@ segmentation, ranking, abbreviations and fuzzy matching remain in librime.
 `EngineSnapshot.readings` and the optional `ReadingSelectionEngine` port expose
 bounded reading choices without leaking native types. The syllable table is
 generated from the pinned Luna Pinyin data at build time. Choosing a reading
-replaces the first unresolved numeric span through an allowlisted JNI call;
-backspace can undo that choice. Partial candidate selection disables reading
+replaces the matching digits at the start of the first unresolved numeric span
+through an allowlisted JNI call. The replacement reuses a separator at the
+selected syllable boundary. Only readings that fit the 128-character limit
+with their separator are offered. Backspace restores the previous spelling,
+including manual separators. Partial candidate selection disables reading
 replacement so fixed text cannot be overwritten. Reset and close clear history.
 The keyboard binds its shared reading column to the active editor or draft
-snapshot when applying the layout. Leaving a draft restores the latest editor
+snapshot when applying the layout. Changed input or readings stop any fling
+and return the column to the top. Identical refreshes preserve its position.
+Leaving a draft restores the latest editor
 choices. An idle nine-key layout keeps the empty column to avoid moving keys.
 Text editors in English, sensitive editors and engines without the capability keep the full
 keyboard. Number, phone and date/time editors use a literal numeric layout.

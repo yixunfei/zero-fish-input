@@ -10,6 +10,14 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import android.widget.HorizontalScrollView
 import dev.zeroinput.engine.api.PageDirection
 
+// ScrollView and HorizontalScrollView keep flinging after scrollTo. A zero-distance
+// smooth scroll replaces that fling, but can still intercept the next DOWN. The
+// immediate second request aborts the animation within Android's scroll gap.
+internal inline fun stopViewportScroll(smoothScrollBy: (Int, Int) -> Unit) {
+    smoothScrollBy(0, 0)
+    smoothScrollBy(0, 0)
+}
+
 /** Uses native drag/fling; loading extends the content without consuming the gesture. */
 internal class CandidateScrollView(context: Context) : HorizontalScrollView(context) {
     var onPageChanged: (PageDirection) -> Unit = {}
@@ -64,7 +72,7 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
         resetPaging()
         // A trailing UP or layout must not requeue the cancelled request.
         cancelled = true
-        smoothScrollBy(0, 0)
+        stopViewportScroll(::smoothScrollBy)
     }
 
     override fun onDetachedFromWindow() {
@@ -74,9 +82,7 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
 
     fun resetToStart() {
         scrollTo(0, 0)
-        // Replace the previous animation with a stationary scroll at the new origin.
-        // scrollTo alone leaves HorizontalScrollView's private scroller running.
-        smoothScrollBy(0, 0)
+        stopViewportScroll(::smoothScrollBy)
     }
 
     fun checkEdge(direction: PageDirection) {

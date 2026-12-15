@@ -25,6 +25,27 @@ class NineKeyReadingsTest {
         assertNull(readings.replace("6".repeat(129), "ni"))
     }
 
+    @Test fun selectedReadingReusesOnlyTheSeparatorAtItsOwnBoundary() {
+        assertEquals("ni'426", readings.replace("64'426", "ni"))
+        assertEquals("ni'hao'", readings.replace("ni'426'", "hao"))
+        assertEquals("ni'426'", readings.replace("64426'", "ni"))
+        assertEquals("ni'hao'64", readings.replace("ni'42'64", "hao"))
+    }
+
+    @Test fun offeredReadingsFitTheRemainingInputBudgetIncludingTheSeparator() {
+        val full = "64" + "4".repeat(126)
+        assertTrue(readings.choices(full, arrayOf("ni")).isEmpty())
+        assertNull(readings.replace(full, "ni"))
+        val separated = "64'" + "4".repeat(125)
+        assertTrue("ni" in readings.choices(separated, arrayOf("ni")))
+        assertEquals("ni'" + "4".repeat(125), readings.replace(separated, "ni"))
+        val partial = "ni'".repeat(42) + "6"
+        val table = NineKeyReadings(listOf("m", "mi", "min"))
+        assertEquals(listOf("m"), table.choices(partial, emptyArray()))
+        assertEquals(128, table.replace(partial, "m")?.length)
+        assertNull(table.replace(partial, "mi"))
+    }
+
     @Test fun `all standard telephone groups can be decoded without a runtime dictionary scan`() {
         val table = NineKeyReadings(listOf("abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"))
         for ((code, word) in listOf("222" to "abc", "333" to "def", "444" to "ghi", "555" to "jkl",

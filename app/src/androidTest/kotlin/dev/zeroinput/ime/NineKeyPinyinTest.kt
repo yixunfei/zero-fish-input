@@ -60,6 +60,22 @@ class NineKeyPinyinTest {
         assertTrue(engine.snapshot.readings.isEmpty())
     }
 
+    @Test fun explicitSeparatorSurvivesReadingChoiceUndoAndPhraseCommit() = withEngine { engine ->
+        type(engine, "64'426")
+        assertEquals("64'426", engine.snapshot.rawInput)
+        select(engine, "ni")
+        assertEquals("ni'426", engine.snapshot.rawInput)
+        select(engine, "hao")
+        assertEquals("ni'hao'", engine.snapshot.rawInput)
+        engine.handle(EngineKey.Backspace)
+        assertEquals("ni'426", engine.snapshot.rawInput)
+        engine.handle(EngineKey.Backspace)
+        assertEquals("64'426", engine.snapshot.rawInput)
+        select(engine, "ni")
+        select(engine, "hao")
+        assertEquals("你好", engine.handle(EngineKey.Space).committedText)
+    }
+
     @Test fun pagingAndPartialSelectionDoNotRewriteFixedText() = withEngine { engine ->
         type(engine, "64")
         assertTrue(engine.snapshot.hasNextPage)

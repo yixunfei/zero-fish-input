@@ -40,6 +40,12 @@ internal class ReadingChoicesView(context: Context) : ScrollView(context) {
             }
         }
         scrollTo(0, 0)
+        stopViewportScroll(::smoothScrollBy)
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        stopViewportScroll(::smoothScrollBy)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

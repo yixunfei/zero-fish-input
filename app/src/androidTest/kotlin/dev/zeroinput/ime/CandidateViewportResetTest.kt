@@ -2,16 +2,22 @@ package dev.zeroinput.ime
 
 import android.content.Intent
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
+import dev.zeroinput.engine.api.ChineseKeyboardLayout
+import dev.zeroinput.engine.api.EngineCapability
+import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.api.PageDirection
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
@@ -112,6 +118,85 @@ class CandidateViewportResetTest {
         instrumentation.waitForIdleSync()
         onMain { assertEquals(0, strip(panel).scrollX) }
     }
+
+    @Test fun newDigitsStopPreviousReadingFling() = withPanel { panel ->
+        onMain {
+            panel.renderActiveLayout(ChineseKeyboardLayout.NINE_KEY)
+            panel.renderSession(nineKeyState("6"))
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val column = readings(panel)
+            column.scrollTo(0, 300)
+            val position = column.scrollY
+            assertTrue(position > 0)
+            panel.renderSession(nineKeyState("6"))
+            assertEquals(position, column.scrollY)
+            column.fling(5000)
+            panel.renderSession(nineKeyState("64"))
+        }
+        SystemClock.sleep(400)
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(0, readings(panel).scrollY) }
+    }
+
+    @Test fun cancellingGesturesStopsBothFlingsAtTheirCurrentPositions() = withPanel { panel ->
+        onMain {
+            panel.renderActiveLayout(ChineseKeyboardLayout.NINE_KEY)
+            panel.renderSession(nineKeyState("6"))
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            readings(panel).apply { scrollTo(0, 300); fling(5000) }
+            strip(panel).apply { scrollTo(400, 0); fling(5000) }
+            panel.cancelPendingGestures()
+        }
+        SystemClock.sleep(400)
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(300, readings(panel).scrollY)
+            assertEquals(400, strip(panel).scrollX)
+        }
+    }
+
+    @Test fun firstTapAfterNewDigitsSelectsTheReadingAndCandidateWithoutWaiting() = withPanel { panel ->
+        val selected = mutableListOf<String>()
+        onMain {
+            panel.renderActiveLayout(ChineseKeyboardLayout.NINE_KEY)
+            panel.renderSession(nineKeyState("6"))
+            panel.onReadingSelected = { selected += "reading:$it" }
+            panel.onCandidateSelected = { _, id -> selected += id }
+        }
+        instrumentation.waitForIdleSync()
+        // Reproduce a pause between keys followed by a tap in the first frame.
+        SystemClock.sleep(300)
+        onMain {
+            panel.renderSession(nineKeyState("64"))
+            tapFirstItem(readings(panel))
+            tapFirstItem(strip(panel))
+            assertEquals(listOf("reading:0", "64:0"), selected)
+        }
+    }
+
+    private fun tapFirstItem(viewport: ViewGroup) {
+        val first = (viewport.getChildAt(0) as ViewGroup).getChildAt(0)
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, first.width / 2f, first.height / 2f, 0)
+            try { viewport.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+    }
+
+    private fun nineKeyState(raw: String): InputSessionState {
+        val state = state(raw)
+        val choices = listOf("ni", "mi", "nin", "min", "ning", "ming", "nian", "mian",
+            "niao", "miao", "nie", "mie", "niu", "miu")
+        return state.copy(snapshot = state.snapshot.copy(readings = choices),
+            engineDescriptor = EngineDescriptor("fixture", "Fixture", "1", setOf(InputLanguage.CHINESE),
+                capabilities = setOf(EngineCapability.NINE_KEY_PINYIN)))
+    }
+
+    private fun readings(panel: ZeroInputView) = descendants(panel).filterIsInstance<ScrollView>().single { it.isShown }
 
     @Test fun newExpandedInputKeepsResetThroughRefreshBeforeLayout() = withPanel { panel ->
         onMain {
