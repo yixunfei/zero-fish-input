@@ -60,11 +60,12 @@ internal class LocalDraftInput(
             connection = DraftConnection(), engineProvider = { owner.createDraftEngine(it, chineseOptions) },
             personalization = NoPersonalization,
             deferHeavyEngineCreation = true,
-            onStateChanged = ::emit,
+            onStateChanged = { if (generation == session) emit(it) },
         )
         controller = input
         input.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, language,
             PrivacyConfiguration(learningEnabled = false))
+        if (controller !== input) return
         val handoff = EngineWarmupResultDelivery(post, removePosted = removePosted) { result ->
             if (session == generation && pendingWarmup?.first == result.ticket) {
                 pendingWarmup = null
@@ -98,6 +99,7 @@ internal class LocalDraftInput(
             KeyboardAction.SwitchLanguage -> { input.switchLanguage(); prepare() }
             else -> Unit
         }
+        if (controller !== input) return
         if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
         // Editor fallbacks (notably deleting committed text) run after the
         // controller publishes its engine snapshot. Publish the final draft too.
@@ -110,6 +112,7 @@ internal class LocalDraftInput(
         val input = controller ?: return
         val recovering = input.state.commitFailure != null
         input.handle(command)
+        if (controller !== input) return
         if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
         emit(input.state)
         resumePreparation()
@@ -136,8 +139,7 @@ internal class LocalDraftInput(
         if (offset !in 0..text.length) return
         val previousCaret = caret
         val previousLength = text.length
-        finishComposition()
-        if (lengthLimitReached || input.state.snapshot.isComposing) return
+        if (!finishComposition()) return
         if (offset >= previousCaret) offset += text.length - previousLength
         val boundaries = android.icu.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
         boundaries.setText(text.toString())
@@ -155,21 +157,16 @@ internal class LocalDraftInput(
     }
 
     fun clear() {
-        controller?.reset()
         wipeText()
-        controller?.state?.let(::emit)
+        controller?.reset()
         resumePreparation()
     }
 
-    fun submittedText(): String {
-        finishComposition()
-        if (submissionBlockReason != null) return ""
-        return text.toString()
-    }
+    /** An empty draft is valid when temporarily replacing it with a conversation title. */
+    fun submittedText(): String? = if (finishComposition()) text.toString() else null
 
     fun submittedChars(): CharArray? {
-        finishComposition()
-        if (submissionBlockReason != null) return null
+        if (!finishComposition()) return null
         return CharArray(text.length).also { text.getChars(0, text.length, it, 0) }
     }
 
@@ -192,8 +189,8 @@ internal class LocalDraftInput(
         controller?.state?.let(::emit)
     }
 
-    private fun finishComposition() {
-        val input = controller ?: return
+    private fun finishComposition(): Boolean {
+        val input = controller ?: return false
         // Some engines select one syllable at a time. Bound conversion by the
         // draft budget and stop if an engine fails to advance its preedit.
         var remaining = maxChars
@@ -201,14 +198,17 @@ internal class LocalDraftInput(
             val before = input.state.snapshot
             if (before.candidates.isEmpty()) input.handle(InputCommand.Enter)
             else input.handle(InputCommand.SelectCandidate(before.highlightedIndex.coerceIn(before.candidates.indices)))
+            if (controller !== input) return false
             if (lengthLimitReached) break
             if (input.state.snapshot == before) {
                 input.handle(InputCommand.Enter)
                 break
             }
         }
+        if (controller !== input) return false
         emit(input.state)
         resumePreparation()
+        return controller === input && submissionBlockReason == null
     }
 
     fun committedText(): String = text.toString()
@@ -218,23 +218,22 @@ internal class LocalDraftInput(
     fun replaceCommittedText(value: String): Boolean {
         val input = controller ?: return false
         if (value.length > maxChars || !withinByteBudget(value)) return false
-        input.reset()
         wipeText()
         text.append(value)
         caret = text.length
-        emit(input.state)
+        input.reset()
         resumePreparation()
-        return true
+        return controller === input
     }
 
     fun appendImported(value: String): Boolean {
-        if (value.length + text.length > maxChars || controller == null || !withinByteBudget(value, text)) return false
-        controller?.reset()
+        val input = controller ?: return false
+        if (value.length > maxChars - text.length || !withinByteBudget(value, text)) return false
         text.insert(caret, value)
         caret += value.length
-        controller?.state?.let(::emit)
+        input.reset()
         resumePreparation()
-        return true
+        return controller === input
     }
 
     /**
@@ -249,11 +248,14 @@ internal class LocalDraftInput(
     fun appendPreedit(value: String): Boolean {
         val input = controller ?: return false
         if (!dev.zeroinput.ime.core.ChinesePreeditCode.accepts(value)) return appendImported(value)
-        if (value.length + text.length > maxChars) return false
+        if (value.length > maxChars - text.length) return false
         val accepted = runCatching {
-            value.forEach { input.handle(InputCommand.Text(it.toString())) }
+            for (key in value) {
+                input.handle(InputCommand.Text(key.toString()))
+                if (controller !== input || lengthLimitReached) return false
+            }
             emit(input.state)
-            true
+            controller === input
         }.getOrDefault(false)
         resumePreparation()
         return accepted
@@ -265,10 +267,10 @@ internal class LocalDraftInput(
         val committed = if (!emitCommittedText) "" else if (maskCommitted && !showFullPrivateDraft) maskedPrivateDraft(text) else text.toString()
         hiddenPrefix = if (maskCommitted && !showFullPrivateDraft) text.length else 0
         displayedPrefix = hiddenPrefix.coerceAtMost(32)
-        caretRevision++
+        val revision = ++caretRevision
         renderCaret(dev.zeroinput.ime.ui.DraftCaretUi(
-            if (caret < hiddenPrefix) -1 else displayedPrefix + caret - hiddenPrefix, caretRevision))
-        render(committed, preedit, state)
+            if (caret < hiddenPrefix) -1 else displayedPrefix + caret - hiddenPrefix, revision))
+        if (revision == caretRevision) render(committed, preedit, state)
     }
 
     private fun preeditOf(state: InputSessionState): String =
@@ -336,9 +338,12 @@ internal class LocalDraftInput(
         pendingWarmup = null
         delivery?.close()
         delivery = null
-        controller?.close()
+        // Retire the old callbacks and wipe the buffer before publishing the empty state.
+        val input = controller
         controller = null
         wipeText()
+        input?.close()
+        if (input != null && controller == null) emit(input.state)
     }
 
     private inner class DraftConnection : EditorConnection {
@@ -375,8 +380,9 @@ internal class LocalDraftInput(
                 for (index in newLength until text.length) text.setCharAt(index, '\u0000')
                 text.setLength(newLength)
                 caret = end
-                lengthLimitReached = false
             }
+            // Backspace at offset zero can still dismiss a failed insertion.
+            lengthLimitReached = false
         }
         override fun performEditorAction(actionId: Int): Boolean = false
         override fun sendEnterKey() { if (multiline) commitText("\n") }

@@ -5,6 +5,7 @@ import android.view.inputmethod.EditorInfo
 import dev.zeroinput.engine.api.*
 import dev.zeroinput.engine.english.EnglishInputEngine
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ai.AiConversationNameEditor
 import dev.zeroinput.ime.core.*
 import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
 import dev.zeroinput.ime.ui.KeyboardAction
@@ -225,6 +226,68 @@ class RejectedCommitRecoveryTest {
         }
     }
 
+    @Test fun renameDoesNotReplaceAQuestionWhenConversionExceedsCapacity() {
+        val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        val draft = LocalDraftInput({ application.graph }, { false }, {}, { _, _, _ -> }, maxChars = 3)
+        val editor = AiConversationNameEditor(draft::submittedText, draft::replaceCommittedText,
+            stopRequest = {}, renameConversation = { _, _ -> fail() }, render = {}, rejected = {})
+        draft.use {
+            draft.start(InputLanguage.ENGLISH)
+            assertTrue(draft.replaceCommittedText("ABC"))
+            draft.handle(KeyboardAction.Text("x"))
+            editor.start("saved", "old")
+            assertFalse(editor.active)
+            assertEquals("ABC", draft.committedText())
+            assertEquals(LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT, draft.submissionBlockReason)
+            draft.handle(KeyboardAction.Backspace)
+            editor.start("saved", "old")
+            assertTrue(editor.active)
+            assertEquals("old", draft.committedText())
+            draft.handle(KeyboardAction.LiteralText("!"))
+            editor.save()
+            assertTrue(editor.active)
+            editor.cancel()
+            assertEquals("ABC", draft.submittedText())
+        }
+    }
+
+    @Test fun rejectedInsertionAtStartCanBeDismissedWithoutLosingTheSuffix() {
+        val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        var caret = dev.zeroinput.ime.ui.DraftCaretUi(0, 0)
+        LocalDraftInput({ application.graph }, { false }, {}, { _, _, _ -> }, maxChars = 3,
+            renderCaret = { caret = it }).use { draft ->
+            draft.start(InputLanguage.ENGLISH)
+            assertTrue(draft.replaceCommittedText("ABC"))
+            draft.handle(KeyboardAction.MoveDraftCaret(0, caret.revision))
+            draft.handle(KeyboardAction.LiteralText("!"))
+            draft.handle(KeyboardAction.MoveDraftCaret(3, caret.revision))
+            assertEquals(0, caret.offset)
+            assertNull(draft.submittedChars())
+            draft.handle(KeyboardAction.Backspace)
+            assertEquals("ABC", draft.submittedText())
+            draft.handle(KeyboardAction.MoveDraftCaret(3, caret.revision))
+            draft.command(InputCommand.Backspace)
+            assertEquals("AB", draft.submittedText())
+        }
+    }
+
+    @Test fun clearAndCloseNeverRenderTheDiscardedDraftAgain() {
+        val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        val rendered = mutableListOf<String>()
+        val draft = LocalDraftInput({ application.graph }, { false }, {}, { value, code, _ -> rendered += value + code },
+            maxChars = 12)
+        draft.use {
+            draft.start(InputLanguage.ENGLISH)
+            for (discard in listOf(draft::clear, draft::close)) {
+                draft.replaceCommittedText("sample")
+                draft.handle(KeyboardAction.Text("x"))
+                rendered.clear()
+                discard()
+                assertTrue(rendered.isNotEmpty() && rendered.all(String::isEmpty))
+            }
+        }
+    }
+
     @Test fun fullDraftKeepsRefusingSubmissionUntilTheRejectedCompositionIsCancelled() {
         val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
         var last = InputSessionState()
@@ -243,7 +306,7 @@ class RejectedCommitRecoveryTest {
             assertEquals(1, limits)
             repeat(2) { assertNull(draft.submittedChars()) }
             assertEquals(LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT, draft.submissionBlockReason)
-            assertEquals("", draft.submittedText())
+            assertNull(draft.submittedText())
             draft.handle(KeyboardAction.Backspace)
             assertFalse(last.snapshot.isComposing)
             assertNull(draft.submissionBlockReason)

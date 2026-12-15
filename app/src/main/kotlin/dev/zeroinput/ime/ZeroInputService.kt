@@ -209,14 +209,14 @@ class ZeroInputService : InputMethodService() {
     private val aiDraft = dev.zeroinput.ime.input.LocalDraftInput(
         graph = { graph }, post = { mainHandler.post(it) }, removePosted = mainHandler::removeCallbacks,
         render = { text, preedit, state -> inputView?.renderAiDraft(text, state, preedit, sessionChineseOptions) },
-        maxChars = dev.zeroinput.ai.api.AiLimits.MAX_INPUT_CHARS,
+        maxChars = dev.zeroinput.ai.api.AiLimits.MAX_INPUT_CHARS, onLengthLimit = { showAiFeedback(R.string.private_draft_length_limit) },
         renderCaret = { inputView?.renderAiDraftCaret(it) },
     )
     /** Device tasks use a fresh draft and never inherit editor composition or AI context. */
     private val deviceAgentDraft = dev.zeroinput.ime.input.LocalDraftInput(
         graph = { graph }, post = { mainHandler.post(it) }, removePosted = mainHandler::removeCallbacks,
         render = { text, preedit, state -> inputView?.renderAiDeviceAgentDraft(text, state, preedit, sessionChineseOptions) },
-        maxChars = dev.zeroinput.ai.api.DeviceAgentLimits.MAX_TASK_CHARS,
+        maxChars = dev.zeroinput.ai.api.DeviceAgentLimits.MAX_TASK_CHARS, onLengthLimit = { showAiFeedback(R.string.private_draft_length_limit) },
         renderCaret = { inputView?.renderAiDraftCaret(it) },
     )
     private var deviceAgentRequestHandle: dev.zeroinput.ai.api.AiRequestHandle? = null
@@ -254,7 +254,7 @@ class ZeroInputService : InputMethodService() {
 
     private val aiNameEditor by lazy {
         dev.zeroinput.ime.ai.AiConversationNameEditor(
-            draftText = aiDraft::submittedText, clearDraft = aiDraft::clear, appendToDraft = aiDraft::appendImported,
+            draftText = aiDraft::submittedText, replaceDraft = aiDraft::replaceCommittedText,
             stopRequest = aiWorkbench::stop, renameConversation = aiWorkbench::renameConversation,
             render = { inputView?.renderAiRenaming(it) },
             rejected = { showAiFeedback(dev.zeroinput.ime.ui.R.string.ai_rename_invalid) },
@@ -1215,7 +1215,7 @@ class ZeroInputService : InputMethodService() {
             clearAiAttachments(); aiDraft.clear(); aiWorkbench.selectConversation(it)
         }
         view.onAiConversationDeleted = {
-            aiNameEditor.reset(); aiPages.invalidate(); aiWorkbench.deleteConversation(it)
+            aiNameEditor.cancel(); aiPages.invalidate(); aiWorkbench.deleteConversation(it)
         }
         view.onAiNewConversation = {
             syncSessionPrivacy()
@@ -1597,7 +1597,7 @@ class ZeroInputService : InputMethodService() {
         if (aiNameEditor.active) { aiNameEditor.save(); return }
         if (!aiPages.ensureCurrent()) return
         aiPages.cancelReview()
-        val submitted = aiDraft.submittedText().trim()
+        val submitted = aiDraft.submittedText()?.trim() ?: return
         aiWorkbench.submit(action, submitted, targetLanguage, aiAttachments)
     }
 
@@ -1613,8 +1613,8 @@ class ZeroInputService : InputMethodService() {
             return
         }
         aiWorkbench.stop()
-        // Clear the ordinary AI draft before switching modes. It may contain a
-        // composition handed off from the editor and must never become a device task.
+        // Retire both the visible draft and any question held while editing a title.
+        aiNameEditor.reset()
         aiDraft.close()
         deviceAgentDraft.start(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
         inputView?.setAiDeviceAgentMode(true)
@@ -1638,7 +1638,7 @@ class ZeroInputService : InputMethodService() {
             showAiFeedback(dev.zeroinput.ime.R.string.ai_device_agent_task_busy)
             return
         }
-        val value = deviceAgentDraft.submittedText().trim()
+        val value = deviceAgentDraft.submittedText()?.trim() ?: return
         if (value.isBlank()) {
             showAiFeedback(dev.zeroinput.ime.R.string.ai_device_agent_task_hint)
             return

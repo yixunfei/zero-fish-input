@@ -18,6 +18,80 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LocalDraftInputTest {
+    @Test fun rejectedQuestionKeepsItsContentAndDismissalWorksAtTheFirstPosition() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        var caret = dev.zeroinput.ime.ui.DraftCaretUi(0, 0)
+        var rendered = ""
+        val draft = LocalDraftInput({ graph }, { false }, {}, { text, code, _ -> rendered = text + code },
+            maxChars = 4, renderCaret = { caret = it })
+        val editor = dev.zeroinput.ime.ai.AiConversationNameEditor(draft::submittedText, draft::replaceCommittedText,
+            stopRequest = {}, renameConversation = { _, _ -> fail() }, render = {}, rejected = {})
+        draft.use {
+            draft.start(InputLanguage.ENGLISH)
+            assertEquals("", draft.submittedText())
+            assertTrue(draft.replaceCommittedText("a🙂b"))
+            draft.handle(KeyboardAction.MoveDraftCaret(0, caret.revision))
+            draft.handle(KeyboardAction.PairedText("(", ")"))
+            editor.start("saved", "old")
+            assertFalse(editor.active)
+            assertNull(draft.submittedText())
+            assertEquals("a🙂b", rendered)
+            draft.command(dev.zeroinput.ime.core.InputCommand.Backspace)
+            assertEquals(0, caret.offset)
+            editor.start("saved", "old")
+            assertEquals("old", rendered)
+            editor.cancel()
+            assertEquals("a🙂b", rendered)
+        }
+        assertEquals("", rendered)
+        assertNull(draft.submittedText())
+        assertNull(draft.submittedChars())
+    }
+
+    @Test fun interruptedHandoffCannotContinueTypingIntoTheReplacementDraft() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        var replace = false
+        var visible = ""
+        lateinit var draft: LocalDraftInput
+        draft = LocalDraftInput({ graph }, { false }, {}, { text, code, _ -> visible = text + code },
+            maxChars = 12, renderCaret = {
+                if (replace) {
+                    replace = false
+                    draft.start(InputLanguage.ENGLISH)
+                    draft.replaceCommittedText("new")
+                }
+            })
+        draft.use {
+            draft.start(InputLanguage.CHINESE)
+            replace = true
+            assertFalse(draft.appendPreedit("nihao"))
+            assertEquals("new", visible)
+            assertEquals("new", draft.committedText())
+        }
+    }
+
+    @Test fun submissionCannotReturnTheReplacementSessionWhenRenderingRestartsTheDraft() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        var replace = false
+        lateinit var draft: LocalDraftInput
+        draft = LocalDraftInput({ graph }, { false }, {}, { _, _, _ ->
+            if (replace) {
+                replace = false
+                draft.start(InputLanguage.ENGLISH)
+                draft.replaceCommittedText("new")
+            }
+        }, maxChars = 8)
+        draft.use {
+            draft.start(InputLanguage.ENGLISH)
+            draft.replaceCommittedText("old")
+            replace = true
+            assertNull(draft.submittedText())
+            assertEquals("new", draft.submittedText())
+            replace = true
+            assertNull(draft.submittedChars())
+        }
+    }
+
     @Test fun typedUnicodeCannotExceedByteBudgetAndMaskedCallbacksNeverCopyCommittedText() = onMain {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         var limits = 0

@@ -5,6 +5,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiConversationNameEditorTest {
+    @Test fun sessionResetDuringRequestStopCannotOpenATitleOverTheNewDraft() {
+        val f = Fixture()
+        f.onStop = {
+            f.editor.reset()
+            f.text = "next"
+        }
+        f.editor.start("saved", "old")
+        assertFalse(f.editor.active)
+        assertFalse(f.renaming)
+        assertEquals("next", f.text)
+    }
+
+    @Test fun resetDuringCancelCannotRestoreThePreviousQuestionOverTheNewDraft() {
+        val f = Fixture()
+        f.editor.start("saved", "old")
+        f.onExit = {
+            f.onExit = {}
+            f.editor.reset()
+            f.text = "next"
+        }
+        f.editor.cancel()
+        f.editor.save()
+        assertEquals("next", f.text)
+        assertFalse(f.editor.active)
+        assertTrue(f.renames.isEmpty())
+    }
+
+    @Test fun emptyQuestionCanBeRestoredWhileUnavailableDraftNeverStartsRenaming() {
+        val f = Fixture()
+        f.text = ""
+        f.available = false
+        f.editor.start("saved", "old")
+        assertFalse(f.editor.active)
+        assertFalse(f.renaming)
+        assertEquals(0, f.stops)
+        assertEquals("", f.text)
+        f.available = true
+        f.editor.start("saved", "old")
+        assertTrue(f.renaming)
+        f.available = false
+        f.editor.save()
+        assertTrue(f.renaming)
+        assertTrue(f.renames.isEmpty())
+        f.available = true
+        f.text = "updated"
+        f.editor.save()
+        assertEquals(listOf("saved" to "updated"), f.renames)
+        assertEquals("", f.text)
+    }
+
     @Test fun rejectedTitleImportRestoresQuestionAndDoesNotEnterRenameMode() {
         val f = Fixture(maxChars = 12)
         f.editor.start("saved", "x".repeat(13))
@@ -56,17 +106,20 @@ class AiConversationNameEditorTest {
 
     private class Fixture(maxChars: Int = AiLimits.MAX_INPUT_CHARS) {
         var text = "question"
+        var available = true
         var renaming = false
         var stops = 0
+        var onStop: () -> Unit = {}
+        var onExit: () -> Unit = {}
         val renames = mutableListOf<Pair<String, String>>()
         val rejectedDrafts = mutableListOf<String>()
         val editor = AiConversationNameEditor(
-            draftText = { text }, clearDraft = { text = "" },
-            appendToDraft = { value ->
-                if (text.length + value.length > maxChars) false else { text += value; true }
+            draftText = { text.takeIf { available } },
+            replaceDraft = { value ->
+                if (value.length > maxChars) false else { text = value; true }
             },
-            stopRequest = { stops++ }, renameConversation = { id, title -> renames += id to title },
-            render = { renaming = it }, rejected = { rejectedDrafts += text },
+            stopRequest = { stops++; onStop() }, renameConversation = { id, title -> renames += id to title },
+            render = { renaming = it; if (!it) onExit() }, rejected = { rejectedDrafts += text },
         )
     }
 }
