@@ -2,6 +2,11 @@
 
 An eligible input session owns the prepared private lexicon indexes. Revocation detaches their holder without waiting for the storage worker. Standalone management reads use operation-local indexes. The English seed prefix index is immutable and shared across editors and local drafts. A worker prepares it while literal typing is available immediately.
 
+Personalization revocation and clipboard guard shutdown take a bounded snapshot
+of their respective worker queues. A task can start during inspection, so only
+successful removal permits cancellation. Running work keeps its generation
+checks. Personalization preserves queued deletion requests during revocation.
+
 Two bundled public tables use a per-table character-to-reading map inside XZ. The packaging step stores exceptional rows verbatim. Deployment reconstructs original rows in order and verifies compressed and restored hashes. Rime and dictionary management consume the same verified bytes.
 
 E6 keeps ordinary DisplayManager/Presentation ownership in AiVirtualScreen,

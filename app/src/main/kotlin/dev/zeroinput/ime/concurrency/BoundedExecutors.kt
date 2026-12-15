@@ -60,11 +60,11 @@ internal object BoundedExecutors {
     /** Removes only queued tasks selected by the caller, preserving control work. */
     fun cancelQueued(executor: ExecutorService, shouldCancel: (Runnable) -> Boolean) {
         val pool = executor as? ThreadPoolExecutor ?: return
-        val queued = pool.queue.toList()
+        // ArrayBlockingQueue copies under its lock. Kotlin toList can instead check
+        // size == 1 and call next() after the worker has taken that last task.
+        val queued = ArrayList(pool.queue)
         queued.forEach { task ->
-            if (!shouldCancel(task)) return@forEach
-            (task as? Future<*>)?.cancel(false)
-            pool.remove(task)
+            if (shouldCancel(task) && pool.remove(task)) (task as? Future<*>)?.cancel(false)
         }
         pool.purge()
     }
