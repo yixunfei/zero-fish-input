@@ -11,6 +11,97 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionFailureTest {
+    @Test fun acceptedCommitAfterUnbindingCannotFeedRankingOrAnnouncements() {
+        for (paired in listOf(false, true)) {
+            var bound = true
+            val input = object : Fixture("") {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    bound = false
+                    return super.commitText(text, newCursorPosition)
+                }
+            }
+            var published = 0
+            val adapter = AndroidEditorConnection(0, 0, onCommitted = { if (it != null) published++ }) {
+                input.takeIf { bound }
+            }
+            val result = if (paired) adapter.commitPairedTextResult("()", 1) else adapter.commitTextResult("x")
+            assertEquals(CommitTextResult.ACCEPTED, result)
+            assertEquals(1, input.commits)
+            assertEquals(0, input.selections)
+            assertEquals(0, published)
+        }
+    }
+
+    @Test fun pairRejectionIsDefinitiveOnlyWhileTheSameEditorRemainsBound() {
+        for (detach in listOf(false, true)) {
+            var bound = true
+            val input = object : Fixture("") {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    bound = !detach
+                    return false
+                }
+            }
+            val adapter = AndroidEditorConnection(0, 0) { input.takeIf { bound } }
+            val expected = if (detach) CommitTextResult.UNKNOWN else CommitTextResult.REJECTED
+            assertEquals(expected, adapter.commitPairedTextResult("()", 1))
+            assertEquals(0, input.selections)
+        }
+    }
+
+    @Test fun clearingPreeditStopsBeforeFinishIfTheEditorUnbinds() {
+        var bound = true
+        var finishes = 0
+        val input = object : Fixture("") {
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                bound = false
+                return true
+            }
+            override fun finishComposingText(): Boolean { finishes++; return true }
+        }
+        assertFalse(AndroidEditorConnection { input.takeIf { bound } }.clearComposingText())
+        assertEquals(0, finishes)
+    }
+
+    @Test fun backspaceDoesNotFollowARebindDuringInvalidation() {
+        for (start in listOf(0, 1)) {
+            val old = Fixture("")
+            val replacement = Fixture("")
+            var current = old
+            AndroidEditorConnection(start, 1, onContextInvalidated = { current = replacement }) { current }
+                .deleteBeforeCursor()
+            for (editor in listOf(old, replacement)) {
+                assertEquals(0, editor.reads)
+                assertEquals(0, editor.commits + editor.deletes + editor.keys)
+            }
+        }
+    }
+
+    @Test fun reconversionRechecksBindingAtEachBatchStepAndAlwaysEndsTheBatch() {
+        for (detachAt in listOf("begin", "region", "end")) {
+            var bound = true
+            val input = object : Fixture("") {
+                override fun beginBatchEdit(): Boolean {
+                    if (detachAt == "begin") bound = false
+                    return true
+                }
+                override fun setComposingRegion(start: Int, end: Int): Boolean {
+                    if (detachAt == "region") bound = false
+                    return true
+                }
+                override fun endBatchEdit(): Boolean {
+                    if (detachAt == "end") bound = false
+                    return super.endBatchEdit()
+                }
+            }
+            val adapter = AndroidEditorConnection(0, 0) { input.takeIf { bound } }
+            assertTrue(adapter.commitText("x"))
+            adapter.updateSelection(1, 1, previousStart = 0, previousEnd = 0)
+            assertFalse(adapter.reopenCommittedText("x"))
+            assertEquals(1, input.batchEnds)
+            assertEquals(if (detachAt == "begin") 0 else 1, input.reads)
+        }
+    }
+
     @Test fun throwingCompositionAndActionCallsInvalidateWithoutEscaping() {
         val operations: List<Pair<String, (AndroidEditorConnection) -> Unit>> = listOf(
             "compose" to { it.setComposingText("fixture") },
@@ -207,6 +298,7 @@ class AndroidEditorConnectionFailureTest {
         var commits = 0
         var selections = 0
         var deletes = 0
+        var reads = 0
         val keyEvents = mutableListOf<Pair<Int, Int>>()
         val keys get() = keyEvents.size
         var batchEnds = 0
@@ -225,6 +317,7 @@ class AndroidEditorConnectionFailureTest {
             return accept("selection")
         }
         override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+            reads++
             accept("before")
             return "x"
         }

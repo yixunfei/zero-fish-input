@@ -79,13 +79,13 @@ class AndroidEditorConnection(
         val connection = current() ?: run { invalidateContext(); return false }
         committedConnection = null
         selection.replaced(0, composing = true)
-        if (platformCall { connection.setComposingText("", 1) } != true) {
+        if (platformCall { connection.setComposingText("", 1) } != true || current() !== connection) {
             selection.unknown()
             onContextInvalidated()
             return false
         }
         selection.finishComposition()
-        if (platformCall { connection.finishComposingText() } == true) return true
+        if (platformCall { connection.finishComposingText() } == true && current() === connection) return true
         selection.unknown()
         onContextInvalidated()
         return false
@@ -103,12 +103,19 @@ class AndroidEditorConnection(
 
     fun commitPanelText(text: String): Boolean = commitPanelTextResult(text) == CommitTextResult.ACCEPTED
 
-    private fun commit(text: String, trackContext: Boolean, onConfirmed: (() -> Unit)? = null): CommitTextResult {
+    private fun commit(text: String, trackContext: Boolean, onConfirmed: (() -> Unit)? = null,
+        pairOffset: Int? = null): CommitTextResult {
         cancelCommitConfirmation()
-        val connection = current()
+        val connection = current() ?: run {
+            invalidateContext()
+            if (trackContext) onCommitted(null)
+            return CommitTextResult.UNKNOWN
+        }
+        val pairStart = if (pairOffset != null) selection.insertionStart() else null
         val earlierCommitUnconfirmed = unconfirmedCommit
-        if (connection != null) reserveReceipt(text.length)
-        val pending = if (connection != null && expectedReceipt != null && onConfirmed != null) {
+        // A pair moves the caret again and cannot confirm a learning receipt.
+        reserveReceipt(if (pairOffset == null) text.length else 0)
+        val pending = if (expectedReceipt != null && onConfirmed != null) {
             prepareConfirmation(connection, onConfirmed)
         } else null
         committedConnection = null
@@ -116,8 +123,14 @@ class AndroidEditorConnection(
         // platform callback can arrive.  A rejected commit invalidates the
         // prediction and forces the next interaction to re-anchor.
         selection.replaced(text.length, composing = false)
-        val result = platformCall { connection?.commitText(text, 1) }
+        val result = platformCall { connection.commitText(text, 1) }
         if (result == true) {
+            // Dispatch succeeded even if a synchronous callback ended this session.
+            // Never replay the edit or publish its text to the next session.
+            if (current() !== connection) {
+                invalidateContext()
+                return CommitTextResult.ACCEPTED
+            }
             if (trackContext) {
                 committedConnection = connection
                 onCommitted(text)
@@ -126,11 +139,14 @@ class AndroidEditorConnection(
                 pending.dispatched = true
                 completeConfirmation(pending)
             }
+            if (pairStart != null && pairOffset != null) {
+                positionPairCaret(connection, pairStart, text.length, pairOffset)
+            }
             return CommitTextResult.ACCEPTED
         }
         val rejected = result == false && connection === current()
         if (rejected && !earlierCommitUnconfirmed) unconfirmedCommit = false
-        invalidateContext(if (rejected && trackContext) onTextRejected else onContextInvalidated)
+        invalidateContext(if (rejected && trackContext && pairOffset == null) onTextRejected else onContextInvalidated)
         if (trackContext) onCommitted(null)
         return if (rejected) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }
@@ -180,36 +196,18 @@ class AndroidEditorConnection(
         commitPairedTextResult(text, cursorOffset) == CommitTextResult.ACCEPTED
 
     override fun commitPairedTextResult(text: String, cursorOffset: Int): CommitTextResult {
-        cancelCommitConfirmation()
-        if (text.isEmpty()) return CommitTextResult.REJECTED
-        val connection = current() ?: run {
-            invalidateContext()
-            onCommitted(null)
-            return CommitTextResult.UNKNOWN
+        if (text.isEmpty()) {
+            cancelCommitConfirmation()
+            return CommitTextResult.REJECTED
         }
-        reserveReceipt(0)
-        committedConnection = null
-        val start = selection.insertionStart()
-        selection.replaced(text.length, composing = false)
-        val result = platformCall { connection.commitText(text, 1) }
-        if (result != true) {
-            selection.unknown()
-            onContextInvalidated()
-            onCommitted(null)
-            return if (result == false) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
-        }
-        committedConnection = connection
-        onCommitted(text)
-        if (start != null && current() === connection && selection.hasCommitAt(start, text.length)) {
-            val target = start + cursorOffset.coerceIn(0, text.length)
-            selection.expectSelection(target)
-            if (platformCall { connection.setSelection(target, target) } != true) {
-                invalidateContext()
-                // The text is already accepted. Caret support cannot undo it or
-                // authorize callers to replay the insertion.
-            }
-        }
-        return CommitTextResult.ACCEPTED
+        return commit(text, trackContext = true, pairOffset = cursorOffset)
+    }
+
+    private fun positionPairCaret(connection: InputConnection, start: Int, length: Int, offset: Int) {
+        if (current() !== connection || !selection.hasCommitAt(start, length)) return
+        val target = start + offset.coerceIn(0, length)
+        selection.expectSelection(target)
+        if (platformCall { connection.setSelection(target, target) } != true) invalidateContext()
     }
 
     override fun invalidateReconversion() { selection.invalidate(); committedConnection = null }
@@ -228,10 +226,10 @@ class AndroidEditorConnection(
         }
         val ended: Boolean
         val reopened = try {
-            reopenWithinBatch(connection, expectedText, range)
+            current() === connection && reopenWithinBatch(connection, expectedText, range)
         } finally {
             // false normally means the outermost batch ended; only an exception is failure.
-            ended = platformCall { connection.endBatchEdit() } != null
+            ended = platformCall { connection.endBatchEdit() } != null && current() === connection
             if (!ended) invalidateContext()
         }
         return reopened && ended
@@ -257,12 +255,11 @@ class AndroidEditorConnection(
     }
 
     override fun deleteBeforeCursor() {
-        cancelCommitConfirmation()
+        val connection = current()
         val hasSelection = selection.selectedLength() != null
         val cursor = selection.acknowledgedCursor()
-        onContextInvalidated()
-        selection.unknown()
-        val connection = current() ?: return
+        invalidateContext()
+        if (connection == null || current() !== connection) return
         // deleteSurroundingText excludes the selection, so it would delete
         // unrelated text before it. Replace the acknowledged selection directly.
         if (hasSelection) {

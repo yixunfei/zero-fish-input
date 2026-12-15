@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.CompositionSelection
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
@@ -129,7 +130,7 @@ class KeyboardEditorIntegrationTest {
                         putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, 3)
                     }))
                 key(panel(), "e").performClick()
-                assertEquals("cexun", composition.text.toString())
+                assertEditedPinyin(panel(), composition)
                 checkNotNull(findKey(UiR.string.key_enter)).performClick()
             }
             await { activity.editor.text.toString() == "cexun" }
@@ -137,6 +138,20 @@ class KeyboardEditorIntegrationTest {
         } finally {
             activity?.let { onMain { it.finish() } }
             if (original.isNotBlank() && original != "null") shell("ime set $original")
+        }
+    }
+
+    private fun assertEditedPinyin(panel: ZeroInputView, composition: TextView) {
+        // Candidate-dependent syllable spaces belong to the display only.
+        assertEquals("cexun", composition.text.toString().replace(" ", ""))
+        val original = panel.onCompositionSelection
+        val selections = mutableListOf<Pair<CompositionSelection, String>>()
+        try {
+            panel.onCompositionSelection = { range, raw -> selections += range to raw }
+            assertTrue(composition.performClick())
+            assertEquals(CompositionSelection(2) to "cexun", selections.single())
+        } finally {
+            panel.onCompositionSelection = original
         }
     }
 
