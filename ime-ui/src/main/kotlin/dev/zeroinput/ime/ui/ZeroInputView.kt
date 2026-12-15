@@ -47,6 +47,8 @@ class ZeroInputView @JvmOverloads constructor(
     var onSearchVisibilityChanged: (Boolean) -> Unit = {}
     var onSearchAction: (KeyboardAction) -> Unit = {}
     val isSearchEditing: Boolean get() = mode == PanelMode.EMOJI && emoji.isSearchActive
+    val expressionRevision: Long? get() = if (!released && mode == PanelMode.EMOJI && !searchCandidatesExpanded)
+        emoji.interactionRevision else null
     private var searchSnapshot = EngineSnapshot.Empty
     private var searchCandidatesExpanded = false
     var onExpressionFavoriteRequested: (EmojiEntry, Boolean) -> Unit = { _, _ -> }
@@ -1259,7 +1261,7 @@ class ZeroInputView @JvmOverloads constructor(
             handwriting.setFullScreen(false)
             onPanelExpansionChanged()
         }
-        if (leavingSearch) emoji.closeSearch()
+        if (leavingSearch) emoji.endSearch()
         mode = target
         if (stegoChanged) stegoReadOnly = false
         if (privateChanged || stegoChanged) candidateStrip.setPrivateDraftMode(isPrivateDraftOpen || isTextStegoOpen)

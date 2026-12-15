@@ -817,7 +817,11 @@ privacy generation and library revision. UI-only interactions reevaluate privacy
 Retired adapter bindings clear their text. Rebinding an expression or variant
 cell cancels its previous press, even at the same list position. Leaving the
 panel cancels posted clicks throughout the view hierarchy and dismisses menus.
-Menu requests are checked again after the host reevaluates privacy.
+The panel checks the interaction revision across the host's privacy refresh
+for taps, category swipes, search controls, management and menu actions.
+Resetting the session retires the action even if the next grid looks identical.
+The service rechecks the same panel revision, editor binding and expression
+after resetting composition and before writing to the editor.
 While a search runs, the previous grid keeps its layout with selection and
 menus disabled. Publishing an identical list restores the existing cells
 without rebinding them. Changing categories or leaving search cancels pending

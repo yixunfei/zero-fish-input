@@ -1135,9 +1135,8 @@ class ZeroInputService : InputMethodService() {
         view.onEmojiSelected = ::commitEmoji
         view.onExpressionFavoriteRequested = ::setExpressionFavorite
         view.onExpressionManagementRequested = { id ->
-            registerInteraction()
             syncSessionPrivacy()
-            if (activeSession?.controller?.state?.privacy?.personalizationAllowed == true) {
+            if (view === inputView && inputViewActive && activeSession?.controller?.state?.privacy?.personalizationAllowed == true) {
                 startActivity(Intent(this, ExpressionManagerActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(ExpressionManagerActivity.EDIT_ID, id))
             }
@@ -1876,20 +1875,21 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun commitEmoji(entry: EmojiEntry) {
-        modelRanking.invalidate()
-        registerInteraction()
+        val view = inputView ?: return
+        val revision = view.expressionRevision ?: return
         syncSessionPrivacy()
         val session = activeSession ?: return
         val connection = currentInputConnection ?: return
         val boundConnection = session.connectionBinding.resolve(connection) ?: return
-        if (!isSessionActive(session, boundConnection)) return
+        fun current() = inputViewActive && inputView === view && view.expressionRevision == revision &&
+            isSessionActive(session, boundConnection) && expressionIsCurrent(entry, session.controller.state.privacy.personalizationAllowed)
+        if (!current()) return
         val personalizationAllowed = session.controller.state.privacy.personalizationAllowed
-        if (!expressionIsCurrent(entry, personalizationAllowed)) return
         val value = entry.value
         val emojiRevision = graph.emojiHistory.currentRevision()
         val writeGeneration = personalizationWriteGeneration.get()
         session.controller.reset()
-        if (!isSessionActive(session, boundConnection)) return
+        if (!current()) return
         if (editorConnection?.commitPanelText(value) != true) return
         if (personalizationAllowed) {
             // Recording history is encrypted I/O and must not delay the key
@@ -1947,7 +1947,6 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun setExpressionFavorite(entry: EmojiEntry, selected: Boolean) {
-        registerInteraction()
         syncSessionPrivacy()
         val session = activeSession ?: return
         if (!session.controller.state.privacy.personalizationAllowed || !expressionIsCurrent(entry, true)) return

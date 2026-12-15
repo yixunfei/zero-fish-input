@@ -22,11 +22,19 @@ internal class EmojiAdapter(
     private var revision = 0L
     private var popup: PopupMenu? = null
     private var variantPopup: EmojiVariantPopup? = null
-    private var menuRevision = 0L
+    var interactionRevision = 0L
+        private set
     private val bound = mutableSetOf<Holder>()
 
+    // The host can revoke this panel synchronously while refreshing session privacy.
+    fun reviewInteraction(): Boolean {
+        val request = interactionRevision
+        onInteraction()
+        return request == interactionRevision
+    }
+
     fun dismissMenus() {
-        menuRevision++
+        interactionRevision++
         popup?.dismiss()
         popup = null
         variantPopup?.dismiss()
@@ -111,7 +119,7 @@ internal class EmojiAdapter(
             if (entry.value in favorites) R.drawable.ic_expression_star_small else 0, 0)
         fun current() = !searchPending && boundRevision == revision &&
             values.getOrNull(holder.bindingAdapterPosition) == entry
-        view.setOnClickListener { if (current()) onSelected(entry) }
+        view.setOnClickListener { if (current() && reviewInteraction() && current()) onSelected(entry) }
         view.setOnLongClickListener {
             if (current() && (allowPersonal || EmojiCatalog.variants(entry).size > 1)) showMenu(view, entry)
             true
@@ -136,10 +144,8 @@ internal class EmojiAdapter(
 
     private fun showMenu(view: TextView, entry: EmojiEntry) {
         dismissMenus()
-        val request = menuRevision
-        onInteraction()
-        // Privacy or session changes can synchronously retire this request.
-        if (menuRevision != request || !view.isAttachedToWindow) return
+        if (!reviewInteraction() || !view.isAttachedToWindow) return
+        val request = interactionRevision
         val selected = entry.value in favorites
         popup = PopupMenu(view.context, view).apply {
             if (allowPersonal) {
@@ -148,7 +154,7 @@ internal class EmojiAdapter(
             }
             if (EmojiCatalog.variants(entry).size > 1) menu.add(0, 3, 2, R.string.expression_variants)
             setOnMenuItemClickListener { item ->
-                if (request == menuRevision) when (item.itemId) {
+                if (request == interactionRevision && reviewInteraction()) when (item.itemId) {
                     1 -> if (allowPersonal) onFavorite(entry, !selected)
                     2 -> if (allowPersonal) entry.customId?.let(onEdit)
                     3 -> showVariants(view, entry, request)
@@ -162,7 +168,7 @@ internal class EmojiAdapter(
     private fun showVariants(view: TextView, entry: EmojiEntry, request: Long) {
         variantPopup?.dismiss()
         variantPopup = EmojiVariantPopup(view, EmojiCatalog.variants(entry)) { variant ->
-            if (request == menuRevision) onSelected(variant)
+            if (request == interactionRevision && reviewInteraction()) onSelected(variant)
         }.also { it.show() }
     }
 

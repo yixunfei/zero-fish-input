@@ -70,6 +70,59 @@ class ExpressionPanelTest {
         }
     }
 
+    @Test fun sessionResetDuringSearchTapCannotOpenSearchInTheNextSession() = onMain {
+        val panel = EmojiPanelView(context(false, 320))
+        val visibility = mutableListOf<Boolean>()
+        panel.onSearchModeChanged = { visibility += it }
+        panel.onUserInteraction = { panel.clearSession() }
+        click(panel, UiR.string.expression_search)
+        assertFalse(panel.isSearchActive)
+        click(panel, UiR.string.expression_search_input)
+        assertFalse(panel.isSearchActive)
+        panel.onUserInteraction = {}
+        click(panel, UiR.string.expression_search)
+        assertTrue(panel.isSearchActive)
+        panel.onUserInteraction = { panel.clearSession() }
+        click(panel, UiR.string.expression_close_search)
+        assertFalse(panel.isSearchActive)
+        assertEquals(listOf(false, false, true, false), visibility)
+    }
+
+    @Test fun sessionResetDuringInteractionRetiresCategoryAndManagementRequests() = onMain {
+        val panel = EmojiPanelView(context(false, 320))
+        var requests = 0
+        panel.onManageRequested = { requests++ }
+        panel.renderPersonal(true, PersonalExpressionsUi(), emptyList())
+        panel.onUserInteraction = {
+            panel.clearSession()
+            panel.renderPersonal(true, PersonalExpressionsUi(), emptyList())
+        }
+        click(panel, UiR.string.expression_manage)
+        assertEquals(0, requests)
+        click(panel, UiR.string.expression_people)
+        val people = visible(panel).single { it.contentDescription == panel.context.getString(UiR.string.expression_people) }
+        assertFalse(people.isSelected)
+        panel.onUserInteraction = {}
+        people.performClick()
+        assertTrue(people.isSelected)
+        click(panel, UiR.string.expression_manage)
+        assertEquals(1, requests)
+    }
+
+    @Test fun publicCellCannotCommitAcrossSessionResetEvenWhenTheGridLooksIdentical() = onMain {
+        val panel = EmojiPanelView(context(false, 320))
+        var selections = 0
+        panel.onEmojiSelected = { selections++ }
+        measure(panel, 320, 260)
+        panel.onUserInteraction = { panel.clearSession() }
+        checkNotNull(firstCell(panel)).performClick()
+        assertEquals(0, selections)
+        panel.onUserInteraction = {}
+        measure(panel, 320, 260)
+        checkNotNull(firstCell(panel)).performClick()
+        assertEquals(1, selections)
+    }
+
     @Test fun revokedPrivateCellsAreClearedAndCannotBeSelectedThroughOldViews() = onMain {
         val panel = EmojiPanelView(context(false, 320))
         val custom = EmojiEntry("(public-fixture)", EmojiCategory.CUSTOM, "fixture", KaomojiGroup.HAPPY, "fixture", "Public")

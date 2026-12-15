@@ -19,6 +19,8 @@ import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.InputFixtureActivity
+import dev.zeroinput.ime.ui.EmojiCatalog
+import dev.zeroinput.ime.ui.EmojiPanelView
 import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.KeyboardPlacement
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -217,6 +219,38 @@ class InternalSearchInputTest {
         shell("input keyevent KEYCODE_DEL")
         await { (labelled(UiR.string.expression_search_input) as TextView).text.toString() == "n" }
         onMain { assertTrue(activity.editor.text.isEmpty()) }
+    }
+
+    @Test fun onlyAFreshEmojiTapAfterPanelResetReachesTheEditor() = withEditor { activity ->
+        openExpressions()
+        val keyboard = onMain { checkNotNull(panel()) }
+        val review = onMain { keyboard.onUserInteraction }
+        fun smile(): View? {
+            val entry = EmojiCatalog.find("😀") ?: return null
+            val locale = keyboard.resources.configuration.locales[0]
+            val label = if (locale.language == "zh") entry.name else entry.englishName
+            val grid = views(keyboard).filterIsInstance<EmojiPanelView>().single().let(::views)
+                .filterIsInstance<RecyclerView>().single()
+            return views(grid).firstOrNull { it.isShown && it.isEnabled && it.contentDescription == label }
+        }
+        await { smile() != null }
+        var reset = false
+        try {
+            onMain {
+                keyboard.onUserInteraction = {
+                    review()
+                    keyboard.clearExpressionSession()
+                    reset = true
+                }
+            }
+            DeviceTouch.tapVisible { checkNotNull(smile()) }
+            await { reset && smile() != null }
+            onMain { assertTrue(activity.editor.text.isEmpty()) }
+        } finally { onMain { keyboard.onUserInteraction = review } }
+        DeviceTouch.tapVisible { checkNotNull(smile()) }
+        await { activity.editor.text.toString() == "😀" }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals("😀", activity.editor.text.toString()) }
     }
 
     @Test fun realSearchConvertsChineseWithoutWritingIntoTheExternalEditorAndClearsOnSessionChange() = withEditor { activity ->

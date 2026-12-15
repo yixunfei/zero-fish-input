@@ -1060,7 +1060,10 @@ apply to the same IME window.
 Official Emoji/CLDR metadata and Noto artwork are public, hash-checked and bundled.
 Parsing, filtering and decoding have byte/row/query/queue/cache limits. Stale cell
 callbacks cannot replace a newly bound image; stale query results cannot restore
-personal rows. Variants grant no personal-data access. Explicit Backspace reads
+personal rows. A synchronous session reset during privacy review cancels the
+current expression action, including public selections. Before inserting text,
+the service rechecks the panel, editor and custom library revision after
+composition cleanup. Variants grant no personal-data access. Explicit Backspace reads
 at most 64 UTF-16 units before the cursor to delete one grapheme/RGI sequence,
 without retaining, learning, logging or transmitting that cursor-local text.
 The receiver controls its own font. No encrypted-store format, permission or

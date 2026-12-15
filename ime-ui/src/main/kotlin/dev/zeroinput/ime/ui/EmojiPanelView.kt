@@ -60,6 +60,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
     private val iconButtons = mutableListOf<AppCompatImageButton>()
     private val adapter = EmojiAdapter({ onEmojiSelected(it) }, { entry, selected -> onFavoriteRequested(entry, selected) },
         { onManageRequested(it) }, { onUserInteraction() })
+    internal val interactionRevision: Long get() = adapter.interactionRevision
     private val queryLabel = DraftTextView(context).apply {
         onCaretRequested = { if (state.searchActive) this@EmojiPanelView.onCaretRequested(it) }
         textSize = 14f
@@ -71,8 +72,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         isFocusable = true
         contentDescription = context.getString(R.string.expression_search_input)
         setOnClickListener {
-            onUserInteraction()
-            if (!state.searchActive) toggleSearch()
+            if (adapter.reviewInteraction() && !state.searchActive) toggleSearch()
         }
     }
     private val searchButton = icon(R.drawable.ic_expression_search, R.string.expression_search) { toggleSearch() }
@@ -95,8 +95,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
     private val browser = HorizontalSwipeFrameLayout(context).apply {
         canSwipe = { direction -> adjacentCategory(direction) != null }
         onSwipe = { direction ->
-            onUserInteraction()
-            adjacentCategory(direction)?.let(::selectCategory)
+            if (adapter.reviewInteraction()) adjacentCategory(direction)?.let(::selectCategory)
         }
     }
 
@@ -160,12 +159,12 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
 
     fun closeSearch(): Boolean {
         if (!state.searchActive) return false
-        onUserInteraction()
-        state.searchActive = false
-        state.clearQuery()
-        onSearchModeChanged(false)
-        refresh(filterChanged = true)
+        if (adapter.reviewInteraction()) endSearch()
         return true
+    }
+
+    internal fun endSearch() {
+        if (state.searchActive) toggleSearch()
     }
 
     private fun adjacentCategory(direction: PageDirection): EmojiCategory? = EmojiCategory.entries.getOrNull(
@@ -364,6 +363,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
     }
 
     override fun onDetachedFromWindow() {
+        cancelPendingGestures()
         queryLabel.removeCallbacks(scrollToQueryCaret)
         renderGeneration++
         preparation?.close()
@@ -402,7 +402,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         setPadding(if (compact) 0 else dp(12), 0, if (compact) 0 else dp(12), 0)
         setSingleLine()
         layoutParams = LayoutParams(if (compact) dp(48) else LayoutParams.WRAP_CONTENT, dp(48))
-        setOnClickListener { onUserInteraction(); action() }
+        setOnClickListener { if (adapter.reviewInteraction()) action() }
     }
 
     private fun icon(drawable: Int, label: Int, action: () -> Unit) = AppCompatImageButton(context).apply {
@@ -415,7 +415,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         setBackgroundColor(Color.TRANSPARENT)
         setPadding(dp(12), dp(12), dp(12), dp(12))
         layoutParams = LayoutParams(dp(48), dp(48))
-        setOnClickListener { onUserInteraction(); action() }
+        setOnClickListener { if (adapter.reviewInteraction()) action() }
     }
 
     private fun color(attribute: Int): Int = context.obtainStyledAttributes(intArrayOf(attribute)).let {
