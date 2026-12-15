@@ -112,20 +112,61 @@ class InputSessionControllerTest {
         controller.close()
     }
 
-    @Test fun `declined character update cannot clear editor preedit before a rejected flush`() {
-        var preedit = ""
+    @Test fun `a declined key that cleared the engine cannot lose rejected preedit on the next keystroke`() {
+        for (key in listOf(InputCommand.Text("¥"), InputCommand.Space, InputCommand.Backspace)) {
+            var preedit = ""
+            var accept = false
+            var deletes = 0
+            val connection = object : RecordingConnection() {
+                override fun setComposingText(text: String) { preedit = text }
+                override fun commitText(text: String): Boolean {
+                    commits += text
+                    if (accept) preedit = ""
+                    return accept
+                }
+                override fun deleteBeforeCursor() { deletes++ }
+            }
+            val store = RecordingPersonalization()
+            InputSessionController(connection, { ClearingUnconsumedEngine() }, store).use { controller ->
+                controller.start(textEditor(), InputLanguage.CHINESE, PrivacyConfiguration())
+                controller.handle(InputCommand.Text("ni"))
+                val before = controller.state.snapshot
+                controller.handle(key)
+                assertEquals("ni", preedit)
+                assertEquals(before.rawInput, controller.state.snapshot.rawInput)
+                assertEquals(before.composition, controller.state.snapshot.composition)
+                accept = true
+                controller.handle(InputCommand.Text("x"))
+                assertEquals("ni", preedit)
+                controller.switchLanguage()
+                assertEquals(InputLanguage.CHINESE, controller.state.language)
+                assertEquals(listOf("ni"), connection.commits)
+                assertEquals(CommitTextResult.REJECTED, controller.state.commitFailure)
+                controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+                assertEquals(listOf("ni", "ni"), connection.commits)
+                assertEquals(0, deletes)
+                assertFalse(controller.state.snapshot.isComposing)
+                assertTrue(store.learned.isEmpty())
+                controller.handle(InputCommand.Text("x"))
+                assertEquals("x", preedit)
+            }
+        }
+    }
+
+    @Test fun `declining a key without clearing the engine keeps rejected input editable`() {
         val connection = object : RecordingConnection() {
-            override fun setComposingText(text: String) { preedit = text }
             override fun commitText(text: String) = false
         }
-        val controller = InputSessionController(connection, { ClearingUnconsumedEngine() }, RecordingPersonalization())
-        controller.start(textEditor(), InputLanguage.CHINESE, PrivacyConfiguration())
-        controller.handle(InputCommand.Text("ni"))
-        val before = controller.state.snapshot
-        controller.handle(InputCommand.Text("¥"))
-        assertEquals("ni", preedit)
-        assertEquals(before, controller.state.snapshot)
-        controller.close()
+        InputSessionController(connection, { ClearingUnconsumedEngine(clear = false) }, RecordingPersonalization()).use { controller ->
+            controller.start(textEditor(), InputLanguage.CHINESE, PrivacyConfiguration())
+            controller.handle(InputCommand.Text("ni"))
+            val before = controller.state.snapshot
+            controller.handle(InputCommand.Text("¥"))
+            assertEquals(before, controller.state.snapshot)
+            assertEquals(CommitTextResult.REJECTED, controller.state.directCommitFailure)
+            controller.handle(InputCommand.Text("x"))
+            assertEquals("nix", controller.state.snapshot.rawInput)
+        }
     }
 
     @Test fun `rejected or uncertain direct input reports feedback without opening a retry`() {
@@ -1514,7 +1555,7 @@ class InputSessionControllerTest {
         }
     }
 
-    private class ClearingUnconsumedEngine : InputEngine {
+    private class ClearingUnconsumedEngine(private val clear: Boolean = true) : InputEngine {
         private var current = EngineSnapshot.Empty
 
         override val descriptor = EngineDescriptor(
@@ -1529,15 +1570,15 @@ class InputSessionControllerTest {
 
         override fun start(context: EditorContext): EngineSnapshot = reset()
 
-        override fun handle(key: EngineKey): EngineUpdate = when (key) {
-            is EngineKey.Character -> if (key.text == "¥") {
-                current = EngineSnapshot.Empty
+        override fun handle(key: EngineKey): EngineUpdate {
+            return if (key !is EngineKey.Character || key.text == "¥") {
+                if (clear) current = EngineSnapshot.Empty
                 EngineUpdate(current, consumed = false)
             } else {
-                current = EngineSnapshot(key.text, key.text)
+                val input = current.rawInput + key.text
+                current = EngineSnapshot(input, input)
                 EngineUpdate(current)
             }
-            else -> EngineUpdate(current, consumed = false)
         }
 
         override fun selectCandidate(index: Int) = EngineUpdate(current, consumed = false)

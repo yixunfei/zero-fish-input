@@ -8,10 +8,14 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.EngineKey
+import dev.zeroinput.engine.api.EngineUpdate
+import dev.zeroinput.engine.api.InputEngine
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.api.PersonalSuggestion
 import dev.zeroinput.engine.api.PersonalizationStore
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.CommitRecoveryAction
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionController
@@ -62,6 +66,45 @@ class EditorSessionLifecycleTest {
         input.reset()
         assertSelection(editor, 2, 2)
         assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+    }
+
+    @Test fun rejectedFlushAfterEngineClearKeepsTheEditorSpanUntilRetryOrCancel() {
+        for (retry in listOf(false, true)) {
+            var attempts = 0
+            withEditor(2, 2, wrap = { connection ->
+                object : InputConnectionWrapper(connection, false) {
+                    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+                        ++attempts > 1 && super.commitText(text, newCursorPosition)
+                }
+            }, wrapEngine = { engine ->
+                object : InputEngine by engine {
+                    override fun handle(key: EngineKey) = if (key == EngineKey.Character("¥")) {
+                        EngineUpdate(engine.reset(), consumed = false)
+                    } else engine.handle(key)
+                }
+            }) { editor, _, _, input ->
+                input.handle(InputCommand.Text("n"))
+                input.handle(InputCommand.Text("¥"))
+                input.handle(InputCommand.Text("x"))
+                assertEquals(CommitTextResult.REJECTED, input.state.commitFailure)
+                assertEquals("前缀n选中词后缀", editor.text.toString())
+                assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertEquals(3, BaseInputConnection.getComposingSpanEnd(editor.text))
+                if (retry) {
+                    input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
+                    assertEquals("前缀n选中词后缀", editor.text.toString())
+                    assertEquals(3, editor.selectionStart)
+                    assertEquals(3, editor.selectionEnd)
+                    assertEquals(2, attempts)
+                } else {
+                    input.handle(InputCommand.Backspace)
+                    assertSelection(editor, 2, 2)
+                    assertEquals(1, attempts)
+                }
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+                assertFalse(input.state.snapshot.isComposing)
+            }
+        }
     }
 
     @Test fun refusedPreeditCannotAuthorizeReplacingTheSelection() {
@@ -119,6 +162,7 @@ class EditorSessionLifecycleTest {
     private fun withEditor(
         start: Int, end: Int, inputType: Int = InputType.TYPE_CLASS_TEXT,
         wrap: (InputConnection) -> InputConnection = { it },
+        wrapEngine: (InputEngine) -> InputEngine = { it },
         test: (EditText, EditorInfo, AndroidEditorConnection, InputSessionController) -> Unit,
     ) {
         var result: Result<Unit>? = null
@@ -134,7 +178,7 @@ class EditorSessionLifecycleTest {
                 val info = EditorInfo()
                 val connection = wrap(checkNotNull(editor.onCreateInputConnection(info)))
                 val adapter = AndroidEditorConnection(start, end) { connection }
-                InputSessionController(adapter, graph::createImmediateEngine, EmptyPersonalization).use { input ->
+                InputSessionController(adapter, { wrapEngine(graph.createImmediateEngine(it)) }, EmptyPersonalization).use { input ->
                     input.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
                     test(editor, info, adapter, input)
                 }

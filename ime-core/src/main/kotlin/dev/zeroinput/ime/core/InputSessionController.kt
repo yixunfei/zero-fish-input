@@ -798,10 +798,10 @@ class InputSessionController(
         return connection.commitTextResult(text).also { if (it == CommitTextResult.ACCEPTED) onConfirmed?.invoke() }
     }
 
-    private fun localCommitAccepted(text: String, result: CommitTextResult, engineLost: Boolean = false): Boolean {
+    private fun localCommitAccepted(text: String, result: CommitTextResult, preeditLost: Boolean = false): Boolean {
         when {
             result == CommitTextResult.ACCEPTED -> return true
-            result == CommitTextResult.UNKNOWN || engineLost -> {
+            result == CommitTextResult.UNKNOWN || preeditLost -> {
                 associations.clear()
                 pendingCommit = PendingEngineCommit(EngineUpdate(EngineSnapshot.Empty, committedText = text),
                     state.snapshot, "", false, result, "commit:retry:${state.candidateRevision + 1}")
@@ -1045,26 +1045,23 @@ class InputSessionController(
         beforeSnapshot: EngineSnapshot,
         text: String,
     ) {
-        // Prefer the snapshot returned with this key event.  It is the only
-        // state that is guaranteed to describe the engine after the event;
-        // some adapters expose a stale property while returning an update.
-        val snapshot = updateSnapshot.takeIf(EngineSnapshot::isComposing)
-            ?: beforeSnapshot.takeIf(EngineSnapshot::isComposing)
         associations.clear()
-        if (!flushUnconsumedComposition(activeEngine, snapshot, beforeSnapshot)) return
+        if (!flushUnconsumedComposition(activeEngine, updateSnapshot, beforeSnapshot)) return
         publish(rawEngineSnapshot, directResult = connection.commitTextResult(text))
     }
 
     private fun flushUnconsumedComposition(
         activeEngine: InputEngine,
-        snapshot: EngineSnapshot?,
+        snapshot: EngineSnapshot,
         beforeSnapshot: EngineSnapshot = EngineSnapshot.Empty,
     ): Boolean {
-        val effectiveSnapshot = snapshot?.takeIf(EngineSnapshot::isComposing)
+        val effectiveSnapshot = snapshot.takeIf(EngineSnapshot::isComposing)
             ?: beforeSnapshot.takeIf(EngineSnapshot::isComposing)
             ?: return true
         val rawComposition = fallbackComposition(effectiveSnapshot)
-        if (!commitRawComposition(rawComposition)) return false
+        // A declined key can still clear the engine. If dispatch fails, the old
+        // editor span must wait for recovery instead of accepting a fresh key.
+        if (!commitRawComposition(rawComposition, preeditLost = !snapshot.isComposing)) return false
         resetAfterCommit(activeEngine)
         publish(EngineSnapshot.Empty)
         return true
@@ -1091,11 +1088,17 @@ class InputSessionController(
         if (snapshot.canUndoSelection && snapshot.composition.isNotEmpty()) snapshot.composition
         else snapshot.rawInput.ifBlank { snapshot.composition }
 
-    private fun commitRawComposition(rawComposition: String, onConfirmed: (() -> Unit)? = null): Boolean {
+    private fun commitRawComposition(
+        rawComposition: String,
+        onConfirmed: (() -> Unit)? = null,
+        preeditLost: Boolean = false,
+    ): Boolean {
         associations.clear()
         // commitText replaces the composing span atomically. Clearing it first
         // destroys the unfinished input even when the replacement is rejected.
-        if (rawComposition.isEmpty() || !localCommitAccepted(rawComposition, commitWithLearning(rawComposition, onConfirmed))) return false
+        if (rawComposition.isEmpty()) return false
+        val result = commitWithLearning(rawComposition, onConfirmed)
+        if (!localCommitAccepted(rawComposition, result, preeditLost)) return false
         candidateWindow.clear()
         return true
     }
@@ -1173,7 +1176,7 @@ class InputSessionController(
         if (engine === failedEngine) closeEngine() else closeSafely(failedEngine)
         if (snapshot != null) {
             val raw = fallbackComposition(snapshot)
-            if (!localCommitAccepted(raw, connection.commitTextResult(raw), engineLost = true)) return false
+            if (!localCommitAccepted(raw, connection.commitTextResult(raw), preeditLost = true)) return false
         } else {
             releaseEditor(PreeditCleanup.NONE)
         }
