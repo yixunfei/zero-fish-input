@@ -9,6 +9,72 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalExpressionRepositoryTest {
+    @Test fun importReleasesPlaintextBeforeReadingTheLocalLibrary() {
+        val delegate = TestExportCipher()
+        lateinit var plaintext: ByteArray
+        val cipher = object : EncryptedExportCipher by delegate {
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray =
+                delegate.decrypt(payload, associatedData).also { plaintext = it }
+        }
+        val source = PersonalExpressionRepository(MemoryStore(), delegate)
+        source.favorite("fixture", true)
+        val store = MemoryStore()
+        var checked = false
+        store.onRead = {
+            assertTrue(plaintext.all { it == 0.toByte() })
+            checked = true
+        }
+        val target = PersonalExpressionRepository(store, cipher)
+        target.importEncrypted(source.exportEncrypted())
+        assertTrue(checked)
+        assertEquals(setOf("fixture"), target.read().favorites)
+    }
+
+    @Test fun revocationDuringEncryptionWipesTheUnclaimedBackup() {
+        var current = true
+        val encrypted = byteArrayOf(42)
+        val cipher = object : EncryptedExportCipher by TestExportCipher() {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray {
+                current = false
+                return encrypted
+            }
+        }
+        val repository = PersonalExpressionRepository(MemoryStore(), cipher)
+        failure(ExpressionFailure.CANCELLED) { repository.exportEncrypted { current } }
+        assertTrue(encrypted.all { it == 0.toByte() })
+    }
+
+    @Test fun failedDecryptionOnlyReportsCorruptionForACurrentRequest() {
+        var current = true
+        val cipher = object : EncryptedExportCipher by TestExportCipher() {
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray {
+                current = false
+                throw IOException()
+            }
+        }
+        val repository = PersonalExpressionRepository(MemoryStore(), cipher)
+        failure(ExpressionFailure.CANCELLED) { repository.importEncrypted(byteArrayOf(1)) { current } }
+        failure(ExpressionFailure.CORRUPT) { repository.importEncrypted(byteArrayOf(1)) }
+    }
+
+    @Test fun revocationDuringDecryptionDiscardsPlaintextBeforeDecoding() {
+        var current = true
+        val plaintext = byteArrayOf(42)
+        val cipher = object : EncryptedExportCipher by TestExportCipher() {
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray {
+                current = false
+                return plaintext
+            }
+        }
+        val repository = PersonalExpressionRepository(MemoryStore(), cipher)
+        repository.favorite("fixture", true)
+        val revision = repository.revision()
+        failure(ExpressionFailure.CANCELLED) { repository.importEncrypted(byteArrayOf(1)) { current } }
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertEquals(revision, repository.revision())
+        assertTrue(repository.read().favorites == setOf("fixture"))
+    }
+
     @Test fun customTextAndFavoritesSurviveReloadWithoutChangingSpacesOrUnicode() {
         val store = MemoryStore()
         val repo = PersonalExpressionRepository(store, TestExportCipher())

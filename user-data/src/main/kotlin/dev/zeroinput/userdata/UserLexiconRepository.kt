@@ -288,15 +288,10 @@ class UserLexiconRepository(
 
     /** Returns a device-bound encrypted export. */
     fun exportEncrypted(expected: Long = generation(), isCurrent: () -> Boolean = { true }): ByteArray = synchronized(lock) {
-        ensureCurrent(expected)
-        check(isCurrent())
+        ensureTransferCurrent(expected, isCurrent)
         val plaintext = UserLexiconFormat.serialize(loadTerms()).toString().toByteArray(StandardCharsets.UTF_8)
-        try {
-            ensureCurrent(expected)
-            check(isCurrent())
-            exportCipher.encrypt(plaintext, EXPORT_ASSOCIATED_DATA)
-        } finally {
-            plaintext.fill(0)
+        exportCipher.encryptBackup(plaintext, EXPORT_ASSOCIATED_DATA) {
+            ensureTransferCurrent(expected, isCurrent)
         }
     }
 
@@ -305,35 +300,17 @@ class UserLexiconRepository(
         if (bytes.size > MAX_LEXICON_BACKUP_BYTES) {
             throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
         }
-        ensureCurrent(expected)
-        check(isCurrent())
-        val plaintext = try {
-            exportCipher.decrypt(bytes, EXPORT_ASSOCIATED_DATA)
-        } catch (_: Exception) {
-            throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT)
-        }
-        val count = try {
+        val imported = exportCipher.decodeBackup(
+            bytes, EXPORT_ASSOCIATED_DATA,
+            checkActive = { synchronized(lock) { ensureTransferCurrent(expected, isCurrent) } },
+            invalid = { throw UserDictionaryException(UserDictionaryFailure.INVALID_FORMAT) },
+        ) { plaintext ->
             if (plaintext.size > UserLexiconFormat.MAX_IMPORT_BYTES) {
                 throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
             }
-            val imported = UserLexiconFormat.parse(plaintext)
-            synchronized(lock) {
-                ensureCurrent(expected)
-                val target = if (replace) linkedMapOf() else loadTerms().associateByTo(linkedMapOf(), UserLexiconFormat::identity)
-                for (candidate in imported) {
-                    val identity = UserLexiconFormat.identity(candidate)
-                    val existing = target[identity]
-                    if (existing == null && target.size >= MAX_TERMS) capacityExceeded()
-                    target[identity] = candidate.copy(id = existing?.id ?: UUID.randomUUID().toString())
-                }
-                persist(target.values.toList(), expected, isCurrent)
-            }
-            imported.size
-        } finally {
-            plaintext.fill(0)
+            UserLexiconFormat.parse(plaintext)
         }
-        onManagementChange()
-        return count
+        return mergeImported(imported, replace, expected, isCurrent)
     }
 
     fun lastWriteFailure(): UserDictionaryFailure? = writeFailure
@@ -352,9 +329,17 @@ class UserLexiconRepository(
         if (bytes.size > UserLexiconFormat.MAX_IMPORT_BYTES) {
             throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
         }
-        val imported = UserLexiconFormat.parse(bytes)
+        return mergeImported(UserLexiconFormat.parse(bytes), replace, expected) { true }
+    }
+
+    private fun ensureTransferCurrent(expected: Long, isCurrent: () -> Boolean) {
+        ensureCurrent(expected)
+        check(!deletionPending && !Thread.currentThread().isInterrupted && isCurrent())
+    }
+
+    private fun mergeImported(imported: List<UserTerm>, replace: Boolean, expected: Long, isCurrent: () -> Boolean): Int {
         synchronized(lock) {
-            ensureCurrent(expected)
+            ensureTransferCurrent(expected, isCurrent)
             val target = if (replace) linkedMapOf() else loadTerms().associateByTo(linkedMapOf(), UserLexiconFormat::identity)
             for (candidate in imported) {
                 val identity = UserLexiconFormat.identity(candidate)
@@ -363,7 +348,7 @@ class UserLexiconRepository(
                 // Imported identifiers never alias a different local phrase or candidate route.
                 target[identity] = candidate.copy(id = existing?.id ?: UUID.randomUUID().toString())
             }
-            persist(target.values.toList(), expected)
+            persist(target.values.toList(), expected) { !Thread.currentThread().isInterrupted && isCurrent() }
         }
         onManagementChange()
         return imported.size

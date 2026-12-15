@@ -23,7 +23,7 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
-import dev.zeroinput.ime.settings.readBoundedBytes
+import dev.zeroinput.ime.settings.readBoundedBytesAndClose
 import dev.zeroinput.userdata.ExpressionException
 import dev.zeroinput.userdata.ExpressionFailure
 import dev.zeroinput.userdata.PersonalExpression
@@ -232,9 +232,8 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         runOperation({ current ->
             val active = { current() && request.generation == repository.generation() }
             check(active())
-            val bytes = contentResolver.openInputStream(request.source)?.use { input ->
-                input.readBoundedBytes(EXPRESSION_IMPORT_BYTES, active)
-            } ?: error("Unable to open import")
+            val input = contentResolver.openInputStream(request.source) ?: error("Unable to open import")
+            val bytes = input.readBoundedBytesAndClose(EXPRESSION_IMPORT_BYTES, active)
             try {
                 repository.importEncrypted(bytes, request.generation, current)
             } finally {

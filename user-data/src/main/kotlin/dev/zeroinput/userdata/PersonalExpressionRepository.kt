@@ -31,40 +31,31 @@ class PersonalExpressionRepository(
     /** Creates a device-bound encrypted export; plaintext is kept only in memory. */
     fun exportEncrypted(expected: Long = generation(), isCurrent: () -> Boolean = { true }): ByteArray = synchronized(lock) {
         ensureCurrent(expected, isCurrent)
-        val plaintext = PersonalExpressionFormat.encode(load())
-        try {
+        exportCipher.encryptBackup(PersonalExpressionFormat.encode(load()), EXPORT_ASSOCIATED_DATA) {
             ensureCurrent(expected, isCurrent)
-            exportCipher.encrypt(plaintext, EXPORT_ASSOCIATED_DATA)
-        } finally {
-            plaintext.fill(0)
         }
     }
 
     /** Merges a device-bound export into the local custom expressions. */
     fun importEncrypted(bytes: ByteArray, expected: Long = generation(), isCurrent: () -> Boolean = { true }): Int {
         if (bytes.size > ExpressionLimits.BYTES + ENVELOPE_OVERHEAD) fail(ExpressionFailure.INVALID)
-        synchronized(lock) { ensureCurrent(expected, isCurrent) }
-        val plaintext = try {
-            exportCipher.decrypt(bytes, EXPORT_ASSOCIATED_DATA)
-        } catch (_: Exception) {
-            fail(ExpressionFailure.CORRUPT)
-        }
-        return try {
-            val imported = PersonalExpressionFormat.decode(plaintext)
-            update(expected, isCurrent) { current ->
-                val existing = current.custom.associateBy { it.value }.toMutableMap()
-                imported.custom.forEach { item ->
-                    if (item.value !in existing) existing[item.value] = item.copy(id = UUID.randomUUID().toString())
-                }
-                if (existing.size > ExpressionLimits.CUSTOM) fail(ExpressionFailure.CAPACITY)
-                val favorites = (current.favorites + imported.favorites)
-                if (favorites.size > ExpressionLimits.FAVORITES) fail(ExpressionFailure.CAPACITY)
-                PersonalExpressions(existing.values.toList(), favorites)
+        val imported = exportCipher.decodeBackup(
+            bytes, EXPORT_ASSOCIATED_DATA,
+            checkActive = { synchronized(lock) { ensureCurrent(expected, isCurrent) } },
+            invalid = { fail(ExpressionFailure.CORRUPT) },
+            decode = PersonalExpressionFormat::decode,
+        )
+        update(expected, isCurrent) { current ->
+            val existing = current.custom.associateBy { it.value }.toMutableMap()
+            imported.custom.forEach { item ->
+                if (item.value !in existing) existing[item.value] = item.copy(id = UUID.randomUUID().toString())
             }
-            imported.custom.size
-        } finally {
-            plaintext.fill(0)
+            if (existing.size > ExpressionLimits.CUSTOM) fail(ExpressionFailure.CAPACITY)
+            val favorites = current.favorites + imported.favorites
+            if (favorites.size > ExpressionLimits.FAVORITES) fail(ExpressionFailure.CAPACITY)
+            PersonalExpressions(existing.values.toList(), favorites)
         }
+        return imported.custom.size
     }
 
     fun snapshot(expected: Long = generation(), isCurrent: () -> Boolean = { true }): PersonalExpressionSnapshot =

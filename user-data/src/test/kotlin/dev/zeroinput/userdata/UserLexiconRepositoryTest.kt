@@ -10,10 +10,77 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CancellationException
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28], manifest = org.robolectric.annotation.Config.NONE)
 class UserLexiconRepositoryTest {
+    @Test fun cancelledOrInterruptedDecryptionDoesNotReportAnInvalidFile() {
+        for (cause in listOf(CancellationException(), InterruptedException())) {
+            val cipher = object : EncryptedExportCipher by TrackingExportCipher() {
+                override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray = throw cause
+            }
+            val repository = UserLexiconRepository(MemoryStore(), cipher)
+            try {
+                assertThrows(cause.javaClass) { repository.importEncrypted(byteArrayOf(1), false) }
+                assertEquals(cause is InterruptedException, Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
+    @Test fun revocationDuringExportWipesBothBuffersAndWithholdsTheResult() {
+        var current = true
+        lateinit var source: ByteArray
+        val encrypted = byteArrayOf(42)
+        val cipher = object : EncryptedExportCipher by TrackingExportCipher() {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray {
+                source = plaintext
+                current = false
+                return encrypted
+            }
+        }
+        val repository = UserLexiconRepository(MemoryStore(), cipher)
+        assertThrows(IllegalStateException::class.java) { repository.exportEncrypted { current } }
+        assertTrue(source.all { it == 0.toByte() })
+        assertTrue(encrypted.all { it == 0.toByte() })
+    }
+
+    @Test fun clearDuringDecryptionRejectsTheOldImportBeforeParsing() {
+        val plaintext = byteArrayOf(42)
+        lateinit var repository: UserLexiconRepository
+        val cipher = object : EncryptedExportCipher by TrackingExportCipher() {
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray {
+                repository.clear()
+                return plaintext
+            }
+        }
+        repository = UserLexiconRepository(MemoryStore(), cipher)
+        assertThrows(IllegalStateException::class.java) { repository.importEncrypted(byteArrayOf(1), false) }
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertTrue(repository.list().isEmpty())
+    }
+
+    @Test fun incompleteDeletionBlocksDecryptionUntilClearSucceeds() {
+        val disk = MemoryStore().apply { failDelete = true }
+        val cipher = object : EncryptedExportCipher by TrackingExportCipher() {
+            var decryptions = 0
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray {
+                decryptions++
+                return """{"format":1,"terms":[]}""".toByteArray()
+            }
+        }
+        val repository = UserLexiconRepository(disk, cipher)
+        assertThrows(IOException::class.java) { repository.clear() }
+        assertThrows(IllegalStateException::class.java) { repository.importEncrypted(byteArrayOf(1), false) }
+        assertEquals(0, cipher.decryptions)
+        disk.failDelete = false
+        repository.clear()
+        assertEquals(0, repository.importEncrypted(byteArrayOf(1), false))
+        assertEquals(1, cipher.decryptions)
+    }
+
     @Test fun expandedShortcutKeepsTheSameIdAcrossAdditionLearningAndBackupMerge() {
         val disk = MemoryStore()
         val cipher = TrackingExportCipher()

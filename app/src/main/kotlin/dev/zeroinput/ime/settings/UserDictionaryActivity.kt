@@ -96,7 +96,7 @@ class UserDictionaryActivity : AppCompatActivity() {
                 val active = { current() && expected == graph.userLexicon.generation() }
                 check(active())
                 val input = contentResolver.openInputStream(uri) ?: error("Unable to open import")
-                val bytes = input.use { it.readBoundedBytes(MAX_LEXICON_BACKUP_BYTES, active) }
+                val bytes = input.readBoundedBytesAndClose(MAX_LEXICON_BACKUP_BYTES, active)
                 try {
                     graph.userLexicon.importEncrypted(bytes, replace = false, expected = expected, isCurrent = current)
                 } finally {

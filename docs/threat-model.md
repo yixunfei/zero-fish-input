@@ -11,8 +11,13 @@ the moment the user opens the picker. A result can arrive before the page
 resumes or while a list refresh is pending. Opening the source, reading
 each chunk, decrypting and publishing the update all require the original
 generation. Deletion or process recreation requires a fresh selection.
-An in-progress provider read can return after cancellation. Its result
-cannot authorize another read or a merge into a new library.
+An in-progress provider read or decryption can finish after cancellation.
+The reader closes the source and checks the request before copying out the
+backup. An incomplete deletion blocks decryption. Both repositories check
+the request again before parsing and wipe the decrypted byte array before
+merging. Decoded strings remain subject to garbage collection. If an export
+is revoked during encryption, the repository wipes the unclaimed ciphertext.
+These checks cannot undo a write already dispatched to a document provider.
 
 The queue blocks new learning after a failed deletion and cancels queued deletion futures on shutdown so callers can report an interrupted deletion.
 

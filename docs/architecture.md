@@ -100,6 +100,13 @@ The personal dictionary and expression pages keep export warnings visible alongs
 automatic list updates while the page is active. The reload action dismisses the
 warning and reads local rows without opening the destination.
 
+Both management pages transfer ownership of the import stream to
+`readBoundedBytesAndClose` and wipe the returned bytes after import.
+The repositories share checks around the export cipher. Each repository
+supplies its own deletion and cancellation checks, format decoder and
+failure mapping. A cancelled decryption propagates without classifying
+the selected file as corrupt.
+
 StegoFieldUi carries the displayed composition length alongside the committed-text
 caret. StegoWorkspace inserts formatted preedit at that caret, and DraftTextView
 uses that same length for drawing and touch projection. Hidden secret fields expose
