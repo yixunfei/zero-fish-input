@@ -15,6 +15,44 @@ class HardwareKeyRouterTest {
     private val actions = mutableListOf<KeyboardAction>()
     private val router = HardwareKeyRouter { actions.add(it) }
 
+    @Test fun draftBatchesNeitherDispatchNorReplaceAnActivePress() {
+        val press = key()
+        assertTrue(down(press, isolated = true))
+        for (code in listOf(KeyEvent.KEYCODE_UNKNOWN, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_PASTE, KeyEvent.KEYCODE_TAB)) {
+            assertTrue(router.consumeMultiple(batch(key(code)), isolated = true))
+        }
+        assertFalse(router.consumeMultiple(batch(key(KeyEvent.KEYCODE_VOLUME_DOWN)), isolated = true))
+        assertEquals(listOf(KeyboardAction.Backspace), actions)
+        assertTrue(down(repeat(press), isolated = true))
+        assertEquals(2, actions.size)
+        assertEquals(Release.CONSUME, up(press))
+    }
+
+    @Test fun retiredBatchesRequireTheOriginalDeviceKeyAndDownTime() {
+        val press = key()
+        down(press, isolated = true)
+        router.cancel()
+        for (other in listOf(key(device = 2), key(start = 2), key(KeyEvent.KEYCODE_ENTER), key(KeyEvent.KEYCODE_UNKNOWN))) {
+            assertFalse(router.consumeMultiple(batch(other), isolated = false))
+        }
+        assertTrue(router.consumeMultiple(batch(press), isolated = false))
+        assertEquals(Release.CONSUME, up(press))
+        assertFalse(router.consumeMultiple(batch(press), isolated = false))
+        assertEquals(1, actions.size)
+    }
+
+    @Test fun batchAcrossTargetsRetiresTheHoldEvenIfTheOriginalTargetReturns() {
+        for (isolated in listOf(true, false)) {
+            val press = key()
+            down(press, isolated = isolated)
+            assertTrue(router.consumeMultiple(batch(press), isolated = !isolated))
+            assertTrue(down(repeat(press), isolated = isolated))
+            assertEquals(Release.CONSUME, up(press))
+        }
+        assertEquals(2, actions.size)
+    }
+
     @Test fun onlyTheOriginalPressCanRepeatUntilItsRelease() {
         val press = key()
         assertTrue(down(press))
@@ -179,6 +217,8 @@ class HardwareKeyRouterTest {
     private fun key(code: Int = KeyEvent.KEYCODE_DEL, start: Long = 1, device: Int = 1, meta: Int = 0) =
         KeyEvent(start, start, KeyEvent.ACTION_DOWN, code, 0, meta, device, 0)
     private fun repeat(event: KeyEvent) = KeyEvent.changeTimeRepeat(event, event.downTime + 100, 1)
+    @Suppress("DEPRECATION")
+    private fun batch(event: KeyEvent) = KeyEvent.changeAction(repeat(event), KeyEvent.ACTION_MULTIPLE)
     private fun down(event: KeyEvent, bound: Boolean = true, isolated: Boolean = false, panel: Boolean = false) =
         router.down(event, bound, isolated, panel)
     private fun up(event: KeyEvent, flags: Int = 0) =

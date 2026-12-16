@@ -487,8 +487,13 @@ for the same editable field leaves repeat intact.
 Only a fresh press can start editing a new target. Main and numeric keypad
 Enter use the same action but retain distinct physical press records.
 Isolated drafts consume unsupported editing keys, including Insert, Clear
-and dedicated Cut, Copy and Paste keys. Outside drafts these shortcuts stay
-with the host. System credential prompts retain Android's key handling.
+and dedicated Cut, Copy and Paste keys. The same isolation check applies
+to legacy `ACTION_MULTIPLE` events. Character batches and batched editing
+keys are consumed before Android can delegate the text or synthesize a
+fresh press. A batch matching a retired press stays consumed until release
+or replacement, even after exiting the draft. Outside drafts unrelated
+batches follow normal Android dispatch. System credential prompts retain
+Android's key handling.
 
 Expression search labels are explicit internal edit targets. `app/input/LocalDraftInput`
 owns an independent bounded conversion session, shared as an implementation with

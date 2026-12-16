@@ -2,6 +2,10 @@ package dev.zeroinput.ime
 
 import android.view.KeyEvent
 import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.ZeroInputView
+
+internal val ZeroInputView?.hasIsolatedHardwareTarget: Boolean
+    get() = this != null && (isPrivateDraftOpen || isTextStegoOpen || isShapeLookupOpen || isSearchEditing || isAiOpen)
 
 /** Main-thread ownership of physical key sequences. Never retain events, text, views or connections. */
 internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit) {
@@ -13,6 +17,11 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
         val start = event.downTime
 
         fun matches(event: KeyEvent) = code == event.keyCode && device == event.deviceId && start == event.downTime
+
+        fun retiredFor(targetIsolated: Boolean): Boolean {
+            if (isolated != targetIsolated) active = false
+            return !active
+        }
     }
 
     private val held = ArrayList<Press>(MAX_HELD)
@@ -24,6 +33,14 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
 
     fun clear() = held.clear()
 
+    /** Android may turn an unhandled batch into a fresh down/up pair, even for a retired press. */
+    fun consumeMultiple(event: KeyEvent, isolated: Boolean): Boolean {
+        val previous = held.firstOrNull { it.matches(event) }
+        if (previous?.retiredFor(isolated) == true) return true
+        // UNKNOWN carries a character sequence. Do not read or replay its payload.
+        return isolated && (event.keyCode == KeyEvent.KEYCODE_UNKNOWN || isEditingKey(event))
+    }
+
     fun down(event: KeyEvent, bound: Boolean, isolated: Boolean, canNavigateBack: Boolean): Boolean {
         val repeat = event.repeatCount > 0
         val previous = if (repeat) held.firstOrNull { it.matches(event) } else {
@@ -31,10 +48,7 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
             held.removeAll { it.device == event.deviceId && it.code == event.keyCode }
             null
         }
-        if (previous != null && (!previous.active || previous.isolated != isolated)) {
-            previous.active = false
-            return true
-        }
+        if (previous?.retiredFor(isolated) == true) return true
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (repeat) return previous != null
             if (!canNavigateBack) return false

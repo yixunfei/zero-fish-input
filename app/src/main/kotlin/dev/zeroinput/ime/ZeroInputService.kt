@@ -798,19 +798,20 @@ class ZeroInputService : InputMethodService() {
 
     private fun delegateCredentialKeys(): Boolean {
         // A system credential window may still route a key through the old IME binding.
-        if (privateDraftToggle == null && !graph.securePaste.isAuthenticating && !clipboardCopy.isAuthenticating) {
-            return false
-        }
-        hardwareKeys.clear()
-        return true
+        val delegate = privateDraftToggle != null || graph.securePaste.isAuthenticating || clipboardCopy.isAuthenticating
+        if (delegate) hardwareKeys.clear()
+        return delegate
     }
+
+    override fun onKeyMultiple(keyCode: Int, count: Int, event: android.view.KeyEvent): Boolean =
+        (!delegateCredentialKeys() && hardwareKeys.consumeMultiple(event, inputViewActive && inputView.hasIsolatedHardwareTarget)) ||
+            super.onKeyMultiple(keyCode, count, event)
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         if (delegateCredentialKeys()) return super.onKeyDown(keyCode, event)
         val view = inputView?.takeIf { inputViewActive }
         val visible = view != null && isInputViewShown
-        val isolated = view != null && (view.isPrivateDraftOpen || view.isTextStegoOpen ||
-            view.isShapeLookupOpen || view.isSearchEditing || view.isAiOpen)
+        val isolated = view.hasIsolatedHardwareTarget
         val bound = (!isolated || visible) && activeSession?.connectionBinding?.resolve(currentInputConnection) != null
         return hardwareKeys.down(event, bound, isolated, visible && view?.canNavigateBack == true) ||
             super.onKeyDown(keyCode, event)

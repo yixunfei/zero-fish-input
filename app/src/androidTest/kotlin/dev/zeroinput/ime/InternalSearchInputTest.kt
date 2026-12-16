@@ -240,6 +240,35 @@ class InternalSearchInputTest {
         await { activity.editor.text.toString() == "1" }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun batchedRepeatCannotRestartBackspaceInTheHostAfterSearchCloses() = withEditor { activity ->
+        shell("input keyevent KEYCODE_1 KEYCODE_2")
+        await { activity.editor.text.toString() == "12" }
+        openExpressions()
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
+        await { panel()?.isSearchEditing == true }
+        val held = physicalKey(KeyEvent.KEYCODE_DEL)
+        val ime = onMain {
+            inputService().also {
+                assertTrue(held.dispatch(it, null, it))
+                assertTrue(checkNotNull(panel()).navigateBack())
+            }
+        }
+        await { panel()?.isSearchEditing == false }
+        onMain {
+            val batch = KeyEvent.changeAction(KeyEvent.changeTimeRepeat(held, SystemClock.uptimeMillis(), 3),
+                KeyEvent.ACTION_MULTIPLE)
+            assertTrue(batch.dispatch(ime, null, ime))
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals("12", activity.editor.text.toString())
+            assertTrue(KeyEvent.changeAction(held, KeyEvent.ACTION_UP).dispatch(ime, null, ime))
+        }
+        shell("input keyevent KEYCODE_DEL")
+        await { activity.editor.text.toString() == "1" }
+    }
+
     @Test fun editorRestartEndsAHeldKeyEvenWhenTheSameFieldKeepsFocus() = withEditor { activity ->
         val start = SystemClock.uptimeMillis()
         val key = KeyEvent.KEYCODE_1
@@ -286,6 +315,43 @@ class InternalSearchInputTest {
             assertTrue(activity.editorActions.isEmpty())
             assertTrue(activity.editor.text.isEmpty())
             assertEquals("ni", (labelled(UiR.string.expression_search_input) as TextView).text.toString())
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun batchedCharactersStayOutOfTheHostOnlyWhileSearchOwnsInput() = withEditor { activity ->
+        fun characters() = KeyEvent(SystemClock.uptimeMillis(), "abc", android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0)
+        val ime = onMain { inputService().also { assertFalse(characters().dispatch(it, null, it)) } }
+        openExpressions()
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
+        await { panel()?.isSearchEditing == true }
+        onMain {
+            assertTrue(characters().dispatch(ime, null, ime))
+            assertTrue(activity.editor.text.isEmpty())
+            assertEquals(getSearchHint(), (labelled(UiR.string.expression_search_input) as TextView).text.toString())
+            assertTrue(checkNotNull(panel()).navigateBack())
+        }
+        await { panel()?.isSearchEditing == false }
+        onMain { assertFalse(characters().dispatch(ime, null, ime)) }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun batchedEditingKeysCannotSynthesizeFreshPressesInSearch() = withEditor { activity ->
+        openExpressions()
+        DeviceTouch.tapVisible { labelled(UiR.string.expression_search_input) }
+        await { panel()?.isSearchEditing == true }
+        shell("input keyevent KEYCODE_N KEYCODE_I KEYCODE_ENTER")
+        fun query() = (labelled(UiR.string.expression_search_input) as TextView).text.toString()
+        await { query() == "ni" }
+        onMain {
+            val ime = inputService()
+            for (code in listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_A)) {
+                val batch = KeyEvent.changeAction(KeyEvent.changeTimeRepeat(physicalKey(code), SystemClock.uptimeMillis(), 3),
+                    KeyEvent.ACTION_MULTIPLE)
+                assertTrue(batch.dispatch(ime, null, ime))
+                assertEquals("ni", query())
+            }
+            assertTrue(activity.editor.text.isEmpty())
         }
     }
 

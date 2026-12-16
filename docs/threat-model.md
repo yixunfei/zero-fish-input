@@ -321,7 +321,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   Enter routed to the host could submit the underlying form during draft input.
   It follows the same draft routing as the main Enter key. Isolated drafts
   consume dedicated editing shortcuts even when the connection is missing,
-  without reading or writing the clipboard. Up to 16 press records
+  without reading or writing the clipboard. An unhandled legacy batch can
+  deliver an entire string to the host or turn a delayed Backspace into a
+  fresh press after search closes. Isolated targets consume character and
+  editing batches without reading the string or replaying the count.
+  Matching batches cannot revive retired keys. Up to 16 press records
   hold device ID, key code, down time and routing flags in memory. A matching
   release or replacement down removes the record. Lost releases cannot grow
   the list beyond its limit. The router keeps no text, event objects, views or

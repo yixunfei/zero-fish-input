@@ -140,6 +140,9 @@ Switching between a conversation title and the question cancels held keys
 and pending touches, as does starting a new conversation.
 During draft editing, both Enter keys target the draft. The IME consumes
 dedicated Cut, Copy and Paste keys without accessing the clipboard.
+It ignores legacy batches of text or editing keys in isolated drafts.
+A delayed batch matching a cancelled key cannot restart that key in
+the original editor.
 Switching fields in the steganography panel also cancels held keys and pending
 keyboard touches so they cannot type into the public text field.
 
