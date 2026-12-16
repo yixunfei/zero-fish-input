@@ -8,6 +8,7 @@ import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,6 +16,35 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun backspaceAfterRefusedPreeditCleanupPreservesThePrecedingWordWithoutCursorReports() = onMain {
+        for (finish in listOf(false, true)) {
+            val editor = editor("abc")
+            editor.setSelection(3)
+            var reads = 0
+            val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
+                    !text.isNullOrEmpty() && super.setComposingText(text, newCursorPosition)
+                override fun finishComposingText() = false
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                    reads++
+                    return super.getTextBeforeCursor(n, flags)
+                }
+                override fun sendKeyEvent(event: KeyEvent) = editor.dispatchKeyEvent(event)
+            }
+            val adapter = AndroidEditorConnection(3, 3) { connection }
+            adapter.setComposingText("n")
+            if (finish) adapter.finishComposingText() else assertFalse(adapter.clearComposingText())
+            assertTrue(editor.text.toString() == "abcn")
+            adapter.deleteBeforeCursor()
+            assertTrue("Backspace deleted text before the pending span", editor.text.toString() == "abc")
+            assertEquals(0, reads)
+            adapter.updateSelection(editor.selectionStart, editor.selectionEnd)
+            adapter.deleteBeforeCursor()
+            assertTrue(editor.text.toString() == "ab")
+            assertEquals(1, reads)
+        }
+    }
+
     @Test fun backspaceTargetsTheSelectionInsteadOfADifferentComposingRegion() = onMain {
         for ((start, end) in listOf(4 to 6, 6 to 4, 2 to 4, 4 to 2, 1 to 3, 3 to 1)) {
             val expected = "aBCdefg".removeRange(minOf(start, end), maxOf(start, end))

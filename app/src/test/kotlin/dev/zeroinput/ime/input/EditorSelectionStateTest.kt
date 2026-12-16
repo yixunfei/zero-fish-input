@@ -6,6 +6,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun `an unreported preedit protects adjacent text after a failed cleanup`() {
+        for (start in listOf(-1, 3)) {
+            val state = EditorSelectionState(start, start)
+            state.replaced(1, composing = true)
+            state.replaced(0, composing = true)
+            state.unknown()
+            assertTrue(state.requiresHostBackspace())
+            state.updated(-1, -1)
+            assertTrue(state.requiresHostBackspace())
+            state.updated(3, 3)
+            assertFalse(state.requiresHostBackspace())
+        }
+    }
+
+    @Test fun `an earlier commit acknowledgement cannot retire a later composing guard`() {
+        val state = EditorSelectionState(1, 1)
+        state.replaced(2, composing = false)
+        state.replaced(1, composing = true)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(3, 3, previousStart = 1, previousEnd = 1))
+        state.finishComposition()
+        assertTrue(state.requiresHostBackspace())
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(4, 4, previousStart = 3, previousEnd = 3))
+        assertFalse(state.requiresHostBackspace())
+    }
+
+    @Test fun `reopening a word protects adjacent text before the first region callback`() {
+        val state = EditorSelectionState(5, 5)
+        state.reopened(EditorSelectionState.CommitRange(2, 5))
+        state.unknown()
+        assertTrue(state.requiresHostBackspace())
+        state.updated(5, 5)
+        assertFalse(state.requiresHostBackspace())
+    }
+
+    @Test fun `a coalesced final commit restores ordinary backspace without a separate preedit callback`() {
+        for (start in listOf(-1, 3)) {
+            val state = EditorSelectionState(start, start)
+            state.replaced(2, composing = true)
+            state.replaced(1, composing = false)
+            assertTrue(state.requiresHostBackspace())
+            assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(4, 4, previousStart = start, previousEnd = start))
+            assertFalse(state.requiresHostBackspace())
+            assertEquals(4, state.acknowledgedCursor())
+        }
+    }
+
     @Test fun `only a current cursor report can retire the composing deletion guard`() {
         val state = EditorSelectionState(5, 5)
         state.updated(5, 5, 1, 3, 5, 5)

@@ -622,6 +622,11 @@ It does not retry a rejected gesture with a guessed character count.
 Editors that omit boundaries or ignore Delete may still require another press.
 Cursor text is never retained or used for learning.
 
+An editor can apply a composing region before reporting it. If cleanup fails
+before that report, Backspace sends one Delete gesture without reading
+surrounding text. This avoids deleting text before a region that may still
+be present. The guard alone never authorizes access to a selection.
+
 A reported cursor move or a new edit cancels pending deletion and prevents
 fallback Delete or Enter even within the same text field. An idle session
 can revoke pending learning without replacing text in the editor.

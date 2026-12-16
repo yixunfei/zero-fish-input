@@ -25,6 +25,9 @@ internal class EditorSelectionState(start: Int, end: Int) {
 
     fun replaced(length: Int, composing: Boolean) {
         committed = null
+        // Android can install the span before its first cursor callback. A failed
+        // clear or finish then leaves surrounding deletion aimed before the span.
+        if (composing && length > 0) mayHaveComposition = true
         val start = insertionStart()
         if (start == null || length > Int.MAX_VALUE - start) {
             if (predicted.start >= 0 && predicted.end >= 0) unknown()
@@ -48,7 +51,8 @@ internal class EditorSelectionState(start: Int, end: Int) {
             val knownSelection = start >= 0 && end >= 0
             if (knownSelection) mayHaveSelection = start != end
             if (composingStart != -1 || composingEnd != -1) mayHaveComposition = true
-            else if (knownSelection) mayHaveComposition = false
+            // Acknowledging an earlier commit says nothing about a later preedit.
+            else if (knownSelection && pending.isEmpty() && unanchored.isEmpty()) mayHaveComposition = false
         }
         // A remote editor may reset after rejecting an edit. Its continuous reported chain
         // still matters even if the speculative cursor ignores a delayed update. A new
@@ -163,6 +167,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
 
     fun reopened(range: CommitRange) {
         committed = null
+        mayHaveComposition = true
         predicted = Selection(range.end, range.end, range.start, range.end)
         if (pending.size == 32) recordDiscarded(pending.removeFirst())
         pending.addLast(predicted)

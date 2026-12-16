@@ -1719,6 +1719,12 @@ conflicting or malformed region the adapter sends one Delete gesture without
 reading text or retrying by length. Only a current, valid selection report
 can release this protection.
 
+The adapter sets the same guard before sending a nonempty preedit or
+reopening a word. Android may apply the region before reporting its position.
+If cleanup fails in that interval, the guard survives loss of the cursor
+anchor. A no-span report for an earlier edit cannot release it while later
+edits are pending. A single final report can acknowledge the entire batch.
+
 Before replacing a selection, the adapter withdraws the range. If both
 the replacement and the fallback
 Delete key are explicitly rejected and the edit is still current, the next
