@@ -384,6 +384,7 @@ class ZeroInputView @JvmOverloads constructor(
 
     private fun cancelWindowInput() {
         dictationStatus.cancelPendingResult()
+        cancelPendingSelectionCopy()
         onCancelHardwareKeys()
         // A selected word can still have queued letters after its row has disappeared.
         onGlideInterrupted()
@@ -699,6 +700,7 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun cancelPendingGestures() {
         onCancelHardwareKeys()
+        cancelPendingSelectionCopy()
         keyboard.cancelPendingGestures()
         candidateStrip.cancelPendingInputEvents()
         if (isPrivateDraftOpen) privateDraft.cancelPendingGestures()
@@ -1040,6 +1042,12 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun renderAiConversation(value: AiConversation?) { ai.renderConversation(value) }
 
+    /** An old press cannot authorize a read of a new selection, even one of the same length. */
+    fun cancelPendingSelectionCopy() {
+        copySelectionButton.cancelPendingInputEvents()
+        secureClipboard.cancelPendingSelectionCopy()
+    }
+
     fun renderCopySelectionAvailable(available: Boolean) {
         copySelectionAvailable = available
         secureClipboard.renderCopyAvailable(available)
@@ -1057,8 +1065,10 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun updateCopySelectionButton() {
-        copySelectionButton.isVisible = !sensitive && copySelectionAvailable && manualTools &&
+        val visible = !sensitive && copySelectionAvailable && manualTools &&
             (mode == PanelMode.KEYBOARD || mode == PanelMode.SECURE_CLIPBOARD)
+        if (!visible && copySelectionButton.isVisible) copySelectionButton.cancelPendingInputEvents()
+        copySelectionButton.isVisible = visible
     }
 
     fun renderPasteConfirmation(visible: Boolean) {

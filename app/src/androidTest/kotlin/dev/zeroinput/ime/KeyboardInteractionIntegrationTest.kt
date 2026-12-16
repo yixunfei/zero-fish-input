@@ -624,6 +624,66 @@ class KeyboardInteractionIntegrationTest {
         await { activity.editor.text.isEmpty() && BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
     }
 
+    @Test fun movingTheSelectionRetiresTheToolbarCopyPress() = checkCopyPress(toolbar = true)
+
+    @Test fun movingTheSelectionRetiresTheClipboardPanelCopyPress() = checkCopyPress(toolbar = false)
+
+    private fun checkCopyPress(toolbar: Boolean) = withEditor {
+        val panel = onMain { checkNotNull(panelOrNull()) }
+        val service = onMain { panel.imeService() }
+        val label = panel.context.getString(UiR.string.secure_clipboard_copy_selection)
+        fun button() = views(panel).firstOrNull {
+            it.isShown && it.isEnabled && it.width > 0 &&
+                (if (toolbar) it.contentDescription == label else it is TextView && it.text.toString() == label)
+        }
+        var requests = 0
+        val original = onMain {
+            service.onUpdateSelection(0, 0, 0, 2, -1, -1)
+            checkNotNull(find(if (toolbar) UiR.string.keyboard_tools else UiR.string.secure_clipboard_open)).performClick()
+            panel.onCopySelectionRequested.also { panel.onCopySelectionRequested = { requests++ } }
+        }
+        try {
+            await { button() != null }
+            fun tap(queued: Boolean, interrupt: () -> Unit) = onMain {
+                val copy = checkNotNull(button())
+                val time = SystemClock.uptimeMillis()
+                fun send(action: Int) {
+                    val event = MotionEvent.obtain(time, time, action, copy.width / 2f, copy.height / 2f, 0)
+                    try { assertTrue(copy.dispatchTouchEvent(event)) } finally { event.recycle() }
+                }
+                send(MotionEvent.ACTION_DOWN)
+                if (queued) send(MotionEvent.ACTION_UP)
+                interrupt()
+                if (!queued) send(MotionEvent.ACTION_UP)
+            }
+            // Equal lengths must not make two different editor selections interchangeable.
+            tap(queued = false) { service.onUpdateSelection(0, 2, 2, 4, -1, -1) }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals("Held copy reached a different selection", 0, requests) }
+            tap(queued = true) { service.onUpdateSelection(2, 4, 4, 6, -1, -1) }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals("Posted copy reached a different selection", 0, requests) }
+            tap(queued = false) {
+                panel.dispatchWindowFocusChanged(false)
+                panel.dispatchWindowFocusChanged(true)
+            }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals("A copy press survived losing focus", 0, requests) }
+            tap(queued = true) {
+                assertTrue(panel.navigateBack())
+                checkNotNull(find(if (toolbar) UiR.string.keyboard_tools else UiR.string.secure_clipboard_open)).performClick()
+            }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals("A queued copy survived closing the panel", 0, requests) }
+            await { button() != null }
+            tap(queued = false) { service.onUpdateSelection(4, 6, 4, 6, -1, -1) }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals("A repeated selection report cancelled a fresh copy", 1, requests) }
+        } finally {
+            onMain { panel.onCopySelectionRequested = original }
+        }
+    }
+
     @Test fun systemBackReturnsThroughEmojiSearchAndPanelBeforeHidingTheIme() = withEditor {
         onMain { find(UiR.string.keyboard_tools)?.performClick() }
         tap(UiR.string.expression_smileys)

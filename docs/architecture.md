@@ -858,6 +858,9 @@ The keyboard clipboard panel owns its buttons for one visible rendering. Hiding
 or rebuilding it cancels pending clicks and removes listeners. The management
 view retires the previous metadata rows synchronously before displaying a new
 list. Neither view owns an authentication grant.
+The toolbar and clipboard panel cancel held and queued copy actions when
+the editor reports a selection move, the window loses focus or the controls
+close. A repeated report for the same selection preserves a fresh press.
 
 Whole-vault purge advances the deletion generation on the storage worker.
 The coordinator cancels the revoked consent on the main thread. A paste UI

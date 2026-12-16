@@ -781,7 +781,10 @@ Screen-off revokes a confirmed keyboard paste while decryption is queued or
 in progress. A late worker result is discarded before it can reach the editor.
 
 - The keyboard copy action reads only the active nonsensitive editor's explicitly
-  selected range. Known and returned lengths must match and remain within 8192
+  selected range. A selection move between pressing Copy and dispatching its
+  click could target another range of equal length. The IME cancels pending
+  presses and posted clicks at both entry points on a reported move.
+  Known and returned lengths must match and remain within 8192
   UTF-16 units. A bounded worker avoids blocking keys. Session/connection, selection,
   interaction and settings changes cancel acceptance, including late IPC responses.
 - The IME holds one frozen selection with its original vault deletion generation

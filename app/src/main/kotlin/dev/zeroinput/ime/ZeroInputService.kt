@@ -873,6 +873,7 @@ class ZeroInputService : InputMethodService() {
         if (update == CursorUpdate.IGNORED || !isSessionActive(session, connection) || editorConnection !== editor) return
         session.invalidateInitialCursor()
         if (update == CursorUpdate.MOVED) {
+            inputView?.cancelPendingSelectionCopy()
             cancelLocalDictation()
             handwritingCoordinator?.invalidate()
             inputView?.clearHandwriting()

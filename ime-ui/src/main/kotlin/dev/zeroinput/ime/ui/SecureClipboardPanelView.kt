@@ -123,14 +123,15 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         render(enabled, items, failed, loading)
     }
 
+    internal fun cancelPendingSelectionCopy() {
+        copySelection?.cancelPendingInputEvents()
+    }
+
     fun renderCopyAvailable(available: Boolean) {
         if (copyAvailable == available) return
         copyAvailable = available
-        copySelection?.apply {
-            cancelPendingInputEvents()
-            isPressed = false
-            isEnabled = available
-        }
+        cancelPendingSelectionCopy()
+        copySelection?.isEnabled = available
     }
 
     fun renderCopyConfirmation(state: ClipboardCopyUi?) {
