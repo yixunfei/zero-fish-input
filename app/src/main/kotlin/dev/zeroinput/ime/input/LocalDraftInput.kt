@@ -94,13 +94,21 @@ internal class LocalDraftInput(
         prepare()
     }
 
+    /** Check before edit side effects and again on dispatch after any host callbacks. */
+    fun canMoveCaret(request: KeyboardAction.MoveDraftCaret): Boolean {
+        val input = controller ?: return false
+        return request.revision == caretRevision && input.state.commitFailure == null &&
+            request.offset in displayedPrefix..(displayedPrefix + text.length - hiddenPrefix)
+    }
+
     fun handle(action: KeyboardAction) {
         if (action == KeyboardAction.Backspace) return command(InputCommand.Backspace)
         val input = controller ?: return
+        if (action is KeyboardAction.MoveDraftCaret && !canMoveCaret(action)) return
         val revision = ++editRevision
         val recovering = input.state.commitFailure != null
         when (action) {
-            is KeyboardAction.MoveDraftCaret -> moveCaret(action.offset, action.revision)
+            is KeyboardAction.MoveDraftCaret -> moveCaret(action.offset)
             is KeyboardAction.Text -> input.handle(InputCommand.Text(action.value))
             is KeyboardAction.LiteralText -> input.handle(InputCommand.LiteralText(action.value))
             is KeyboardAction.PairedText -> input.handle(InputCommand.PairedText(action.opening, action.closing))
@@ -148,18 +156,13 @@ internal class LocalDraftInput(
         return true
     }
 
-    private fun moveCaret(displayOffset: Int, revision: Long) {
-        val input = controller ?: return
-        if (revision != caretRevision || displayOffset < displayedPrefix) return
-        if (input.state.commitFailure != null) return
+    private fun moveCaret(displayOffset: Int) {
         var offset = displayOffset - displayedPrefix + hiddenPrefix
-        if (offset !in 0..text.length) return
         val previousCaret = caret
         val previousLength = text.length
         if (!finishComposition()) return
         if (offset >= previousCaret) offset += text.length - previousLength
         caret = UnicodeDeletionBoundary.caretAtOrBefore(text.toString(), offset)
-        emit(input.state)
     }
 
     fun clearComposition(): Boolean {

@@ -113,4 +113,17 @@ class LocalDraftReentryTest {
             assertEquals("x", input.submittedText())
         }
     }
+
+    @Test fun retiredTapDuringRenderCannotInterruptPreeditHandoffOrSubmission() {
+        draft().use { input ->
+            val stale = KeyboardAction.MoveDraftCaret(0, 0L)
+            onRender = { input.handle(stale) }
+            assertTrue(input.appendPreedit("hello"))
+            assertEquals("hello", preedit)
+            onRender = { input.handle(stale) }
+            assertEquals("hello", input.submittedText())
+            onRender = { input.handle(stale) }
+            assertArrayEquals("hello".toCharArray(), input.submittedChars())
+        }
+    }
 }

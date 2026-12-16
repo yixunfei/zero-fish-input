@@ -18,6 +18,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StegoCompositionDisplayTest {
+    @Test fun retiredTapDoesNotCountAsDraftActivityOrDismissTheLengthWarning() {
+        val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        val view = ZeroInputView(ContextThemeWrapper(application, R.style.Theme_ZeroInput))
+        view.openTextStego()
+        var activity = 0
+        val workspace = StegoWorkspace({ application.graph }, Handler(Looper.getMainLooper()), view,
+            { true }, { null }, {}, {}, {}, false, onDraftActivity = { activity++ })
+        try {
+            workspace.open(InputLanguage.ENGLISH, ChineseInputOptions())
+            val old = requireNotNull(displays(workspace).getValue(StegoField.COVER).caret)
+            workspace.type(KeyboardAction.LiteralText("A".repeat(512)))
+            workspace.type(KeyboardAction.LiteralText("!"))
+            val before = activity
+            assertEquals(R.string.stego_length_limit, field(workspace, "notice"))
+            view.textStegoPanel.onCaret(KeyboardAction.MoveDraftCaret(0, old.revision))
+            assertEquals(before, activity)
+            assertEquals(R.string.stego_length_limit, field(workspace, "notice"))
+        } finally { workspace.close(); view.release() }
+    }
+
     @Test fun preeditAndCommittedInsertionAgreeAtStartMiddleAndEndIncludingEmoji() {
         val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
         val view = ZeroInputView(ContextThemeWrapper(application, R.style.Theme_ZeroInput))
@@ -68,8 +88,11 @@ class StegoCompositionDisplayTest {
             view.textStegoPanel.onAction(StegoAction.REVEAL)
             assertEquals("ABx", displays(workspace).getValue(StegoField.SECRET).text)
             assertEquals(1, displays(workspace).getValue(StegoField.SECRET).preeditLength)
+            val visible = requireNotNull(displays(workspace).getValue(StegoField.SECRET).caret)
             view.textStegoPanel.onAction(StegoAction.REVEAL)
+            view.textStegoPanel.onCaret(KeyboardAction.MoveDraftCaret(0, visible.revision))
             assertEquals("••", displays(workspace).getValue(StegoField.SECRET).text)
+            assertEquals(2, draft.length)
         } finally { workspace.close(); view.release() }
     }
 

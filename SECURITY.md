@@ -738,8 +738,10 @@ effect when stopped; check its result before starting another task.
 Caret placement and middle editing affect only the active private, keyboard AI
 or expression-search buffer. They do not read or move an external editor cursor.
 Masked private prefixes require the existing explicit reveal before positioning;
-busy views and obsolete gestures cannot move the caret. Session revocation and
-buffer clearing remain unchanged. See [ADR 0037](docs/adr/0037-isolated-draft-caret.md).
+busy views and obsolete gestures cannot move the caret. The draft rejects
+obsolete taps before editing. Such taps cannot renew the steganography
+workspace timeout or finish input in a hidden secret field.
+See [ADR 0037](docs/adr/0037-isolated-draft-caret.md).
 
 ## Text steganography, 2026-11-18
 

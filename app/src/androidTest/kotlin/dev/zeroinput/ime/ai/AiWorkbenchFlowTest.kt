@@ -277,6 +277,25 @@ class AiWorkbenchFlowTest {
         assertTrue(fixture.inserted.isEmpty())
     }
 
+    @Test fun tapRetiredDuringPrivacyRefreshDoesNotStopChatOrInvalidateTheNextTap() = withDrafts {
+        task.close()
+        panel.setAiDeviceAgentMode(false)
+        panel.findViewById<TextView>(UiR.id.ai_draft_text).performClick()
+        assertTrue(panel.isAiEditing)
+        val tap = KeyboardAction.MoveDraftCaret(1, chatCaretRevision)
+        duringSync = { chat.refreshDisplay() }
+        panel.dispatchKeyboardAction(tap)
+        assertEquals(0, chatStops)
+        duringSync = {}
+        val current = KeyboardAction.MoveDraftCaret(1, chatCaretRevision)
+        panel.dispatchKeyboardAction(tap)
+        assertEquals(0, chatStops)
+        panel.dispatchKeyboardAction(current)
+        assertEquals(1, chatStops)
+        panel.dispatchKeyboardAction(KeyboardAction.LiteralText("!"))
+        assertEquals("c!hat", chat.committedText())
+    }
+
     @Test fun replacingTheDraftDuringPrivacyOrStopCallbacksDiscardsTheOriginalAction() = withDrafts {
         duringSync = {
             task.start(InputLanguage.CHINESE)
@@ -314,9 +333,10 @@ class AiWorkbenchFlowTest {
         var duringSync: () -> Unit = {}
         var duringStop: () -> Unit = {}
         var taskState = InputSessionState()
+        var chatCaretRevision = 0L
         val chat = LocalDraftInput({ graph }, { false }, {}, { text, code, state ->
             panel.renderAiDraft(text, state, code)
-        }, maxChars = 64)
+        }, maxChars = 64, renderCaret = { chatCaretRevision = it.revision })
         val task = LocalDraftInput({ graph }, { false }, {}, { text, code, state ->
             taskState = state
             panel.renderAiDeviceAgentDraft(text, state, code)

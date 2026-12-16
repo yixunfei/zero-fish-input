@@ -607,6 +607,11 @@ Pair insertion and middle deletion retain the suffix. Masked private prefixes
 remain unpositionable until explicit reveal.
 The draft tracks edits separately from display revisions. Conversion can
 refresh the view several times while a tap or submission is in progress.
+The draft checks the display revision, visible range and pending commit
+before counting a tap as an edit. Rejected taps leave the current display
+revision intact. Chat checks after privacy synchronization and before
+stopping output. The steganography workspace checks before recording user
+activity. The draft repeats the check after host callbacks.
 If a callback replaces or edits the buffer, clears it or changes masking,
 the interrupted operation stops even when the same controller stays open.
 This check also applies between characters when restoring a preedit.

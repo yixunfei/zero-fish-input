@@ -2094,7 +2094,10 @@ Caret editing uses only the isolated buffer. Masked prefix taps are rejected;
 revealing text explicitly enables positioning there. Masking again hides a caret
 inside the prefix. Views carry display offsets and revisions, and retire gestures
 on every render, including equal revisions from different draft owners. Closed
-or restarted drafts reject old requests. Teardown releases only the previous
+or restarted drafts reject old requests. Rejected caret requests cannot
+interrupt preedit transfer or submission, cancel chat output or renew the
+steganography workspace's activity deadline. A hidden secret field rejects
+requests from its earlier visible state. Teardown releases only the previous
 session's controller and queued results. A restart interrupted by a callback
 cannot reopen a closed draft or overwrite a newer preedit.
 A synchronous edit during rendering

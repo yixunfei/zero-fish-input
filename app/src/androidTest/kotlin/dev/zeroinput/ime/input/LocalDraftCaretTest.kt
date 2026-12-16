@@ -135,6 +135,26 @@ class LocalDraftCaretTest {
         }
     }
 
+    @Test fun rejectedTapsDoNotInvalidateTheCurrentTapOrFinishAnEnglishWord() = onMain {
+        withDraft { draft, cursor ->
+            draft.start(InputLanguage.ENGLISH)
+            draft.appendImported("ab")
+            val old = cursor()
+            draft.handle(KeyboardAction.Text("x"))
+            val current = cursor()
+            val edit = draft.editRevision
+            draft.handle(KeyboardAction.MoveDraftCaret(0, old.revision))
+            draft.handle(KeyboardAction.MoveDraftCaret(3, current.revision))
+            draft.handle(KeyboardAction.MoveDraftCaret(-1, current.revision))
+            assertEquals(edit, draft.editRevision)
+            assertEquals(current, cursor())
+            assertEquals("ab", draft.committedText())
+            draft.handle(KeyboardAction.MoveDraftCaret(1, current.revision))
+            draft.handle(KeyboardAction.LiteralText("!"))
+            assertEquals("a!bx", draft.committedText())
+        }
+    }
+
     @Test fun clickCompletesCompositionBeforeMovingWithoutLosingConvertedText() = onMain {
         withDraft { draft, cursor ->
             draft.start(InputLanguage.CHINESE)
@@ -154,7 +174,8 @@ class LocalDraftCaretTest {
             draft.appendImported("abcdefg")
             val masked = cursor()
             draft.handle(KeyboardAction.MoveDraftCaret(0, masked.revision))
-            assertEquals(7, cursor().offset)
+            assertEquals(7, masked.offset)
+            assertEquals(masked, cursor())
             draft.togglePrivateDraftVisibility()
             draft.handle(KeyboardAction.MoveDraftCaret(2, cursor().revision))
             draft.handle(KeyboardAction.LiteralText("X"))

@@ -193,8 +193,19 @@ internal class StegoWorkspace(
         StegoWordingFile(it, decrypt, mode)
     }
 
+    private fun caretDraft(): LocalDraftInput? =
+        if (field == StegoField.SECRET && !reveal) null else drafts[field]
+
     fun type(action: KeyboardAction) {
         if (!editable()) return
+        if (action is KeyboardAction.MoveDraftCaret) {
+            val draft = caretDraft() ?: return
+            if (!draft.canMoveCaret(action)) return
+            notice = null
+            touch()
+            if (editable() && caretDraft() === draft) draft.handle(action)
+            return
+        }
         notice = null
         if (field == StegoField.KEY_BITS) {
             when (action) {

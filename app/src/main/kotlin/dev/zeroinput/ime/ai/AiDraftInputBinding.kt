@@ -4,6 +4,7 @@ import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.input.LocalDraftInput
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
 
 /** Chat and device tasks share a keyboard, but never a conversion session. */
@@ -15,7 +16,9 @@ internal class AiDraftInputBinding(
     private val stopChat: () -> Unit,
 ) {
     fun bind(view: ZeroInputView) {
-        view.onAiDraftChanged = { action -> target(view, device = false)?.handle(action) }
+        view.onAiDraftChanged = { action ->
+            target(view, device = false, caret = action as? KeyboardAction.MoveDraftCaret)?.handle(action)
+        }
         view.onAiDeviceAgentDraftChanged = { action -> target(view, device = true)?.handle(action) }
         view.onAiCandidateSelected = { index, id -> command(view, InputCommand.SelectCandidate(index, id)) }
         view.onAiCandidatePageChanged = { command(view, InputCommand.ChangeCandidatePage(it)) }
@@ -46,7 +49,8 @@ internal class AiDraftInputBinding(
         return draft.clearComposition()
     }
 
-    private fun target(view: ZeroInputView, device: Boolean, stopOutput: Boolean = true): LocalDraftInput? {
+    private fun target(view: ZeroInputView, device: Boolean, stopOutput: Boolean = true,
+        caret: KeyboardAction.MoveDraftCaret? = null): LocalDraftInput? {
         if (!view.isAiEditing || view.isAiDeviceAgentMode != device) return null
         val draft = if (device) task else chat
         val revision = draft.sessionRevision ?: return null
@@ -54,6 +58,7 @@ internal class AiDraftInputBinding(
             view.isAiDeviceAgentMode == device && allowed(view)
         syncPrivacy()
         if (!current()) return null
+        if (caret != null && !draft.canMoveCaret(caret)) return null
         if (!device && stopOutput) {
             stopChat()
             if (!current()) return null
