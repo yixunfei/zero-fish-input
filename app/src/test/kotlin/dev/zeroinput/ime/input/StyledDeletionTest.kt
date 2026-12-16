@@ -15,6 +15,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StyledDeletionTest {
+    @Test fun draftDeletionUsesIndexedReadsWithoutCopyingThePrefix() {
+        val text = StringBuilder("a".repeat(4096)).append("👩🏽‍💻").append("\u0301".repeat(80))
+        val prefix = object : CharSequence {
+            override val length get() = text.length
+            override fun get(index: Int) = text[index]
+            override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+                error("Unexpected draft slice")
+            override fun toString(): String = error("Unexpected draft copy")
+        }
+        assertEquals(text.length - 4096, UnicodeDeletionBoundary.precedingLength(prefix))
+        assertEquals(4096, UnicodeDeletionBoundary.caretAtOrBefore(prefix, text.length - 1))
+        assertEquals(text.length, UnicodeDeletionBoundary.caretAfterEdit(prefix, text.length - 1))
+        text.setLength(4096)
+        text.append("🇨🇳🇨")
+        assertEquals(2, UnicodeDeletionBoundary.precedingLength(prefix))
+        text.setLength(4100)
+        assertEquals(4, UnicodeDeletionBoundary.precedingLength(prefix))
+    }
+
     @Test fun trailingMarksCannotExposePartOfAnEarlierReplacement() {
         for (suffix in listOf("\u0301", "\uFE0F", "\u0301\u0308")) {
             val text = SpannableString("a[笑]$suffix")

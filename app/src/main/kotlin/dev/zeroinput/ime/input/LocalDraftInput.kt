@@ -14,6 +14,7 @@ import dev.zeroinput.ime.core.InputSessionController
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
 import dev.zeroinput.ime.ui.KeyboardAction
+import java.nio.CharBuffer
 
 /** A separate conversion session whose only commit target is a bounded memory draft. */
 internal class LocalDraftInput(
@@ -161,8 +162,10 @@ internal class LocalDraftInput(
         val previousCaret = caret
         val previousLength = text.length
         if (!finishComposition()) return
-        if (offset >= previousCaret) offset += text.length - previousLength
-        caret = UnicodeDeletionBoundary.caretAtOrBefore(text.toString(), offset)
+        // A tap on the preedit follows the converted text, including any newly joined marks.
+        if (offset == previousCaret && text.length != previousLength) return
+        if (offset > previousCaret) offset += text.length - previousLength
+        caret = UnicodeDeletionBoundary.caretAtOrBefore(text, offset)
     }
 
     fun clearComposition(): Boolean {
@@ -257,9 +260,13 @@ internal class LocalDraftInput(
         val input = controller ?: return false
         if (value.length > maxChars - text.length || !withinByteBudget(value, text)) return false
         val revision = ++editRevision
-        text.insert(caret, value)
-        caret += value.length
+        insert(value, value.length)
         return resetAfterInsertion(input, revision)
+    }
+
+    private fun insert(value: String, cursorOffset: Int) {
+        text.insert(caret, value)
+        caret = UnicodeDeletionBoundary.caretAfterEdit(text, caret + cursorOffset)
     }
 
     private fun resetAfterInsertion(input: InputSessionController, revision: Long): Boolean {
@@ -409,35 +416,32 @@ internal class LocalDraftInput(
         // published from the engine snapshot instead.
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() = Unit
-        override fun commitText(text: String): Boolean {
-            if (text.length > maxChars - this@LocalDraftInput.text.length || !withinByteBudget(text, this@LocalDraftInput.text)) {
+        override fun commitText(text: String): Boolean = commit(text, text.length)
+        override fun commitPairedText(text: String, cursorOffset: Int): Boolean {
+            if (cursorOffset !in 0..text.length) return false
+            return commit(text, cursorOffset)
+        }
+        private fun commit(value: String, cursorOffset: Int): Boolean {
+            if (value.length > maxChars - text.length || !withinByteBudget(value, text)) {
                 lengthLimitReached = true
                 onLengthLimit()
                 return false
             }
-            this@LocalDraftInput.text.insert(caret, text)
-            caret += text.length
+            insert(value, cursorOffset)
             lengthLimitReached = false
-            return true
-        }
-        override fun commitPairedText(text: String, cursorOffset: Int): Boolean {
-            if (cursorOffset !in 0..text.length) return false
-            val start = caret
-            if (!commitText(text)) return false
-            caret = start + cursorOffset
             return true
         }
         override fun deleteBeforeCursor() {
             if (caret > 0) {
                 // Unlike an external editor, this buffer is already bounded by maxChars.
                 // Truncating it can split a surrogate/grapheme or lose flag-pair parity.
-                val end = caret - UnicodeDeletionBoundary.precedingLength(text.subSequence(0, caret))
+                val end = caret - UnicodeDeletionBoundary.precedingLength(CharBuffer.wrap(text, 0, caret))
                 val removed = caret - end
                 val newLength = text.length - removed
                 for (index in end until newLength) text.setCharAt(index, text[index + removed])
                 for (index in newLength until text.length) text.setCharAt(index, '\u0000')
                 text.setLength(newLength)
-                caret = end
+                caret = UnicodeDeletionBoundary.caretAfterEdit(text, end)
             }
             // Backspace at offset zero can still dismiss a failed insertion.
             lengthLimitReached = false

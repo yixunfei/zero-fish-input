@@ -29,6 +29,7 @@ import dev.zeroinput.ime.ui.EmojiPanelView
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.PersonalExpressionsUi
 import java.io.Closeable
+import java.nio.CharBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -79,9 +80,36 @@ class RgiEmojiTest {
                 for (offset in 1 until cluster.length) {
                     assertEquals("Caret for public emoji ${entry.artworkKey} at $offset", 1,
                         UnicodeDeletionBoundary.caretAtOrBefore(text, 1 + offset))
+                    assertEquals("Edit for public emoji ${entry.artworkKey} at $offset", 1 + cluster.length,
+                        UnicodeDeletionBoundary.caretAfterEdit(text, 1 + offset))
                 }
                 assertEquals(1 + cluster.length, UnicodeDeletionBoundary.caretAtOrBefore(text, 1 + cluster.length))
+                assertEquals(1, UnicodeDeletionBoundary.caretAfterEdit(text, 1))
+                assertEquals(1 + cluster.length, UnicodeDeletionBoundary.caretAfterEdit(text, 1 + cluster.length))
             }
+        }
+    }
+
+    @Test fun mutableDraftBoundariesUseOnlyTheRequestedRangeWithoutStringCopies() {
+        val text = StringBuilder("a".repeat(4096))
+        var end = text.length
+        val draft = object : CharSequence {
+            override val length get() = text.length
+            override fun get(index: Int): Char {
+                check(index < end) { "Unexpected suffix read" }
+                return text[index]
+            }
+            override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+                error("Unexpected draft slice")
+            override fun toString(): String = error("Unexpected draft copy")
+        }
+        for (cluster in listOf("🫱🏻‍🫲🏿", "👨‍👩‍👧‍👦", "🐦‍🔥", "🇨🇳", "e" + "\u0301".repeat(80))) {
+            text.setLength(4096)
+            text.append(cluster)
+            end = text.length
+            assertEquals(4096, UnicodeDeletionBoundary.caretAtOrBefore(draft, end - 1))
+            text.append("tail")
+            assertEquals(cluster.length, UnicodeDeletionBoundary.precedingLength(CharBuffer.wrap(draft, 0, end)))
         }
     }
 
@@ -102,6 +130,24 @@ class RgiEmojiTest {
                 draft.handle(KeyboardAction.MoveDraftCaret(2 + cluster.length, cursor.revision))
                 draft.handle(KeyboardAction.Backspace)
                 assertEquals("axz", draft.committedText())
+            }
+        }
+    }
+
+    @Test fun joiningTwoEmojiMovesPastTheWholeSequenceAndItsMarks() = onMain {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        var cursor = DraftCaretUi(0, 0)
+        LocalDraftInput({ graph }, { false }, {}, { _, _, _ -> }, maxChars = 64,
+            renderCaret = { cursor = it }).use { draft ->
+            draft.start(InputLanguage.ENGLISH)
+            for ((left, right) in listOf("🐦" to "🔥", "🫱🏻" to "🫲🏿", "👩" to "❤️‍💋‍👩")) {
+                assertTrue(draft.replaceCommittedText("a$left$right\u0301!"))
+                draft.handle(KeyboardAction.MoveDraftCaret(1 + left.length, cursor.revision))
+                draft.handle(KeyboardAction.LiteralText("\u200D"))
+                assertEquals("a$left\u200D$right\u0301!", draft.committedText())
+                assertEquals(draft.length - 1, cursor.offset)
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals("a!", draft.committedText())
             }
         }
     }

@@ -595,6 +595,11 @@ committed-text backspace uses the shared bounded grapheme boundary and clears
 removed buffer units before shortening the draft.
 Local deletion examines the complete prefix within the existing 65,536-unit
 maximum buffer, preserving long graphemes and regional-indicator pair parity.
+Caret positioning and deletion use synchronous iterator views of the draft.
+Backspace limits that view to the prefix before the caret. After insertion
+or deletion, the new caret advances past any grapheme formed across the edit,
+including a bundled emoji that spans multiple system boundaries. A direct
+tap inside an existing character still snaps to its start.
 The external editor's 64-unit lookbehind remains unchanged.
 The same controller owns a committed-text caret for private, AI and search
 drafts. `DraftTextView` emits revision-bound tap intents without an editor

@@ -3,6 +3,7 @@ package dev.zeroinput.ime.input
 import android.icu.text.BreakIterator
 import android.text.Spanned
 import android.text.style.ReplacementSpan
+import dev.zeroinput.ime.BufferCharacters
 import dev.zeroinput.ime.ui.EmojiCatalog
 import java.nio.CharBuffer
 import java.util.Locale
@@ -56,7 +57,18 @@ internal object UnicodeDeletionBoundary {
 
     /** Zero means a replacement span has no safe deletion boundary. */
     fun precedingLength(value: CharSequence, mayBeTruncated: Boolean = false): Int =
-        precedingLength(value, value.toString(), mayBeTruncated)
+        precedingLength(value, value, mayBeTruncated)
+
+    private fun precedingLength(value: CharSequence, text: CharSequence, mayBeTruncated: Boolean): Int = when {
+        text.isEmpty() -> 1
+        value is Spanned -> styledLength(value, text.toString(), mayBeTruncated)
+        else -> graphemeLength(text, mayBeTruncated)
+    }
+
+    private fun characters(text: CharSequence): BreakIterator =
+        BreakIterator.getCharacterInstance(Locale.ROOT).apply {
+            if (text is String) setText(text) else setText(BufferCharacters(text))
+        }
 
     private fun styledLength(value: Spanned, text: String, mayBeTruncated: Boolean): Int {
         // Only an editor-provided replacement is atomic. Brackets and formatting
@@ -92,23 +104,40 @@ internal object UnicodeDeletionBoundary {
         if (text[start].isLowSurrogate()) return false
         val first = text.codePointAt(start)
         if (mayBeTruncated && isRegionalIndicator(first) && startsWithIndicatorRun(text, start)) return false
-        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
-        iterator.setText(text)
+        val iterator = characters(text)
         return iterator.isBoundary(start) && emojiStartAcross(text, start) == start
     }
 
     /** Snap a local draft tap to the same character boundary used by Backspace. */
-    fun caretAtOrBefore(text: String, offset: Int): Int {
+    fun caretAtOrBefore(text: CharSequence, offset: Int): Int {
         require(offset in 0..text.length)
         if (offset == 0 || offset == text.length) return offset
-        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
-        iterator.setText(text)
+        val iterator = characters(text)
         val point = if (text[offset].isLowSurrogate() && text[offset - 1].isHighSurrogate()) offset - 1 else offset
         val boundary = if (iterator.isBoundary(point)) point else iterator.preceding(point)
         return alignEmojiStart(text, iterator, boundary)
     }
 
-    private fun alignEmojiStart(text: String, iterator: BreakIterator, boundary: Int): Int {
+    /** A middle edit can join the prefix and suffix into one new grapheme. */
+    fun caretAfterEdit(text: CharSequence, offset: Int): Int {
+        require(offset in 0..text.length)
+        if (offset == 0 || offset == text.length) return offset
+        val left = text[offset - 1]
+        val right = text[offset]
+        if (left.code < 0x80 && right.code < 0x80) {
+            return if (left == '\r' && right == '\n') offset + 1 else offset
+        }
+        val point = if (left.isHighSurrogate() && right.isLowSurrogate()) offset + 1 else offset
+        val iterator = characters(text)
+        var boundary = if (iterator.isBoundary(point)) point else iterator.following(point)
+        // Older ICU may stop several times within one bundled ZWJ sequence.
+        while (boundary in 1 until text.length && emojiStartAcross(text, boundary) < boundary) {
+            boundary = iterator.following(boundary)
+        }
+        return if (boundary == BreakIterator.DONE) text.length else boundary
+    }
+
+    private fun alignEmojiStart(text: CharSequence, iterator: BreakIterator, boundary: Int): Int {
         if (boundary <= 0) return 0
         val start = emojiStartAcross(text, boundary)
         // The bundled sequence may itself have a prefix grouped with it by ICU.
@@ -117,47 +146,40 @@ internal object UnicodeDeletionBoundary {
 
     // Older ICU can split joined or modified emoji. Match across the proposed
     // boundary even if a combining mark or a replacement label follows the emoji.
-    private fun emojiStartAcross(text: String, boundary: Int): Int {
-        if (text[boundary - 1] != '\u200D' && !continuesCluster(text.codePointAt(boundary))) return boundary
+    private fun emojiStartAcross(text: CharSequence, boundary: Int): Int {
+        if (text[boundary - 1] != '\u200D' && !continuesCluster(Character.codePointAt(text, boundary))) return boundary
         val prefix = CharBuffer.wrap(text)
         val limit = minOf(text.length, boundary + EmojiCatalog.maximumEmojiUtf16Length - 1)
         var start = boundary
         var end = boundary
         while (end < limit) {
-            end += Character.charCount(text.codePointAt(end))
+            end += Character.charCount(Character.codePointAt(text, end))
             prefix.limit(end)
             start = minOf(start, end - EmojiCatalog.longestEmojiSuffixLength(prefix))
         }
         return start
     }
 
-    private fun precedingLength(value: CharSequence, text: String, mayBeTruncated: Boolean): Int {
-        if (text.isEmpty()) return 1
-        if (value is Spanned) return styledLength(value, text, mayBeTruncated)
-        return graphemeLength(text, mayBeTruncated)
-    }
-
-    private fun graphemeLength(text: String, mayBeTruncated: Boolean): Int {
+    private fun graphemeLength(text: CharSequence, mayBeTruncated: Boolean): Int {
         val last = text.last()
         // A non-ASCII Prepend character can join an ordinary digit or letter.
         if (last.code in 0x20..0x7e && (text.length < 2 || text[text.lastIndex - 1].code < 0x80)) return 1
-        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
-        iterator.setText(text)
+        val iterator = characters(text)
         val boundary = iterator.preceding(text.length).coerceAtLeast(0)
         // A clipped run has unknown flag parity. Keep the first indicator of
         // a possible pair and delete the last one with its trailing marks.
-        if (mayBeTruncated && isRegionalIndicator(text.codePointAt(boundary))) {
+        if (mayBeTruncated && isRegionalIndicator(Character.codePointAt(text, boundary))) {
             val second = boundary + 2
-            if (second < text.length && isRegionalIndicator(text.codePointAt(second)) &&
+            if (second < text.length && isRegionalIndicator(Character.codePointAt(text, second)) &&
                 startsWithIndicatorRun(text, boundary)) return text.length - second
         }
         return text.length - alignEmojiStart(text, iterator, boundary)
     }
 
-    private fun startsWithIndicatorRun(text: String, end: Int): Boolean {
+    private fun startsWithIndicatorRun(text: CharSequence, end: Int): Boolean {
         var index = if (text[0] in '\uDDE6'..'\uDDFF') 1 else 0
         while (index < end) {
-            if (!isRegionalIndicator(text.codePointAt(index))) return false
+            if (!isRegionalIndicator(Character.codePointAt(text, index))) return false
             index += 2
         }
         return true

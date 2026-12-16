@@ -2110,7 +2110,11 @@ The keyboard cancels held keys and pending taps when saving starts, editing
 resumes or the panel closes. Backspace clears vacated buffer units after
 preserving the suffix.
 Deletion examines the bounded local prefix without cutting a surrogate or long
-grapheme at an artificial lookbehind boundary; it reads no external editor data.
+grapheme at an artificial lookbehind boundary. Local caret and deletion checks
+read the buffer through synchronous iterators without making an immutable
+draft copy. A middle edit can join characters across the caret. Positioning
+after the resulting grapheme prevents a second Backspace from splitting it.
+These checks read no external editor data.
 Device regressions cover mask/reveal, busy and stale touches, replacement drafts,
 grapheme boundaries and capacity failure. See
 [ADR 0037](adr/0037-isolated-draft-caret.md).

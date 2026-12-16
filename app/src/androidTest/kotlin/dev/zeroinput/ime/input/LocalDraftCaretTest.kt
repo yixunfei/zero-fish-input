@@ -113,6 +113,45 @@ class LocalDraftCaretTest {
         }
     }
 
+    @Test fun deletingASeparatorMovesPastTheNewFlagOrLineBreakBeforeTheNextBackspace() = onMain {
+        withDraft(maxChars = 256) { draft, cursor ->
+            draft.start(InputLanguage.ENGLISH)
+            for ((left, right) in listOf("🇨" to "🇳", "\r" to "\n", "🇨" to "🇳" + "\u0301".repeat(80))) {
+                assertTrue(draft.replaceCommittedText("a${left}x${right}!"))
+                draft.handle(KeyboardAction.MoveDraftCaret(2 + left.length, cursor().revision))
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals("a$left$right!", draft.committedText())
+                assertEquals(1 + left.length + right.length, cursor().offset)
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals("a!", draft.committedText())
+                assertEquals(1, cursor().offset)
+            }
+        }
+    }
+
+    @Test fun insertingBeforeCombiningMarksKeepsTheWholeCharacterBeforeTheCaret() = onMain {
+        withDraft(maxChars = 128) { draft, cursor ->
+            draft.start(InputLanguage.ENGLISH)
+            val marks = "\u0301".repeat(80)
+            for (mode in listOf("literal", "import", "composition")) {
+                assertTrue(draft.replaceCommittedText(marks + "!"))
+                draft.handle(KeyboardAction.MoveDraftCaret(0, cursor().revision))
+                when (mode) {
+                    "literal" -> draft.handle(KeyboardAction.LiteralText("e"))
+                    "import" -> assertTrue(draft.appendImported("e"))
+                    "composition" -> {
+                        draft.handle(KeyboardAction.Text("e"))
+                        draft.handle(KeyboardAction.MoveDraftCaret(0, cursor().revision))
+                    }
+                }
+                assertEquals(mode, "e$marks!", draft.committedText())
+                assertEquals(mode, 1 + marks.length, cursor().offset)
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals(mode, "!", draft.committedText())
+            }
+        }
+    }
+
     @Test fun pairsAndMiddleDeletionPreserveTheSuffixAndRejectStaleClicks() = onMain {
         withDraft { draft, cursor ->
             draft.start(InputLanguage.ENGLISH)

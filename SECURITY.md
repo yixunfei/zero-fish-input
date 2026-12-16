@@ -741,6 +741,9 @@ Masked private prefixes require the existing explicit reveal before positioning;
 busy views and obsolete gestures cannot move the caret. The draft rejects
 obsolete taps before editing. Such taps cannot renew the steganography
 workspace timeout or finish input in a hidden secret field.
+The draft checks character boundaries directly in its mutable buffer.
+This avoids copying the draft into a string for caret placement or deletion.
+Text displayed or explicitly submitted can still exist in immutable strings.
 See [ADR 0037](docs/adr/0037-isolated-draft-caret.md).
 
 ## Text steganography, 2026-11-18
