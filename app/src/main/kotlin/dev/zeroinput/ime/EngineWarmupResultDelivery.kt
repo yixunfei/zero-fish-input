@@ -21,14 +21,14 @@ internal class EngineWarmupResultDelivery(
 ) : AutoCloseable {
     private val lock = Any()
     private var pending: EngineWarmupResult? = null
-    private var deliveringTicket: Long? = null
+    private var delivering: EngineWarmupResult? = null
     private var latestTicket = Long.MIN_VALUE
     private var deliveryRunnable: Runnable? = null
     private var closed = false
 
     /** Adoption may synchronously reenter the owner's request check. */
     fun holds(ticket: Long): Boolean = synchronized(lock) {
-        pending?.ticket == ticket || deliveringTicket == ticket
+        pending?.ticket == ticket || delivering?.ticket == ticket
     }
 
     /** Offers one result and coalesces delivery onto the owner thread. */
@@ -37,7 +37,7 @@ internal class EngineWarmupResultDelivery(
         var replaced: EngineWarmupResult? = null
         var runnableToPost: Runnable? = null
         synchronized(lock) {
-            if (pending === result) return
+            if (pending === result || delivering === result) return
             if (!closed && result.ticket > latestTicket) {
                 latestTicket = result.ticket
                 replaced = pending
@@ -56,15 +56,21 @@ internal class EngineWarmupResultDelivery(
         postDelivery(runnable)
     }
 
-    /** Closes any result that has not reached the owner thread yet. */
-    override fun close() {
+    /** A cancelled worker can still offer a result after its final ticket check. */
+    fun discardThrough(ticket: Long) = detach(ticket)
+
+    override fun close() = detach(null)
+
+    private fun detach(through: Long?) {
         val (orphan, runnable) = synchronized(lock) {
-            if (closed) {
-                null to null
-            } else {
+            if (closed) return
+            if (through == null) {
                 closed = true
-                pending.also { pending = null } to deliveryRunnable.also { deliveryRunnable = null }
+            } else {
+                latestTicket = maxOf(latestTicket, through)
+                if ((pending?.ticket ?: return) > through) return
             }
+            pending.also { pending = null } to deliveryRunnable.also { deliveryRunnable = null }
         }
         try { runnable?.let { recoverable { removePosted?.invoke(it) } } }
         finally { closePrepared(orphan) }
@@ -88,7 +94,7 @@ internal class EngineWarmupResultDelivery(
             deliveryRunnable = null
             pending.also {
                 pending = null
-                deliveringTicket = it?.ticket
+                delivering = it
             }
         }
         if (result == null) return
@@ -99,7 +105,7 @@ internal class EngineWarmupResultDelivery(
         try {
             if (recoverable(ready).getOrDefault(false)) deliver(result)
         } finally {
-            synchronized(lock) { deliveringTicket = null }
+            synchronized(lock) { if (delivering === result) delivering = null }
             closePrepared(result)
         }
     }

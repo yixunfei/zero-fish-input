@@ -113,6 +113,7 @@ internal class LocalDraftInput(
         }
         if (revision != editRevision) return
         if (action == KeyboardAction.SwitchLanguage) prepare()
+        if (revision != editRevision) return
         if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
         // Editor fallbacks (notably deleting committed text) run after the
         // controller publishes its engine snapshot. Publish the final draft too.
@@ -313,8 +314,10 @@ internal class LocalDraftInput(
         val state = controller?.state ?: return
         retryWhenIdle = false
         if (state.language != InputLanguage.CHINESE) {
+            val previous = pendingWarmup
             warmup?.cancel()
             pendingWarmup = null
+            if (previous != null) delivery?.discardThrough(previous.first)
             return
         }
         if (state.engineDescriptor?.isFallback != true) return

@@ -59,10 +59,15 @@ internal class EditorEngineWarmup(
 
     fun request(request: EngineWarmupRequest) {
         if (closed || !request.privacy.suggestionsAllowed || !matches(request)) return
+        val previous = ticket
         installed = null
         unavailable = null
         retryWhenIdle = false
         pending = request
+        ticket = null
+        previous?.let(delivery::discardThrough)
+        // Removing a posted callback can itself cancel or replace this request.
+        if (pending !== request || ticket != null) return
         ticket = coordinator.request(request)
         if (ticket == null) {
             pending = null
@@ -122,12 +127,14 @@ internal class EditorEngineWarmup(
     private fun owns(result: EngineWarmupResult) = !closed && ticket == result.ticket && pending === result.request
 
     fun cancel() {
+        val previous = ticket
         pending = null
         ticket = null
         installed = null
         unavailable = null
         retryWhenIdle = false
         coordinator.cancel()
+        previous?.let(delivery::discardThrough)
     }
 
     override fun close() {

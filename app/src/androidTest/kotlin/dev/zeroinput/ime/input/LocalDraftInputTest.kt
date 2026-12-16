@@ -463,6 +463,30 @@ class LocalDraftInputTest {
         } finally { onMain { draft.close() } }
     }
 
+    @Test fun switchingToEnglishRetiresTheQueuedChineseEngineBeforeItsCallbackRuns() {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        assertTrue(graph.engineExecutor.submit<Boolean> { graph.rime.warmUp() }.get(60, TimeUnit.SECONDS))
+        val posted = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        val removed = mutableListOf<Runnable>()
+        var state = InputSessionState()
+        val draft = LocalDraftInput({ graph }, { posted.add(it) }, { callback ->
+            if (posted.remove(callback)) removed.add(callback)
+        }, { _, _, next -> state = next }, maxChars = 32)
+        try {
+            onMain { draft.start(InputLanguage.CHINESE) }
+            graph.engineExecutor.submit {}.get(60, TimeUnit.SECONDS)
+            onMain {
+                draft.handle(KeyboardAction.SwitchLanguage)
+                assertEquals(1, removed.size)
+                draft.handle(KeyboardAction.Text("x"))
+                removed.single().run()
+                draft.handle(KeyboardAction.Text("y"))
+                assertEquals(InputLanguage.ENGLISH, state.language)
+                assertEquals("xy", draft.submittedText())
+            }
+        } finally { onMain { draft.close() } }
+    }
+
     @Test fun queuedNativeResultCannotReviveAClosedOrReplacedDraft() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         val callbacks = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()

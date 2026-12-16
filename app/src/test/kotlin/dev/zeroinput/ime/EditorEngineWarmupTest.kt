@@ -202,10 +202,13 @@ class EditorEngineWarmupTest {
     @Test fun privacyRevocationDisposesTheQueuedEngineAndDoesNotPrepareAnother() = withFixture {
         start()
         worker.runNext()
+        val stale = main.single()
         current = current.copy(privacy = SessionPrivacy(true, false, false, PrivacyReason.PASSWORD_FIELD))
         assertFalse(needsRequest(force = true))
+        assertEquals(1, engines.single().closes)
+        assertTrue(main.isEmpty())
         owner.request(current)
-        main.removeFirst().run()
+        stale.run()
         assertEquals(1, engines.single().closes)
         assertTrue(worker.tasks.isEmpty())
         assertEquals(0, adoptions)
@@ -268,6 +271,46 @@ class EditorEngineWarmupTest {
         assertEquals(InputEngineStatus.READY, status())
     }
 
+    @Test fun switchingEditorsReleasesTheQueuedEngineBeforeAnotherWorkerRuns() = withFixture {
+        for (cancel in listOf(true, false)) {
+            start()
+            worker.runNext()
+            val old = engines.last()
+            val stale = main.single()
+            if (cancel) owner.cancel()
+            current = current.copy(sessionToken = current.sessionToken + 1)
+            start()
+            assertEquals(1, old.closes)
+            assertTrue(main.isEmpty())
+            worker.runNext()
+            val count = adoptions
+            stale.run()
+            assertEquals(count, adoptions)
+            assertEquals(0, engines.last().closes)
+            main.removeFirst().run()
+            assertEquals(count + 1, adoptions)
+            assertEquals(1, old.closes)
+            owner.cancel()
+        }
+    }
+
+    @Test fun removingTheOldCallbackCannotReplaceARequestStartedDuringRemoval() = withFixture {
+        start()
+        worker.runNext()
+        current = current.copy(sessionToken = 2)
+        removing = {
+            removing = {}
+            current = current.copy(sessionToken = 3)
+            start()
+        }
+        start()
+        assertEquals(1, engines.single().closes)
+        assertEquals(1, worker.tasks.size)
+        finish()
+        assertEquals(1, adoptions)
+        assertEquals(InputEngineStatus.READY, status())
+    }
+
     @Test fun destructionRemovesDeliveryAndClosesTheOrphanExactlyOnce() = withFixture {
         start()
         worker.runNext()
@@ -296,6 +339,7 @@ class EditorEngineWarmupTest {
         var prepare: () -> Unit = {}
         var accept = true
         var before: () -> Unit = {}
+        var removing: () -> Unit = {}
         var during: () -> Unit = {}
         var adoptions = 0
         private val descriptor = TrackingEngine().descriptor
@@ -305,7 +349,7 @@ class EditorEngineWarmupTest {
         )
         val owner = EditorEngineWarmup(
             worker, prepare = { prepare(); TrackingEngine().also(engines::add) },
-            post = { if (!rejectPost) main.addLast(it); !rejectPost }, removePosted = { main.remove(it) },
+            post = { if (!rejectPost) main.addLast(it); !rejectPost }, removePosted = { main.remove(it); removing() },
             matches = { it == current }, canAdopt = { connected && transferable }, beforeAdoption = { before() },
             adopt = { adoptions++; during(); accept }, render = { renders.add(it) },
         )

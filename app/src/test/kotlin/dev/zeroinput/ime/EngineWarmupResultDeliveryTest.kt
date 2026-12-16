@@ -7,6 +7,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineWarmupResultDeliveryTest {
+    @Test fun aWorkerFinishingAfterCancellationCannotQueueOrDisplaceTheNextResult() {
+        val queued = mutableListOf<Runnable>()
+        val delivered = mutableListOf<Long>()
+        val first = TrackingEngine()
+        val second = TrackingEngine()
+        EngineWarmupResultDelivery({ queued.add(it) }, removePosted = { queued.remove(it) }) { result ->
+            delivered.add(result.ticket)
+        }.use { delivery ->
+            delivery.discardThrough(1)
+            delivery.offer(prepared(first))
+            assertEquals(1, first.closes)
+            assertTrue(queued.isEmpty())
+            delivery.offer(prepared(second).copy(ticket = 2))
+            delivery.discardThrough(1)
+            assertTrue(delivery.holds(2))
+            queued.single().run()
+            assertEquals(listOf(2L), delivered)
+            assertEquals(1, second.closes)
+        }
+    }
+
+    @Test fun cancellationAndDuplicateOfferCannotCloseAnEngineWhileItIsBeingDelivered() {
+        val queued = mutableListOf<Runnable>()
+        val engine = TrackingEngine()
+        lateinit var delivery: EngineWarmupResultDelivery
+        delivery = EngineWarmupResultDelivery({ queued.add(it) }) { result ->
+            delivery.discardThrough(result.ticket)
+            delivery.offer(result)
+            assertTrue(delivery.holds(result.ticket))
+            assertEquals(0, engine.closes)
+        }
+        delivery.use {
+            it.offer(prepared(engine))
+            queued.removeAt(0).run()
+            assertFalse(it.holds(1))
+            assertTrue(queued.isEmpty())
+            assertEquals(1, engine.closes)
+        }
+    }
+
     @Test fun lateCallbackFromARejectedPostCannotConsumeTheRetry() {
         val queued = mutableListOf<Runnable>()
         var delivered = 0

@@ -27,6 +27,12 @@ Language pack enablement reads strictly bounded UTF-8 JSON. A damaged state file
 
 A replacement dictionary can reuse a pack ID and version. The registry assigns a new in-memory revision when the verified manifest or file hashes change, or when a disabled pack returns. The editor checks that revision before accepting a prepared engine and closes stale results. An existing composition can finish with the previous engine.
 
+Cancelling preparation can race the worker's final offer. The delivery queue
+rejects retired tickets even if the worker already passed its ownership check.
+It detaches queued results before removing callbacks or closing engines. A
+late callback cannot take the next result, and a duplicate offer cannot close
+an engine while the owner thread is handing it to the controller.
+
 E6 (ADR 0035) addresses accidental main-screen mirroring, foreign-app fallback
 and stale display resources. Private OWN_CONTENT_ONLY flags, a fixed public
 Presentation, no launch/input port and bounded lifecycle cleanup isolate the
