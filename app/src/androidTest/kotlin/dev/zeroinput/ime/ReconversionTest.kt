@@ -19,6 +19,71 @@ import java.util.concurrent.TimeUnit
 class ReconversionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun spaceReplacesAnUnmatchedReadingWithItsHighlightedExpression() = withKaomoji("vv") { controller, editor ->
+        val snapshot = controller.state.snapshot
+        assertEquals("vv", snapshot.rawInput)
+        assertEquals("(^_^)", snapshot.candidates.single().text)
+        controller.handle(InputCommand.Space)
+        assertEquals("前缀(^_^)后缀", editor.text.toString())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+        assertFalse(controller.state.snapshot.isComposing)
+    }
+
+    @Test fun enterKeepsTheReadingWhenOnlyAnExpressionIsOffered() = withKaomoji("vv") { controller, editor ->
+        assertEquals("(^_^)", controller.state.snapshot.candidates.single().text)
+        controller.handle(InputCommand.Enter)
+        assertEquals("前缀vv后缀", editor.text.toString())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+    }
+
+    @Test fun spaceStillCommitsTheHighlightedWordAheadOfAnExpression() = withKaomoji("nihao") { controller, editor ->
+        val snapshot = controller.state.snapshot
+        assertEquals("你好", snapshot.candidates[snapshot.highlightedIndex].text)
+        assertEquals("(^_^)", snapshot.candidates.last().text)
+        controller.handle(InputCommand.Space)
+        assertEquals("前缀你好后缀", editor.text.toString())
+    }
+
+    @Test fun wholeReadingKaomojiCanReplaceAPartiallyChosenPhraseBetweenWords() = withKaomoji("nihao") { controller, editor ->
+        controller.handle(InputCommand.SelectSyllable)
+        val first = controller.state.snapshot.candidates.indexOfFirst { it.text == "你" }
+        assertTrue(first >= 0)
+        controller.handle(InputCommand.SelectCandidate(first))
+        val partial = controller.state.snapshot
+        assertTrue(partial.canUndoSelection)
+        assertTrue(partial.composition.startsWith("你"))
+        assertEquals("好", partial.candidates[partial.highlightedIndex].text)
+        val expression = partial.candidates.last()
+        assertEquals("(^_^)", expression.text)
+        controller.handle(InputCommand.SelectCandidate(partial.candidates.lastIndex, expression.id))
+        assertEquals("前缀(^_^)后缀", editor.text.toString())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+        assertFalse(controller.state.snapshot.isComposing)
+        assertFalse(controller.state.canReconvert)
+    }
+
+    private fun withKaomoji(reading: String, check: (InputSessionController, EditText) -> Unit) {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val engine = graph.engineExecutor.submit<InputEngine> {
+            check(graph.rime.warmUp())
+            checkNotNull(graph.rime.createNativeOrNull())
+        }.get(60, TimeUnit.SECONDS)
+        val expressions = KaomojiCandidateSource { input, _ ->
+            if (input == reading) listOf(KaomojiSuggestion("public:hello", "(^_^)")) else emptyList()
+        }
+        onMain {
+            val editor = editor("前缀后缀").apply { setSelection(2) }
+            val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+            val connection = checkNotNull(editor.onCreateInputConnection(info))
+            val adapter = AndroidEditorConnection(2, 2) { connection }
+            InputSessionController(adapter, { engine }, EmptyPersonalization, kaomojiCandidates = expressions).use { controller ->
+                controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
+                reading.forEach { controller.handle(InputCommand.Text(it.toString())) }
+                check(controller, editor)
+            }
+        }
+    }
+
     @Test fun unexpectedCommitDuringRestoreCannotReplaceTheLastWordOrAdjacentText() {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val native = graph.engineExecutor.submit<InputEngine> {

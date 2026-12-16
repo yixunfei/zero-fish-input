@@ -241,8 +241,13 @@ session is not used for double-pinyin codes. The keyboard follows the applied
 session scheme while a pending setting waits for the current composition to end.
 `ime-core` appends bounded kaomoji candidates from an injected lookup port only
 to eligible built-in Rime composition. The app indexes public expression keywords
-once and supplies only the currently permitted personal snapshot; candidate taps
-recheck identity and personal availability before committing.
+once and supplies only the currently permitted personal snapshot. Space on a
+highlighted expression uses the same identity and availability checks as a tap.
+An expired choice refreshes the list without committing a replacement. Enter
+still submits the raw reading. A whole-reading expression remains selectable
+after segment selection and replaces the full preedit, including fixed segments.
+While dictionary suppression is unverified the entire page stays hidden,
+including expressions, so Space retains its raw-input fallback.
 
 Handwriting is a separate single-character panel. `ime-ui` owns bounded touch
 strokes, `app/handwriting` owns debouncing and editor-generation cancellation,

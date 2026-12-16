@@ -589,8 +589,12 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   submission. Personal pagination stays on the existing generation-checked
   encrypted worker; a changed data revision discards retained pages even if the
   replacement query is pending. Clear makes unavailable pages ready-empty
-  immediately, before its worker executes. A fixed partial phrase suppresses whole-input personal
-  overlays, preventing a candidate from unexpectedly replacing chosen segments.
+  immediately, before its worker executes. A fixed partial phrase suppresses
+  whole-input personal phrase suggestions. Whole-reading kaomoji remain
+  selectable and replace the full preedit. Space rechecks the highlighted
+  expression's identity, text and availability just as a tap does. A changed
+  or removed expression cannot silently select a different row or commit the
+  reading in its place.
 - Default-off typo rules and related-reading enumeration use only public Rime
   resources. Temporary alternate input belongs to an isolated session and is
   cleared on reset/close. No coordinates, key history, model context, private

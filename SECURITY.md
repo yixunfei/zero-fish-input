@@ -122,6 +122,9 @@ resets check the original session token even when Android reuses the editor conn
 Before committing a personal candidate, the keyboard checks that its page
 is still valid. If an edit or clear has revoked it, the keyboard keeps the
 typed spelling and refreshes the choices without recording a use.
+Space and candidate taps both recheck a highlighted kaomoji against the
+expressions currently allowed in the session. If it has changed or disappeared,
+the reading stays editable until the user makes another choice.
 Model scoring cannot override a personal priority after native-route
 deduplication. Overlay ranking remains worker-bound and preserves query limits,
 disabled-dictionary filtering and deletion markers before pagination.

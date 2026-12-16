@@ -183,22 +183,7 @@ class InputSessionController(
                 is InputCommand.LiteralText -> commitLiteral(activeEngine, command.value)
                 is InputCommand.PairedText -> commitPaired(activeEngine, command.opening, command.closing)
                 InputCommand.Backspace -> handleKey(activeEngine, EngineKey.Backspace)
-                InputCommand.Space -> {
-                    if (personalPaging.editsPending) {
-                        // Preserve the key without selecting an unverified dictionary row.
-                        commitUnconsumedKey(activeEngine, state.snapshot, state.snapshot, " ")
-                        return
-                    }
-                    if (personalPaging.editsApplied && state.snapshot.isComposing && state.snapshot.candidates.isEmpty()) {
-                        commitUnconsumedKey(activeEngine, state.snapshot, state.snapshot, " ")
-                        return
-                    }
-                    // English Space finishes the spelling, even when browsing a later page.
-                    if (language != InputLanguage.ENGLISH && state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() &&
-                        (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight())) {
-                        selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = implicitLearningAllowed())
-                    } else handleKey(activeEngine, EngineKey.Space, allowLearning = implicitLearningAllowed())
-                }
+                InputCommand.Space -> handleSpace(activeEngine)
                 InputCommand.Enter -> handleEnter(activeEngine, allowLearning = implicitLearningAllowed())
                 InputCommand.ReconvertLast -> reconvert(activeEngine)
                 InputCommand.UndoSelection -> (activeEngine as? CompositionEditingEngine)?.let {
@@ -405,6 +390,26 @@ class InputSessionController(
         }
         if (state.snapshot.isComposing || (showingAssociations && state.snapshot.candidates != associations.candidates)) {
             publish(rawEngineSnapshot, preserveModelRanking = true)
+        }
+    }
+
+    private fun handleSpace(activeEngine: InputEngine) {
+        val snapshot = state.snapshot
+        if (personalPaging.editsPending ||
+            (personalPaging.editsApplied && snapshot.isComposing && snapshot.candidates.isEmpty())) {
+            // Preserve the key without selecting an unverified or removed dictionary row.
+            commitUnconsumedKey(activeEngine, snapshot, snapshot, " ")
+            return
+        }
+        val highlight = snapshot.highlightedIndex
+        // Rime cannot select a locally supplied expression. Revalidate it just like a tap.
+        if (language == InputLanguage.CHINESE && snapshot.isComposing && snapshot.candidates.isNotEmpty() &&
+            (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight() ||
+                routes.getOrNull(highlight) is CandidateRoute.Kaomoji)) {
+            selectCandidate(activeEngine, highlight, learn = implicitLearningAllowed())
+        } else {
+            // English Space finishes the spelling, even when browsing a later page.
+            handleKey(activeEngine, EngineKey.Space)
         }
     }
 
@@ -1118,7 +1123,8 @@ class InputSessionController(
     }
 
     private fun withKaomoji(snapshot: EngineSnapshot): EngineSnapshot {
-        if (languagePackKey != null || !snapshot.isComposing ||
+        // While dictionary filtering is unavailable Space must preserve the raw input.
+        if (languagePackKey != null || !snapshot.isComposing || personalPaging.editsPending ||
             !privacy.suggestionsAllowed || engine?.descriptor?.id != "rime.luna-pinyin") return snapshot
         val input = snapshot.rawInput
         if (input.length !in 2..32 || input.any { it !in 'a'..'z' }) return snapshot
