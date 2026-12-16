@@ -26,6 +26,36 @@ class GlideEndToEndTest {
 
     @Test fun denseGlidesStillDecodeAndCommitAfterThePointLimit() = verifyLayouts(dense = true)
 
+    @SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledLiftCannotChooseAGlideWord() = checkInterruptedTap(close = false)
+
+    @SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledLiftCannotDismissGlideChoices() = checkInterruptedTap(close = true)
+
+    @androidx.annotation.RequiresApi(33)
+    private fun checkInterruptedTap(close: Boolean) =
+        withLayouts(listOf(GlideLayout.ENGLISH_QWERTY)) { activity, _ ->
+            val label = if (close) activity.getString(UiR.string.glide_cancel)
+                else activity.getString(UiR.string.glide_choose, "hello")
+            fun target() = visibleText().firstOrNull { it.contentDescription == label && it.width > 0 }
+            onMain { views(checkNotNull(panel())).filterIsInstance<KeyboardPanel>().single().traceGlide("hello") }
+            await { target() != null && visibleText().any { it.text.toString() == "hello" } }
+            val keyboard = onMain { checkNotNull(panel()) }
+            val host = onMain { generateSequence<View>(keyboard) { it.parent as? View }
+                .filterIsInstance<KeyboardLayoutHost>().first() }
+            val button = onMain { checkNotNull(target()) }
+            for (root in listOf(host, keyboard, button)) {
+                onMain { root.dispatchTestTap(button, cancelled = true) }
+                instrumentation.waitForIdleSync()
+                onMain {
+                    assertTrue("Cancelled tap inserted a word", activity.editor.text.isEmpty())
+                    assertSame("Cancelled tap dismissed the choices", button, target())
+                }
+            }
+            onMain { host.dispatchTestTap(button, cancelled = false) }
+            await { target() == null && activity.editor.text.toString() == if (close) "" else "hello " }
+        }
+
     @Test fun shiftAndCapsLockPreviewTheSpellingCommittedByTheChosenGlide() =
         withLayouts(listOf(GlideLayout.ENGLISH_QWERTY)) { activity, _ ->
             fun shiftKey() = visibleText().single { it.contentDescription == it.context.getString(UiR.string.key_shift) }

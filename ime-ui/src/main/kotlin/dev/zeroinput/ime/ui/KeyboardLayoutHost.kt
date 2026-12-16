@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -17,6 +18,10 @@ import androidx.core.view.WindowInsetsCompat
 /** Hosts every input panel inside one movable, bounded IME surface. */
 class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGroup(context) {
     constructor(context: Context) : this(context, ZeroInputView(context))
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        event.dispatchWithCancellation { super.dispatchTouchEvent(it) }
+
     var onPlacementChanged: (KeyboardPlacement) -> Unit = {}
     var onInteraction: () -> Unit = {}
     var onBoundsChanged: () -> Unit = {}

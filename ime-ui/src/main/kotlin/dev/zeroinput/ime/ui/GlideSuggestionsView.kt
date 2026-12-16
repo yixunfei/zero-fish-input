@@ -4,7 +4,6 @@ import android.content.Context
 import android.view.Gravity
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TextView
 import dev.zeroinput.engine.api.GlideCandidate
 
 /** Explicit choices precede engine conversion; stale holders cannot submit replacement results. */
@@ -27,7 +26,7 @@ internal class GlideSuggestionsView(context: Context) : LinearLayout(context) {
             addView(label(context.getString(R.string.glide_recognizing)))
         }
         row = current
-        addView(TextView(context).apply {
+        addView(PanelTextButton(context).apply {
             text = "×"
             textSize = 24f
             gravity = Gravity.CENTER
@@ -59,7 +58,7 @@ internal class GlideSuggestionsView(context: Context) : LinearLayout(context) {
         removeAllViews()
     }
 
-    private fun label(value: String) = TextView(context).apply {
+    private fun label(value: String) = PanelTextButton(context).apply {
         text = value; textSize = 18f; gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)
         minHeight = dp(48); minWidth = dp(48)

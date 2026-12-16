@@ -14,7 +14,6 @@ import dev.zeroinput.engine.api.GlideKey
 import dev.zeroinput.engine.api.GlideRequest
 import android.widget.LinearLayout
 import android.widget.PopupWindow
-import android.widget.TextView
 import androidx.core.content.withStyledAttributes
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
@@ -472,12 +471,15 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             setBackgroundDrawable(surfaceColor.toDrawable())
             isOutsideTouchable = true
         }
-        val row = LinearLayout(context).apply {
+        val row = object : LinearLayout(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                event.dispatchWithCancellation { super.dispatchTouchEvent(it) }
+        }.apply {
             orientation = HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
             setBackgroundColor(surfaceColor)
             values.forEach { value ->
-                addView(TextView(context).apply {
+                addView(PanelTextButton(context).apply {
                     text = value
                     contentDescription = value
                     gravity = Gravity.CENTER

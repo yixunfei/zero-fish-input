@@ -35,6 +35,38 @@ import org.junit.runner.RunWith
 class KeyboardPlacementAndGlideTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @androidx.annotation.RequiresApi(30)
+    private fun alternative(keyboard: KeyboardPanel): View {
+        val existing = WindowInspector.getGlobalWindowViews().toSet()
+        val key = views(keyboard).filterIsInstance<TextView>().single { it.text.toString() == "q" }
+        assertTrue(key.performLongClick())
+        return WindowInspector.getGlobalWindowViews().filterNot { it in existing }.flatMap(::views)
+            .single { it.contentDescription == "1" }
+    }
+
+    @SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledLiftCannotInsertALongPressAlternative() = withActivity { activity ->
+        val actions = mutableListOf<KeyboardAction>()
+        lateinit var option: View
+        lateinit var row: ViewGroup
+        instrumentation.waitForIdleSync()
+        onMain {
+            val keyboard = views(activity.keyboard).filterIsInstance<KeyboardPanel>().single()
+            keyboard.onAction = { actions += it }
+            option = alternative(keyboard)
+            row = option.parent as ViewGroup
+        }
+        instrumentation.waitForIdleSync()
+        for (root in listOf(row, option)) {
+            onMain { root.dispatchTestTap(option, cancelled = true) }
+            instrumentation.waitForIdleSync()
+            onMain { assertTrue("Cancelled alternative typed a character", actions.isEmpty()) }
+        }
+        onMain { row.dispatchTestTap(option, cancelled = false) }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(listOf(KeyboardAction.LiteralText("1")), actions) }
+    }
+
     @SdkSuppress(minSdkVersion = 30)
     @Test fun dismissedAndReboundLongPressAlternativesCannotInsertText() = withActivity { activity ->
         instrumentation.waitForIdleSync()
@@ -42,23 +74,16 @@ class KeyboardPlacementAndGlideTest {
             val keyboard = views(activity.keyboard).filterIsInstance<KeyboardPanel>().single()
             val actions = mutableListOf<KeyboardAction>()
             keyboard.onAction = { actions += it }
-            fun alternative(): View {
-                val existing = WindowInspector.getGlobalWindowViews().toSet()
-                val key = views(keyboard).filterIsInstance<TextView>().single { it.text.toString() == "q" }
-                assertTrue(key.performLongClick())
-                return WindowInspector.getGlobalWindowViews().filterNot { it in existing }.flatMap(::views)
-                    .single { it.contentDescription == "1" }
-            }
-            val old = alternative()
+            val old = alternative(keyboard)
             keyboard.startEditor(EditorInputOptions())
-            val current = alternative()
+            val current = alternative(keyboard)
             old.performClick()
             assertTrue(actions.isEmpty())
             keyboard.onUserInteraction = { keyboard.startEditor(EditorInputOptions()) }
             current.performClick()
             assertTrue(actions.isEmpty())
             keyboard.onUserInteraction = {}
-            val fresh = alternative()
+            val fresh = alternative(keyboard)
             fresh.performClick()
             fresh.performClick()
             assertEquals(listOf(KeyboardAction.LiteralText("1")), actions)
@@ -483,11 +508,25 @@ class KeyboardPlacementAndGlideTest {
 
     @Test fun newGlideResultsStartAtTheFirstChoice() = withActivity { activity ->
         val choices = listOf(choice) + List(15) { choice.copy(displayText = "nihao$it") }
-        onMain { activity.keyboard.showChoices(choices) }
+        var selections = 0
+        onMain {
+            activity.keyboard.onGlideCandidateSelected = { selections++ }
+            activity.keyboard.showChoices(choices)
+        }
         instrumentation.waitForIdleSync()
         onMain {
             val scroll = activity.keyboard.glideButton().parent.parent as HorizontalScrollView
-            scroll.scrollTo(400, 0)
+            val time = SystemClock.uptimeMillis()
+            val y = scroll.height / 2f
+            send(scroll, time, time, MotionEvent.ACTION_DOWN, scroll.width * 0.8f, y)
+            send(scroll, time, time + 20, MotionEvent.ACTION_MOVE, scroll.width * 0.6f, y)
+            send(scroll, time, time + 40, MotionEvent.ACTION_MOVE, scroll.width * 0.4f, y)
+            send(scroll, time, time + 60, MotionEvent.ACTION_UP, scroll.width * 0.2f, y)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, selections)
+            val scroll = activity.keyboard.glideButton().parent.parent as HorizontalScrollView
             assertTrue(scroll.scrollX > 0)
             scroll.fling(5000)
             activity.keyboard.showChoices(choices)

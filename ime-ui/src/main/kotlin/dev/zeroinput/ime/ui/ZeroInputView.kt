@@ -154,7 +154,7 @@ class ZeroInputView @JvmOverloads constructor(
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) { touching = true; onTouchStarted() }
-        return try { super.dispatchTouchEvent(event) } finally {
+        return try { event.dispatchWithCancellation { super.dispatchTouchEvent(it) } } finally {
             // Android can split the two fingers between the header and key rows.
             // Disarm after dispatch so a second finger landing on Space is covered too.
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) keyboard.disarmSpaceDictation()

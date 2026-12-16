@@ -14,6 +14,11 @@ internal val MotionEvent.isCancelledRelease: Boolean
     get() = actionMasked == MotionEvent.ACTION_UP && android.os.Build.VERSION.SDK_INT >= 33 &&
         flags and MotionEvent.FLAG_CANCELED != 0
 
+// ViewGroup can clear FLAG_CANCELED when it restores ACTION_UP after interception.
+// Normalize at the window boundary and again for releases split between children.
+internal inline fun MotionEvent.dispatchWithCancellation(dispatch: (MotionEvent) -> Boolean): Boolean =
+    if (isCancelledRelease) dispatchAsCancel(dispatch) else dispatch(this)
+
 /** End the native press or scroll without mutating the event shared with other pointers. */
 internal inline fun MotionEvent.dispatchAsCancel(dispatch: (MotionEvent) -> Boolean): Boolean {
     if (actionMasked == MotionEvent.ACTION_CANCEL) return dispatch(this)
