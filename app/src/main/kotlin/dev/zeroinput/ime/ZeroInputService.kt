@@ -1188,7 +1188,7 @@ class ZeroInputService : InputMethodService() {
             if (view.isAiDeviceAgentMode) exitDeviceAgentTaskMode() else cancelAiRequest()
         }
         view.onAiDeviceAgentTaskSubmitted = ::startDeviceAgentTask
-        view.onAiInsert = { value, includeThinking, sections -> insertAiResult(value, includeThinking, sections) }
+        view.onAiInsert = { value, includeThinking, sections -> insertAiResult(view, value, includeThinking, sections) }
         view.onAiThinkingVisibilityChanged = { graph.settings.aiThinkingVisible = it }
         view.setAiThinkingVisible(graph.settings.aiThinkingVisible)
         view.onAiReasoningModeChanged = aiWorkbench::setReasoningMode
@@ -1741,26 +1741,28 @@ class ZeroInputService : InputMethodService() {
         renderAiContent()
     }
 
-    private fun insertAiResult(displayedResult: String, includeThinking: Boolean, sections: List<Int>?) {
-        syncSessionPrivacy()
+    private fun insertAiResult(view: ZeroInputView, displayedResult: String, includeThinking: Boolean, sections: List<Int>?) {
+        if (inputView !== view || !inputViewActive || !view.isAiOpen) return
         val session = activeSession ?: return
+        syncSessionPrivacy()
+        if (inputView !== view || activeSession !== session || !view.isAiOpen) return
         val connection = session.connectionBinding.resolve(currentInputConnection)
         if (connection == null) {
             aiWorkbench.invalidate()
-            inputView?.returnToKeyboard()
+            view.returnToKeyboard()
             return
         }
-        if (!aiAllowed() || !aiPages.ensureCurrent() || !isSessionActive(session, connection)) return
+        fun current() = inputView === view && isSessionActive(session, connection) && aiAllowed()
+        if (!current() || !aiPages.ensureCurrent()) return
         val inserted = aiWorkbench.consumeResult(includeThinking, displayedResult, sections, prepareCommit = {
             registerInteraction()
-            session.controller.reset()
+            if (current()) session.controller.reset()
+        }, onUnconfirmed = {
+            if (current()) Toast.makeText(this, dev.zeroinput.ime.ui.R.string.ai_insert_unconfirmed, Toast.LENGTH_SHORT).show()
         }) { text ->
-            isSessionActive(session, connection) && editorConnection?.commitPanelText(text) == true
+            current() && editorConnection?.commitPanelText(text) == true
         }
-        if (activeSession !== session || inputView?.isAiOpen != true) return
-        if (inserted != null) inputView?.returnToKeyboard()
-        else android.widget.Toast.makeText(this, dev.zeroinput.ime.ui.R.string.ai_insert_unconfirmed,
-            android.widget.Toast.LENGTH_SHORT).show()
+        if (inserted != null && current()) view.returnToKeyboard()
     }
 
     private fun handleKeyboardAction(action: KeyboardAction) {

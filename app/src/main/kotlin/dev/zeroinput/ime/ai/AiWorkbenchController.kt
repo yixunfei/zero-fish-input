@@ -435,12 +435,13 @@ internal class AiWorkbenchController(
         catch (_: Exception) { fail() }
     }
 
-    /** The UI cannot supply arbitrary text or revive a result from an older editor. */
+    /** Only the original, still eligible turn can close the panel or offer a manual retry. */
     fun consumeResult(
         includeThinking: Boolean = false,
         displayedResult: String? = null,
         selectedSections: List<Int>? = null,
         prepareCommit: () -> Unit = {},
+        onUnconfirmed: () -> Unit = {},
         commit: (String) -> Boolean,
     ): String? {
         val source = result ?: return null
@@ -454,8 +455,12 @@ internal class AiWorkbenchController(
         result = null
         prepareCommit()
         if (!insertionCurrent(token)) return null
-        if (commit(insertable)) return insertable
-        if (insertionCurrent(token)) result = source
+        val accepted = commit(insertable)
+        // The editor can synchronously open another turn even if it accepted this write.
+        if (!insertionCurrent(token)) return null
+        if (accepted) return insertable
+        result = source
+        onUnconfirmed()
         return null
     }
 

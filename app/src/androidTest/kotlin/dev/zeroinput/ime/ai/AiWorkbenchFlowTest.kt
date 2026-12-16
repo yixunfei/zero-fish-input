@@ -83,6 +83,34 @@ class AiWorkbenchFlowTest {
         onMain { assertEquals(listOf(literal), f.inserted); assertFalse(f.panel.isAiOpen) }
     }
 
+    @Test fun reopeningThePanelDuringInsertionKeepsTheNewDraftAndSuppressesOldFeedback() = withFixture { f ->
+        for (accepted in listOf(true, false)) {
+            DeviceTouch.tap { f.labelled(UiR.string.ai_open) }
+            onMain { f.panel.renderAiDraft("question", ready) }
+            DeviceTouch.tap { f.button(UiR.string.ai_submit) }
+            onMain {
+                f.acceptsCommit = accepted
+                f.duringWrite = {
+                    f.panel.returnToKeyboard()
+                    assertTrue(f.labelled(UiR.string.ai_open).performClick())
+                    f.panel.renderAiDraft("new draft", ready)
+                }
+                f.provider.emit(AiStreamEvent.Completed("public answer"))
+            }
+            await { f.panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled }
+            DeviceTouch.tap { f.panel.findViewById<View>(UiR.id.ai_insert_result) }
+            onMain {
+                assertTrue(f.panel.isAiOpen)
+                assertTrue(visible(f.panel).filterIsInstance<TextView>().any { it.text.toString() == "new draft" })
+                assertFalse(f.panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+                assertEquals(0, f.warnings)
+                assertEquals(if (accepted) 1 else 0, f.inserted.size)
+                f.inserted.clear()
+                f.panel.returnToKeyboard()
+            }
+        }
+    }
+
     @Test fun editorThatWritesWithoutAcknowledgingIsNotReplayedWhenUserLeaves() = withFixture { f ->
         DeviceTouch.tap { f.labelled(UiR.string.ai_open) }
         onMain { f.panel.renderAiDraft("question", ready) }
@@ -400,9 +428,12 @@ class AiWorkbenchFlowTest {
         val inserted = mutableListOf<String>()
         var acceptsCommit = true
         var writesBeforeRejecting = false
+        var warnings = 0
+        var duringWrite: () -> Unit = {}
         private val connection = object : android.view.inputmethod.BaseInputConnection(panel, true) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 if (acceptsCommit || writesBeforeRejecting) inserted += text.toString()
+                duringWrite()
                 return acceptsCommit
             }
         }
@@ -435,9 +466,10 @@ class AiWorkbenchFlowTest {
             panel.onAiSubmit = controller::submit
             panel.onAiCancel = controller::stop
             panel.onAiInsert = { displayed, thinking, sections ->
-                if (controller.consumeResult(thinking, displayed, sections) { connection.commitText(it, 1) } != null) {
-                    panel.returnToKeyboard()
+                val inserted = controller.consumeResult(thinking, displayed, sections, onUnconfirmed = { warnings++ }) {
+                    connection.commitText(it, 1)
                 }
+                if (inserted != null) panel.returnToKeyboard()
             }
             panel.onAiVisibilityChanged = { if (!it) controller.invalidate() }
         }

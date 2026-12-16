@@ -634,7 +634,10 @@ clears it only after encrypted deletion succeeds, preserving the current transcr
 
 Conversation-storage failures use a separate feedback callback or the history-list
 error state; they cannot replace a completed answer or cancel an active stream.
-Result insertion still checks the live editor, reference and data generations.
+The workbench reserves a completed answer before resetting composition and checks
+the original turn, editor, references and data again after the editor call.
+Only a still-current write can close the panel or offer a manual retry. A new
+turn owns its own preview even when its answer matches the previous one.
 Repeated draft edits revoke queued work each time but only render cancellation
 when output actually needs clearing.
 

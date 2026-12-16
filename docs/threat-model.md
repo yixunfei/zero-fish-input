@@ -197,8 +197,10 @@ become unavailable before the keyboard processes its posted refresh. The
 workbench rechecks the selected model, configuration, context and session
 when insertion starts and again after resetting composition, which can
 trigger synchronous editor callbacks. The IME checks the original binding
-before writing. A rejected edit can restore the preview for a manual retry
-only while the same request remains eligible. The app uses the existing remote
+before writing and before acting on the outcome. An editor may reopen the
+panel during the write. The old callback cannot dismiss the new draft or
+display a retry warning there. A rejected edit can restore the preview for
+a manual retry only while the same request remains eligible. The app uses the existing remote
 provider for requests only after switching to the remote route and authorizing
 it. Models carry no tool calls or executable libraries. Native parsers still
 share the application process and require updates if upstream fixes parsing or

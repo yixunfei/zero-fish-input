@@ -202,9 +202,47 @@ class AiWorkbenchControllerTest {
         f.controller.submit(AiAction.ASK, "question", null)
         f.provider.emit(AiStreamEvent.Completed("answer"))
         f.flush()
-        assertNull(f.controller.consumeResult { false })
-        assertEquals("answer", f.controller.consumeResult { true })
+        var warnings = 0
+        val warn = { warnings += 1 }
+        assertNull(f.controller.consumeResult(onUnconfirmed = warn) {
+            assertNull(f.controller.consumeResult(onUnconfirmed = warn) { error("Repeated write") })
+            false
+        })
+        assertEquals(1, warnings)
+        assertEquals("answer", f.controller.consumeResult(onUnconfirmed = warn) { true })
+        assertEquals(1, warnings)
         assertNull(f.controller.consumeResult { error("duplicate commit") })
+    }
+
+    @Test fun successfulEditorCallbackCannotDismissOrConsumeAReplacementTurn() {
+        val f = Fixture(save = false)
+        f.controller.submit(AiAction.ASK, "question", null)
+        f.provider.emit(AiStreamEvent.Completed("answer"))
+        f.flush()
+        assertNull(f.controller.consumeResult {
+            assertNull(f.controller.consumeResult { error("Duplicate editor write") })
+            f.controller.newConversation()
+            f.controller.submit(AiAction.ASK, "next", null)
+            // Even identical text belongs to a different turn.
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.flush()
+            true
+        })
+        assertEquals("answer", f.controller.consumeResult { true })
+        assertNull(f.controller.consumeResult { error("Replacement replayed") })
+    }
+
+    @Test fun revocationInsideSuccessfulEditorCallRetiresTheOriginalPreview() {
+        for (revoke in listOf<Fixture.() -> Unit>({ allowed = false }, { contextCurrent = false },
+            { generation.invalidate() }, { persistenceEnabled = true })) {
+            val f = Fixture(save = false)
+            f.controller.submit(AiAction.ASK, "question", null)
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.flush()
+            assertNull(f.controller.consumeResult { f.revoke(); true })
+            assertEquals(AiStreamEvent.Cancelled, f.events.last())
+            assertNull(f.controller.consumeResult { error("Accepted write replayed") })
+        }
     }
 
     @Test fun rejectedInsertCannotRestoreAnAnswerAfterAConfigurationChangeDuringCommit() {
@@ -213,7 +251,7 @@ class AiWorkbenchControllerTest {
         f.provider.emit(AiStreamEvent.Completed("answer"))
         f.flush()
         val original = f.profile
-        assertNull(f.controller.consumeResult {
+        assertNull(f.controller.consumeResult(onUnconfirmed = { error("Stale warning") }) {
             f.profile = original.copy(selectedModel = "other", models = listOf("other"))
             false
         })
