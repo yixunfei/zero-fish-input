@@ -667,8 +667,10 @@ successful cleanup. While that ambiguity remains, the editor continues to
 handle Backspace. The guard alone never authorizes access to a selection.
 
 A reported cursor move or a new edit cancels pending deletion and prevents
-fallback Delete or Enter even within the same text field. An idle session
-can revoke pending learning without replacing text in the editor.
+fallback Delete or Enter even within the same text field. If the editor
+reports a new selection or starts a new edit during key down, a failure
+on key up cannot discard that selection or the new edit's pending receipt.
+An idle session can revoke pending learning without replacing text in the editor.
 
 ## Isolated clipboard acquisition research
 

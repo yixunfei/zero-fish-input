@@ -2077,6 +2077,10 @@ the previous cursor position does not restore the old request. A rejected
 operation cannot authorize a fallback Delete or Enter after such a change.
 An uncertain edit or an exception during text or span access ends the old
 gesture while preserving any newer edit's confirmation.
+An editor can report a new selection or start another edit while handling
+Delete or Enter. If the matching key up throws, only the original edit can
+lose its cursor prediction. The IME never retries that key or treats the
+exception as a receipt for the newer commit.
 
 A delayed commit callback can report the same cursor as a later request to
 clear a composing region. Even a short cursor-local read can then fit the

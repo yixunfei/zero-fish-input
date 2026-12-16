@@ -408,9 +408,12 @@ class AndroidEditorConnection(
     }
 
     private fun sendKey(connection: InputConnection, keyCode: Int): Boolean? {
+        val revision = editRevision
         val accepted = platformCall { connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode)) }
         if (accepted != true || current() !== connection) return accepted
-        platformCall { connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode)) }
+        // Balance the key on the same connection. A failing UP belongs to the original
+        // gesture even if DOWN synchronously published a selection or started another edit.
+        platformCall(revision) { connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode)) }
         return true
     }
 
@@ -426,8 +429,7 @@ class AndroidEditorConnection(
     }
 
     /** Null distinguishes an uncertain throwing edit from a rejected Boolean edit. */
-    private inline fun <T> platformCall(operation: () -> T): T? {
-        val revision = editRevision
+    private inline fun <T> platformCall(revision: Long = editRevision, operation: () -> T): T? {
         return try {
             operation()
         } catch (_: RuntimeException) {

@@ -148,6 +148,70 @@ class AndroidEditorConnectionFailureTest {
         assertEquals(2, editor.selectedLength())
     }
 
+    @Test fun keyUpFailureCannotDiscardASelectionReportedDuringKeyDown() {
+        for (operation in listOf("enter", "sensitive", "backspace")) {
+            lateinit var editor: AndroidEditorConnection
+            val connection = object : Fixture("") {
+                override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? = null
+                override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                    super.sendKeyEvent(event)
+                    if (event?.action == KeyEvent.ACTION_UP) throw IllegalStateException()
+                    editor.updateSelection(2, 4, previousStart = 1, previousEnd = 1)
+                    return true
+                }
+            }
+            editor = AndroidEditorConnection(1, 1) { connection }
+            when (operation) {
+                "enter" -> editor.sendEnterKey()
+                "sensitive" -> editor.deleteWithoutReading()
+                else -> editor.deleteBeforeCursor()
+            }
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), connection.keyEvents.map { it.first })
+            assertEquals(2, editor.selectedLength())
+            editor.deleteBeforeCursor()
+            assertEquals(1, connection.commits)
+            assertEquals(0, connection.deletes)
+            assertEquals(2, connection.keys)
+        }
+    }
+
+    @Test fun keyUpFailureCannotCancelANewerCommitReceipt() {
+        lateinit var editor: AndroidEditorConnection
+        var confirmed = 0
+        val connection = object : Fixture("") {
+            override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                super.sendKeyEvent(event)
+                if (event?.action == KeyEvent.ACTION_UP) throw IllegalStateException()
+                editor.updateSelection(1, 1)
+                assertEquals(CommitTextResult.ACCEPTED, editor.commitTextWithConfirmation("y") { confirmed++ })
+                return true
+            }
+        }
+        editor = AndroidEditorConnection(0, 0) { connection }
+        editor.sendEnterKey()
+        assertEquals(2, connection.keys)
+        assertEquals(1, connection.commits)
+        assertEquals(0, confirmed)
+        repeat(2) { editor.updateSelection(2, 2, previousStart = 1, previousEnd = 1) }
+        assertEquals(1, confirmed)
+    }
+
+    @Test fun failedKeyUpStillInvalidatesTheOriginalGestureWithoutRetry() {
+        var invalidated = 0
+        val connection = object : Fixture("") {
+            override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                super.sendKeyEvent(event)
+                if (event?.action == KeyEvent.ACTION_UP) throw IllegalStateException()
+                return true
+            }
+        }
+        val editor = AndroidEditorConnection(1, 1, onContextInvalidated = { invalidated++ }) { connection }
+        editor.deleteWithoutReading()
+        assertEquals(2, invalidated)
+        assertEquals(2, connection.keys)
+        assertEquals(0, connection.reads + connection.deletes + connection.commits)
+    }
+
     @Test fun editorChangeDuringKeyDownStopsTheGestureWithoutRetryingInEitherEditor() {
         for (operation in listOf("enter", "sensitive", "label", "unavailable")) {
             val replacement = Fixture("")

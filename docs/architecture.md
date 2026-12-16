@@ -1832,7 +1832,10 @@ dispatch and fallback. A cursor move, another edit or session cancellation
 advances the revision. A duplicate cursor report during the read leaves the
 operation intact. Exceptions and accepted keys are never replayed.
 For synthesized Delete and Enter gestures, the adapter rechecks the connection
-after key down. Unbinding stops the gesture before key up.
+after key down. Unbinding stops the gesture before key up. On the same
+connection the adapter balances an accepted key down with one key up.
+Both calls share the original edit revision for failure handling, so a
+key-up exception preserves any newer selection or commit confirmation.
 
 After a phrase addition, edit, removal or import commits, the lexicon repository
 signals the application outside its write lock. The application invalidates
