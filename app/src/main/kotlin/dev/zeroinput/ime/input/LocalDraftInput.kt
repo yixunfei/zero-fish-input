@@ -57,10 +57,11 @@ internal class LocalDraftInput(
     init { require(maxChars in 1..65_536) }
 
     fun start(language: InputLanguage, options: ChineseInputOptions = ChineseInputOptions()) {
-        close()
-        chineseOptions = options
-        val session = ++generation
+        val session = retireSession()
+        if (session != generation) return
         val owner = graph()
+        if (session != generation) return
+        chineseOptions = options
         val input = InputSessionController(
             connection = DraftConnection(), engineProvider = { owner.createDraftEngine(it, chineseOptions) },
             personalization = NoPersonalization,
@@ -79,11 +80,17 @@ internal class LocalDraftInput(
         }
         delivery = handoff
         warmup = EngineWarmupCoordinator(owner.engineExecutor, owner::prepareEngine, handoff::offer)
-        runtimeObserver = owner.rime.runtime.addStateListener { state ->
+        val observer = owner.rime.runtime.addStateListener { state ->
             if (state == dev.zeroinput.engine.rime.RimeRuntimeState.READY) post(Runnable {
                 if (session == generation && controller?.state?.language == InputLanguage.CHINESE) prepare()
             })
         }
+        // Registration reports the current runtime state synchronously.
+        if (controller !== input) {
+            observer.close()
+            return
+        }
+        runtimeObserver = observer
         prepare()
     }
 
@@ -317,8 +324,10 @@ internal class LocalDraftInput(
             chineseOptions = chineseOptions,
             retryInitialization = idleRetries > 0)
         if (pendingWarmup?.second == request && !lostPreparation()) return
+        val coordinator = warmup ?: return
         graph().requestNativeWarmup(request)
-        pendingWarmup = warmup?.request(request)?.let { it to request }
+        val ticket = coordinator.request(request)
+        if (coordinator === warmup) pendingWarmup = ticket?.let { it to request }
     }
 
     private fun handleWarmupResult(input: InputSessionController, result: EngineWarmupResult) {
@@ -331,7 +340,9 @@ internal class LocalDraftInput(
                 // committing it. An idle-only delivery gate discards the
                 // prepared engine forever when the user starts typing before
                 // the worker finishes.
-                if (input.adoptPreparedEngine(result.engine)) idleRetries = 0
+                val adopted = input.adoptPreparedEngine(result.engine)
+                if (controller !== input) return
+                if (adopted) idleRetries = 0
                 else if (input.state.engineDescriptor?.isFallback == true) schedulePrepareRetry()
             }
         }
@@ -359,23 +370,32 @@ internal class LocalDraftInput(
     }
 
     override fun close() {
+        retireSession()
+    }
+
+    private fun retireSession(): Long {
+        val retired = ++generation
+        // Removing a queued result or rendering the empty draft can start another session.
+        // Detach all old owners before calling out so cleanup cannot reach their replacements.
+        val input = controller
+        val observer = runtimeObserver
+        val coordinator = warmup
+        val handoff = delivery
+        controller = null
+        runtimeObserver = null
+        warmup = null
+        delivery = null
+        pendingWarmup = null
         showFullPrivateDraft = false
-        generation++
         retryWhenIdle = false
         idleRetries = 0
-        runtimeObserver?.close()
-        runtimeObserver = null
-        warmup?.close()
-        warmup = null
-        pendingWarmup = null
-        delivery?.close()
-        delivery = null
-        // Retire the old callbacks and wipe the buffer before publishing the empty state.
-        val input = controller
-        controller = null
         wipeText()
+        observer?.close()
+        coordinator?.close()
+        handoff?.close()
         input?.close()
-        if (input != null && controller == null) emit(input.state)
+        if (input != null && generation == retired) emit(input.state)
+        return retired
     }
 
     private inner class DraftConnection : EditorConnection {

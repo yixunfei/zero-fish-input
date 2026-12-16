@@ -431,6 +431,38 @@ class LocalDraftInputTest {
         } finally { release.countDown(); onMain { draft.close() }; blocker.get(20, TimeUnit.SECONDS) }
     }
 
+    @Test fun removingAnUndeliveredNativeResultCannotCloseTheReplacementDraft() {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        assertTrue(graph.engineExecutor.submit<Boolean> { graph.rime.warmUp() }.get(60, TimeUnit.SECONDS))
+        val posted = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        var replacement: Long? = null
+        lateinit var draft: LocalDraftInput
+        draft = LocalDraftInput({ graph }, { posted.add(it) }, { callback ->
+            posted.remove(callback)
+            if (replacement == null) {
+                draft.start(InputLanguage.ENGLISH)
+                replacement = draft.sessionRevision
+                draft.handle(KeyboardAction.Text("x"))
+            }
+        }, { _, _, _ -> }, maxChars = 32)
+        try {
+            onMain {
+                draft.start(InputLanguage.CHINESE)
+                draft.handle(KeyboardAction.LiteralText("old"))
+            }
+            graph.engineExecutor.submit {}.get(60, TimeUnit.SECONDS)
+            val late = posted.toList()
+            onMain {
+                draft.close()
+                assertNotNull(replacement)
+                late.forEach(Runnable::run)
+                assertEquals(replacement, draft.sessionRevision)
+                draft.handle(KeyboardAction.Text("y"))
+                assertEquals("xy", draft.submittedText())
+            }
+        } finally { onMain { draft.close() } }
+    }
+
     @Test fun queuedNativeResultCannotReviveAClosedOrReplacedDraft() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         val callbacks = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()

@@ -565,6 +565,12 @@ refresh the view several times while a tap or submission is in progress.
 If a callback replaces or edits the buffer, clears it or changes masking,
 the interrupted operation stops even when the same controller stays open.
 This check also applies between characters when restoring a preedit.
+Closing or restarting a draft advances its session generation, detaches its
+controller and warm-up resources, and wipes the buffer before releasing the
+old resources. Removing a posted result or rendering the empty state can
+synchronously start or close another session. The interrupted startup then
+stops. Only the current controller may retain a runtime listener or a new
+warm-up ticket.
 Caret drawing uses content coordinates; Android applies the view scroll offset.
 Both caret views check the path of a touch, including up to 32 historical
 samples per event. A larger batch or a path outside the touch slop cancels

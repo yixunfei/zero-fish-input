@@ -1988,7 +1988,10 @@ Caret editing uses only the isolated buffer. Masked prefix taps are rejected;
 revealing text explicitly enables positioning there. Masking again hides a caret
 inside the prefix. Views carry display offsets and revisions, and retire gestures
 on every render, including equal revisions from different draft owners. Closed
-or restarted drafts reject old requests. A synchronous edit during rendering
+or restarted drafts reject old requests. Teardown releases only the previous
+session's controller and queued results. A restart interrupted by a callback
+cannot reopen a closed draft or overwrite a newer preedit.
+A synchronous edit during rendering
 can replace the contents of an open draft. The interrupted submission cannot
 return that replacement as a string or character array, and a pending caret
 move cannot reposition into newly masked text. Busy private views cannot emit caret

@@ -27,6 +27,36 @@ class LocalDraftReentryTest {
         }, maxChars = 32).apply { start(InputLanguage.ENGLISH) }
     }
 
+    @Test fun closeDuringRestartCannotReopenTheRetiredDraft() {
+        draft().use { input ->
+            input.replaceCommittedText("old")
+            onRender = input::close
+            input.start(InputLanguage.ENGLISH)
+            assertNull(input.sessionRevision)
+            input.handle(KeyboardAction.LiteralText("!"))
+            assertNull(input.submittedText())
+            assertEquals(0, input.length)
+        }
+    }
+
+    @Test fun restartDuringTheEmptyRenderKeepsTheNewSessionAndItsWord() {
+        draft().use { input ->
+            input.replaceCommittedText("old")
+            var replacement: Long? = null
+            onRender = {
+                input.start(InputLanguage.ENGLISH)
+                replacement = input.sessionRevision
+                input.handle(KeyboardAction.Text("x"))
+            }
+            input.start(InputLanguage.ENGLISH)
+            assertNotNull(replacement)
+            assertEquals(replacement, input.sessionRevision)
+            assertEquals("x", preedit)
+            input.handle(KeyboardAction.Text("y"))
+            assertEquals("xy", input.submittedText())
+        }
+    }
+
     @Test fun replacingTextWithinTheSameSessionRevokesBothFormsOfSubmission() {
         draft().use { input ->
             val session = input.sessionRevision

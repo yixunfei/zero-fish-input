@@ -149,7 +149,9 @@ rejected; Backspace at offset zero cannot delete external editor text. Sensitive
 sessions expose no composition editing; AI/search drafts remain independent.
 If the contents of an isolated draft change during submission, the keyboard
 stops that submission. Hiding a private draft also cancels any tap that is
-still waiting for conversion to finish.
+still waiting for conversion to finish. If a draft is closed or replaced while
+the keyboard clears the previous session, the earlier operation cannot reopen
+it or discard the new draft.
 Hardware key repeat stops when a draft closes, the editor restarts, the
 keyboard loses window focus, Android cancels pending input or the keyboard
 view detaches. Holding Backspace in search cannot continue deleting in the
