@@ -61,8 +61,14 @@ Panel insertions share the bound editor's selection tracking. Private panel
 content is excluded from ranking, automatic announcements and reconversion.
 
 An editor can synchronously restart input before a write returns. The controller
-tracks edits separately from candidate rendering. A superseded operation stops
-before it can publish a snapshot, continue a compound key or record learning.
+tracks edits separately from candidate rendering. While an editor call is in
+progress, a callback on that same edit cannot send a key, switch languages or
+replace the engine. This includes composing spans, direct text and pairs,
+Backspace, editor actions and fallback input. A restart or privacy change
+advances the revision immediately so the new session can accept input.
+Cleanup checks the revision again after cancelling pending confirmations.
+A superseded operation stops before it can publish a snapshot, continue a
+compound key or record learning.
 After close, only an explicit start can open the controller again. The Android
 adapter independently checks its edit revision between composing calls, even
 when the editor reuses the same connection.

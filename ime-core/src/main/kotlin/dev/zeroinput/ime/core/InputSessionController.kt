@@ -61,8 +61,8 @@ class InputSessionController(
     // Editor calls can synchronously start a new session or dispatch another edit.
     // Candidate-only refreshes do not supersede an in-flight editor operation.
     private var editRevision = 0L
-    private var committingRevision = -1L
-    private val commitInFlight: Boolean get() = committingRevision == editRevision
+    private var dispatchingRevision = -1L
+    private val editorCallInFlight: Boolean get() = dispatchingRevision == editRevision
 
     private var routes: List<CandidateRoute?> = emptyList()
     /** Engine-owned state without personal candidates for controlled republishing. */
@@ -144,7 +144,7 @@ class InputSessionController(
     }
 
     fun handle(command: InputCommand) {
-        if (evaluatedFor == null || commitInFlight || pendingCommit?.retrying == true) return
+        if (evaluatedFor == null || editorCallInFlight || pendingCommit?.retrying == true) return
         if (command is InputCommand.SelectComposition &&
             (command.expectedInput != state.snapshot.rawInput ||
                 !command.selection.isValidFor(command.expectedInput))) return
@@ -250,7 +250,7 @@ class InputSessionController(
 
     fun setLanguage(target: InputLanguage, packKey: String? = null) {
         if (language == target && languagePackKey == packKey) return
-        if (evaluatedFor == null || commitInFlight || pendingCommit != null) return
+        if (evaluatedFor == null || editorCallInFlight || pendingCommit != null) return
         editRevision++
         if (state.snapshot.isComposing) {
             // Explicit switching preserves the user's unfinished input without learning.
@@ -280,14 +280,14 @@ class InputSessionController(
     fun commitLocalDictation(transcript: String): Boolean {
         val editor = connection as? PanelEditorConnection ?: return false
         val configuration = evaluatedFor ?: return false
-        if (commitInFlight || pendingCommit != null || !privacyPolicy.allowsLocalDictation(editorInfo, configuration) ||
+        if (editorCallInFlight || pendingCommit != null || !privacyPolicy.allowsLocalDictation(editorInfo, configuration) ||
             transcript.length > 4096 || transcript.isBlank()) return false
         val before = state.snapshot
         val prefix = if (before.isComposing) fallbackComposition(before) else ""
         val revision = ++editRevision
         // Android replaces our composing span in this one edit. Clearing it first
         // would lose the user's typing even on an explicit rejection.
-        val result = dispatchCommit { editor.commitPanelTextResult(prefix + transcript) }
+        val result = dispatchEditorCall { editor.commitPanelTextResult(prefix + transcript) }
         if (revision == editRevision && result != CommitTextResult.REJECTED) {
             // A candidate refresh can replace state during dispatch without starting a new edit.
             // Retire the prefix without touching the editor, even when its reply was lost.
@@ -325,26 +325,32 @@ class InputSessionController(
     }
 
     /** Null means the callback superseded this edit, regardless of the editor's return value. */
-    private inline fun <T : Any> duringEdit(action: () -> T): T? {
+    private inline fun <T : Any> whileCurrent(action: () -> T): T? {
         val revision = editRevision
         val result = action()
         return result.takeIf { revision == editRevision }
     }
 
-    // The published preedit still belongs to this write until the host replies.
-    // A synchronous restart advances editRevision and may immediately accept new input.
-    private inline fun dispatchCommit(write: () -> CommitTextResult): CommitTextResult {
-        committingRevision = editRevision
+    private inline fun <T : Any> duringEdit(action: () -> T): T? =
+        whileCurrent { dispatchEditorCall(action) }
+
+    // During a platform call the visible preedit may lag behind the engine.
+    // Only the calling revision is busy. A synchronous restart can accept new input.
+    private inline fun <T> dispatchEditorCall(action: () -> T): T {
+        val previous = dispatchingRevision
+        dispatchingRevision = editRevision
         return try {
-            write()
+            action()
         } finally {
-            committingRevision = -1L
+            dispatchingRevision = previous
         }
     }
 
     private fun releaseEditor(cleanup: PreeditCleanup) {
         // An empty replacement without a composing span deletes the editor's ordinary selection.
-        (connection as? CommitConfirmingEditorConnection)?.cancelPendingEditorWork()
+        if (connection is CommitConfirmingEditorConnection) {
+            whileCurrent { connection.cancelPendingEditorWork() } ?: return
+        }
         when (cleanup) {
             PreeditCleanup.NONE -> Unit
             PreeditCleanup.FINISH -> connection.finishComposingText()
@@ -354,12 +360,12 @@ class InputSessionController(
 
     /** Transfers only this IME's unfinished preedit to a bounded local draft. */
     fun handoffComposition(maxChars: Int, receive: (String) -> Boolean): Boolean {
-        if (evaluatedFor == null || commitInFlight || pendingCommit != null) return false
+        if (evaluatedFor == null || editorCallInFlight || pendingCommit != null) return false
         if (privacy.isSensitive || !privacy.independentAiAllowed || maxChars < 1) return false
         val snapshot = state.snapshot
         if (!snapshot.isComposing) return true
         val value = fallbackComposition(snapshot)
-        if (value.isEmpty() || value.length > maxChars || duringEdit { receive(value) } != true) return false
+        if (value.isEmpty() || value.length > maxChars || whileCurrent { receive(value) } != true) return false
         editRevision++
         if (duringEdit { connection.clearComposingText() } != true) return false
         associations.clear()
@@ -503,7 +509,7 @@ class InputSessionController(
      * after the current composition is committed.
      */
     fun reloadEngineIfIdle(): Boolean {
-        if (evaluatedFor == null || commitInFlight || state.snapshot.isComposing) return false
+        if (evaluatedFor == null || editorCallInFlight || state.snapshot.isComposing) return false
         editRevision++
         replaceEngine()
         return true
@@ -514,7 +520,7 @@ class InputSessionController(
 
     /** Check before revoking editor work. The actual handoff rechecks this and the prepared context. */
     fun canAdoptPreparedEngine(): Boolean {
-        if (evaluatedFor == null || commitInFlight || !privacy.suggestionsAllowed || pendingCommit != null) return false
+        if (evaluatedFor == null || editorCallInFlight || !privacy.suggestionsAllowed || pendingCommit != null) return false
         val snapshot = state.snapshot
         if (!snapshot.isComposing) return true
         // Selected segments, cursor edits and package engines carry state that raw pinyin cannot restore.
@@ -845,12 +851,10 @@ class InputSessionController(
     }
 
     private fun commitWithLearning(text: String, onConfirmed: (() -> Unit)?): CommitTextResult? = duringEdit {
-        dispatchCommit {
-            if (onConfirmed != null && connection is CommitConfirmingEditorConnection) {
-                connection.commitTextWithConfirmation(text, onConfirmed)
-            } else {
-                connection.commitTextResult(text).also { if (it == CommitTextResult.ACCEPTED) onConfirmed?.invoke() }
-            }
+        if (onConfirmed != null && connection is CommitConfirmingEditorConnection) {
+            connection.commitTextWithConfirmation(text, onConfirmed)
+        } else {
+            connection.commitTextResult(text).also { if (it == CommitTextResult.ACCEPTED) onConfirmed?.invoke() }
         }
     }
 
@@ -931,7 +935,7 @@ class InputSessionController(
     private fun performEnterAction() {
         val action = editorInfo.imeOptions and EditorInfo.IME_MASK_ACTION
         if (EditorInputOptions.enterAction(editorInfo) == EnterAction.NEW_LINE ||
-            duringEdit { connection.performEditorActionResult(action) } == CommitTextResult.REJECTED) {
+            whileCurrent { connection.performEditorActionResult(action) } == CommitTextResult.REJECTED) {
             connection.sendEnterKey()
         }
     }
@@ -1022,9 +1026,13 @@ class InputSessionController(
 
     private fun handleEditorFallback(command: InputCommand) {
         if (evaluatedFor == null) return
-        val revision = editRevision
         associations.clear()
-        val result = when (command) {
+        val result = duringEdit { dispatchFallback(command) } ?: return
+        publish(EngineSnapshot.Empty, directResult = result)
+    }
+
+    private fun dispatchFallback(command: InputCommand): CommitTextResult =
+        when (command) {
             is InputCommand.Text -> connection.commitTextResult(command.value)
             is InputCommand.LiteralText -> connection.commitTextResult(command.value)
             is InputCommand.PairedText ->
@@ -1045,8 +1053,6 @@ class InputSessionController(
             is InputCommand.SelectComposition,
             -> CommitTextResult.ACCEPTED
         }
-        if (revision == editRevision) publish(EngineSnapshot.Empty, directResult = result)
-    }
 
     private fun publish(
         engineSnapshot: EngineSnapshot,
@@ -1149,7 +1155,7 @@ class InputSessionController(
         // editor span must wait for recovery instead of accepting a fresh key.
         if (!commitRawComposition(rawComposition, preeditLost = !snapshot.isComposing)) return false
         resetAfterCommit(activeEngine)
-        return duringEdit { publish(EngineSnapshot.Empty) } != null
+        return whileCurrent { publish(EngineSnapshot.Empty) } != null
     }
 
     private fun reflectsCharacter(
@@ -1268,7 +1274,7 @@ class InputSessionController(
         } else {
             duringEdit { releaseEditor(PreeditCleanup.NONE) } ?: return false
         }
-        return duringEdit { publish(EngineSnapshot.Empty) } != null
+        return whileCurrent { publish(EngineSnapshot.Empty) } != null
     }
 
     private sealed interface CandidateRoute {

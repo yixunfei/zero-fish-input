@@ -28,6 +28,58 @@ import org.junit.runner.RunWith
 class EditorSessionLifecycleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun synchronousSymbolCallbackDoesNotInsertThePairTwiceOrMoveTheCaretAgain() {
+        var callback: (() -> Unit)? = null
+        withEditor(2, 5, wrap = { connection ->
+            object : InputConnectionWrapper(connection, false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    val accepted = super.commitText(text, newCursorPosition)
+                    val action = callback
+                    callback = null
+                    action?.invoke()
+                    return accepted
+                }
+            }
+        }) { editor, _, _, input ->
+            val pair = InputCommand.PairedText("(", ")")
+            callback = { input.handle(pair) }
+            input.handle(pair)
+            assertNull(callback)
+            assertTrue(editor.text.toString() == "前缀()后缀")
+            assertEquals(3, editor.selectionStart)
+            input.handle(InputCommand.LiteralText("!"))
+            assertTrue(editor.text.toString() == "前缀(!)后缀")
+        }
+    }
+
+    @Test fun languageCallbackDuringPreeditCannotReplaceNewLettersWithOldLetters() {
+        for (language in InputLanguage.entries) {
+            var callback: (() -> Unit)? = null
+            withEditor(2, 5, wrap = { connection ->
+                object : InputConnectionWrapper(connection, false) {
+                    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        val accepted = super.setComposingText(text, newCursorPosition)
+                        val action = callback
+                        callback = null
+                        action?.invoke()
+                        return accepted
+                    }
+                }
+            }) { editor, _, _, input ->
+                input.setLanguage(language)
+                input.handle(InputCommand.Text("n"))
+                callback = input::switchLanguage
+                input.handle(InputCommand.Text("i"))
+                assertNull(callback)
+                assertEquals(language, input.state.language)
+                assertTrue(input.state.snapshot.rawInput == "ni")
+                input.switchLanguage()
+                assertTrue(editor.text.toString() == "前缀ni后缀")
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+            }
+        }
+    }
+
     @Test fun dictationAppendsToRawInputInOneEditWithoutClearingItOnRejection() {
         for (language in InputLanguage.entries) {
             var attempts = 0

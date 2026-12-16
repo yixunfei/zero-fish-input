@@ -8,6 +8,99 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorReentryTest {
+    @Test fun directWritesKeepTheirOwnReplyAndRejectNestedKeys() {
+        for (sensitive in listOf(false, true)) {
+            for (command in listOf(InputCommand.Text("4"), InputCommand.LiteralText("!"), InputCommand.PairedText("(", ")"))) {
+                for (result in CommitTextResult.entries) {
+                    val editor = Editor().apply { outcome = result }
+                    input(editor).use { controller ->
+                        if (sensitive) controller.start(info().apply {
+                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }, InputLanguage.CHINESE, PrivacyConfiguration())
+                        editor.duringCommit = {
+                            controller.handle(command)
+                            controller.handle(InputCommand.Backspace)
+                            controller.switchLanguage()
+                        }
+                        controller.handle(command)
+                        assertEquals(1, editor.commits)
+                        assertEquals(0, editor.deletes)
+                        assertEquals(InputLanguage.CHINESE, controller.state.language)
+                        assertEquals(result.takeUnless { it == CommitTextResult.ACCEPTED }, controller.state.directCommitFailure)
+                        controller.handle(command)
+                        assertEquals(2, editor.commits)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun preeditCallbackCannotSubmitThePreviousSpelling() {
+        val editor = Editor()
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Text("n"))
+            editor.duringPreedit = {
+                controller.handle(InputCommand.Enter)
+                controller.switchLanguage()
+            }
+            controller.handle(InputCommand.Text("ni"))
+            assertEquals(0, editor.commits)
+            assertEquals(InputLanguage.CHINESE, controller.state.language)
+            assertEquals("ni", controller.state.snapshot.rawInput)
+            controller.handle(InputCommand.Enter)
+            assertEquals(1, editor.commits)
+        }
+    }
+
+    @Test fun deleteAndSearchCallbacksCannotRepeatTheKey() {
+        val editor = Editor()
+        input(editor).use { controller ->
+            editor.duringDelete = { controller.handle(InputCommand.Backspace) }
+            controller.handle(InputCommand.Backspace)
+            assertEquals(1, editor.deletes)
+            editor.duringAction = {
+                editor.duringAction = null
+                controller.handle(InputCommand.Enter)
+            }
+            controller.handle(InputCommand.Enter)
+            assertEquals(1, editor.actions)
+            assertEquals(1, editor.enters)
+        }
+    }
+
+    @Test fun restartDuringDirectWriteAllowsNewInputWithoutPublishingThePreviousFailure() {
+        val editor = Editor().apply { outcome = CommitTextResult.REJECTED }
+        input(editor).use { controller ->
+            editor.duringCommit = { restartWithNewInput(controller) }
+            controller.handle(InputCommand.LiteralText("!"))
+            assertEquals("ma", controller.state.snapshot.rawInput)
+            assertNull(controller.state.directCommitFailure)
+        }
+    }
+
+    @Test fun restartWhileCancellingEditorWorkCannotClearTheNewPreedit() {
+        val editor = object : Editor(), CommitConfirmingEditorConnection {
+            var onCancel: (() -> Unit)? = null
+            override fun cancelPendingEditorWork() {
+                val action = onCancel
+                onCancel = null
+                action?.invoke()
+            }
+            override fun commitTextWithConfirmation(text: String, onConfirmed: () -> Unit) = commitTextResult(text)
+        }
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Text("ni"))
+            var editsAfterRestart = -1
+            editor.onCancel = {
+                restartWithNewInput(controller)
+                editsAfterRestart = editor.spanEdits
+            }
+            controller.reset()
+            assertEquals("ma", controller.state.snapshot.rawInput)
+            assertEquals(editsAfterRestart, editor.spanEdits)
+        }
+    }
+
     @Test fun languageSwitchOwnsThePreeditUntilTheFirstReply() {
         for (result in CommitTextResult.entries) {
             val editor = Editor().apply { outcome = result }
@@ -297,6 +390,7 @@ class EditorReentryTest {
         var duringCommit: (() -> Unit)? = null
         var duringPreedit: (() -> Unit)? = null
         var duringAction: (() -> Unit)? = null
+        var duringDelete: (() -> Unit)? = null
         var outcome = CommitTextResult.ACCEPTED
         var commits = 0
         var deletes = 0
@@ -320,7 +414,13 @@ class EditorReentryTest {
             action?.invoke()
             return outcome
         }
-        override fun deleteBeforeCursor() { deletes++ }
+        override fun commitPairedTextResult(text: String, cursorOffset: Int) = commitTextResult(text)
+        override fun deleteBeforeCursor() {
+            deletes++
+            val action = duringDelete
+            duringDelete = null
+            action?.invoke()
+        }
         override fun performEditorAction(actionId: Int): Boolean {
             actions++
             duringAction?.invoke()
