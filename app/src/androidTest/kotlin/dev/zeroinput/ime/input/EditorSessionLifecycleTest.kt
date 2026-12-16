@@ -338,6 +338,31 @@ class EditorSessionLifecycleTest {
         }
     }
 
+    @Test fun subtypeDuringARefusedUpdateAllowsClearingOnlyTheEarlierSpan() {
+        for (language in InputLanguage.entries) {
+            lateinit var subtypeChanged: () -> Unit
+            withEditor(2, 2, wrap = { connection ->
+                object : InputConnectionWrapper(connection, false) {
+                    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        if (text != "ni") return super.setComposingText(text, newCursorPosition)
+                        subtypeChanged()
+                        return false
+                    }
+                }
+            }) { editor, _, adapter, input ->
+                subtypeChanged = adapter::cancelForSubtypeChange
+                input.setLanguage(language)
+                input.handle(InputCommand.Text("n"))
+                input.handle(InputCommand.Text("i"))
+                assertTrue(input.state.snapshot.rawInput == "ni")
+                assertTrue(editor.text.toString() == "前缀n选中词后缀")
+                input.reset()
+                assertSelection(editor, 2, 2)
+                assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+            }
+        }
+    }
+
     @Test fun refusedPreeditCannotAuthorizeReplacingTheSelection() {
         for (throws in listOf(false, true)) {
             withEditor(5, 2, wrap = { connection ->

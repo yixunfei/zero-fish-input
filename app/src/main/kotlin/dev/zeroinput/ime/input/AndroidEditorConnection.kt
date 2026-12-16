@@ -72,7 +72,9 @@ class AndroidEditorConnection(
         selection.replaced(text.length, composing = true)
         val connection = current()
         val result = platformCall { connection?.setComposingText(text, 1) }
-        if (editRevision != revision) return
+        // A subtype notification revokes learning but leaves this span in the editor.
+        // A new edit, cursor move or rebind must still retire the old call.
+        if (lastEditBoundary != revision) return
         if (result == true && current() === connection) {
             canClearPreedit = selection.expectsPreedit()
         } else {

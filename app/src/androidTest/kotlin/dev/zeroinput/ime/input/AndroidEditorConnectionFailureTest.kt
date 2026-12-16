@@ -386,6 +386,37 @@ class AndroidEditorConnectionFailureTest {
         }
     }
 
+    @Test fun subtypeDuringPreeditPreservesOnlyAnAcceptedSpanOnTheSameEdit() {
+        for (change in listOf("accepted", "rejected", "firstRejected", "lost", "rebound", "moved", "cancelled")) {
+            lateinit var adapter: AndroidEditorConnection
+            var clears = 0
+            var bound = true
+            val input = object : Fixture("") {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (text.isNullOrEmpty()) { clears++; return true }
+                    if (text == "n") return true
+                    adapter.cancelForSubtypeChange()
+                    when (change) {
+                        "lost" -> throw IllegalStateException()
+                        "rebound" -> bound = false
+                        "moved" -> adapter.updateSelection(4, 7)
+                        "cancelled" -> adapter.cancelPendingEditorWork()
+                    }
+                    adapter.cancelForSubtypeChange()
+                    return change != "rejected" && change != "firstRejected"
+                }
+            }
+            adapter = AndroidEditorConnection(0, 0) { input.takeIf { bound } }
+            if (change != "firstRejected") adapter.setComposingText("n")
+            adapter.setComposingText("ni")
+            bound = true
+            val owned = change == "accepted" || change == "rejected"
+            assertEquals(change, owned, adapter.clearComposingText())
+            assertFalse(adapter.clearComposingText())
+            assertEquals(change, if (owned) 1 else 0, clears)
+        }
+    }
+
     @Test fun synchronousMoveDuringPreeditCancelsThePendingReplacement() {
         lateinit var adapter: AndroidEditorConnection
         var writes = 0

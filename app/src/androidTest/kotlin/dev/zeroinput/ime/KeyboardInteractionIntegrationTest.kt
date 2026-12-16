@@ -296,6 +296,44 @@ class KeyboardInteractionIntegrationTest {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun repeatedSubtypeDuringPreeditKeepsBackspaceWorkingInChineseAndEnglish() = withEditor { activity ->
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            try {
+                for (tag in listOf("zh-CN", "en-US")) {
+                    val subtype = InputMethodSubtype.InputMethodSubtypeBuilder()
+                        .setLanguageTag(tag).setSubtypeMode("keyboard").build()
+                    var preedit = ""
+                    var cleared = 0
+                    val editor = object : InputConnectionWrapper(original, false) {
+                        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                            preedit = text.toString()
+                            if (preedit.isEmpty()) cleared++ else ime.changeInputMethodSubtype(subtype)
+                            return true
+                        }
+                        override fun finishComposingText() = true
+                    }
+                    ime.restartInput(editor, info)
+                    ime.changeInputMethodSubtype(subtype)
+                    val language = if (tag == "zh-CN") InputLanguage.CHINESE else InputLanguage.ENGLISH
+                    assertEquals(language, (activity.application as ZeroInputApplication).graph.settings.lastLanguage)
+                    panel.onKeyboardAction(KeyboardAction.Text("n"))
+                    assertTrue(preedit == "n")
+                    panel.onKeyboardAction(KeyboardAction.Backspace)
+                    assertEquals(tag, 1, cleared)
+                    assertTrue(preedit.isEmpty())
+                }
+                assertTrue(activity.editor.text.isEmpty())
+            } finally { ime.restartInput(original, info) }
+        }
+    }
+
     @Test fun rejectedSubtypeSwitchKeepsOriginalLanguageAndEditablePreedit() =
         checkInterruptedSubtypeSwitch(Interruption.REJECT)
 

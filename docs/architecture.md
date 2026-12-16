@@ -85,6 +85,10 @@ compound key or record learning.
 After close, only an explicit start can open the controller again. The Android
 adapter independently checks its edit revision between composing calls, even
 when the editor reuses the same connection.
+If a subtype notification arrives during a preedit update, it revokes
+pending learning. On the same connection, the adapter still tracks the
+accepted span for Backspace or cancellation. A definite refusal retains
+only the earlier accepted span. A new edit or cursor move supersedes both.
 The IME service captures the session being closed before clearing its preedit.
 If that call starts a new session, the interrupted lifecycle callback leaves
 the new binding intact. Editor notifications and candidate rendering check
