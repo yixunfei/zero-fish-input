@@ -5,63 +5,120 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
+import android.widget.TextView
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.testing.InputFixtureActivity
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardLayoutHost
 import dev.zeroinput.ime.ui.KeyboardPlacementMode
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 30)
 class KeyboardWindowIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun toolbarHideControlDismissesImeAndKeepsTheActiveComposition() {
+    @Test fun toolbarHideControlDismissesImeAndKeepsTheActiveComposition() =
+        withHiddenPrefix(chinese = true, first = "n") { activity ->
+            reopenAndEdit(activity, "n")
+            await { button("你") != null }
+            onMain { requireNotNull(button("你")).performClick() }
+            await { activity.editor.text.toString() == "你" &&
+                BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+        }
+
+    @Test fun reopenedEnglishWordTakesOneSpaceWithoutRepeatingItsPrefix() =
+        withHiddenPrefix(chinese = false, first = "h") { activity ->
+            reopenAndEdit(activity, "h")
+            onMain { requireNotNull(host()).keyboard.onKeyboardAction(KeyboardAction.Space) }
+            await { activity.editor.text.toString() == "hi " &&
+                BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+        }
+
+    @Test fun movingTheCursorWhileHiddenRetiresTheOldComposition() =
+        withHiddenPrefix(chinese = true, first = "n") { activity ->
+            onMain { activity.editor.setSelection(0) }
+            reopen(activity)
+            await { BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+            onMain { requireNotNull(button("i")).performClick() }
+            checkPreedit(activity, "in", end = 1)
+        }
+
+    private fun button(label: String) = views(requireNotNull(host()).keyboard)
+        .filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == label }
+
+    private fun checkPreedit(activity: InputFixtureActivity, expected: String, end: Int = expected.length) {
+        await { activity.editor.text.toString() == expected }
+        onMain {
+            assertEquals(0, BaseInputConnection.getComposingSpanStart(activity.editor.text))
+            assertEquals(end, BaseInputConnection.getComposingSpanEnd(activity.editor.text))
+        }
+    }
+
+    private fun reopen(activity: InputFixtureActivity) {
+        onMain { activity.editor.post {
+            activity.getSystemService(InputMethodManager::class.java).showSoftInput(activity.editor, 0)
+        } }
+        await { host() != null }
+    }
+
+    private fun reopenAndEdit(activity: InputFixtureActivity, first: String) {
+        reopen(activity)
+        checkPreedit(activity, first)
+        onMain {
+            assertTrue("The hidden composition remains visible after reopening", views(requireNotNull(host()).keyboard)
+                .any { it.isShown && it.contentDescription == first })
+            requireNotNull(button("i")).performClick()
+        }
+        checkPreedit(activity, first + "i")
+        onMain { requireNotNull(host()).keyboard.onKeyboardAction(KeyboardAction.Backspace) }
+        checkPreedit(activity, first)
+        onMain { requireNotNull(button("i")).performClick() }
+        checkPreedit(activity, first + "i")
+    }
+
+    private fun withHiddenPrefix(chinese: Boolean, first: String, action: (InputFixtureActivity) -> Unit) {
         val original = shell("settings get secure default_input_method").trim()
+        val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
+        val language = settings.lastLanguage
+        val pack = settings.lastLanguagePackKey
         var activity: InputFixtureActivity? = null
         try {
+            onMain { settings.lastLanguagePackKey = null }
             val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
             shell("ime enable $method"); shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
             await(activity.initialKeyboardReady { host() != null })
+            val label = activity.getString(if (chinese) UiR.string.language_short_chinese else UiR.string.language_short_english)
             onMain {
-                val keyboard = requireNotNull(host()).keyboard
-                views(keyboard).filterIsInstance<android.widget.TextView>()
-                    .first { it.isShown && it.text.toString() == "n" }.performClick()
+                if (button(label) == null) requireNotNull(host()).keyboard.onKeyboardAction(KeyboardAction.SwitchLanguage)
             }
-            await { activity.editor.text.toString() == "n" }
+            await { button(label) != null }
+            onMain { requireNotNull(button(first)).performClick() }
+            checkPreedit(activity, first)
             onMain {
                 val keyboard = requireNotNull(host()).keyboard
-                assertNotNull(views(keyboard).firstOrNull {
-                    it.isShown && it.contentDescription == keyboard.context.getString(dev.zeroinput.ime.ui.R.string.keyboard_hide)
-                })
                 views(keyboard).first {
-                    it.isShown && it.contentDescription == keyboard.context.getString(dev.zeroinput.ime.ui.R.string.keyboard_hide)
+                    it.isShown && it.contentDescription == keyboard.context.getString(UiR.string.keyboard_hide)
                 }.performClick()
             }
             await { host() == null }
-            onMain { assertEquals("n", activity.editor.text.toString()) }
-
-            onMain { activity.editor.post {
-                activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                    .showSoftInput(activity.editor, 0)
-            } }
-            await { host() != null }
-            onMain {
-                assertEquals("n", activity.editor.text.toString())
-                assertTrue("The hidden composition remains visible after reopening", views(requireNotNull(host()).keyboard)
-                    .any { it.isShown && it.contentDescription == "n" })
-            }
+            checkPreedit(activity, first)
+            action(activity)
         } finally {
             activity?.let { onMain { it.finish() } }
+            onMain { settings.selectLanguage(language, pack) }
             if (original.isNotBlank() && original != "null") shell("ime set $original")
         }
     }

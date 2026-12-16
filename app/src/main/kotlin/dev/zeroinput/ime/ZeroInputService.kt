@@ -726,7 +726,9 @@ class ZeroInputService : InputMethodService() {
         invalidatePendingPersonalization()
         clearLocalPanelCaches()
         inputView?.renderExpressions(false, PersonalExpressionsUi(), emptyList())
-        super.onFinishInputView(finishingInput)
+        // The default hide callback finishes the editor span behind the controller's back.
+        // Keep it editable until the cursor moves or the input session actually ends.
+        if (finishingInput) super.onFinishInputView(true)
     }
 
     override fun onUnbindInput() {
