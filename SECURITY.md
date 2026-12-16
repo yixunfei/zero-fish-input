@@ -190,6 +190,9 @@ Cancelled placement gestures discard their previews. A late release cannot
 save a previous layout over the current one.
 Public emoji variants do not grant access to personal favorites/history.
 Clearing history invalidates both pending reads and cached recent expressions.
+Saving, deleting or importing custom expressions notifies the keyboard even
+if the manager closes immediately after the write. The notification carries
+no expression text. Clearing the library invalidates pending export approval.
 Each tap can submit an expression only once, even if the editor calls back
 during the write. Only accepted selections in the current panel and session
 can update history.

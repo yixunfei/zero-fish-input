@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.expressions.ExpressionManagerActivity
 import dev.zeroinput.ime.testing.ExpressionManagerFixtureActivity
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,10 +27,54 @@ import org.junit.runner.RunWith
 class ExpressionManagerTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val repository get() = ExpressionManagerFixtureActivity.fixtureRepository
+    private val graph get() = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+
+    @Test fun exportConfirmationCannotFollowAClearIntoTheReplacementLibrary() {
+        val opens = AtomicInteger()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                opens.incrementAndGet()
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        repository.clear()
+        repository.save(null, "(first)", "First", "", "happy")
+        val activity = launch()
+        instrumentation.addMonitor(monitor)
+        try {
+            val label = activity.getString(R.string.expression_export)
+            fun confirm(change: () -> Unit) {
+                await { roots().filterIsInstance<com.google.android.material.appbar.MaterialToolbar>()
+                    .singleOrNull()?.menu?.getItem(0)?.isEnabled == true }
+                onMain {
+                    val menu = roots().filterIsInstance<com.google.android.material.appbar.MaterialToolbar>().single().menu
+                    val export = (0 until menu.size()).map(menu::getItem).single { it.title == label }
+                    assertTrue(menu.performIdentifierAction(export.itemId, 0))
+                }
+                instrumentation.waitForIdleSync()
+                change()
+                onMain { assertTrue(roots().single { it.id == android.R.id.button1 }.performClick()) }
+                instrumentation.waitForIdleSync()
+            }
+            confirm {
+                repository.clear()
+                repository.save(null, "(second)", "Second", "", "happy")
+            }
+            assertEquals(0, opens.get())
+            await { roots().filterIsInstance<TextView>().any { it.text == "(second)" } }
+            confirm {}
+            assertEquals(1, opens.get())
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            onMain { activity.finish() }
+            repository.clear()
+        }
+    }
 
     @Test fun confirmedPickerResultImportsAnEncryptedFixtureOnce() {
         val source = java.io.File.createTempFile("public-expression-", ".zexp", instrumentation.targetContext.noBackupFilesDir)
-        val opens = java.util.concurrent.atomic.AtomicInteger()
+        val opens = AtomicInteger()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
@@ -70,6 +115,8 @@ class ExpressionManagerTest {
         val suffix = UUID.randomUUID().toString().take(8)
         val text = "(fixture-$suffix)"
         var activity: ExpressionManagerActivity? = null
+        val changes = AtomicInteger()
+        val observer = graph.observeExpressions { changes.incrementAndGet() }
         try {
             repository.clear()
             activity = launch()
@@ -88,6 +135,7 @@ class ExpressionManagerTest {
             }
             await { roots().filterIsInstance<EditText>().isEmpty() && roots().filterIsInstance<TextView>().any { it.text.toString() == text } }
             val saved = repository.read().custom.single { it.value == text }
+            assertEquals(1, changes.get())
             assertEquals("hello fixture", saved.keywords)
             onMain { firstActivity.finish() }
             activity = launch(saved.id)
@@ -99,6 +147,7 @@ class ExpressionManagerTest {
                 button(activity.getString(R.string.save)).performClick()
             }
             await { roots().filterIsInstance<EditText>().isEmpty() && roots().filterIsInstance<TextView>().any { it.text.toString() == "$text!" } }
+            assertEquals(2, changes.get())
             onMain {
                 val value = roots().filterIsInstance<TextView>().first { it.text.toString() == "$text!" }
                 val row = value.parent.parent as ViewGroup
@@ -107,7 +156,9 @@ class ExpressionManagerTest {
             }
             await { roots().filterIsInstance<TextView>().none { it.text.toString() == "$text!" } }
             assertTrue(repository.read().custom.none { it.id == saved.id })
+            assertEquals(3, changes.get())
         } finally {
+            observer.close()
             activity?.let { onMain { it.finish() } }
             repository.clear()
         }

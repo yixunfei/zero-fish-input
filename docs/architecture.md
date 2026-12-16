@@ -123,8 +123,9 @@ Uncertain dispatches cannot be replayed. LocalDraftInput refuses partial
 submission and caret moves while a failed commit is unresolved, and explicit
 submission may retry a definite rejection.
 
-ExpressionManagerActivity keeps a picker destination only in its current instance,
-bound to the explicitly requested export and repository deletion generation. The
+ExpressionManagerActivity binds export approval to the open confirmation
+dialog and its deletion generation. It keeps the picker destination only in
+the requesting instance and checks the generation again on return. The
 foreground task queue drains picker results before refreshing the list, or after
 an existing list operation. Export bytes and I/O stay on the bounded worker.
 Recreation, cancellation and uncertain writes never automatically retry; recreation
@@ -1007,6 +1008,12 @@ with the stored entry under the write lock. Changes to other entries and
 favorites remain independent. A successful edit carries the current favorite
 state over to the new value. There is no repository plaintext cache. Only the visible
 management page or active permitted IME holds personal display snapshots.
+Before binding a page, the manager checks both the deletion generation and the
+snapshot revision. After a save, removal or import commits, the worker sends
+a content-free notification to the IME and other managers outside the storage
+lock. The originating page refreshes in its own foreground completion or when
+it resumes. Pausing that page cannot suppress other listeners or cause a
+second write.
 `EmojiHistoryRepository` retains JSON format 1 and its dedicated key, extends
 valid text length to 128 UTF-16 units, and checks strict decoding, cancellation
 and deletion generation. Failed writes do not publish unsaved history. See

@@ -7,7 +7,9 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.EncryptedExportCipher
 import dev.zeroinput.userdata.PersonalExpressionRepository
@@ -19,10 +21,110 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ExpressionExportLifecycleTest {
+    @Test fun aCommittedImportStillNotifiesOtherViewsWhenTheManagerPausesBeforeDelivery() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        val updates = AtomicInteger()
+        val graph = (activity.application as ZeroInputApplication).graph
+        val observer = graph.observeExpressions { updates.incrementAndGet() }
+        try {
+            settle(activity)
+            val request = startImport(activity)
+            val uri = android.net.Uri.parse("content://fixture/committed")
+            val content = importBytes()
+            shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) { content.inputStream() }
+            assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+            finishWorker(activity)
+            assertEquals(2, activity.values().size)
+            page.pause()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, updates.get())
+            assertEquals(0, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
+            page.resume()
+            settle(activity)
+            assertEquals(2, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
+            assertEquals(1, updates.get())
+        } finally {
+            observer.close()
+            page.pause().stop().destroy()
+        }
+    }
+
+    @Test fun invalidImportDoesNotAnnounceAChangeAndFreshImportNotifiesOnlyOnce() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        val graph = (activity.application as ZeroInputApplication).graph
+        val updates = AtomicInteger()
+        val observer = graph.observeExpressions { updates.incrementAndGet() }
+        try {
+            settle(activity)
+            fun deliver(path: String, bytes: ByteArray) {
+                val request = startImport(activity)
+                val uri = android.net.Uri.parse("content://fixture/$path")
+                shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
+                assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+                settle(activity)
+            }
+            deliver("broken", byteArrayOf(0))
+            assertEquals(0, updates.get())
+            assertEquals(1, activity.values().size)
+            deliver("fresh", importBytes())
+            assertEquals(1, updates.get())
+            assertEquals(2, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
+            assertEquals(activity.getString(R.string.expression_imported),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        } finally {
+            observer.close()
+            page.pause().stop().destroy()
+        }
+    }
+
+    @Test fun aQueuedListCannotRedisplayExpressionsAfterDeletion() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        try {
+            settle(activity)
+            val adapter = field(activity, "adapter") as RecyclerView.Adapter<*>
+            assertEquals(1, adapter.itemCount)
+            page.pause()
+            var inserts = 0
+            adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+                override fun onItemRangeInserted(positionStart: Int, itemCount: Int) { inserts += itemCount }
+            })
+            page.resume()
+            finishWorker(activity)
+            activity.clearFixture()
+            settle(activity)
+            assertEquals(0, inserts)
+            assertEquals(0, adapter.itemCount)
+            val status = field(activity, "status") as View
+            assertEquals(activity.getString(R.string.expression_custom_empty),
+                status.findViewById<TextView>(R.id.management_status_message).text.toString())
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun aClearedLibraryCannotAuthorizeAnExportFromAnOldDialog() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        try {
+            settle(activity)
+            val old = confirmExport(activity)
+            activity.clearFixture()
+            old.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            settle(activity)
+            assertNull(shadowOf(activity).nextStartedActivityForResult)
+            assertEquals(0, activity.encryptions)
+            launchExport(activity)
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, shadowOf(activity).nextStartedActivityForResult.intent.action)
+        } finally { page.pause().stop().destroy() }
+    }
+
     @Test fun clearingWhileThePickerIsOpenOrBeforeResumePreventsOpeningTheSource() {
         for (beforeResult in listOf(true, false)) {
             val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
@@ -214,17 +316,24 @@ class ExpressionExportLifecycleTest {
         controller.pause().stop().destroy()
     }
 
+    private fun finishWorker(activity: ExportFixtureActivity) {
+        (field(activity, "worker") as ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
+    }
+
     private fun settle(activity: ExportFixtureActivity) {
         repeat(4) {
-            (field(activity, "worker") as ExecutorService).submit {}.get()
+            finishWorker(activity)
             shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
-    private fun launchExport(activity: ExportFixtureActivity) {
+    private fun confirmExport(activity: ExportFixtureActivity): androidx.appcompat.app.AlertDialog {
         ExpressionManagerActivity::class.java.getDeclaredMethod("confirmExport").apply { isAccessible = true }.invoke(activity)
-        (field(activity, "confirmation") as androidx.appcompat.app.AlertDialog)
-            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        return field(activity, "confirmation") as androidx.appcompat.app.AlertDialog
+    }
+
+    private fun launchExport(activity: ExportFixtureActivity) {
+        confirmExport(activity).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
         shadowOf(Looper.getMainLooper()).idle()
     }
 

@@ -259,6 +259,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   stale candidate identifiers and privacy revocation. Pending text is never persisted
   or included in generic failure feedback.
 
+- A queued expression list can outlive a clear or replacement. The manager
+  discards stale rows before binding them or opening a requested editor.
+  A dismissed or replaced dialog cannot confirm a deletion or an export.
+  Clearing the library invalidates an open export confirmation even before
+  the document picker starts.
 - Expression export destinations remain ephemeral, foreground-only and bound to the
   current request and deletion generation. Picker delivery before resume waits for
   the task queue; list refresh cannot cancel the pending export. Bytes are cleared

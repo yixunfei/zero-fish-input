@@ -121,7 +121,10 @@ class AppGraph(context: Context) : AutoCloseable {
     val expressions = dev.zeroinput.userdata.PersonalExpressionRepository(applicationContext)
     private val expressionListeners = CopyOnWriteArrayList<() -> Unit>()
 
-    fun notifyExpressionsChanged() { expressionListeners.forEach { runCatching(it) } }
+    /** A manager that committed a change refreshes itself in its own foreground completion. */
+    fun notifyExpressionsChanged(except: (() -> Unit)? = null) {
+        expressionListeners.forEach { if (it !== except) runCatching(it) }
+    }
 
     fun observeExpressions(listener: () -> Unit): AutoCloseable {
         expressionListeners += listener

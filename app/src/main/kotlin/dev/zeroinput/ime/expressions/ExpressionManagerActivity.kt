@@ -38,6 +38,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     private var form: ExpressionEditorDialog? = null
     private var confirmation: AlertDialog? = null
     private var observer: AutoCloseable? = null
+    private val libraryChanged: () -> Unit = { runOnUiThread { if (foreground) reloadLibrary() } }
     private var catalogPreparation: java.io.Closeable? = null
     private lateinit var toolbar: MaterialToolbar
     private lateinit var status: ManagementStatusView
@@ -80,20 +81,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         requestedId = intent.getStringExtra(EDIT_ID)?.takeIf { it.length == 36 }
         intent.removeExtra(EDIT_ID)
         setContentView(content())
-        observer = graph.observeExpressions {
-            runOnUiThread {
-                if (foreground) {
-                    tasks.cancel()
-                    if (exportInFlight) { exportInFlight = false; exportInterrupted = true }
-                    adapter.submit(emptyList())
-                    form?.dialog?.dismiss()
-                    form = null
-                    confirmation?.dismiss()
-                    reportInterruptedExport()
-                    refresh()
-                }
-            }
-        }
+        observer = graph.observeExpressions(libraryChanged)
     }
 
     override fun onResume() {
@@ -105,6 +93,18 @@ open class ExpressionManagerActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        retireContent()
+        status.clear()
+        super.onPause()
+    }
+
+    private fun reloadLibrary() {
+        retireContent()
+        reportInterruptedExport()
+        refresh()
+    }
+
+    private fun retireContent() {
         if (exportInFlight) { exportInFlight = false; exportInterrupted = true }
         tasks.cancel()
         form?.dialog?.dismiss()
@@ -113,9 +113,6 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         confirmation = null
         adapter.submit(emptyList())
         requestedId = null
-        status.clear()
-        busy = false
-        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -191,7 +188,15 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         if (!foreground || busy) return
         adapter.submit(emptyList())
         status.loading()
-        runOperation({ current -> repository.snapshot(isCurrent = current).data.custom }, listRead = true) { entries ->
+        val deletion = repository.generation()
+        runOperation({ current -> repository.snapshot(deletion, current) }, listRead = true) { snapshot ->
+            // A clear or edit can finish between the worker read and this UI delivery.
+            if (deletion != repository.generation() || snapshot.revision != repository.revision()) {
+                if (deletion != repository.generation()) requestedId = null
+                refresh()
+                return@runOperation
+            }
+            val entries = snapshot.data.custom
             adapter.submit(entries)
             status.show(if (entries.isEmpty()) getString(R.string.expression_custom_empty)
                 else resources.getQuantityString(R.plurals.expression_custom_count, entries.size, entries.size))
@@ -229,7 +234,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             refresh()
             return
         }
-        runOperation({ current ->
+        runMutation({ current ->
             val active = { current() && request.generation == repository.generation() }
             check(active())
             val input = contentResolver.openInputStream(request.source) ?: error("Unable to open import")
@@ -240,7 +245,6 @@ open class ExpressionManagerActivity : AppCompatActivity() {
                 bytes.fill(0)
             }
         }) {
-            graph.notifyExpressionsChanged()
             Toast.makeText(this, R.string.expression_imported, Toast.LENGTH_SHORT).show()
         }
     }
@@ -256,15 +260,15 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         if (!foreground || busy) return
         val deletion = repository.generation()
         form?.dialog?.dismiss()
-        form = ExpressionEditorDialog(this, entry) { draft ->
-            runOperation({ current ->
+        lateinit var editor: ExpressionEditorDialog
+        editor = ExpressionEditorDialog(this, entry) { draft ->
+            if (form !== editor || !editor.dialog.isShowing) return@ExpressionEditorDialog
+            runMutation({ current ->
                 repository.save(entry, draft.value, draft.name, draft.keywords, draft.group, deletion, current)
-            }) {
-                form?.dialog?.dismiss()
-                form = null
-                graph.notifyExpressionsChanged()
-            }
-        }.also { it.dialog.show() }
+            })
+        }
+        form = editor
+        editor.dialog.show()
     }
 
     private fun confirmDelete(entry: PersonalExpression) {
@@ -274,25 +278,45 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             .setTitle(R.string.expression_delete_custom)
             .setMessage(R.string.expression_delete_message)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete) { _, _ ->
-                runOperation({ current -> repository.remove(entry, deletion, current) }) { graph.notifyExpressionsChanged() }
+            .setPositiveButton(R.string.delete) { source, _ ->
+                if (source !== confirmation || confirmation?.isShowing != true) return@setPositiveButton
+                runMutation({ current -> repository.remove(entry, deletion, current) })
             }.show().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 
     private fun confirmExport() {
-        if (!foreground || busy) return
+        if (!foreground || busy || exportRequested || pendingExportUri != null) return
+        val deletion = repository.generation()
         confirmation?.dismiss()
         confirmation = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.expression_export)
             .setMessage(R.string.expression_export_message)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.expression_export) { _, _ ->
+            .setPositiveButton(R.string.expression_export) { source, _ ->
+                if (!foreground || busy || exportRequested || source !== confirmation || confirmation?.isShowing != true) {
+                    return@setPositiveButton
+                }
+                if (deletion != repository.generation()) {
+                    reloadLibrary()
+                    return@setPositiveButton
+                }
                 exportRequested = true
-                exportGeneration = repository.generation()
+                exportGeneration = deletion
                 exporter.launch("zeroinput-expressions.zexp")
             }
             .show()
             .also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+
+    private fun runMutation(operation: (() -> Boolean) -> Unit, success: () -> Unit = {}) {
+        runOperation({ current ->
+            operation(current)
+            // The write survived even if onPause cancels delivery to this page.
+            graph.notifyExpressionsChanged(except = libraryChanged)
+        }) {
+            reloadLibrary()
+            success()
+        }
     }
 
     private fun <T> runOperation(operation: (() -> Boolean) -> T, listRead: Boolean = false, success: (T) -> Unit) {
