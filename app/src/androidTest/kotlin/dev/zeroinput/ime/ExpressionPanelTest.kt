@@ -241,6 +241,65 @@ class ExpressionPanelTest {
         }
     }
 
+    @Test fun recordingAnEmojiDoesNotInterruptRepeatedTapsOnTheSameSearch() = withEmojiKeyboard { keyboard ->
+        lateinit var panel: EmojiPanelView
+        val selected = mutableListOf<EmojiEntry>()
+        onMain {
+            keyboard.renderExpressions(true, PersonalExpressionsUi(), emptyList())
+            keyboard.onEmojiSelected = { selected += it }
+            panel = visible(keyboard).filterIsInstance<EmojiPanelView>().single()
+            click(panel, UiR.string.expression_search)
+            panel.renderQuery("smile")
+        }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            val cell = checkNotNull(firstCell(panel))
+            assertTrue(cell.performClick())
+            val first = selected.single()
+            tap(cell)
+            // The IME publishes its cached panel, then the updated history after writing.
+            keyboard.renderExpressions(true, PersonalExpressionsUi(), emptyList())
+            assertTrue("An unchanged snapshot must keep results enabled", cell.isEnabled)
+            keyboard.renderExpressions(true, PersonalExpressionsUi(), listOf(first.value))
+            assertTrue("Only Recent depends on history", cell.isEnabled)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(2, selected.size)
+            assertEquals(selected.first(), selected.last())
+            click(panel, UiR.string.expression_recent)
+        }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            val cell = checkNotNull(firstCell(panel))
+            assertEquals(1, visible(panel).filterIsInstance<RecyclerView>().single().adapter?.itemCount)
+            tap(cell)
+            keyboard.renderExpressions(true, PersonalExpressionsUi(), emptyList())
+            assertFalse(cell.isEnabled)
+        }
+        await { visible(panel).filterIsInstance<RecyclerView>().single().adapter?.itemCount == 0 }
+        onMain { assertEquals(2, selected.size) }
+    }
+
+    @Test fun removingPersonalDataDuringSearchRetiresThePostedSelection() = withEmojiKeyboard { keyboard ->
+        val panel = openCustomSearch(keyboard)
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            panel.renderQuery("fixture")
+        }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            val cell = checkNotNull(firstCell(panel)) as TextView
+            tap(cell)
+            keyboard.renderExpressions(false, PersonalExpressionsUi(), emptyList())
+            assertTrue(cell.text.isEmpty())
+            assertNull(cell.contentDescription)
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(0, selections) }
+    }
+
     @Test fun changingSearchRetiresPostedTapsBeforeReturningToTheSameList() = withEmojiKeyboard { keyboard ->
         val panel = openCustomSearch(keyboard)
         var selections = 0

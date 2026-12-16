@@ -860,6 +860,10 @@ for taps, category swipes, search controls, management and menu actions.
 Resetting the session retires the action even if the next grid looks identical.
 The service rechecks the same panel revision, editor binding and expression
 after resetting composition and before writing to the editor.
+An unchanged personal snapshot leaves the active search and pending taps
+intact. History updates refresh only the Recent grid. Other categories retain
+the new history for the next visit to Recent. Changes to personal access,
+custom entries or the ordered favorites still refresh the current grid.
 While a search runs, the previous grid keeps its layout with selection and
 menus disabled. Publishing an identical list restores the existing cells
 without rebinding them. Changing categories or leaving search cancels pending

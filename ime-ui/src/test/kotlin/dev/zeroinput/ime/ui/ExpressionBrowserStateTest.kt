@@ -75,6 +75,40 @@ class ExpressionBrowserStateTest {
         assertEquals(listOf("😀"), state.visible().map { it.value })
     }
 
+    @Test fun historyUpdatesOnlyRefreshRecentButAreAvailableAfterChangingCategory() {
+        val state = ExpressionBrowserState()
+        val personal = PersonalExpressionsUi(listOf(custom()))
+        assertTrue(state.renderPersonal(true, personal, emptyList()))
+        state.searchActive = true
+        state.append("fixture")
+        for (category in EmojiCategory.entries - EmojiCategory.RECENT) {
+            state.category = category
+            assertFalse(state.renderPersonal(true, personal.copy(), emptyList()))
+            assertFalse(state.renderPersonal(true, personal.copy(), listOf(custom().value)))
+        }
+        state.category = EmojiCategory.RECENT
+        assertEquals(listOf(custom()), state.visible())
+        assertFalse(state.renderPersonal(true, personal, listOf(custom().value, custom().value)))
+        assertTrue(state.renderPersonal(true, personal, emptyList()))
+        assertTrue(state.visible().isEmpty())
+    }
+
+    @Test fun privacyCustomEditsAndFavoriteOrderStillRefreshTheGrid() {
+        val state = ExpressionBrowserState()
+        state.category = EmojiCategory.FAVORITES
+        val data = PersonalExpressionsUi(listOf(custom()), linkedSetOf("😀", "😃"))
+        assertTrue(state.renderPersonal(true, data, emptyList()))
+        val reordered = data.copy(favorites = linkedSetOf("😃", "😀"))
+        assertTrue(state.renderPersonal(true, reordered, emptyList()))
+        assertEquals(listOf("😃", "😀"), state.visible().map { it.value })
+        val edited = reordered.copy(custom = listOf(custom().copy(name = "Updated")))
+        assertTrue(state.renderPersonal(true, edited, emptyList()))
+        assertTrue(state.renderPersonal(true, edited.copy(favorites = emptySet()), emptyList()))
+        assertTrue(state.renderPersonal(false, edited, emptyList()))
+        assertTrue(state.visible().isEmpty())
+        assertFalse(state.renderPersonal(false, data, listOf("😀")))
+    }
+
     @Test fun privacyRevocationDropsFavoritesCustomRecentsAndTheQuery() {
         val state = ExpressionBrowserState()
         val custom = custom()

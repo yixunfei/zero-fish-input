@@ -129,8 +129,8 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
             // Revocation/deletion cannot leave private rows visible while a search runs.
             adapter.submit(emptyList(), emptySet(), false)
         }
-        state.renderPersonal(allowed, data, recent)
-        refresh()
+        // Restarting a search disables the cells and cancels any queued second tap.
+        if (state.renderPersonal(allowed, data, recent)) refresh()
     }
 
     internal fun cancelPendingGestures() {

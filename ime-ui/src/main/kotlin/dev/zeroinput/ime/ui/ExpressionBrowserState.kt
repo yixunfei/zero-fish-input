@@ -13,11 +13,20 @@ internal class ExpressionBrowserState {
         private set
     private var recent = emptyList<String>()
 
-    fun renderPersonal(allowed: Boolean, data: PersonalExpressionsUi, values: List<String>) {
+    /** Always retain the latest permitted history. Return whether the current grid needs refreshing. */
+    fun renderPersonal(allowed: Boolean, data: PersonalExpressionsUi, values: List<String>): Boolean {
+        val nextRecent = if (allowed) values.take(128).distinct() else emptyList()
+        // Favorites are displayed in iteration order, which Set.equals ignores.
+        val libraryChanged = allowed && (personal.custom != data.custom ||
+            personal.favorites.toList() != data.favorites.toList())
+        val refresh = personalizationAllowed != allowed || libraryChanged ||
+            (category == EmojiCategory.RECENT && recent != nextRecent)
         if (!allowed && personalizationAllowed) clearQuery()
         personalizationAllowed = allowed
-        personal = if (allowed) PersonalExpressionsUi(data.custom.toList(), data.favorites.toSet()) else PersonalExpressionsUi()
-        recent = if (allowed) values.take(128).distinct() else emptyList()
+        if (!allowed) personal = PersonalExpressionsUi()
+        else if (libraryChanged) personal = PersonalExpressionsUi(data.custom.toList(), data.favorites.toSet())
+        recent = nextRecent
+        return refresh
     }
 
     fun append(value: String) {
