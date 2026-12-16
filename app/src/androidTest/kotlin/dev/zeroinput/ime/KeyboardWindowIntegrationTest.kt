@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -151,8 +152,9 @@ class KeyboardWindowIntegrationTest {
             automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
             onMain {
                 settings.saveKeyboardPlacement(false, portrait.copy(mode = KeyboardPlacementMode.FLOATING,
-                    horizontalPosition = 0.2f, verticalPosition = 0.3f, floatingWidth = 0.8f))
-                settings.saveKeyboardPlacement(true, landscape.copy(mode = KeyboardPlacementMode.RIGHT_HAND, oneHandWidth = 0.7f))
+                    horizontalPosition = 0.2f, verticalPosition = 0.3f, floatingWidth = 0.8f, oneHandWidth = 0.65f, heightScale = 1f))
+                settings.saveKeyboardPlacement(true, landscape.copy(mode = KeyboardPlacementMode.RIGHT_HAND,
+                    oneHandWidth = 0.7f, floatingWidth = 0.6f, heightScale = 1.2f))
             }
             val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
             shell("ime enable $method"); shell("ime set $method")
@@ -160,10 +162,20 @@ class KeyboardWindowIntegrationTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
             val bound = activity.initialKeyboardReady { host() != null }
             await { bound() && host()?.placement?.mode == KeyboardPlacementMode.FLOATING }
+            fun enlarge() {
+                val host = requireNotNull(host())
+                val label = host.context.getString(dev.zeroinput.ime.ui.R.string.keyboard_resize)
+                val resize = views(host).single { it.isShown && it.contentDescription == label }
+                assertTrue(resize.performAccessibilityAction(AccessibilityActionCompat.ACTION_SCROLL_FORWARD.id, null))
+            }
+            onMain { enlarge() }
             automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
             await { host()?.let { it.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
                 it.placement.mode == KeyboardPlacementMode.RIGHT_HAND } == true }
-            onMain { assertEquals(0.7f, requireNotNull(host()).placement.oneHandWidth, 0.001f) }
+            onMain {
+                assertEquals(0.7f, requireNotNull(host()).placement.oneHandWidth, 0.001f)
+                enlarge()
+            }
             automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
             await { host()?.let { it.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT &&
                 it.placement.mode == KeyboardPlacementMode.FLOATING } == true }
@@ -171,9 +183,16 @@ class KeyboardWindowIntegrationTest {
                 val placement = requireNotNull(host()).placement
                 assertEquals(0.2f, placement.horizontalPosition, 0.001f)
                 assertEquals(0.3f, placement.verticalPosition, 0.001f)
+                assertEquals(0.85f, placement.floatingWidth, 0.001f)
+                assertEquals(1.05f, placement.heightScale, 0.001f)
+                assertEquals(0.65f, placement.oneHandWidth, 0.001f)
                 val reopened = dev.zeroinput.ime.settings.SettingsRepository(instrumentation.targetContext)
                 assertEquals(placement, reopened.keyboardPlacement(false))
-                assertEquals(KeyboardPlacementMode.RIGHT_HAND, reopened.keyboardPlacement(true).mode)
+                val rotated = reopened.keyboardPlacement(true)
+                assertEquals(KeyboardPlacementMode.RIGHT_HAND, rotated.mode)
+                assertEquals(0.75f, rotated.oneHandWidth, 0.001f)
+                assertEquals(0.6f, rotated.floatingWidth, 0.001f)
+                assertEquals(1.2f, rotated.heightScale, 0.001f)
             }
         } finally {
             automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)

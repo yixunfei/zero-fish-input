@@ -53,28 +53,36 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
         addView(surface)
         keyboard.setExternalInsets(true)
         keyboard.onPlacementRequested = ::showPlacementMenu
-        keyboard.onPanelExpansionChanged = { requestLayout(); onBoundsChanged() }
+        keyboard.onPanelExpansionChanged = {
+            cancelPlacementGestures()
+            requestLayout()
+            onBoundsChanged()
+        }
         controls.onDock = { selectMode(KeyboardPlacementMode.DOCKED) }
         controls.onFlip = { selectMode(if (placement.mode == KeyboardPlacementMode.LEFT_HAND)
             KeyboardPlacementMode.RIGHT_HAND else KeyboardPlacementMode.LEFT_HAND) }
         controls.onMinimize = { setMinimized(true) }
         controls.onGestureStart = {
-            onInteraction(); keyboard.cancelPendingGestures()
             gesturePlacement = placement
-            gestureBounds = Rect(surface.left, surface.top, surface.right, surface.bottom)
+            gestureBounds = inputBounds()
+            onInteraction()
+            keyboard.cancelPendingGestures()
+        }
+        controls.onGestureCancelled = {
+            if (placement != gesturePlacement) update(gesturePlacement, false)
         }
         controls.onMove = ::move
         controls.onResize = ::resize
         controls.onAccessibleAdjust = { moving, direction ->
+            cancelPlacementGestures()
             onInteraction()
             keyboard.cancelPendingGestures()
             update(if (moving) placement.copy(verticalPosition = placement.verticalPosition + direction * 0.1f)
-                else placement.copy(floatingWidth = placement.floatingWidth + direction * 0.05f,
-                    oneHandWidth = placement.oneHandWidth + direction * 0.05f,
-                    heightScale = placement.heightScale + direction * 0.05f), true)
+                else placement.resized(direction * 0.05f, direction * 0.05f), true)
         }
         controls.onAccessibleMoveHorizontal = { direction ->
             if (placement.mode == KeyboardPlacementMode.FLOATING) {
+                cancelPlacementGestures()
                 onInteraction()
                 keyboard.cancelPendingGestures()
                 update(placement.copy(horizontalPosition = placement.horizontalPosition + direction * 0.1f), true)
@@ -92,9 +100,20 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
         render()
     }
 
-    fun applyPlacement(value: KeyboardPlacement) { update(value, false) }
+    private fun cancelPlacementGestures() {
+        controls.cancelPendingInputEvents()
+        restore.cancelPendingInputEvents()
+        restore.isPressed = false
+    }
+
+    fun applyPlacement(value: KeyboardPlacement) {
+        cancelPlacementGestures()
+        if (value.mode != KeyboardPlacementMode.FLOATING) minimized = false
+        update(value, false)
+    }
 
     fun selectMode(mode: KeyboardPlacementMode) {
+        cancelPlacementGestures()
         onInteraction()
         minimized = false
         keyboard.cancelPendingGestures()
@@ -103,6 +122,7 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
 
     fun setMinimized(value: Boolean) {
         if (value && placement.mode != KeyboardPlacementMode.FLOATING) return
+        cancelPlacementGestures()
         onInteraction()
         keyboard.cancelPendingGestures()
         minimized = value
@@ -145,21 +165,16 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
 
     private fun move(x: Float, y: Float, done: Boolean) {
         if (placement.mode != KeyboardPlacementMode.FLOATING) return
-        val freeX = (width - safeInsets.left - safeInsets.right - surface.width).coerceAtLeast(1)
-        val freeY = (height - safeInsets.top - safeInsets.bottom - surface.height).coerceAtLeast(1)
-        update(gesturePlacement.copy(
-            horizontalPosition = (gestureBounds.left - safeInsets.left + x) / freeX,
-            verticalPosition = (gestureBounds.top - safeInsets.top + y) / freeY), done)
+        val freeX = width - safeInsets.left - safeInsets.right - gestureBounds.width()
+        val freeY = height - safeInsets.top - safeInsets.bottom - gestureBounds.height()
+        update(gesturePlacement.moved(x, y, freeX, freeY), done)
     }
 
     private fun resize(x: Float, y: Float, done: Boolean) {
         val available = (width - safeInsets.left - safeInsets.right).coerceAtLeast(1)
-        val delta = x / available
-        update(gesturePlacement.copy(
-            floatingWidth = gesturePlacement.floatingWidth + delta,
-            oneHandWidth = gesturePlacement.oneHandWidth +
-                if (placement.mode == KeyboardPlacementMode.RIGHT_HAND) -delta else delta,
-            heightScale = gesturePlacement.heightScale + y / (gestureBounds.height() - dp(48)).coerceAtLeast(1)), done)
+        val dx = if (gesturePlacement.mode == KeyboardPlacementMode.RIGHT_HAND) -x else x
+        val keyboardHeight = (gestureBounds.height() - dp(48)).coerceAtLeast(1)
+        update(gesturePlacement.resized(dx / available, y / keyboardHeight), done)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -214,11 +229,18 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        cancelPlacementGestures()
         super.onConfigurationChanged(newConfig)
         windowHeightCache.invalidate()
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelPlacementGestures()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
     override fun onDetachedFromWindow() {
+        cancelPlacementGestures()
         menu?.dismiss()
         menu = null
         windowHeightCache.invalidate()
@@ -227,6 +249,7 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
     fun release() {
         menu?.dismiss(); menu = null
         onPlacementChanged = {}; onInteraction = {}; onBoundsChanged = {}
+        cancelPlacementGestures()
         keyboard.onPlacementRequested = {}
         keyboard.onPanelExpansionChanged = {}
     }

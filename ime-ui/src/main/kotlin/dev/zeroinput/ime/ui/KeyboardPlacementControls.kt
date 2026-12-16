@@ -16,15 +16,18 @@ internal class KeyboardPlacementControls(context: Context) : LinearLayout(contex
     var onMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> }
     var onResize: (Float, Float, Boolean) -> Unit = { _, _, _ -> }
     var onGestureStart: () -> Unit = {}
+    var onGestureCancelled: () -> Unit = {}
     var onAccessibleAdjust: (Boolean, Int) -> Unit = { _, _ -> }
     var onAccessibleMoveHorizontal: (Int) -> Unit = {}
     private val move = button("↔", R.string.keyboard_move)
     private val flip = button("⇄", R.string.keyboard_change_hand)
     private val minimize = button("−", R.string.keyboard_minimize)
+    private var dragTarget: View? = null
 
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        isMotionEventSplittingEnabled = false
         addView(button("▤", R.string.keyboard_dock).apply { setOnClickListener { onDock() } })
         addView(move, LayoutParams(0, dp(48), 1f))
         addView(flip.apply { setOnClickListener { onFlip() } })
@@ -75,31 +78,58 @@ internal class KeyboardPlacementControls(context: Context) : LinearLayout(contex
     }
 
     private class PlacementButton(context: Context) : androidx.appcompat.widget.AppCompatTextView(context) {
+        override fun onCancelPendingInputEvents() {
+            super.onCancelPendingInputEvents()
+            isPressed = false
+        }
+
         override fun performClick(): Boolean = super.performClick()
         override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelDrag()
+    }
+
+    private fun cancelDrag() {
+        if (dragTarget == null) return
+        dragTarget = null
+        requestDisallowInterceptTouchEvent(false)
+        onGestureCancelled()
     }
 
     private inner class DragListener(val action: (Float, Float, Boolean) -> Unit) : OnTouchListener {
         private var x = 0f
         private var y = 0f
-        private var active = false
+        private var startedAt = 0L
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            // Android can synthesize a cancel without the original down time.
+            if (event.actionMasked != MotionEvent.ACTION_DOWN && dragTarget !== view) return true
+            if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_MOVE) &&
+                event.downTime != startedAt) return true
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    x = event.rawX; y = event.rawY; active = true
+                    cancelDrag()
+                    dragTarget = view
+                    startedAt = event.downTime
+                    x = event.rawX
+                    y = event.rawY
+                    requestDisallowInterceptTouchEvent(true)
                     onGestureStart()
-                    view.parent.requestDisallowInterceptTouchEvent(true)
                 }
-                MotionEvent.ACTION_MOVE -> if (active) action(event.rawX - x, event.rawY - y, false)
-                MotionEvent.ACTION_UP -> if (active) {
-                    active = false
+                MotionEvent.ACTION_MOVE -> action(event.rawX - x, event.rawY - y, false)
+                MotionEvent.ACTION_UP -> {
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0) {
+                        cancelDrag()
+                        return true
+                    }
+                    dragTarget = null
+                    requestDisallowInterceptTouchEvent(false)
                     action(event.rawX - x, event.rawY - y, true)
                     view.performClick()
                 }
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
-                    if (active) action(0f, 0f, true)
-                    active = false
-                }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelDrag()
             }
             return true
         }

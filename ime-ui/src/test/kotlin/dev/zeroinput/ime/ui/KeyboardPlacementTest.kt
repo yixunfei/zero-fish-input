@@ -35,6 +35,28 @@ class KeyboardPlacementTest {
         assertEquals((400 - width) to 0, KeyboardPlacementGeometry.position(right, 400, 300, width, 300))
     }
 
+    @Test fun extremeResizeClampsOnlyTheCurrentModesDimensions() {
+        val original = KeyboardPlacement(oneHandWidth = .73f, floatingWidth = .61f, heightScale = 1.2f)
+        val floating = original.copy(mode = KeyboardPlacementMode.FLOATING)
+        assertEquals(floating.copy(floatingWidth = 1f, heightScale = .8f), floating.resized(4f, -2f))
+        assertEquals(floating.copy(floatingWidth = .5f, heightScale = 1.4f), floating.resized(-4f, 2f))
+        for (mode in listOf(KeyboardPlacementMode.LEFT_HAND, KeyboardPlacementMode.RIGHT_HAND)) {
+            val hand = original.copy(mode = mode)
+            assertEquals(hand.copy(oneHandWidth = .6f), hand.resized(-4f, 2f))
+            assertEquals(hand.copy(oneHandWidth = .95f), hand.resized(4f, -2f))
+        }
+        assertEquals(original, original.resized(-1f, 1f))
+    }
+
+    @Test fun movementRetainsTheAnchorOnConstrainedOrUnchangedAxes() {
+        val original = KeyboardPlacement(KeyboardPlacementMode.FLOATING,
+            horizontalPosition = .537f, verticalPosition = .651f)
+        assertEquals(original, original.moved(0f, 0f, 181, 347))
+        assertEquals(original, original.moved(100f, 50f, 0, -1))
+        assertEquals(original.copy(horizontalPosition = 1f), original.moved(300f, 10f, 181, 0))
+        assertEquals(original.copy(verticalPosition = 0f), original.moved(100f, -300f, 0, 125))
+    }
+
     @Test fun tinyWindowsNeverProduceNegativeOrOversizedWidths() {
         for (width in listOf(0, 1, 160, 320)) for (mode in KeyboardPlacementMode.entries) {
             assertTrue(KeyboardPlacementGeometry.width(KeyboardPlacement(mode), width, 240) in 0..width)

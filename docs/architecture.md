@@ -315,6 +315,10 @@ adapts the IME content/visible/touchable insets. Floating mode reserves no full-
 content inset and only its visible rectangle receives input; docked/one-hand modes
 reserve their measured height. No application overlay window or permission is used.
 Only public geometry is stored, separately for portrait and landscape.
+Both hands share one width. Floating width and height are independent of that
+width for touch and accessibility adjustments. A drag previews changes from
+the placement at press time. Only a matching release saves the result. If a
+panel fills one axis, dragging preserves the saved anchor on that axis.
 Keyboard and candidate layout decisions use the measured surface width and current
 window bounds, including split-screen or freeform constraints. Attached hosts use
 WindowMetrics (configuration height on Android 8/9/10), so a second WRAP_CONTENT

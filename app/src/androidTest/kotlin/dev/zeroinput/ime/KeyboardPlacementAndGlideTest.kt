@@ -11,6 +11,7 @@ import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.TextView
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -200,8 +201,7 @@ class KeyboardPlacementAndGlideTest {
             assertEquals(0f, host.placement.horizontalPosition)
             assertEquals(0f, host.placement.verticalPosition)
             assertEquals(host.placement, saved.last())
-            assertTrue(move.performAccessibilityAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat
-                .AccessibilityActionCompat.ACTION_SCROLL_RIGHT.id, null))
+            assertTrue(move.performAccessibilityAction(AccessibilityActionCompat.ACTION_SCROLL_RIGHT.id, null))
             assertEquals(0.1f, host.placement.horizontalPosition, 0.001f)
             val resize = views(host).first { it.contentDescription == activity.getString(imeUiR.string.keyboard_resize) }
             drag(resize, -40f, 50f)
@@ -222,6 +222,170 @@ class KeyboardPlacementAndGlideTest {
             drag(resize, 30f, 0f)
             assertTrue(host.placement.oneHandWidth < initialWidth)
         }
+    }
+
+    @Test fun resizeOnlyChangesTheVisibleLayoutsSizeForTouchAndAccessibility() = withPlacement { host, saved ->
+        val initial = host.placement
+        val resize = placementControl(host, imeUiR.string.keyboard_resize)
+        fun enlarge() = assertTrue(resize.performAccessibilityAction(AccessibilityActionCompat.ACTION_SCROLL_FORWARD.id, null))
+        drag(resize, 24f, 12f)
+        assertEquals(initial.oneHandWidth, saved.last().oneHandWidth)
+        val resized = host.placement
+        enlarge()
+        val floating = host.placement
+        assertEquals(initial.oneHandWidth, floating.oneHandWidth)
+        assertTrue(floating.floatingWidth > resized.floatingWidth && floating.heightScale > resized.heightScale)
+        host.selectMode(KeyboardPlacementMode.LEFT_HAND)
+        drag(resize, -30f, 20f)
+        val left = host.placement
+        assertTrue(left.oneHandWidth < initial.oneHandWidth)
+        assertEquals(floating.copy(mode = left.mode, oneHandWidth = left.oneHandWidth), left)
+        host.selectMode(KeyboardPlacementMode.RIGHT_HAND)
+        assertEquals(left.oneHandWidth, host.placement.oneHandWidth)
+        enlarge()
+        val right = host.placement
+        assertTrue(right.oneHandWidth > left.oneHandWidth)
+        host.selectMode(KeyboardPlacementMode.FLOATING)
+        assertEquals(floating.copy(oneHandWidth = right.oneHandWidth), saved.last())
+    }
+
+    @Test fun cancelledMoveRestoresExactPositionWithoutSavingOrAcceptingALateLift() = withPlacement { host, saved ->
+        val initial = host.placement
+        val move = placementControl(host, imeUiR.string.keyboard_move)
+        val time = beginDrag(move)
+        assertNotEquals(initial, host.placement)
+        send(move, time + 60, time + 60, MotionEvent.ACTION_CANCEL, 42f, 34f)
+        send(move, time, time + 70, MotionEvent.ACTION_UP, 42f, 34f)
+        assertTrue("Cancelled movement must not save rounded coordinates", saved.isEmpty())
+        assertEquals(initial, host.placement)
+        drag(move, 24f, 12f)
+        assertEquals(host.placement, saved.single())
+        assertNotEquals(initial, host.placement)
+    }
+
+    @Test fun systemCancellationAndFocusLossRevokeResizePreviews() = withPlacement { host, saved ->
+        val initial = host.placement
+        val resize = placementControl(host, imeUiR.string.keyboard_resize)
+        for (focusLoss in listOf(false, true)) {
+            val time = beginDrag(resize)
+            assertNotEquals(initial, host.placement)
+            if (focusLoss) {
+                host.dispatchWindowFocusChanged(false)
+                host.dispatchWindowFocusChanged(true)
+            } else host.cancelPendingInputEvents()
+            assertEquals(initial, host.placement)
+            send(resize, time, time + 70, MotionEvent.ACTION_UP, 42f, 34f)
+            assertTrue(saved.isEmpty())
+            assertEquals(initial, host.placement)
+        }
+        drag(resize, 24f, 12f)
+        assertEquals(host.placement, saved.single())
+    }
+
+    @Test fun changingHandsDuringResizeCannotSaveAnOldModeOrItsPreview() = withPlacement { host, saved ->
+        val initial = host.placement.copy(mode = KeyboardPlacementMode.LEFT_HAND)
+        host.applyPlacement(initial)
+        val resize = placementControl(host, imeUiR.string.keyboard_resize)
+        val time = beginDrag(resize)
+        host.selectMode(KeyboardPlacementMode.RIGHT_HAND)
+        send(resize, time, time + 70, MotionEvent.ACTION_UP, 42f, 34f)
+        val expected = initial.copy(mode = KeyboardPlacementMode.RIGHT_HAND)
+        assertEquals(expected, host.placement)
+        assertEquals(listOf(expected), saved)
+    }
+
+    @Test fun replacedFloatingGeometryWinsOverAnOlderDragAndRestoresTheKeyboard() = withPlacement { host, saved ->
+        val replacement = host.placement.copy(horizontalPosition = .1f, verticalPosition = .2f)
+        val move = placementControl(host, imeUiR.string.keyboard_move)
+        val time = beginDrag(move)
+        host.applyPlacement(replacement)
+        send(move, time, time + 70, MotionEvent.ACTION_UP, 42f, 34f)
+        assertEquals(replacement, host.placement)
+        assertTrue(saved.isEmpty())
+        host.setMinimized(true)
+        host.applyPlacement(replacement.copy(mode = KeyboardPlacementMode.DOCKED))
+        assertFalse(host.minimized)
+        assertEquals(View.VISIBLE, host.keyboard.visibility)
+    }
+
+    @Test fun movingVerticallyAtFullWidthPreservesTheSavedHorizontalPosition() = withPlacement { host, saved ->
+        val initial = host.placement.copy(floatingWidth = 1f)
+        host.applyPlacement(initial)
+        layoutHost(host)
+        val move = placementControl(host, imeUiR.string.keyboard_move)
+        drag(move, 0f, -36f)
+        assertEquals(initial.horizontalPosition, saved.single().horizontalPosition)
+        assertTrue(host.placement.verticalPosition < initial.verticalPosition)
+    }
+
+    @Test fun cancelledLiftCannotCompleteANewDragOnTheSameHandle() = withPlacement { host, saved ->
+        val initial = host.placement
+        val move = placementControl(host, imeUiR.string.keyboard_move)
+        val old = beginDrag(move)
+        host.cancelPendingInputEvents()
+        val next = old + 100
+        send(move, next, next, MotionEvent.ACTION_DOWN, 10f, 10f)
+        send(move, old, next + 5, MotionEvent.ACTION_UP, 42f, 34f)
+        assertTrue(saved.isEmpty())
+        send(move, next, next + 20, MotionEvent.ACTION_UP, 1f, 10f)
+        assertTrue(saved.single().horizontalPosition < initial.horizontalPosition)
+        assertEquals(initial.verticalPosition, saved.single().verticalPosition)
+    }
+
+    @Test fun changingPanelsRevokesAnUnfinishedPlacementWithoutKeepingItsPreview() = withPlacement { host, saved ->
+        val initial = host.placement
+        val resize = placementControl(host, imeUiR.string.keyboard_resize)
+        val time = beginDrag(resize)
+        placementControl(host, imeUiR.string.handwriting_open).performClick()
+        assertTrue(host.keyboard.isHandwritingOpen)
+        send(resize, time, time + 70, MotionEvent.ACTION_UP, 42f, 34f)
+        assertEquals(initial, host.placement)
+        assertTrue(saved.isEmpty())
+    }
+
+    @SdkSuppress(minSdkVersion = 33)
+    @Test fun systemRejectedPointerLiftDoesNotStoreTheResize() = withPlacement { host, saved ->
+        val initial = host.placement
+        val resize = placementControl(host, imeUiR.string.keyboard_resize)
+        val time = beginDrag(resize)
+        val up = MotionEvent.obtain(time, time + 70, MotionEvent.ACTION_UP, 1,
+            arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+            arrayOf(MotionEvent.PointerCoords().apply { x = 42f; y = 34f }),
+            0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.FLAG_CANCELED)
+        try { resize.dispatchTouchEvent(up) } finally { up.recycle() }
+        assertEquals(initial, host.placement)
+        assertTrue(saved.isEmpty())
+    }
+
+    private fun withPlacement(check: (KeyboardLayoutHost, List<KeyboardPlacement>) -> Unit) = withActivity { activity ->
+        onMain {
+            (activity.keyboard.parent as ViewGroup).removeView(activity.keyboard)
+            val host = KeyboardLayoutHost(activity, activity.keyboard)
+            val saved = mutableListOf<KeyboardPlacement>()
+            try {
+                host.onPlacementChanged = { saved += it }
+                host.applyPlacement(KeyboardPlacement(KeyboardPlacementMode.FLOATING,
+                    floatingWidth = .72f, horizontalPosition = .537f, verticalPosition = .651f))
+                layoutHost(host)
+                check(host, saved)
+            } finally { host.release() }
+        }
+    }
+
+    private fun layoutHost(host: KeyboardLayoutHost) {
+        host.measure(View.MeasureSpec.makeMeasureSpec(dp(host.context, 411), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dp(host.context, 720), View.MeasureSpec.AT_MOST))
+        host.layout(0, 0, host.measuredWidth, host.measuredHeight)
+    }
+
+    private fun placementControl(host: KeyboardLayoutHost, label: Int) =
+        views(host).first { it.contentDescription == host.context.getString(label) }
+
+    private fun beginDrag(view: View): Long {
+        val time = SystemClock.uptimeMillis()
+        send(view, time, time, MotionEvent.ACTION_DOWN, 10f, 10f)
+        send(view, time, time + 50, MotionEvent.ACTION_MOVE, 42f, 34f)
+        return time
     }
 
     private fun drag(view: View, dx: Float, dy: Float) {

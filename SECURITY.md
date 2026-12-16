@@ -176,6 +176,8 @@ Enter or replay a character whose delivery is uncertain. Background revocation
 does not manipulate UI.
 Floating/one-hand keyboard uses only the IME window,
 with touches limited to its visible surface, and adds no overlay permission.
+Cancelled placement gestures discard their previews. A late release cannot
+save a previous layout over the current one.
 Public emoji variants do not grant access to personal favorites/history. Explicit
 Backspace reads at most 64 cursor-local UTF-16 units to delete complete sequences,
 without retaining context. See ADR 0016/0017 and docs/threat-model.md.

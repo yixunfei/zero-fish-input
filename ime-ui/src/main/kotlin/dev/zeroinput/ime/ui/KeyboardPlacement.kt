@@ -19,6 +19,23 @@ data class KeyboardPlacement(
         heightScale = heightScale.safe(0.8f, 1.4f, 1f),
     )
 
+    internal fun resized(widthDelta: Float, heightDelta: Float): KeyboardPlacement = when (mode) {
+        KeyboardPlacementMode.DOCKED -> this
+        KeyboardPlacementMode.LEFT_HAND, KeyboardPlacementMode.RIGHT_HAND ->
+            copy(oneHandWidth = oneHandWidth + widthDelta)
+        KeyboardPlacementMode.FLOATING ->
+            copy(floatingWidth = floatingWidth + widthDelta, heightScale = heightScale + heightDelta)
+    }.sanitized()
+
+    internal fun moved(dx: Float, dy: Float, freeX: Int, freeY: Int): KeyboardPlacement {
+        if (mode != KeyboardPlacementMode.FLOATING) return this
+        // A full-width panel has no horizontal travel. Preserve its anchor for the next compact layout.
+        return copy(
+            horizontalPosition = if (freeX > 0) horizontalPosition + dx / freeX else horizontalPosition,
+            verticalPosition = if (freeY > 0) verticalPosition + dy / freeY else verticalPosition,
+        ).sanitized()
+    }
+
     private fun Float.safe(low: Float, high: Float, fallback: Float) =
         if (isFinite()) coerceIn(low, high) else fallback
 }

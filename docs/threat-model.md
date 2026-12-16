@@ -1104,7 +1104,9 @@ touchable region is restricted to the visible surface so an empty full-screen
 host cannot consume other application's touches. Safe bounds are recomputed after
 rotation/resize; malformed stored fractions fail to safe clamped defaults.
 Placement controls use the existing interaction invalidation boundary and do not
-create any application overlay or permission. All secret-panel protections still
+create any application overlay or permission. Cancelling a drag, losing focus
+or changing layouts discards the preview without writing preferences. A late
+release cannot overwrite a newer layout. All secret-panel protections still
 apply to the same IME window.
 
 Official Emoji/CLDR metadata and Noto artwork are public, hash-checked and bundled.
