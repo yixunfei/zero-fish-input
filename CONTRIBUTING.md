@@ -39,6 +39,19 @@ and after execution. Each successful run prints its own report path under
 pass and skip counts. At least one test must pass. Pass `-Verbose` for raw
 instrumentation output.
 
+Gradle can keep older APKs in a second output directory when switching
+between single-ABI and multi-ABI builds. The device test script follows the
+Gradle listing for each APK separately. Use `-ApkPath` to test a specific
+application build. The instrumentation APK still comes from Gradle.
+
+Before running the P0 emulator benchmarks or the offline model interruption
+test, build `:app:assembleDebug` and `:app:assembleDebugAndroidTest` together
+for the emulator ABI. Install the current app split. P0 also needs the
+current test APK installed, while the interruption test installs it for
+you. Both drivers verify the installed files against those listings before
+and after the run. If a listing is missing or a checksum differs, rebuild
+and reinstall the matching APKs.
+
 For all ABIs and distribution checks, run
 `./tools/package-test-apk.ps1 -Abi universal -MaxApkBytes 180000000` and
 `./gradlew.bat :app:assembleRelease -PrequireRime=true --no-parallel`.

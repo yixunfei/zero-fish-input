@@ -55,15 +55,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Device test APK build failed." }
     $appPackage = 'dev.zeroinput.ime.debug'
     $testPackage = "$appPackage.test"
-    $testDirectory = Join-Path $repositoryRoot "app/build/intermediates/apk/androidTest/debug"
-    $testMetadata = Get-Content -LiteralPath (Join-Path $testDirectory 'output-metadata.json') -Raw | ConvertFrom-Json
-    if ($testMetadata.applicationId -ne $testPackage -or $testMetadata.variantName -ne 'debugAndroidTest' -or
-        @($testMetadata.elements).Count -ne 1) { throw "Unexpected test APK identity or outputs." }
-    $testOutput = [string]$testMetadata.elements[0].outputFile
-    if ([IO.Path]::GetFileName($testOutput) -ne $testOutput -or [IO.Path]::GetExtension($testOutput) -ne '.apk') {
-        throw 'Invalid test APK output name.'
-    }
-    $testApk = Join-Path $testDirectory $testOutput
+    $testApk = (Resolve-TestApkArtifact -RepositoryRoot $repositoryRoot -Abi universal -Variant debugAndroidTest).Path
     $selectedApk = if ($ApkPath) { (Resolve-Path -LiteralPath $ApkPath).Path }
         else { (Resolve-TestApkArtifact -RepositoryRoot $repositoryRoot -Abi $abi).Path }
     $expectedHash = (Get-FileHash -LiteralPath $selectedApk -Algorithm SHA256).Hash.ToLowerInvariant()

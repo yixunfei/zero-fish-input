@@ -1,21 +1,25 @@
 """Drive the public model interruption test on an isolated offline emulator."""
 
 import argparse
+from functools import partial
 from pathlib import Path
 from queue import Empty, Queue
 import re
 import subprocess
+import sys
 from threading import Thread
 import time
 from uuid import uuid4
 
 
 PROJECT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT / 'tools/lib'))
+from gradle_apk import debug_apk, sha, verify_installed_apk
+
 APP = 'dev.zeroinput.ime.debug'
 RUNNER = APP + '.test/androidx.test.runner.AndroidJUnitRunner'
 TEST = 'dev.zeroinput.ime.localmodel.LocalModelRangeReplayPlatformTest#'
 CHECKPOINT = re.compile(r'^INSTRUMENTATION_STATUS: public_replacement_bytes_before_process_stop=(\d+)')
-TEST_APK = PROJECT / 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
 
 
 def device(adb, *args):
@@ -90,9 +94,16 @@ def main(serial, logs):
     adb = ['adb', '-s', serial]
     if 'Active default network: none' not in device(adb, 'shell', 'dumpsys', 'connectivity'):
         raise RuntimeError('The test requires an offline emulator')
-    logs.mkdir(parents=True, exist_ok=True)
-    if 'Success' not in device(adb, 'install', '-r', str(TEST_APK)):
+    run = partial(device, adb)
+    abi = run('shell', 'getprop', 'ro.product.cpu.abi').strip()
+    app_digest = sha(debug_apk(PROJECT, 'debug', abi))
+    verify_installed_apk(run, APP, app_digest)
+    test_apk = debug_apk(PROJECT, 'debugAndroidTest')
+    expected = sha(test_apk)
+    if 'Success' not in run('install', '-r', '-t', str(test_apk)):
         raise RuntimeError('Could not install the test-only Android package')
+    verify_installed_apk(run, APP + '.test', expected)
+    logs.mkdir(parents=True, exist_ok=True)
     session = uuid4().hex
     interrupt(adb, session, logs)
     result = subprocess.run(instrument(adb, session, 'restartRecoversVerifiedSpeechAndCanRetryReplacement'),
@@ -100,6 +111,8 @@ def main(serial, logs):
     (logs / 'interruption-restarted-process.log').write_text(result.stdout + result.stderr, encoding='utf-8')
     if result.returncode != 0 or 'OK (1 test)' not in result.stdout:
         raise RuntimeError('Restarted Android process failed recovery or inference')
+    verify_installed_apk(run, APP, app_digest)
+    verify_installed_apk(run, APP + '.test', expected)
     print('The new process preserved the verified model, transcribed the public sample, and completed retry.')
 
 

@@ -183,7 +183,9 @@ python -B tools/prepare-handwriting-stroke-model.py
 ./tools/package-test-apk.ps1 -Abi universal -MaxApkBytes 180000000
 ```
 
-测试包输出至 `app/build/outputs/test-apk/`。设备验收用法见 [贡献指南](CONTRIBUTING.md)。如需自行构建轻量版，参阅 [公开资源与 full/lite 包](tools/resources/README.md)。本地 Release 构建需要 `-PrequireRime=true`，默认保持未签名。
+测试包输出至 `app/build/outputs/test-apk/`。切换构建架构后，磁盘上可能留有同名旧包。设备验收可用 `./tools/test-input-experience.ps1 -Serial <设备序列号>`，脚本会根据 Gradle 的构建记录分别选择应用包和测试包，并核对安装后的校验值。请使用只含测试数据的设备，详见[贡献指南](CONTRIBUTING.md)。
+
+如需自行构建轻量版，参阅 [公开资源与 full/lite 包](tools/resources/README.md)。本地 Release 构建需要 `-PrequireRime=true`，默认保持未签名。
 
 如需在签名前缩小 ARM64 Release 包，可运行 `./tools/package-compact-release.ps1 -Bundle full`，轻量包将 `full` 换成 `lite`。脚本会检查重压缩后的包名、测试和调试标记、资源内容、对齐与大小。输出仍需正式签名。实测大小和限额参数见[包体专项分析](docs/apk-size-optimization.md)。
 

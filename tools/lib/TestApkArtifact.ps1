@@ -56,13 +56,13 @@ function Resolve-TestApkArtifact {
     param(
         [Parameter(Mandatory = $true)][string]$RepositoryRoot,
         [Parameter(Mandatory = $true)][string]$Abi,
-        [ValidateSet('debug', 'release')][string]$Variant = 'debug'
+        [ValidateSet('debug', 'release', 'debugAndroidTest')][string]$Variant = 'debug'
     )
 
     # AGP changes output directories when android.injected.build.abi is set.
     # Follow the locator produced by this build, never prefer either directory.
     $buildRoot = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot 'app/build'))
-    $taskVariant = (Get-Culture).TextInfo.ToTitleCase($Variant)
+    $taskVariant = $Variant.Substring(0, 1).ToUpperInvariant() + $Variant.Substring(1)
     $locator = Join-Path $buildRoot "intermediates/apk_ide_redirect_file/$Variant/create${taskVariant}ApkListingFileRedirect/redirect.txt"
     if (-not (Test-Path -LiteralPath $locator -PathType Leaf)) { throw 'Current Gradle APK locator is missing.' }
     $listings = @(Get-Content -LiteralPath $locator | Where-Object { $_.StartsWith('listingFile=') })
@@ -78,9 +78,17 @@ function Resolve-TestApkArtifact {
         throw 'Current Gradle APK metadata is missing.'
     }
     $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-    $applicationId = if ($Variant -eq 'release') { 'dev.zeroinput.ime' } else { 'dev.zeroinput.ime.debug' }
-    if ($metadata.applicationId -ne $applicationId -or $metadata.variantName -ne $Variant) {
+    $applicationId = switch ($Variant) {
+        'release' { 'dev.zeroinput.ime' }
+        'debug' { 'dev.zeroinput.ime.debug' }
+        'debugAndroidTest' { 'dev.zeroinput.ime.debug.test' }
+    }
+    if ($metadata.applicationId -cne $applicationId -or $metadata.variantName -cne $Variant) {
         throw 'Unexpected Gradle APK identity.'
+    }
+    if ($Variant -eq 'debugAndroidTest' -and ($Abi -ne 'universal' -or
+        @($metadata.elements).Count -ne 1 -or @($metadata.elements[0].filters).Count -ne 0)) {
+        throw 'Expected one unfiltered instrumentation APK.'
     }
     $matches = @($metadata.elements | Where-Object {
         $filters = @($_.filters | Where-Object { $_.filterType -eq 'ABI' })
@@ -89,7 +97,9 @@ function Resolve-TestApkArtifact {
     })
     if ($matches.Count -ne 1) { throw 'Expected exactly one current APK for the requested ABI.' }
     $name = [string]$matches[0].outputFile
-    if ([IO.Path]::IsPathRooted($name)) { throw 'APK output must be relative to its metadata.' }
+    if ([IO.Path]::IsPathRooted($name) -or [IO.Path]::GetFileName($name) -ne $name) {
+        throw 'Expected an APK filename beside its metadata.'
+    }
     $path = [IO.Path]::GetFullPath((Join-Path $directory $name))
     if (-not $path.StartsWith($directory + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetExtension($path) -ne '.apk' -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {

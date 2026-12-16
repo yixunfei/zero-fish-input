@@ -1,12 +1,16 @@
 """Measure public fixtures on a disposable Android 10 P0 AVD. Run from the repo root."""
 import argparse
-import hashlib
 import json
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from xml.etree import ElementTree
+
+PROJECT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT / 'tools/lib'))
+from gradle_apk import debug_apk, sha, verify_installed_apk
 
 APP = 'dev.zeroinput.ime.debug'
 IME = APP + '/dev.zeroinput.ime.ZeroInputService'
@@ -14,8 +18,6 @@ LATIN = 'com.android.inputmethod.latin/.LatinIME'
 FIXTURE = APP + '.test/dev.zeroinput.ime.ai.page.ExternalPageFixture'
 SETTINGS = APP + '/dev.zeroinput.ime.settings.MainActivity'
 AI = APP + '/dev.zeroinput.ime.ai.AiAssistantLauncherActivity'
-DEBUG = Path('app/build/intermediates/apk/debug/app-x86_64-debug.apk')
-TEST = Path('app/build/intermediates/apk/androidTest/debug/app-debug-androidTest.apk')
 CLOCK = time.perf_counter
 
 
@@ -107,16 +109,12 @@ def elapsed(start):
     return round((CLOCK() - start) * 1000, 2)
 
 
-def sha(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def deployment(d, add):
+def deployment(d, add, apk, digest):
     for i in range(5):
         d.home()
         require('Success' in d.adb('uninstall', APP), 'Uninstall failed')
-        require('Success' in d.adb('install', '-t', str(DEBUG)), 'Install failed')
+        require('Success' in d.adb('install', '-t', str(apk)), 'Install failed')
+        verify_installed_apk(d.adb, APP, digest)
         require(not d.pid(), 'Fresh app already running')
         marker = f'run-as {APP} sh -c "test -s no_backup/rime/verified-generation"'
         ready = lambda: d.shell(marker + ' && echo ready || echo pending') == 'ready'
@@ -256,23 +254,28 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--avd', required=True)
     parser.add_argument('--out', type=Path, required=True)
-    stages = {'deployment': deployment, 'entrances': entrances, 'inputs': inputs, 'engine': engine, 'memory': memory}
-    parser.add_argument('stage', choices=stages)
+    stages = {'entrances': entrances, 'inputs': inputs, 'engine': engine, 'memory': memory}
+    parser.add_argument('stage', choices=['deployment', *stages])
     args = parser.parse_args()
+    debug = debug_apk(PROJECT, 'debug', 'x86_64')
+    test = debug_apk(PROJECT, 'debugAndroidTest')
     device = Device(args)
     digests = {}
-    for pkg, apk in [(APP, DEBUG), (APP + '.test', TEST)]:
-        remote = device.shell('pm path ' + pkg).removeprefix('package:')
-        require(re.fullmatch(r'/data/app/[\w./=+\-]+/base\.apk', remote), 'Unexpected installed APK path')
+    for pkg, apk in [(APP, debug), (APP + '.test', test)]:
         digests[pkg] = sha(apk)
-        require(device.shell('sha256sum ' + remote).split()[0] == digests[pkg], 'Installed APK mismatch')
+        verify_installed_apk(device.adb, pkg, digests[pkg])
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x', encoding='utf-8') as stream:
         def add(row):
             stream.write(json.dumps(row) + '\n')
             stream.flush()
         add({'avd': device.name, 'stage': args.stage, 'sha256': digests})
-        stages[args.stage](device, add)
+        if args.stage == 'deployment':
+            deployment(device, add, debug, digests[APP])
+        else:
+            stages[args.stage](device, add)
+        for pkg, digest in digests.items():
+            verify_installed_apk(device.adb, pkg, digest)
         add({'complete': True})
 
 

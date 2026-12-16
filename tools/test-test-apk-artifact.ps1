@@ -62,6 +62,38 @@ try {
     if ($result.Path -ne (Join-Path $oldDirectory 'app.apk')) { throw 'Current locator was not followed after output relocation.' }
     Set-Content $locator 'listingFile=../../../../../../outside.json'
     Assert-Rejected { Resolve-TestApkArtifact $fixture 'universal' }
+
+    $testLocator = Join-Path $fixture 'app/build/intermediates/apk_ide_redirect_file/debugAndroidTest/createDebugAndroidTestApkListingFileRedirect/redirect.txt'
+    New-Item -ItemType Directory -Path (Split-Path $testLocator -Parent) -Force | Out-Null
+    $testElement = @{ filters = @(); outputFile = 'fixture.apk' }
+    $testInfo = @{ applicationId = 'dev.zeroinput.ime.debug.test'; variantName = 'debugAndroidTest'; elements = @($testElement) }
+    foreach ($location in @('intermediates', 'outputs')) {
+        $directory = Join-Path $fixture "app/build/$location/apk/androidTest/debug"
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        $testInfo | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $directory 'output-metadata.json')
+        Set-Content (Join-Path $directory 'fixture.apk') $location
+    }
+    $resolveTest = { Resolve-TestApkArtifact $fixture 'universal' -Variant debugAndroidTest }
+    Assert-Rejected $resolveTest
+    foreach ($location in @('intermediates', 'outputs')) {
+        Set-Content $testLocator "listingFile=../../../../$location/apk/androidTest/debug/output-metadata.json"
+        $artifact = & $resolveTest
+        if ((Get-Content $artifact.Path -Raw).Trim() -ne $location) { throw 'Selected stale test APK.' }
+    }
+    $testListing = Join-Path $directory 'output-metadata.json'
+    $testInfo.elements = @($testElement, @{ filters = $element.filters; outputFile = 'other.apk' })
+    $testInfo | ConvertTo-Json -Depth 8 | Set-Content $testListing
+    Assert-Rejected $resolveTest
+    $testInfo.elements = @($testElement)
+    $testInfo.applicationId = 'dev.zeroinput.ime.debug'
+    $testInfo | ConvertTo-Json -Depth 8 | Set-Content $testListing
+    Assert-Rejected $resolveTest
+    $testInfo.applicationId = 'dev.zeroinput.ime.debug.test'
+    $testInfo | ConvertTo-Json -Depth 8 | Set-Content $testListing
+    Remove-Item -LiteralPath (Join-Path $directory 'fixture.apk')
+    Assert-Rejected $resolveTest
+    Write-Output 'PASS: instrumentation APK follows its own locator and rejects stale, missing or ambiguous outputs.'
+
     $nativeSentinel = Join-Path $fixture 'engine-rime/build/native-sentinel'
     $deliverySentinel = Join-Path $fixture 'app/build/outputs/test-apk/sentinel'
     foreach ($sentinel in @($nativeSentinel, $deliverySentinel)) {
