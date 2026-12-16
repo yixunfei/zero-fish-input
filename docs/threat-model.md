@@ -1538,6 +1538,11 @@ the displayed manifest under the installer lock before removing any files.
 Registry writes confirm the atomic rename before emitting a revision or
 collecting blobs. A malformed resource registry makes all packs unavailable
 until the user explicitly enables a bundled pack or reinstalls verified data.
+Unknown pack IDs and unexpected fields in a resource selection row count as
+damage. The disabled view of a damaged registry cannot authorize removal or
+file cleanup. A verified recovery install defers collection to a later mutation
+with a readable registry. If a publication callback installs another version,
+the earlier operation cannot delete files using its superseded list.
 An unreadable registry or invalid backup path cannot select first-use defaults.
 Optional resource readers disable access while storage is unavailable. Only
 confirmed absence of both committed file and backup permits first-use defaults.

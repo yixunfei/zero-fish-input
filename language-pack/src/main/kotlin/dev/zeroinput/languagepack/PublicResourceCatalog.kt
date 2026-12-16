@@ -27,6 +27,8 @@ object PublicResourceCatalog {
             "handwriting/stroke-simplified.zsh", "handwriting/stroke-traditional.zsh"),
     )
 
+    internal fun supports(id: String): Boolean = id in names
+
     fun parse(text: String): List<PublicResourcePack> {
         require(text.length <= MAX_BYTES)
         val root = LanguagePackJson.parse(text) as? JSONObject ?: throw IllegalArgumentException("Invalid resource catalog")

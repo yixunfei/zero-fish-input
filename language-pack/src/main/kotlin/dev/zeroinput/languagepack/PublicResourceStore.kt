@@ -86,12 +86,11 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
             catch (_: java.util.zip.ZipException) { throw IllegalArgumentException("Invalid resource archive") }
             active()
             pack.files.forEach { publishBlob(File(staging, it.sha256), blob(it.sha256)) }
-            val state = readState()
+            val previous = readState()
+            val state = previous ?: disabledRegistry()
             state.put(pack.id, JSONObject().put("enabled", true).put("pack", pack.json()))
             active()
-            writeState(state)
-            published()
-            collectUnused(state)
+            publish(state, collect = previous != null)
         } finally { staging.deleteRecursively() }
     }
 
@@ -113,19 +112,17 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
 
     fun setEnabled(id: String, enabled: Boolean) = synchronized(monitor) {
         require(bundledCatalog().any { it.id == id })
-        val state = readState()
+        val state = readState() ?: if (enabled) disabledRegistry() else error("Resource registry unavailable")
         state.put(id, (state.optJSONObject(id) ?: JSONObject()).put("enabled", enabled))
-        writeState(state)
-        published()
+        publish(state, collect = false)
     }
 
     /** Explicit removal disables this pack, including any bundled fallback. */
     fun remove(id: String) = synchronized(monitor) {
         require(bundledCatalog().any { it.id == id })
-        val state = readState().put(id, JSONObject().put("enabled", false))
-        writeState(state)
-        published()
-        collectUnused(state)
+        val state = checkNotNull(readState()) { "Resource registry unavailable" }
+        state.put(id, JSONObject().put("enabled", false))
+        publish(state, collect = true)
     }
 
     private fun collectUnused(state: JSONObject) {
@@ -156,38 +153,44 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
 
     // Transient storage failures disable reads but must never authorize a replacement or collection.
     private fun stateForRead(): JSONObject = try {
-        readState()
+        readState() ?: disabledRegistry()
     } catch (_: java.io.IOException) {
         disabledRegistry()
     }
 
-    private fun readState(): JSONObject {
+    /** Missing means first use. Malformed data returns null. Storage errors propagate to writers. */
+    private fun readState(): JSONObject? {
         cleanInterruptedStaging()
         val file = AtomicFile(File(root, "registry.json"))
         return try {
             val state = file.readRegistry(PublicResourceCatalog.MAX_BYTES) ?: return JSONObject()
             require(state is JSONObject)
             state.keys().forEach { id ->
+                require(PublicResourceCatalog.supports(id))
                 val row = state.getJSONObject(id)
                 require(row.opt("enabled") is Boolean)
+                require(row.length() == if (row.has("pack")) 2 else 1)
                 if (row.has("pack")) require(PublicResourceCatalog.pack(row.getJSONObject("pack")).id == id)
             }
             state
         }
-        catch (_: org.json.JSONException) { disabledRegistry() }
-        catch (_: IllegalArgumentException) { disabledRegistry() }
-        catch (_: java.net.URISyntaxException) { disabledRegistry() }
+        catch (_: org.json.JSONException) { null }
+        catch (_: IllegalArgumentException) { null }
+        catch (_: java.net.URISyntaxException) { null }
     }
 
     private fun disabledRegistry(): JSONObject = JSONObject().also { state ->
         bundledCatalog().forEach { state.put(it.id, JSONObject().put("enabled", false)) }
     }
 
-    private fun writeState(value: JSONObject) {
-        AtomicFile(File(directory(), "registry.json")).writeRegistry(value.toString())
+    private fun publish(state: JSONObject, collect: Boolean) {
+        AtomicFile(File(directory(), "registry.json")).writeRegistry(state.toString())
+        val publication = counter.incrementAndGet()
+        onPublished()
+        // A synchronous listener can install another pack while holding this reentrant monitor.
+        if (collect && revision == publication) collectUnused(state)
     }
 
-    private fun published() { counter.incrementAndGet(); onPublished() }
     private fun publishBlob(source: File, destination: File) {
         val spec = ResourceFileSpec("blob", source.length(), destination.name)
         if (verifier.valid(destination, spec)) {

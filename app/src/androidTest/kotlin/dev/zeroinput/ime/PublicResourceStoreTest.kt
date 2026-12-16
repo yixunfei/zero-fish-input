@@ -13,6 +13,87 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class PublicResourceStoreTest {
+    @Test fun unknownRegistryKeysCannotRestoreFirstUseDefaults() = withStore { store, directory ->
+        val registry = File(directory, "public-resources/registry.json")
+        store.setEnabled("mini-int8", false)
+        val valid = registry.readText()
+        for (bad in listOf(valid.replace("mini-int8", "mini-int9"),
+            """{"mini-int8":{"enabled":false,"pak":{}}}""")) {
+            assertNotEquals(valid, bad)
+            registry.writeText(bad)
+            assertTrue(store.list().none { it.enabled })
+            assertNull(store.acquire("mini-int8"))
+            assertEquals(bad, registry.readText())
+            store.setEnabled("wanxiang-lts", true)
+            assertEquals(listOf("wanxiang-lts"), store.list().filter { it.enabled }.map { it.pack.id })
+        }
+    }
+
+    @Test fun damagedRegistryCannotAuthorizeCleanupOfAnUnrelatedDownload() = withStore { store, directory ->
+        val archive = File(directory, "sample.zip")
+        val data = byteArrayOf(1, 2, 3)
+        val pack = pack(archive, "rime/wanxiang-lts-zh-hans.gram", data)
+        store.install(pack, archive)
+        val registry = File(directory, "public-resources/registry.json")
+        val valid = registry.readText()
+        val blob = File(registry.parentFile, pack.files.single().sha256)
+        registry.writeText("{")
+        val revision = store.revision
+        assertThrows(IllegalStateException::class.java) { store.remove("handwriting") }
+        assertThrows(IllegalStateException::class.java) { store.setEnabled(pack.id, false) }
+        assertEquals(revision, store.revision)
+        assertEquals("{", registry.readText())
+        assertArrayEquals(data, blob.readBytes())
+        registry.writeText(valid)
+        requireNotNull(store.acquire(pack.id)).close()
+    }
+
+    @Test fun recoveryInstallDefersCollectionUntilAValidRegistryCanBeRead() = withStore { store, directory ->
+        val archive = File(directory, "sample.zip")
+        val name = "rime/wanxiang-lts-zh-hans.gram"
+        val first = pack(archive, name, byteArrayOf(1))
+        store.install(first, archive)
+        val old = File(directory, "public-resources/${first.files.single().sha256}")
+        File(directory, "public-resources/registry.json").writeText("{")
+        val next = pack(archive, name, byteArrayOf(2))
+        store.install(next, archive)
+        assertTrue(old.isFile)
+        assertEquals(listOf(next), store.list().filter { it.enabled }.map { it.pack })
+        requireNotNull(store.acquire(next.id)).use { lease ->
+            val active = File(lease.files.getValue(name).path)
+            store.remove("handwriting")
+            assertFalse(old.exists())
+            assertArrayEquals(byteArrayOf(2), active.readBytes())
+        }
+    }
+
+    @Test fun installingDuringPublicationCannotLoseTheNewlyRegisteredFile() = checkNestedInstall(remove = false)
+
+    @Test fun reinstallingDuringRemovalCannotLoseTheNewlyRegisteredFile() = checkNestedInstall(remove = true)
+
+    private fun checkNestedInstall(remove: Boolean) = withStore { store, directory ->
+        val name = "rime/wanxiang-lts-zh-hans.gram"
+        val firstArchive = File(directory, "first.zip")
+        val first = pack(firstArchive, name, byteArrayOf(1))
+        val nextArchive = File(directory, "next.zip")
+        val data = byteArrayOf(2, 3)
+        val next = pack(nextArchive, name, data)
+        if (remove) store.install(first, firstArchive)
+        val revision = store.revision
+        var notifications = 0
+        store.onPublished = {
+            if (++notifications == 1) store.install(next, nextArchive)
+        }
+        if (remove) store.remove(first.id) else store.install(first, firstArchive)
+        assertEquals(2, notifications)
+        assertEquals(revision + 2, store.revision)
+        assertEquals(next, store.list().single { it.pack.id == next.id }.pack)
+        requireNotNull(store.acquire(next.id)).use {
+            assertArrayEquals(data, File(it.files.getValue(name).path).readBytes())
+        }
+        assertFalse(File(directory, "public-resources/${first.files.single().sha256}").exists())
+    }
+
     @Test fun damagedRegistryDisablesResourcesUntilExplicitReinstall() {
         withStore { store, directory ->
             val archive = File(directory, "test.zip")
