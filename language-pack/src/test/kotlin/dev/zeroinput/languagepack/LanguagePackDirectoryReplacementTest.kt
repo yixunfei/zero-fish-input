@@ -36,6 +36,28 @@ class LanguagePackDirectoryReplacementTest {
         assertTrue(unrelated.exists())
     }
 
+    @Test fun `only versions with surviving backups stay blocked until cleanup succeeds`() = withDirectories { root ->
+        val active = File(root, "v1").apply { mkdir() }
+        val backup = object : File(root, ".v1.backup--123") {
+            override fun delete() = false
+        }.apply { mkdir() }
+        File(backup, "dictionary.txt").writeText("old")
+        File(active, "dictionary.txt").writeText("current")
+        val other = File(root, "v2").apply { mkdir() }
+        val disposable = File(root, ".v2.backup-456").apply { mkdir() }
+        val parent = object : File(root.path) {
+            override fun listFiles() = arrayOf(active, backup, other, disposable)
+        }
+
+        assertEquals(setOf("v1"), LanguagePackDirectoryReplacement.recover(parent))
+        assertTrue(backup.isDirectory)
+        assertFalse(disposable.exists())
+        assertEquals("current", File(active, "dictionary.txt").readText())
+        assertTrue(LanguagePackDirectoryReplacement.recover(root).isEmpty())
+        assertFalse(backup.exists())
+        assertTrue(active.isDirectory && other.isDirectory)
+    }
+
     @Test fun `failure moving the installed directory preserves the original package`() = withDirectories { root ->
         val destination = FailingRename(File(root, "installed").path).apply { mkdir() }
         File(destination, "dictionary.txt").writeText("original")

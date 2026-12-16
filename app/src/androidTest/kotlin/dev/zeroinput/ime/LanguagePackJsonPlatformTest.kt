@@ -14,6 +14,7 @@ import dev.zeroinput.ime.core.EditorConnection
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionController
 import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
+import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.languagepack.LanguagePackEngineFactory
 import dev.zeroinput.languagepack.LanguagePackFile
 import dev.zeroinput.languagepack.LanguagePackInstaller
@@ -383,6 +384,59 @@ class LanguagePackJsonPlatformTest {
             "hao".forEach { engine.handle(EngineKey.Character(it.toString())) }
             assertEquals(listOf("好"), engine.snapshot.candidates.map { it.text })
         } finally { engine.close() }
+    }
+
+    @Test fun failedBackupCleanupCannotResurrectAnUninstalledLanguagePack() = withInstaller { installer ->
+        val current = withReadOnlyBackup(installer) { active ->
+            val removed = installer.remove(active)
+            val discovered = installer.refreshInstalled()
+            assertFalse("A superseded dictionary returned after removal", removed && discovered.isNotEmpty())
+            assertFalse(removed)
+            assertEquals(listOf(active), discovered)
+            val other = install(installer, manifest().replace("\"version\":\"1\"", "\"version\":\"2\""))
+            assertTrue(installer.remove(other))
+        }
+        assertTrue(installer.remove(current))
+        assertTrue(installer.refreshInstalled().isEmpty())
+    }
+
+    @Test fun failedBackupCleanupKeepsTheCurrentPackUntilReplacementCanBeRetried() = withInstaller { installer ->
+        val next = manifest().replace("Fixture", "Next")
+        withReadOnlyBackup(installer) { active ->
+            assertThrows(IllegalStateException::class.java) { install(installer, next) }
+            assertEquals(listOf(active), installer.installedSnapshot())
+            assertEquals(listOf(active), installer.refreshInstalled())
+        }
+        val replacement = install(installer, next)
+        assertEquals("Next", replacement.manifest.displayName)
+        assertEquals(listOf(replacement), installer.refreshInstalled())
+    }
+
+    private fun withReadOnlyBackup(installer: LanguagePackInstaller,
+        test: (InstalledLanguagePack) -> Unit): InstalledLanguagePack {
+        val first = install(installer, manifest())
+        val parent = checkNotNull(first.directory.parentFile)
+        // The parent still permits activation, but deleting the old dictionary files must fail.
+        check(first.directory.setWritable(false, false))
+        try {
+            val data = "ni\t妮\n".toByteArray()
+            val active = archive(manifest(data).replace("Fixture", "Current"), data).inputStream().use(installer::install)
+            assertEquals("Current", active.manifest.displayName)
+            assertTrue(parent.listFiles().orEmpty().any { it.name.startsWith(".1.backup-") })
+            assertEquals(listOf(active), installer.refreshInstalled())
+            test(active)
+            LanguagePackRegistry(installer).use { registry ->
+                assertEquals(listOf(active), registry.refresh())
+                checkNotNull(registry.create(active.key)).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    "ni".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    assertTrue(engine.snapshot.candidates.single().text == "妮")
+                }
+            }
+            return active
+        } finally {
+            parent.listFiles().orEmpty().filter(File::isDirectory).forEach { check(it.setWritable(true, true)) }
+        }
     }
 
     @Test fun signedStagingNamesAreRecoveredWithoutTouchingUnrelatedDirectories() = withInstaller { installer ->

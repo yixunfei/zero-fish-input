@@ -46,7 +46,6 @@ class LanguagePackInstaller(
             synchronized(lock) {
                 checkImportActive()
                 ZipEntryTypePolicy.validate(archive, MAX_ZIP_ENTRIES)
-                recoverInterruptedInstallations()
                 validateAndInstall(archive)
             }
         } finally {
@@ -95,7 +94,8 @@ class LanguagePackInstaller(
             .sortedWith(compareBy({ it.manifest.displayName }, { it.manifest.id }, { it.manifest.version }))
     }
 
-    private fun recoverInterruptedInstallations() {
+    /** Keys whose current directories must stay in place until a later cleanup succeeds. */
+    private fun recoverInterruptedInstallations(): Set<String> = buildSet {
         stagingRoot.listFiles().orEmpty().filter {
             it.name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}--?[0-9]+"))
         }.forEach { it.deleteRecursively() }
@@ -105,7 +105,7 @@ class LanguagePackInstaller(
                     LanguagePackParser.parse(LanguagePackManifestReader.read(it, MAX_MANIFEST_BYTES.toInt())).version
                 }
             }) { version -> key(parent.name, version) in removalState() }
-            LanguagePackDirectoryReplacement.recover(parent)
+            LanguagePackDirectoryReplacement.recover(parent).forEach { version -> add(key(parent.name, version)) }
         }
     }
 
@@ -149,11 +149,11 @@ class LanguagePackInstaller(
 
     private fun remove(id: String, version: String, expected: LanguagePackManifest?): Boolean = recoverable {
         synchronized(lock) {
-            recoverInterruptedInstallations()
+            val packKey = key(id, version)
+            if (packKey in recoverInterruptedInstallations()) return@synchronized false
             val directory = directoryFor(id, version)
             if (!directory.isDirectory) return@synchronized false
             if (expected != null && readInstalled(directory, readEnabledState())?.manifest != expected) return@synchronized false
-            val packKey = key(id, version)
             val state = removalState()
             // An explicit flag distinguishes an interrupted move from a committed removal at restart.
             if (packKey !in state) {
@@ -196,12 +196,14 @@ class LanguagePackInstaller(
     }
 
     private fun validateAndInstall(archive: File): InstalledLanguagePack {
+        val blocked = recoverInterruptedInstallations()
         checkImportActive()
         var staging: File? = null
         try {
             val staged = ZipFile(archive).use { zip ->
                 val manifestJson = readManifest(zip)
                 val manifest = LanguagePackParser.parse(manifestJson)
+                check(key(manifest.id, manifest.version) !in blocked) { "Unable to retire the previous language pack" }
                 validateArchiveEntries(zip, manifest)
                 val directory = createStagingDirectory(manifest).also { staging = it }
                 extractVerifiedFiles(zip, manifest, directory)

@@ -8,7 +8,8 @@ internal object LanguagePackDirectoryReplacement {
 
     fun backupVersion(name: String): String? = backupName.matchEntire(name)?.groupValues?.get(1)
 
-    fun recover(parent: File) {
+    /** Moving the active directory while an older backup survives could restore the wrong version. */
+    fun recover(parent: File): Set<String> = buildSet {
         parent.packEntries().filter { it.isDirectory }
             .sortedByDescending { it.lastModified() }
             .forEach { backup ->
@@ -16,8 +17,8 @@ internal object LanguagePackDirectoryReplacement {
                 val destination = File(parent, version)
                 if (!destination.exists()) {
                     check(backup.renameTo(destination)) { "Unable to restore the previous language pack" }
-                } else if (destination.isDirectory) {
-                    backup.deleteRecursively()
+                } else if (!destination.isDirectory || !backup.deleteRecursively()) {
+                    add(version)
                 }
             }
     }

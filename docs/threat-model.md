@@ -1551,6 +1551,12 @@ checks again before replacing the directory. An in-flight provider read may
 still block until the provider returns. A failed import never retries itself.
 Language-pack recovery restores a moved prior version if activation was
 interrupted, revalidates it on scan, and discards orphaned staging data.
+After activation, a failed backup cleanup can leave an older dictionary
+beside the active one. Moving the active directory again could make that
+backup look like an interrupted activation, even after a successful removal.
+The installer keeps the active directory in place and rejects removal or
+replacement of that exact ID and version until cleanup succeeds. Discovery
+and operations on unrelated versions remain available.
 Imported display names reject controls and directional formatting.
 An incomplete directory listing aborts language-pack recovery and discovery.
 Cancellation during discovery also prevents publishing new registrations or
