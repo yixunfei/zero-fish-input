@@ -5,9 +5,11 @@ import android.graphics.Color
 import android.graphics.Rect
 import androidx.core.graphics.drawable.toDrawable
 import android.inputmethodservice.InputMethodService
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.LinearLayout
 import dev.zeroinput.ime.settings.SettingsRepository
 import dev.zeroinput.ime.ui.KeyboardLayoutHost
 import dev.zeroinput.ime.ui.KeyboardPlacementMode
@@ -33,7 +35,17 @@ internal class KeyboardWindowLayout(
             view.onBoundsChanged = ::boundsChanged
             view.applyPlacement(settings.keyboardPlacement(landscape))
             view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: View) { configureFrame(); v.requestLayout() }
+                override fun onViewAttachedToWindow(v: View) {
+                    // An immersive editor can leave the IME root at display height even
+                    // with a wrap-content window. Keep spare space above the input area.
+                    val frame = v.parent as? View
+                    val stack = frame?.parent as? LinearLayout
+                    if (frame?.id == android.R.id.inputArea && stack?.orientation == LinearLayout.VERTICAL) {
+                        stack.setVerticalGravity(Gravity.BOTTOM)
+                    }
+                    configureFrame()
+                    v.requestLayout()
+                }
                 override fun onViewDetachedFromWindow(v: View) = Unit
             })
         }

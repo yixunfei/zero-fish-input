@@ -38,9 +38,7 @@ class FullscreenInputTest {
                 val panel = awaitPanel(orientation)
                 var previousLength = 0
                 onMain {
-                    val point = IntArray(2)
-                    panel.getLocationOnScreen(point)
-                    assertTrue(point[1] >= 48 * panel.resources.displayMetrics.density)
+                    assertDocked(panel)
                     previousLength = activity.editor.length()
                     panel.onKeyboardAction(dev.zeroinput.ime.ui.KeyboardAction.LiteralText("4"))
                 }
@@ -145,6 +143,7 @@ class FullscreenInputTest {
                     val point = IntArray(2)
                     panel.getLocationOnScreen(point)
                     assertTrue("The keyboard must leave host content visible", point[1] > 60 * panel.resources.displayMetrics.density)
+                    assertDocked(panel)
                     assertTrue("Keyboard content must fit inside its window", panel.height <= panel.rootView.height)
                 }
                 // Only this constructed, solid-color fixture and the public keyboard are captured.
@@ -161,6 +160,16 @@ class FullscreenInputTest {
             activity?.let { onMain { it.finish() } }
             if (original.isNotBlank() && original != "null") shell("ime set $original")
         }
+    }
+
+    private fun assertDocked(panel: ZeroInputView) {
+        val point = IntArray(2).also(panel::getLocationOnScreen)
+        assertTrue("The keyboard must leave editor space above it", point[1] >= 48 * panel.resources.displayMetrics.density)
+        val host = descendants(panel.rootView).filterIsInstance<dev.zeroinput.ime.ui.KeyboardLayoutHost>()
+            .single { it.keyboard === panel }
+        host.getLocationInWindow(point)
+        assertEquals("The docked host must end at the bottom of the IME window",
+            panel.rootView.height, point[1] + host.height)
     }
 
     private fun awaitPanel(orientation: Int): ZeroInputView {

@@ -951,7 +951,11 @@ use a separate Keystore alias from the repository file and are device-bound;
 the management UI never writes plaintext export files.
 
 The IME window uses an explicit transparent, nondimming base theme in all resource
-variants. Android fullscreen extraction stays disabled. In landscape, the
+variants. Android fullscreen extraction stays disabled. An immersive editor can
+still leave the IME root at display height. When the system input area sits in
+a vertical linear layout, the window adapter aligns the stack to the bottom
+on attachment. This keeps spare space above the compact panel and preserves
+the measured bounds used for editor insets and touch handling. In landscape, the
 composition/status area and candidates share a 48dp row, keyboard rows use at least
 48dp height and the expression panel uses 224dp. This leaves the host editor
 visible without stretching the input view to the application window.
