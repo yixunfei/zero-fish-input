@@ -721,6 +721,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   Shared panel buttons discard a system-cancelled lift before Android can
   queue a click. Such a lift cannot reveal or submit a private draft, confirm
   a paste, retry or discard a rejected edit, or send a handwriting command.
+  During panel navigation the IME may recheck privacy or finish a composing
+  span. If either callback restarts input, the previous request cannot open
+  the workbench, show tools or expand handwriting in the replacement editor.
   Horizontal drags cancel candidate/expression clicks and reject cancelled or
   multi-pointer streams; empty private-expression states do not expose data.
   Candidate presses check batched movement as well as the release position.

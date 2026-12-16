@@ -542,6 +542,12 @@ recognition and dictation until the user resolves the edit.
 A definite rejection can retry the saved edit. An unknown result
 can finish the composing span and resume input without submitting text again.
 
+`ZeroInputView` assigns a revision to each panel selection, including an
+editor restart that selects the same keyboard. Toolbar and expansion actions
+check that revision when a service callback returns. Opening handwriting
+finishes the previous composition after the panel layout is in place so a
+synchronous editor restart owns the resulting keyboard.
+
 Secondary panels have a fixed expand/collapse action outside the scrolling toolbar.
 Expanded content uses at least 65% of the current available window (or the larger
 compact minimum); handwriting fullscreen fills the safe region. Current parent

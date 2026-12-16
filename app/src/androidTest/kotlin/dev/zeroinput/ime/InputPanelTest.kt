@@ -17,7 +17,10 @@ import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.CandidateKind
 import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.privacy.PrivacyReason
+import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.ui.CandidateStripView
 import dev.zeroinput.ime.ui.EmojiPanelView
 import dev.zeroinput.ime.ui.KeyboardPanel
@@ -32,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class InputPanelTest {
@@ -368,6 +372,76 @@ class InputPanelTest {
         list.offsetDescendantRectToMyCoords(manage, bounds)
         assertTrue("Management must be reachable before scrolling through saved entries", bounds.top >= 0 && bounds.bottom <= list.height)
         panel.release()
+    }
+
+    @Test fun editorRestartWhileOpeningHandwritingKeepsTheReplacementKeyboardVisible() = withAttachedPanel { panel ->
+        val changes = mutableListOf<Boolean>()
+        panel.onHandwritingVisibilityChanged = { open ->
+            changes.add(open)
+            if (open) panel.startEditor(EditorInputOptions(), restarting = true)
+        }
+        fun openHandwriting() {
+            button(panel, panel.context.getString(UiR.string.keyboard_tools)).performClick()
+            button(panel, panel.context.getString(UiR.string.handwriting_open)).performClick()
+        }
+        openHandwriting()
+        assertEquals(listOf(true, false), changes)
+        assertKeyboardRoot(panel)
+        panel.onHandwritingVisibilityChanged = { changes.add(it) }
+        openHandwriting()
+        assertTrue(panel.isHandwritingOpen)
+        assertEquals(listOf(true, false, true), changes)
+        assertTrue(button(panel, panel.context.getString(UiR.string.handwriting_canvas)).isShown)
+    }
+
+    @Test fun editorRestartDuringInteractionRetiresTheOldPanelRequest() = withAttachedPanel { panel ->
+        var changes = 0
+        panel.onHandwritingVisibilityChanged = { changes++ }
+        button(panel, panel.context.getString(UiR.string.keyboard_tools)).performClick()
+        panel.onUserInteraction = { panel.startEditor(EditorInputOptions(), restarting = true) }
+        button(panel, panel.context.getString(UiR.string.handwriting_open)).performClick()
+        assertEquals(0, changes)
+        assertKeyboardRoot(panel)
+    }
+
+    @Test fun oldFullscreenRequestCannotExpandTheReplacementKeyboard() = withAttachedPanel { panel ->
+        button(panel, panel.context.getString(UiR.string.keyboard_tools)).performClick()
+        button(panel, panel.context.getString(UiR.string.handwriting_open)).performClick()
+        assertTrue(panel.isHandwritingOpen)
+        panel.onUserInteraction = { panel.startEditor(EditorInputOptions(), restarting = true) }
+        button(panel, panel.context.getString(UiR.string.handwriting_fullscreen)).performClick()
+        assertKeyboardRoot(panel)
+    }
+
+    @Test fun toolbarRequestsCannotFollowARefreshIntoAnotherEligibleEditor() = withAttachedPanel { panel ->
+        val state = InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE))
+        fun restart() {
+            panel.startEditor(EditorInputOptions(), restarting = true)
+            panel.renderSession(state)
+        }
+        restart()
+        panel.onToolsNavigation = ::restart
+        button(panel, panel.context.getString(UiR.string.keyboard_tools)).performClick()
+        assertKeyboardRoot(panel)
+
+        var conversations = 0
+        panel.onAiConversationsRequested = { conversations++ }
+        panel.onUserInteraction = ::restart
+        button(panel, panel.context.getString(UiR.string.ai_open)).performClick()
+        assertKeyboardRoot(panel)
+        assertEquals(0, conversations)
+        panel.onUserInteraction = {}
+        button(panel, panel.context.getString(UiR.string.ai_open)).performClick()
+        assertTrue(panel.isAiOpen)
+        assertEquals(1, conversations)
+    }
+
+    private fun assertKeyboardRoot(panel: ZeroInputView) {
+        assertFalse(panel.canNavigateBack)
+        assertFalse(panel.isHandwritingOpen)
+        assertFalse(panel.isPanelExpanded)
+        assertTrue(visible(panel).any { it is KeyboardPanel })
+        assertFalse(visible(panel).any { it.contentDescription == panel.context.getString(UiR.string.handwriting_canvas) })
     }
 
     @Test fun handwritingPanelFitsSmallLayoutsAndSpaceRequiresAcceptedCandidate() = onMain {

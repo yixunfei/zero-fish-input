@@ -416,6 +416,48 @@ class KeyboardInteractionIntegrationTest {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun restartWhileFinishingPinyinForHandwritingKeepsTheNewKeyboardUsable() = withEditor(ordinary = true) {
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            var composing = false
+            var restarted = false
+            var newInput = false
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (!restarted) composing = !text.isNullOrEmpty()
+                    else newInput = text.toString() == "x"
+                    return true
+                }
+                override fun finishComposingText(): Boolean {
+                    if (composing && !restarted) {
+                        restarted = true
+                        ime.restartInput(this, info)
+                    }
+                    return true
+                }
+            }
+            try {
+                ime.restartInput(editor, info)
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                assertTrue(composing)
+                fun button(label: Int) = views(panel).first { it.isShown && it.contentDescription == panel.context.getString(label) }
+                button(UiR.string.keyboard_tools).performClick()
+                button(UiR.string.handwriting_open).performClick()
+                assertTrue(restarted)
+                assertFalse(panel.isHandwritingOpen)
+                assertTrue(views(panel).any { it is KeyboardPanel && it.isShown })
+                panel.onKeyboardAction(KeyboardAction.Text("x"))
+                assertTrue(newInput)
+            } finally { ime.restartInput(original, info) }
+        }
+    }
+
     @Test fun restartDuringAiOpeningCannotClearTheNewEditorsDraft() = checkPanelRestart(ai = true)
 
     @Test fun restartDuringStegoOpeningCannotReplaceTheNewEditorsDraft() = checkPanelRestart(ai = false)

@@ -175,6 +175,8 @@ keyboard touches so they cannot type into the public text field.
 When Android cancels a finger lift, the affected panel button ignores it.
 This includes private draft preview and submission, paste confirmation,
 and the choice to retry or discard a rejected edit.
+If the editor restarts while the keyboard is opening a panel, the old
+request cannot hide the new keyboard or open AI in the new session.
 
 Offline input additions retain the same boundary: glide uses only bounded current
 touches and public word lists, handwriting uses verified public stroke/OCR models,

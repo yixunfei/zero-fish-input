@@ -193,7 +193,9 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private var mode = PanelMode.KEYBOARD
-    private var aiVisibilityRevision = 0L
+    // A service callback may restart input and select the very same mode on this view.
+    private var panelRevision = 0L
+    private fun isCurrentPanel(revision: Long) = !released && revision == panelRevision
     private var editorOptions = EditorInputOptions()
     private var manualTools = false
     private var released = false
@@ -1126,7 +1128,9 @@ class ZeroInputView @JvmOverloads constructor(
 
     private fun showTools() {
         if (isPrivateDraftOpen || isTextStegoOpen) return
+        val revision = panelRevision
         onToolsNavigation()
+        if (!isCurrentPanel(revision)) return
         if (mode == PanelMode.AI) setAiCandidatesExpanded(false)
         if (isSearchEditing) setSearchCandidatesExpanded(false)
         manualTools = true
@@ -1302,7 +1306,9 @@ class ZeroInputView @JvmOverloads constructor(
 
     private fun requestAi() {
         // Refresh the editor policy before opening or explaining this entry.
+        val revision = panelRevision
         onUserInteraction()
+        if (!isCurrentPanel(revision)) return
         if (!aiAvailable) {
             Toast.makeText(context, R.string.ai_entry_privacy_blocked, Toast.LENGTH_LONG).show()
             return
@@ -1311,7 +1317,8 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun showMode(target: PanelMode, userInitiated: Boolean = true) {
-        if (target == PanelMode.AI && !aiAvailable) return
+        if (released || target == PanelMode.AI && !aiAvailable) return
+        val revision = ++panelRevision
         val shapeChanged = isShapeLookupOpen != (target == PanelMode.SHAPE_LOOKUP)
         val privateChanged = isPrivateDraftOpen != (target == PanelMode.PRIVATE_DRAFT)
         val stegoChanged = isTextStegoOpen != (target == PanelMode.TEXT_STEGO)
@@ -1320,14 +1327,17 @@ class ZeroInputView @JvmOverloads constructor(
         val leavingSearch = mode == PanelMode.EMOJI && emoji.isSearchActive && target != PanelMode.EMOJI
         if (mode != target) {
             cancelPendingGestures()
+            if (!isCurrentPanel(revision)) return
             if (userInitiated) onUserInteraction()
-            if (target == PanelMode.AI && !aiAvailable) return
+            if (!isCurrentPanel(revision) || target == PanelMode.AI && !aiAvailable) return
             manualTools = false
             panelExpansion = PanelExpansion.COMPACT
             handwriting.setFullScreen(false)
             onPanelExpansionChanged()
+            if (!isCurrentPanel(revision)) return
         }
         if (leavingSearch) emoji.endSearch()
+        if (!isCurrentPanel(revision)) return
         mode = target
         if (stegoChanged) stegoReadOnly = false
         if (privateChanged || stegoChanged) candidateStrip.setPrivateDraftMode(isPrivateDraftOpen || isTextStegoOpen)
@@ -1367,13 +1377,13 @@ class ZeroInputView @JvmOverloads constructor(
         }
         if (handwritingChanged) {
             handwriting.clear()
-            onHandwritingVisibilityChanged(target == PanelMode.HANDWRITING)
+            if (!isCurrentPanel(revision)) return
+            if (!isHandwritingOpen) onHandwritingVisibilityChanged(false)
+            if (!isCurrentPanel(revision)) return
         }
         if (aiChanged) {
-            val revision = ++aiVisibilityRevision
             onAiVisibilityChanged(target == PanelMode.AI)
-            // A synchronous restart can close and reopen AI on the same view.
-            if (released || mode != target || revision != aiVisibilityRevision) return
+            if (!isCurrentPanel(revision)) return
             if (target == PanelMode.AI) ai.setEditing(true)
             else {
                 ai.reset()
@@ -1386,6 +1396,19 @@ class ZeroInputView @JvmOverloads constructor(
         if (leavingSearch) keyboard.startEditor(editorOptions)
         if (target == PanelMode.EMOJI && emoji.isSearchActive) keyboard.startEditor(EditorInputOptions())
         updateKeyboardLayout()
+        renderPanelVisibility(target)
+        if (target == PanelMode.AI && aiChanged) onAiConversationsRequested()
+        if (!isCurrentPanel(revision)) return
+        updatePanelLayout()
+        refreshHeader()
+        if (shapeChanged) onShapeVisibilityChanged(isShapeLookupOpen)
+        if (privateChanged && isCurrentPanel(revision)) onPrivateDraftVisibilityChanged(isPrivateDraftOpen)
+        if (stegoChanged && isCurrentPanel(revision)) onTextStegoVisibilityChanged(isTextStegoOpen)
+        // Finishing the previous composition can synchronously replace this keyboard.
+        if (handwritingChanged && isCurrentPanel(revision) && isHandwritingOpen) onHandwritingVisibilityChanged(true)
+    }
+
+    private fun renderPanelVisibility(target: PanelMode) {
         returnButton.visibility = if (target == PanelMode.KEYBOARD) View.GONE else View.VISIBLE
         setPanelVisible(expandedCandidates, target == PanelMode.CANDIDATES)
         candidateStrip.setExpanded(target == PanelMode.CANDIDATES)
@@ -1403,12 +1426,6 @@ class ZeroInputView @JvmOverloads constructor(
             target == PanelMode.KEYBOARD || emoji.isSearchActive && target == PanelMode.EMOJI ||
                 target == PanelMode.AI && ai.editing || isShapeLookupOpen && shapeEditing || isPrivateDraftOpen || isStegoEditing,
         )
-        if (target == PanelMode.AI && aiChanged) onAiConversationsRequested()
-        updatePanelLayout()
-        refreshHeader()
-        if (shapeChanged) onShapeVisibilityChanged(isShapeLookupOpen)
-        if (privateChanged) onPrivateDraftVisibilityChanged(isPrivateDraftOpen)
-        if (stegoChanged) onTextStegoVisibilityChanged(isTextStegoOpen)
     }
 
     private fun setAiCandidatesExpanded(expanded: Boolean) {
@@ -1446,10 +1463,14 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun changePanelExpansion(value: PanelExpansion) {
+        val revision = panelRevision
         onUserInteraction()
+        if (!isCurrentPanel(revision)) return
         cancelPendingGestures()
+        if (!isCurrentPanel(revision)) return
         panelExpansion = value
         onPanelExpansionChanged()
+        if (!isCurrentPanel(revision)) return
         handwriting.setFullScreen(value == PanelExpansion.FULLSCREEN)
         updatePanelLayout()
         refreshHeader()
