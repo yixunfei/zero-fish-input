@@ -1702,8 +1702,12 @@ composition candidates, and a separate completion owner. Submit only uses the
 current editor binding directly.
 Settings consumes a fresh one-use system grant on either toggle. Explicit
 completion can append a draft through `SecureClipboardVault` without reading
-legacy bodies. The app verifies the original editor connection again before
-insertion. See [ADR 0036](adr/0036-private-temporary-input.md).
+legacy bodies. A save captures the deletion generation before conversion.
+The app verifies the original editor connection again before insertion.
+Both submission paths ignore nested finish actions until the editor returns.
+Direct submission checks the draft's edit revision before closing it. A save
+remains busy through insertion and checks the original request and owner
+before applying feedback. See [ADR 0036](adr/0036-private-temporary-input.md).
 
 The shape lookup panel routes pinyin keys into an isolated query. It loads the
 verified bundled Han shape index on a single worker, ranks direct and shared

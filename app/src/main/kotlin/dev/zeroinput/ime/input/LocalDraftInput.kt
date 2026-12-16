@@ -35,7 +35,8 @@ internal class LocalDraftInput(
     private var caretRevision = 0L
     // Conversion renders several times. Only a new edit or masking change supersedes
     // the operation that requested conversion, even when the controller is reused.
-    private var editRevision = 0L
+    var editRevision = 0L
+        private set
     private var hiddenPrefix = 0
     private var displayedPrefix = 0
     private var lengthLimitReached = false

@@ -1999,6 +1999,12 @@ The encrypted draft is staged before publication on every supported API level.
 Appending fails closed while the legacy clipboard index needs authenticated
 repair or while existing draft files lack their original key.
 Submit only follows the editor connection checks and bypasses the vault.
+Resetting an editor while opening a draft can synchronously start another
+session. The original open checks its revision before initializing the buffer.
+An editor callback cannot submit the same draft again during a write or close
+a replacement on the same keyboard view. A rejected direct submission retains
+the original draft for explicit retry. A rejected submission after a successful
+save leaves the encrypted copy available through normal authenticated access.
 While a system prompt is authenticating, hardware keys are delegated to Android
 so the retiring IME binding cannot route credentials as editor input.
 See [ADR 0036](adr/0036-private-temporary-input.md).

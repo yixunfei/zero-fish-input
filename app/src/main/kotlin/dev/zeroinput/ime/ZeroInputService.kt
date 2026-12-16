@@ -1121,8 +1121,9 @@ class ZeroInputService : InputMethodService() {
         view.onPrivateDraftVisibilityChanged = { visible ->
             if (!visible) privateDraft.hide()
             else if (canUsePrivateDraft(view)) {
-                controller?.reset()
-                privateDraft.open(view, controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
+                privateDraft.open(view, controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions) {
+                    controller?.reset()
+                }
             } else view.closeAuxiliaryInput()
         }
         view.onPrivateDraftPreview = privateDraft::toggleVisibility

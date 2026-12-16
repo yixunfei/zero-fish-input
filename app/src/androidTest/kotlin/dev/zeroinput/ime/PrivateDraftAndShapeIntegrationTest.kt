@@ -4,6 +4,7 @@ import android.content.Intent
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +14,7 @@ import dev.zeroinput.ime.auth.SecureClipboardUnlockActivity
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.PrivateDraftAction
 import dev.zeroinput.ime.ui.ZeroInputView
 import dev.zeroinput.security.AuthenticationGrant
 import dev.zeroinput.userdata.SecureClipboardVault
@@ -114,6 +116,8 @@ class PrivateDraftAndShapeIntegrationTest {
             pasteFirstItem(activity)
             assertEquals(2, monitor.hits)
             Device.onMain { graph.settings.savePrivateDraftOnSubmit = true }
+            checkSavedSubmission(activity, id, restart = false)
+            checkSavedSubmission(activity, id, restart = true)
             reopenDraft(activity)
             enterDraft(activity, "public saved submit")
             clickButton(UiR.string.private_draft_save_submit)
@@ -151,6 +155,57 @@ class PrivateDraftAndShapeIntegrationTest {
                 activity.finish()
             }
             graph.secureClipboard.summaries().forEach { graph.secureClipboard.remove(it.id, grant()) }
+        }
+    }
+
+    @Suppress("DEPRECATION") // Simulate an editor restarting input synchronously from commitText.
+    private fun checkSavedSubmission(activity: InputFixtureActivity, initialItem: String, restart: Boolean) {
+        reopenDraft(activity)
+        Device.instrumentation.waitForIdleSync()
+        val service = onMain { keyboard().imeService() }
+        val ime = onMain { service.onCreateInputMethodInterface() }
+        val original = onMain { checkNotNull(service.currentInputConnection) }
+        val info = onMain { checkNotNull(service.currentInputEditorInfo) }
+        var attempts = 0
+        val editor = object : InputConnectionWrapper(original, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                attempts++
+                if (!restart) return false
+                if (attempts == 1) {
+                    keyboard().onPrivateDraftFinished(PrivateDraftAction.SUBMIT_ONLY)
+                    ime.restartInput(original, info)
+                    if (!keyboard().isPrivateDraftOpen) keyboard().openPrivateDraft()
+                    keyboard().onKeyboardAction(KeyboardAction.LiteralText("new"))
+                }
+                return true
+            }
+        }
+        try {
+            Device.onMain {
+                ime.restartInput(editor, info)
+                if (!keyboard().isPrivateDraftOpen) keyboard().openPrivateDraft()
+            }
+            awaitButton(UiR.string.private_draft_save_submit)
+            Device.onMain {
+                val panel = keyboard()
+                assertSame("The fixture must own the connection", editor, service.currentInputConnection)
+                assertTrue(panel.isPrivateDraftOpen)
+                panel.onKeyboardAction(KeyboardAction.LiteralText("public restart"))
+                assertTrue("Submission fixture should have a fresh draft", "•".repeat("public restart".length) in labels(panel))
+            }
+            clickButton(UiR.string.private_draft_save_submit)
+            Device.await("Saved draft was not submitted") { onMain { attempts > 0 } }
+            Device.onMain {
+                assertEquals(1, attempts)
+                assertEquals(restart, keyboard().isPrivateDraftOpen)
+                if (restart) assertTrue(labels(keyboard()).contains("•••"))
+                assertTrue(activity.editor.text.isEmpty())
+            }
+            val saved = graph.secureClipboard.summaries().single { it.id != initialItem }
+            assertTrue(graph.secureClipboard.read(saved.id, grant()) == "public restart")
+            assertTrue(graph.secureClipboard.remove(saved.id, grant()))
+        } finally {
+            Device.onMain { ime.restartInput(original, info) }
         }
     }
 
