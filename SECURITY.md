@@ -18,9 +18,11 @@ Local dictation requires a continuous single-finger hold on Space. Sliding
 off the key or touching the keyboard with another finger cancels the hold.
 If the keyboard loses window focus or Android cancels the touch, the
 keyboard discards the recording.
-The keyboard also checks the current editor, screen lock and microphone
-permission on each recording timer update. If a check fails, it discards
-the recording even if the finger stays on Space.
+The keyboard checks the current editor, screen lock and microphone permission
+before opening the microphone, again when it starts and on each recording
+timer update. If the hold ends or preparation times out during startup, the
+keyboard closes the microphone without reading samples or loading the model.
+A failed check discards the recording even if the finger stays on Space.
 The keyboard appends the transcript to unfinished typing in the active
 input session. The recognizer receives no typed text. The keyboard delivers
 the combined edit once, without learning it or replaying an uncertain write.

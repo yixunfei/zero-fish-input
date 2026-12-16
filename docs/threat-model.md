@@ -93,9 +93,13 @@ preferences grant no editor read access and do not prevent explicit dictation.
 Before opening the microphone the worker verifies the weights and token table
 under one lease. It then requests a fresh editor and permission check on the
 IME thread. Failed verification, an overdue check or release during preparation
-prevents recording. After recording starts, a single background loader may
-prepare the verified graph and token table under that same lease. It receives
-no audio or editor reference. Cancellation invalidates delivery immediately.
+prevents recording. Platform startup can block. When it returns, the worker
+rejects an expired preparation or a stopped hold and asks the IME to check
+the binding and permission again before reading samples or loading the model.
+Only a valid start gets a fresh 30-second recording interval. A single
+background loader may prepare the verified graph and token table under
+that same lease. It receives no audio or editor reference. Cancellation
+invalidates delivery immediately.
 The reservation and lease remain held through native cleanup, including when
 a cancelled load is still returning from session creation.
 
@@ -139,8 +143,10 @@ to 504 rows of 25,055 floats and cannot outlive the synchronous decoder call.
 The borrowed view must never escape. The caller closes the result and tensor
 before native cleanup wipes the storage, including after a Java exception.
 The recorder stops at release, interruption
-or 30 seconds. App-owned PCM is cleared on failure or cancellation, and a normal
-release transfers a single closeable buffer to the caller. Digital silence is
+or 30 seconds. A failed capture check ends the attempt even if eligibility
+returns while the recorder is closing. App-owned PCM is cleared on failure
+or cancellation. Only a normal release that remains valid after audio
+processing transfers a single closeable buffer to the caller. Digital silence is
 rejected before decoding. Shortening silent edges never extends recording or
 allocates another PCM buffer. Compaction clears the old tail immediately,
 and closing the buffer still wipes the entire array. The consuming IME must

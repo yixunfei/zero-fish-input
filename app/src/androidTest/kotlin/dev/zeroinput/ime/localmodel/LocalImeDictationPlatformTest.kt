@@ -163,6 +163,7 @@ class LocalImeDictationPlatformTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicDictationDeliveryProbe") == "true")
         requireOffline()
         withPublicSpeech(app.noBackupFilesDir.resolve("local-model-cpu-probe")) { models, wave ->
+            verifyRevocationDuringStartup(models)
             val microphone = PublicRecording(readPublicLocalModelPcm(wave))
             val idle = CountDownLatch(1)
             val states = mutableListOf<LocalImeDictation.State>()
@@ -199,6 +200,38 @@ class LocalImeDictationPlatformTest {
                 }
             }
             exercise(models, wave, Scenario.RELEASED)
+        }
+    }
+
+    private fun verifyRevocationDuringStartup(models: LocalModels) {
+        val idle = CountDownLatch(1)
+        var valid = true
+        var reads = 0
+        var closes = 0
+        var commits = 0
+        val states = mutableListOf<LocalImeDictation.State>()
+        val microphone = object : DictationMicrophone {
+            override fun start() = onMain { valid = false }
+            override fun read(samples: ShortArray, offset: Int, maximum: Int): Int {
+                reads++
+                return -1
+            }
+            override fun close() { closes++ }
+        }
+        val dictation = LocalImeDictation(app, models, main, { state, _ -> states.add(state) }, { microphone })
+        models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
+            try {
+                onMain { dictation.begin({ valid }) { commits++; true } }
+                assertTrue(idle.await(15, TimeUnit.SECONDS))
+                onMain {
+                    valid = true
+                    dictation.release()
+                    assertEquals(listOf(LocalImeDictation.State.PREPARING, LocalImeDictation.State.IDLE), states)
+                    assertEquals(0, commits)
+                }
+                assertEquals(1, closes)
+                assertEquals(0, reads)
+            } finally { onMain { dictation.cancel() } }
         }
     }
 

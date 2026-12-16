@@ -17,7 +17,10 @@ class DictationCaptureTest {
             if (it == 2) now = 30_000L
             if (it == 8) hold.release()
         }
-        val result = DictationCapture { microphone }.record(hold, { started = it }) { true }
+        val result = DictationCapture { microphone }.record(hold, {
+            started = it
+            true
+        }) { true }
         assertEquals(2_000L, started)
         (result as DictationCaptureResult.Audio).close()
         assertTrue(microphone.buffer.all { it == 0.toShort() })
@@ -96,6 +99,49 @@ class DictationCaptureTest {
         assertSame(DictationCaptureResult.NoSpeech, result)
         assertTrue(microphone.closed)
         assertFalse(microphone.started)
+    }
+
+    @Test fun `microphone startup cannot revive an expired preparation or a revoked hold`() {
+        var now = 0L
+        var allowed = true
+        fun checkStart(expected: DictationCaptureResult, stop: (DictationHold) -> Unit) {
+            now = 0L
+            allowed = true
+            val hold = DictationHold { now }
+            var closes = 0
+            val microphone = object : DictationMicrophone {
+                override fun start() = stop(hold)
+                override fun read(samples: ShortArray, offset: Int, maximum: Int): Int =
+                    throw AssertionError("Unexpected microphone read")
+                override fun close() { closes++ }
+            }
+            val result = DictationCapture { microphone }.record(hold, {
+                throw AssertionError("Unexpected recording start")
+            }) { allowed }
+            assertSame(expected, result)
+            assertEquals(1, closes)
+        }
+        checkStart(DictationCaptureResult.NoSpeech) { it.release() }
+        checkStart(DictationCaptureResult.Cancelled) { it.cancel() }
+        checkStart(DictationCaptureResult.Cancelled) { allowed = false }
+        checkStart(DictationCaptureResult.TimedOut) { now = 30_000L }
+    }
+
+    @Test fun `release while closing cannot revive a rejected recording`() {
+        val hold = DictationHold { 0 }
+        var allowed = true
+        val pcm = LabeledPcm(800) { if (it == 8) allowed = false }
+        val microphone = object : DictationMicrophone by pcm {
+            override fun close() {
+                pcm.close()
+                hold.release()
+                allowed = true
+            }
+        }
+        val result = DictationCapture { microphone }.record(hold) { allowed }
+        assertSame(DictationCaptureResult.Cancelled, result)
+        assertTrue(pcm.closed)
+        assertTrue(pcm.buffer.all { it == 0.toShort() })
     }
 
     @Test fun `digital padding is trimmed in place without changing faint samples or pauses`() {

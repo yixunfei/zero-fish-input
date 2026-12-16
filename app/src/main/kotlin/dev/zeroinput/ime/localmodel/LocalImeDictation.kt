@@ -108,7 +108,10 @@ internal class LocalImeDictation(
 
     private fun captureAndTranscribe(token: Long, hold: DictationHold, task: LocalModelExecutor.Task,
         lease: LocalModelStore.Lease, warmup: SenseVoiceWarmup): Outcome {
-        val capture = DictationCapture(openMicrophone).record(hold, started = { time ->
+        val capture = DictationCapture(openMicrophone).record(hold, confirmStart = { time ->
+            if (!checkRecording(token, task, released = false) || task.cancelled || hold.stopped() != null) {
+                return@record false
+            }
             warmup.start(lease.files, task)
             main.post {
                 val recording = current?.takeIf { it.token == token } ?: return@post

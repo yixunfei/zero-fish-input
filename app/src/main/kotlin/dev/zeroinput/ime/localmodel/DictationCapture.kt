@@ -10,7 +10,12 @@ internal class DictationHold(private val clock: () -> Long) {
     private val end = AtomicReference<End>()
     private val changed = CountDownLatch(1)
 
-    fun recordingStarted(): Long = clock().also { deadline = it + MAX_RECORDING_MS }
+    fun recordingStarted(): Long? {
+        val now = clock()
+        if (now >= deadline || end.get() != null) return null
+        deadline = now + MAX_RECORDING_MS
+        return now
+    }
 
     fun release() {
         if (end.compareAndSet(null, if (clock() < deadline) End.RELEASED else End.TIMED_OUT)) changed.countDown()
@@ -47,7 +52,8 @@ internal sealed interface DictationCaptureResult {
 
 /** Called on a dedicated worker. Only a normal release transfers ownership of the PCM buffer. */
 internal class DictationCapture(private val open: () -> DictationMicrophone?) {
-    fun record(hold: DictationHold, started: (Long) -> Unit = {}, allowed: () -> Boolean): DictationCaptureResult {
+    fun record(hold: DictationHold, confirmStart: (Long) -> Boolean = { true },
+        allowed: () -> Boolean): DictationCaptureResult {
         if (!allowed()) return DictationCaptureResult.Cancelled
         if (hold.stopped() != null) return resultWithoutAudio(hold)
         val samples = ShortArray(DICTATION_SAMPLE_RATE * (MAX_RECORDING_MS / 1_000).toInt())
@@ -59,8 +65,12 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
                 if (!allowed()) return DictationCaptureResult.Cancelled
                 if (hold.stopped() != null) return resultWithoutAudio(hold)
                 source.start()
-                started(hold.recordingStarted())
-                while (size < samples.size && hold.stopped() == null && allowed()) {
+                // Platform startup can outlive the gesture, its authorization or the preparation deadline.
+                if (!allowed()) return DictationCaptureResult.Cancelled
+                val start = hold.recordingStarted() ?: return resultWithoutAudio(hold)
+                if (!confirmStart(start)) return DictationCaptureResult.Cancelled
+                while (size < samples.size && hold.stopped() == null) {
+                    if (!allowed()) return DictationCaptureResult.Cancelled
                     val wanted = minOf(SAMPLES_PER_READ, samples.size - size)
                     val count = source.read(samples, size, wanted)
                     if (count !in 0..wanted) return DictationCaptureResult.Unavailable
@@ -76,6 +86,7 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
             if (size == samples.size) return DictationCaptureResult.TimedOut
             if (hold.stopped() != DictationHold.End.RELEASED) return resultWithoutAudio(hold)
             val retained = prepareClip(samples, size) ?: return DictationCaptureResult.NoSpeech
+            if (!allowed() || hold.stopped() != DictationHold.End.RELEASED) return DictationCaptureResult.Cancelled
             transferred = true
             return DictationCaptureResult.Audio(samples, retained)
         } catch (_: InterruptedException) {
