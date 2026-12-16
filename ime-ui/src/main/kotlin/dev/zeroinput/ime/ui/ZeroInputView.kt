@@ -698,7 +698,7 @@ class ZeroInputView @JvmOverloads constructor(
         readings.cancelPendingInputEvents()
         if (commitRecovery.hasPendingEdit) commitRecovery.cancelPendingInputEvents()
         if (mode == PanelMode.EMOJI) emoji.cancelPendingGestures()
-        if (isHandwritingOpen) handwriting.cancelPendingGestures()
+        if (isHandwritingOpen) handwriting.cancelPendingInputEvents()
         if (isShapeLookupOpen) shapeLookup.cancelPendingInputEvents()
     }
 

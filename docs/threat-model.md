@@ -993,8 +993,12 @@ shows an unavailable state and cannot insert an old candidate into a new editor.
 An unfinished stroke consumes a panel Delete before it can reach the editor.
 Cancelling pending input or lifting the writing pointer with Android's
 cancellation flag discards its unfinished points before recognition.
-Interrupted selections cannot clear newer handwriting or forward Space or Enter
-to a replacement editor. Uncertain writes cannot be retried from the old row.
+Window focus loss cancels queued presses and unfinished strokes. During a
+button action, synchronous callbacks cannot trigger another panel button.
+Interrupted selections cannot clear newer handwriting or forward Space or
+Enter. An accepted or uncertain write retires the original row even if the
+gesture was cancelled during dispatch. Only a definite rejection on the
+same editor permits a fresh attempt with those strokes.
 See [ADR 0016](adr/0016-offline-chinese-handwriting.md).
 
 The default-off short-word scorer adds at most 16 transient Chinese characters

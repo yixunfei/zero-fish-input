@@ -50,6 +50,8 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         addView(failureAction, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
     }
     private var candidates: List<String> = emptyList()
+    private var rowRevision = 0L
+    private var dispatchingButton = false
     var revision = 0L
         private set
     private var fullScreen = false
@@ -107,7 +109,12 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         minWidth = 0
         minimumWidth = 0
         setPadding(0, 0, 0, 0)
-        setOnClickListener { action() }
+        setOnClickListener {
+            // An editor callback can synchronously activate another control on this panel.
+            if (dispatchingButton) return@setOnClickListener
+            dispatchingButton = true
+            try { action() } finally { dispatchingButton = false }
+        }
     }
 
     private fun selectOrEdit(action: KeyboardAction) {
@@ -120,9 +127,11 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     private fun select(value: String, followUp: KeyboardAction? = null) {
         if (!containsCandidate(value)) return
         val ticket = revision
+        val row = rowRevision
         val result = onCandidateSelected(value)
-        // A synchronous editor callback can replace the whole panel, even with the same glyph.
-        if (revision != ticket || result == CommitTextResult.REJECTED) return
+        // Cancellation stops the suffix, but a delivered or uncertain character must still
+        // retire. A replacement row belongs to a different selection, even for the same glyph.
+        if (rowRevision != row || result == CommitTextResult.REJECTED) return
         // Clearing publishes one empty stroke update. Any further change retires the suffix.
         canvas.clear()
         if (result == CommitTextResult.ACCEPTED && followUp != null && revision == ticket + 1) {
@@ -130,14 +139,19 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         }
     }
 
-    fun cancelPendingGestures() {
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelPendingInputEvents()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
         revision++
-        cancelPendingInputEvents()
     }
 
     private fun retireCandidates() {
         // Pen down retires the old controls without cancelling the stroke that just started.
-        revision++
+        rowRevision = ++revision
         candidateScroll.cancelPendingInputEvents()
         failureRow.cancelPendingInputEvents()
         editControls.cancelPendingInputEvents()

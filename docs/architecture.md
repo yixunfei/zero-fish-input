@@ -269,14 +269,17 @@ Handwriting is a separate single-character panel. `ime-ui` owns bounded touch
 strokes, `app/handwriting` owns debouncing and editor-generation cancellation,
 and `model-scoring` owns verified public assets, aspect-preserving stroke features,
 Tegaki/Zinnia sparse scoring, rasterization, ONNX inference and Han-only fusion.
-The app checks the originating view, candidate revision, session and input
-connection before and after dispatch. The panel keeps the strokes on rejection,
-clears the original character on accepted or uncertain delivery, and forwards
-Space or Enter only after acceptance with no intervening change. Replacing the
-candidate row retires its buttons even when the same glyph appears again.
+The service checks the originating view, candidate revision,
+session and input connection before and after dispatch. The panel blocks
+reentrant button actions. It tracks the candidate row separately from cancelled
+gestures, so an interruption can suppress Space or Enter while still retiring
+an accepted or uncertain character. An explicit refusal in the same editor
+keeps the strokes for a fresh selection. Replacing the row retires its buttons
+even when the same glyph appears again.
 The panel cancels pending control presses separately when a stroke starts.
 Cancelling the writing pointer or the whole gesture retires the unfinished
-stroke and restores only completed strokes. A late lift cannot finish it.
+stroke and restores only completed strokes. Losing window focus cancels
+pending presses and the writing gesture. A late lift cannot finish it.
 The canvas takes the writing pointer's batched samples in order on moves
 and on a valid lift. At 512 points it removes 128 nonadjacent interior
 samples, favoring dense, nearly straight runs. Both endpoints survive.

@@ -1368,8 +1368,8 @@ class ZeroInputService : InputMethodService() {
         val revision = view.handwritingRevision
         val session = activeSession ?: return CommitTextResult.REJECTED
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return CommitTextResult.REJECTED
-        fun current() = inputViewActive && inputView === view && isSessionActive(session, connection) &&
-            view.handwritingRevision == revision && view.containsHandwritingCandidate(value)
+        fun bound() = inputViewActive && inputView === view && isSessionActive(session, connection)
+        fun current() = bound() && view.handwritingRevision == revision && view.containsHandwritingCandidate(value)
         syncSessionPrivacy()
         if (!current()) return CommitTextResult.REJECTED
         handwritingCoordinator?.invalidate()
@@ -1379,7 +1379,11 @@ class ZeroInputService : InputMethodService() {
         session.controller.reset()
         if (!current()) return CommitTextResult.REJECTED
         val result = editorConnection?.commitPanelTextResult(value) ?: return CommitTextResult.REJECTED
-        if (!current()) return CommitTextResult.UNKNOWN
+        if (!current()) {
+            // Cancelling a gesture cannot turn an explicit refusal into a possible write.
+            // The panel separately checks that the original row still owns the strokes.
+            return if (result == CommitTextResult.REJECTED && bound()) result else CommitTextResult.UNKNOWN
+        }
         if (result != CommitTextResult.ACCEPTED) {
             val message = if (result == CommitTextResult.UNKNOWN) dev.zeroinput.ime.ui.R.string.direct_commit_uncertain
                 else dev.zeroinput.ime.ui.R.string.direct_commit_rejected

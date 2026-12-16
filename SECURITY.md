@@ -170,7 +170,10 @@ and complete Emoji data/artwork is bundled. No input trace or handwriting is
 stored, learned or transmitted. Worker results and code replay are revoked on
 session, interaction, privacy and data-clear transitions. Losing keyboard focus,
 system cancellation and view detachment also stop pending glide input, including
-letters queued after a choice. Background revocation does not manipulate UI.
+letters queued after a choice. Handwriting drops unfinished strokes and queued
+presses on focus loss. Interrupted selections cannot send a trailing Space or
+Enter or replay a character whose delivery is uncertain. Background revocation
+does not manipulate UI.
 Floating/one-hand keyboard uses only the IME window,
 with touches limited to its visible surface, and adds no overlay permission.
 Public emoji variants do not grant access to personal favorites/history. Explicit

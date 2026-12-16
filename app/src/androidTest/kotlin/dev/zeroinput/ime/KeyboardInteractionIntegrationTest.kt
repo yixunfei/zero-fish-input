@@ -46,6 +46,56 @@ class KeyboardInteractionIntegrationTest {
 
     private enum class Interruption { REJECT, RESTART, UNKNOWN }
 
+    @Suppress("DEPRECATION") // Bind an editor that interrupts the IME synchronously during commitText.
+    @Test fun interruptedHandwritingOnlyKeepsAnExplicitlyRefusedCharacterForRetry() = withEditor(ordinary = true) {
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            var attempts = 0
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    assertTrue("Unexpected follow-up edit", text.toString() == "十")
+                    attempts++
+                    panel.cancelPendingInputEvents()
+                    if (attempts == 3) error("Uncertain delivery")
+                    return attempts != 1
+                }
+            }
+            try {
+                ime.restartInput(editor, info)
+                assertSame(editor, service.currentInputConnection)
+                fun button(label: Int) = views(panel).first { it.contentDescription == panel.context.getString(label) }
+                button(UiR.string.handwriting_open).performClick()
+                assertTrue(panel.isHandwritingOpen)
+                val canvas = button(UiR.string.handwriting_canvas)
+                canvas.layout(0, 0, 400, 200)
+                fun write() {
+                    val now = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(now, now, action, 80f, 60f, 0)
+                        try { assertTrue(canvas.dispatchTouchEvent(event)) } finally { event.recycle() }
+                    }
+                    panel.renderHandwritingCandidates(listOf("十"))
+                }
+                write()
+                button(UiR.string.handwriting_enter).performClick()
+                assertEquals(1, attempts)
+                assertTrue("An explicit refusal lost the character", panel.containsHandwritingCandidate("十"))
+                button(UiR.string.handwriting_space).performClick()
+                assertEquals(2, attempts)
+                assertFalse(panel.containsHandwritingCandidate("十"))
+                write()
+                button(UiR.string.handwriting_enter).performClick()
+                assertEquals(3, attempts)
+                assertFalse(panel.containsHandwritingCandidate("十"))
+            } finally { ime.restartInput(original, info) }
+        }
+    }
+
     @Test fun reopeningTheKeyboardDoesNotReplayTheEditorsOriginalSentenceHint() = withEnglishEditor { service, info, _ ->
         service.onFinishInputView(false)
         service.onStartInputView(info, false)

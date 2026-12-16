@@ -79,6 +79,19 @@ class HandwritingCanvasTest {
         assertEquals(2, sizes.last())
     }
 
+    @Test fun losingFocusDiscardsOnlyTheUnfinishedStrokeAndIgnoresItsLateLift() = withCanvas { panel, canvas ->
+        val sizes = mutableListOf<Int>()
+        panel.onHandwritingStrokesChanged = { sizes += it.size }
+        drawStroke(canvas)
+        touch(canvas, MotionEvent.ACTION_DOWN, 100f, 50f)
+        panel.dispatchWindowFocusChanged(false)
+        panel.dispatchWindowFocusChanged(true)
+        touch(canvas, MotionEvent.ACTION_UP, 200f, 100f)
+        assertEquals(listOf(0, 1, 0, 1), sizes)
+        drawStroke(canvas)
+        assertEquals(2, sizes.last())
+    }
+
     @Test fun editorRestartCannotRestoreAnInterruptedStrokeOrItsCandidate() = withCanvas { panel, canvas ->
         var selections = 0
         panel.onHandwritingCandidateSelected = { selections++; CommitTextResult.ACCEPTED }
@@ -323,6 +336,85 @@ class HandwritingCanvasTest {
             assertEquals(0, edits)
         }
         assertEquals(2, selections)
+    }
+
+    @Test fun candidateAndEditButtonsCannotReenterTheSameSelection() = withCanvas { panel, canvas ->
+        val edits = mutableListOf<KeyboardAction>()
+        var selections = 0
+        panel.onKeyboardAction = { edits += it }
+        panel.onHandwritingCandidateSelected = {
+            if (++selections == 1) {
+                candidate(panel).performClick()
+                control(panel, UiR.string.handwriting_enter).performClick()
+                control(panel, UiR.string.handwriting_delete).performClick()
+            }
+            CommitTextResult.ACCEPTED
+        }
+        drawStroke(canvas)
+        panel.renderHandwritingCandidates(listOf("十"))
+        control(panel, UiR.string.handwriting_space).performClick()
+        assertEquals(1, selections)
+        assertEquals(listOf(KeyboardAction.Space), edits)
+        assertFalse(panel.containsHandwritingCandidate("十"))
+        control(panel, UiR.string.handwriting_delete).performClick()
+        assertEquals(listOf(KeyboardAction.Space, KeyboardAction.Backspace), edits)
+    }
+
+    @Test fun cancelledSelectionRetiresUncertainDeliveryButAllowsExplicitRetryAfterRejection() =
+        withCanvas { panel, canvas ->
+            var selections = 0
+            panel.onKeyboardAction = { error("Cancelled selection sent an edit") }
+            panel.onHandwritingCandidateSelected = {
+                panel.cancelPendingGestures()
+                if (++selections == 1) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
+            }
+            drawStroke(canvas)
+            panel.renderHandwritingCandidates(listOf("十"))
+            val item = candidate(panel)
+            control(panel, UiR.string.handwriting_enter).performClick()
+            assertTrue(panel.containsHandwritingCandidate("十"))
+            item.performClick()
+            assertFalse(panel.containsHandwritingCandidate("十"))
+            item.performClick()
+            assertEquals(2, selections)
+        }
+
+    @Test fun interruptedAcceptedCharacterCannotSendASuffixOrBeSubmittedAgain() = withCanvas { panel, canvas ->
+        var edits = 0
+        var selections = 0
+        panel.onKeyboardAction = { edits++ }
+        for (key in listOf(UiR.string.handwriting_enter, UiR.string.handwriting_space)) {
+            drawStroke(canvas)
+            panel.renderHandwritingCandidates(listOf("十"))
+            val item = candidate(panel)
+            panel.onHandwritingCandidateSelected = {
+                selections++
+                if (key == UiR.string.handwriting_enter) panel.cancelPendingInputEvents()
+                else {
+                    panel.dispatchWindowFocusChanged(false)
+                    panel.dispatchWindowFocusChanged(true)
+                }
+                CommitTextResult.ACCEPTED
+            }
+            control(panel, key).performClick()
+            assertFalse(panel.containsHandwritingCandidate("十"))
+            item.performClick()
+        }
+        assertEquals(2, selections)
+        assertEquals(0, edits)
+    }
+
+    @Test fun focusLossCancelsAPostedDelete() {
+        var edits = 0
+        withCanvas(afterIdle = { assertEquals(0, edits) }) { panel, _ ->
+            panel.onKeyboardAction = { edits++ }
+            remeasure(panel)
+            val delete = control(panel, UiR.string.handwriting_delete)
+            touch(delete, MotionEvent.ACTION_DOWN, 16f, 16f)
+            touch(delete, MotionEvent.ACTION_UP, 16f, 16f)
+            panel.dispatchWindowFocusChanged(false)
+            panel.dispatchWindowFocusChanged(true)
+        }
     }
 
     @Test fun closedPanelCannotDeleteOrSubmitThroughOldControls() = withCanvas { panel, _ ->
