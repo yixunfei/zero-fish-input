@@ -16,7 +16,7 @@ class SecurePasteReturnTest {
     fun cancelTypingEditorSwitchSettingsAndDeletionRevokeTheReturnedPaste() {
         assumeTrue(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("clipboardTestPin") == "2468")
         for (case in listOf("cancel", "typing", "editor", "settings", "deletion",
-            "timeout", "queuedTyping", "queuedHide", "queuedScreenOff")) withFixture { activity, id ->
+            "timeout", "queuedTyping", "queuedHide", "queuedPanel", "queuedSettings", "queuedScreenOff")) withFixture { activity, id ->
             val graph = (Device.context.applicationContext as ZeroInputApplication).graph
             val description = Device.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_open)
             Device.await { Device.roots().any { findDescription(it, description) != null } }
@@ -51,7 +51,8 @@ class SecurePasteReturnTest {
                     }
                     "settings" -> Device.onMain { graph.settings.hapticFeedbackEnabled = !haptics }
                     "deletion" -> { graph.secureClipboard.remove(id, grant()); Device.click(confirm) }
-                    "queuedTyping", "queuedHide", "queuedScreenOff" -> revokeBlockedPaste(activity, confirm, case)
+                    "queuedTyping", "queuedHide", "queuedPanel", "queuedSettings", "queuedScreenOff" ->
+                        revokeBlockedPaste(activity, confirm, case)
                     "timeout" -> android.os.SystemClock.sleep(31_000L)
                 }
                 Device.await("A revoked operation must remove the paste confirmation") { Device.findText(confirm) == null }
@@ -89,6 +90,16 @@ class SecurePasteReturnTest {
             Device.await { Device.findText(confirm) == null }
             when (action) {
                 "queuedTyping" -> Device.onMain { activity.editor.append("public typed") }
+                "queuedPanel" -> {
+                    val back = Device.context.getString(dev.zeroinput.ime.ui.R.string.keyboard_return)
+                    val button = checkNotNull(Device.roots().firstNotNullOfOrNull { findDescription(it, back) })
+                    assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    Device.await { Device.roots().none { findDescription(it, back) != null } }
+                }
+                "queuedSettings" -> Device.onMain {
+                    val settings = (Device.context.applicationContext as ZeroInputApplication).graph.settings
+                    settings.hapticFeedbackEnabled = !settings.hapticFeedbackEnabled
+                }
                 "queuedHide" -> Device.onMain {
                     activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                         .hideSoftInputFromWindow(activity.editor.windowToken, 0)

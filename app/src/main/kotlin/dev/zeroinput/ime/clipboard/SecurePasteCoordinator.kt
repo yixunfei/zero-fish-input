@@ -118,8 +118,11 @@ internal class SecurePasteCoordinator(
         listeners.forEach { listener -> recoverable(listener) }
     }
 
-    private fun allowed(consent: SecurePasteConsent): Boolean = settings.secureClipboardEnabled &&
-        consent.generation == vault.captureGeneration() && selectedIme()
+    private fun allowed(consent: SecurePasteConsent): Boolean = allowsPaste(consent.generation)
+
+    /** Confirmation removes the default-IME observer, so delivery must recheck the selection. */
+    fun allowsPaste(generation: Long): Boolean = settings.secureClipboardEnabled &&
+        generation == vault.captureGeneration() && selectedIme()
 
     private fun selectedIme(): Boolean = try {
         ComponentName.unflattenFromString(Settings.Secure.getString(context.contentResolver,

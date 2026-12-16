@@ -777,6 +777,13 @@ connection and interaction sequence. The unused grant expires within 30 seconds;
 settings/default-IME changes cancel it. Leaving or editing after return binding
 also cancels. Programmatic panel resets and background engine adoption do not
 count as new user confirmation, and never cause a paste. See ADR 0012.
+`KeyboardSecurePaste` owns the confirmed request through editor reset and
+commit. The worker resolves the original connection through its session token.
+Cancellation drops the queued text and the one-shot delivery callback, including
+its view references. Delivery checks the active panel, interaction, editor,
+device lock, selected IME and vault generation before reset, before writing
+and before showing feedback or closing the panel. A replaced request cannot
+clear its successor.
 The keyboard clipboard panel owns its buttons for one visible rendering. Hiding
 or rebuilding it cancels pending clicks and removes listeners. The management
 view retires the previous metadata rows synchronously before displaying a new

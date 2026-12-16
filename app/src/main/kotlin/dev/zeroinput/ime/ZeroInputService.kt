@@ -300,8 +300,9 @@ class ZeroInputService : InputMethodService() {
         configuredLanguagePackKey = graph.settings.lastLanguagePackKey
         configuredModelRanking = graph.settings.experimentalModelRanking
     }
-    @Volatile
-    private var secureClipboardRequest: SecureClipboardRequest? = null
+    private val keyboardPaste by lazy {
+        dev.zeroinput.ime.clipboard.KeyboardSecurePaste(secureClipboardExecutor, { mainHandler.post(it) }, graph.secureClipboard)
+    }
     private var pasteConsentObserver: AutoCloseable? = null
     /**
      * Invalidates asynchronous writes when the active privacy/session
@@ -421,6 +422,7 @@ class ZeroInputService : InputMethodService() {
         // Revoke queued work before posting UI reconciliation; settings can also
         // change while an authentication activity owns the foreground.
         val token = activeSession?.token
+        keyboardPaste.cancel()
         val previousPrivacy = configuredPrivacy
         clipboardCopy.cancel()
         privateDraft.invalidate()
@@ -473,6 +475,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        keyboardPaste.cancel()
         sentenceCase.cancel()
         hardwareKeys.cancel()
         glideInput?.invalidate()
@@ -683,6 +686,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelSecureClipboardRequest()
         cancelLocalDictation()
         clipboardGuide.close()
         editorConnection?.cancelPendingEditorWork()
@@ -705,7 +709,6 @@ class ZeroInputService : InputMethodService() {
         aiDraft.close()
         deviceAgentDraft.close()
         inputView?.setAiDeviceAgentMode(false)
-        cancelSecureClipboardRequest()
         clipboardCopy.leaveEditor()
         inputView?.renderCopyConfirmation(null)
         invalidateAiRequest()
@@ -2001,43 +2004,39 @@ class ZeroInputService : InputMethodService() {
         } }
 
     private fun confirmSecurePaste() {
-        syncSessionPrivacy()
-        val session = activeSession ?: return
-        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return
+        val view = inputView ?: return
+        val session = boundDraftSession(view) ?: return
         val identity = pasteEditorIdentity() ?: return
-        if (!inputViewActive || session.controller.state.privacy.isSensitive) { cancelPasteConsent(); return }
+        val interaction = interactionSequence
+        fun target() = view.isSecureClipboardOpen && boundDraftSession(view) === session &&
+            !session.controller.state.privacy.isSensitive && pasteEditorIdentity() == identity
+        syncSessionPrivacy()
+        if (activeSession !== session || interactionSequence != interaction) return
+        if (!target() || !isDeviceUnlocked()) { cancelPasteConsent(); return }
         val consent = graph.securePaste.confirm(session.token, identity) ?: return
-        val grant = consent.grant
-        val id = consent.id
         val generation = consent.generation
+        if (!target() || interactionSequence != interaction) return
         registerInteraction()
-        val request = SecureClipboardRequest(id, session, connection, interactionSequence)
-        secureClipboardRequest = request
-        try {
-            request.task = secureClipboardExecutor.submit {
-                if (secureClipboardRequest !== request || !isSessionActive(session, connection) ||
-                    !graph.settings.secureClipboardEnabled || generation != graph.secureClipboard.captureGeneration()) return@submit
-                val result = runCatching {
-                    graph.secureClipboard.read(id, grant, generation) {
-                        secureClipboardRequest === request && isSessionActive(session, connection)
-                    }
-                }
-                mainHandler.post {
-                    if (secureClipboardRequest !== request) return@post
-                    secureClipboardRequest = null
-                    if (!isSessionActive(session, connection) || interactionSequence != request.interaction ||
-                        !graph.settings.secureClipboardEnabled || generation != graph.secureClipboard.captureGeneration()) return@post
-                    val value = result.getOrNull()
-                    if (value == null) Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
-                    else {
-                        session.controller.reset()
-                        if (!isSessionActive(session, connection)) return@post
-                        if (editorConnection?.commitPanelText(value) == true) inputView?.returnToKeyboard()
-                        else Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) { clearSecureClipboardRequest(request) }
+        val token = session.token
+        fun canDeliver() = interactionSequence == interaction + 1 && target()
+        if (!canDeliver()) return
+        keyboardPaste.start(consent,
+            isBound = { pasteBindingActive(token, generation) },
+            canDeliver = ::canDeliver,
+            reset = session.controller::reset,
+            commit = { editorConnection?.commitPanelText(it) == true },
+            finish = { accepted ->
+                if (accepted) view.returnToKeyboard()
+                else Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+
+    // The session owns its original connection. The worker needs only the token, even across a blocked read.
+    private fun pasteBindingActive(token: Long, generation: Long): Boolean {
+        val session = activeSession?.takeIf { it.token == token } ?: return false
+        val connection = session.connectionBinding.connection ?: return false
+        return isSessionActive(session, connection) && isDeviceUnlocked() && graph.securePaste.allowsPaste(generation)
     }
 
     private fun cancelPasteConsent() {
@@ -2457,9 +2456,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun cancelSecureClipboardRequest() {
         selectionReader.cancel()
-        secureClipboardRequest?.task?.cancel(true)
-        BoundedExecutors.purge(secureClipboardExecutor)
-        secureClipboardRequest = null
+        keyboardPaste.cancel()
     }
 
     private fun modelRankingAllowed(): Boolean = inputViewActive && configuredModelRanking &&
@@ -2472,26 +2469,8 @@ class ZeroInputService : InputMethodService() {
         modelRanking.refresh(inputView?.modelRankingSurfaceAvailable == true)
     }
 
-    private fun clearSecureClipboardRequest(request: SecureClipboardRequest) {
-        if (secureClipboardRequest === request) {
-            request.task?.cancel(true)
-            BoundedExecutors.purge(secureClipboardExecutor)
-            secureClipboardRequest = null
-        }
-    }
-
     private fun isSessionActive(session: InputSession, connection: InputConnection): Boolean =
         activeSession === session && session.token == sessionSequence &&
             session.connectionBinding.connection === connection &&
             currentInputConnection === connection
-
-    private data class SecureClipboardRequest(
-        val id: String,
-        val session: InputSession,
-        val connection: InputConnection,
-        val interaction: Long,
-    ) {
-        @Volatile
-        var task: Future<*>? = null
-    }
 }

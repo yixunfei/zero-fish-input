@@ -21,6 +21,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class SecurePasteCoordinatorTest {
+    @Test fun confirmedPasteStillRequiresTheSelectedImeAnEnabledVaultAndTheSameGeneration() {
+        val app = RuntimeEnvironment.getApplication()
+        val settings = SettingsRepository(app).apply { secureClipboardEnabled = true }
+        val vault = SecureClipboardVault(Store(), Store())
+        val generation = vault.captureGeneration()
+        val inputMethod = ComponentName(app, ZeroInputService::class.java).flattenToString()
+        fun select(value: String) = Settings.Secure.putString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, value)
+        SecurePasteCoordinator(app, settings, vault).use { coordinator ->
+            select(inputMethod)
+            assertTrue(coordinator.allowsPaste(generation))
+            select("dev.example.fixture/.OtherKeyboard")
+            assertFalse(coordinator.allowsPaste(generation))
+            select(inputMethod)
+            settings.secureClipboardEnabled = false
+            assertFalse(coordinator.allowsPaste(generation))
+            settings.secureClipboardEnabled = true
+            vault.purge()
+            assertFalse(coordinator.allowsPaste(generation))
+        }
+    }
+
     @Test fun purgingPostsRevocationOnMainAndContinuesPastAFailingObserver() {
         val app = RuntimeEnvironment.getApplication()
         val preferences = SettingsRepository(app).apply { secureClipboardEnabled = true }
