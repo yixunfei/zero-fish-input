@@ -263,6 +263,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   allowlisted generated Debug ZIP directories; native caches, delivered APKs
   and application data are outside its scope. Budget overrides remain explicit
   and cannot relabel the fixed 80,000,000-byte target as met.
+  A split for a particular screen density cannot stand in for an unfiltered
+  APK or an ABI-only split. The full/lite Debug script checks the native
+  libraries against the requested ABI in each staged copy. Both copies must
+  pass resource, package and signature checks before either replaces a delivery.
 
 - ADR 0032 treats model tool calls as untrusted requests. Tool identity and
   effects come from the reviewed app catalog, with closed schemas, bounded JSON,

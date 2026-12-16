@@ -10,6 +10,20 @@ WebP artwork remains bundled for offline display. The reduced ONNX runtime remai
 bundled in both; only reviewed public data is optional.
 No native library, script or executable is downloaded. All installed features run offline.
 
+## Compare the two Debug APKs
+
+Run `./tools/package-resource-variants.ps1 -Abi x86_64` from the repository
+root for an x86_64 emulator. For an ARM device, choose `arm64-v8a` or
+`armeabi-v7a` to match its architecture. The script prints both APK paths
+under `build/delivery/full/` and `build/delivery/lite/`. Each has a matching
+`.sha256` file.
+
+The script checks the resources, native architecture, Debug package identity
+and signature of both copies before replacing either delivery. If a build or
+check fails, the previous pair stays in place. Both APKs use the same package
+name, so installing one replaces the other. Use `-ApkPath` with the
+[device test script](../test-input-experience.ps1) to test each copy.
+
 ## Prepare and publish
 
 From the repository root:

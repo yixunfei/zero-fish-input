@@ -78,10 +78,7 @@ evaluation: 24 calibration cases and 94 test cases with disjoint pinyin groups.
 The device test captures only these public candidates, without personalization:
 
 ```powershell
-./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest -PrequireRime=true "-Pandroid.injected.build.abi=x86_64" --no-parallel
-adb -s emulator-5580 install -r -t app/build/intermediates/apk/debug/app-x86_64-debug.apk
-adb -s emulator-5580 install -r -t app/build/intermediates/apk/androidTest/debug/app-debug-androidTest.apk
-adb -s emulator-5580 shell am instrument -w -e class dev.zeroinput.ime.ModelCandidateFixtureTest dev.zeroinput.ime.debug.test/androidx.test.runner.AndroidJUnitRunner
+./tools/test-input-experience.ps1 -Serial emulator-5580 -TestClass dev.zeroinput.ime.ModelCandidateFixtureTest
 adb -s emulator-5580 pull /sdcard/Android/data/dev.zeroinput.ime.debug/files/model-research/rime-candidates.json build/model-evaluation/rime-candidates.json
 python tools/evaluate-rime-model.py
 ```

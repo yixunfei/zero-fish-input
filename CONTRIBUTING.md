@@ -44,6 +44,10 @@ between single-ABI and multi-ABI builds. The device test script follows the
 Gradle listing for each APK separately. Use `-ApkPath` to test a specific
 application build. The instrumentation APK still comes from Gradle.
 
+To compare the [full and lite Debug builds](tools/resources/README.md#compare-the-two-debug-apks),
+run `./tools/package-resource-variants.ps1 -Abi x86_64` for an x86_64 emulator.
+Test the two printed paths separately with `-ApkPath`.
+
 Before running the P0 emulator benchmarks or the offline model interruption
 test, build `:app:assembleDebug` and `:app:assembleDebugAndroidTest` together
 for the emulator ABI. Install the current app split. P0 also needs the

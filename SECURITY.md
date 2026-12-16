@@ -41,6 +41,11 @@ is confined to generated Debug ZIP directories, rejects links and preserves nati
 caches, historical deliveries and application data. See
 [APK size optimization](docs/apk-size-optimization.md).
 
+The [full/lite Debug comparison](tools/resources/README.md#compare-the-two-debug-apks)
+uses the current Gradle listing and checks the exact requested ABI inside
+each APK. Both staged files must pass verification before delivery. This
+local comparison does not sign or publish a production release.
+
 E6 (ADR 0035) limits virtual displays to an explicit private own-content public
 fixture. No screen mirroring, user content, remote transmission, foreign app
 launch or input injection is exposed. Stop/display loss/timeout release the

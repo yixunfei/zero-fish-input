@@ -70,8 +70,9 @@ function Resolve-TestApkArtifact {
     $relative = $listings[0].Substring('listingFile='.Length)
     if ([IO.Path]::IsPathRooted($relative)) { throw 'APK listing must use a relative path.' }
     $metadataPath = [IO.Path]::GetFullPath((Join-Path (Split-Path $locator -Parent) $relative))
-    if (-not $metadataPath.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'APK listing escaped the Gradle build directory.'
+    if (-not $metadataPath.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($metadataPath) -cne 'output-metadata.json') {
+        throw 'Expected the Gradle output listing inside the build directory.'
     }
     $directory = Split-Path $metadataPath -Parent
     if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
@@ -86,14 +87,15 @@ function Resolve-TestApkArtifact {
     if ($metadata.applicationId -cne $applicationId -or $metadata.variantName -cne $Variant) {
         throw 'Unexpected Gradle APK identity.'
     }
-    if ($Variant -eq 'debugAndroidTest' -and ($Abi -ne 'universal' -or
-        @($metadata.elements).Count -ne 1 -or @($metadata.elements[0].filters).Count -ne 0)) {
+    if ($Variant -eq 'debugAndroidTest' -and ($Abi -ne 'universal' -or @($metadata.elements).Count -ne 1)) {
         throw 'Expected one unfiltered instrumentation APK.'
     }
     $matches = @($metadata.elements | Where-Object {
-        $filters = @($_.filters | Where-Object { $_.filterType -eq 'ABI' })
-        if ($Abi -eq 'universal') { $filters.Count -eq 0 }
-        else { $filters.Count -eq 1 -and $filters[0].value -eq $Abi }
+        # A density or language split is not a standalone APK for this target.
+        $filters = $_.filters
+        if ($filters -isnot [array]) { $false }
+        elseif ($Abi -eq 'universal') { $filters.Count -eq 0 }
+        else { $filters.Count -eq 1 -and $filters[0].filterType -ceq 'ABI' -and $filters[0].value -ceq $Abi }
     })
     if ($matches.Count -ne 1) { throw 'Expected exactly one current APK for the requested ABI.' }
     $name = [string]$matches[0].outputFile
@@ -106,4 +108,41 @@ function Resolve-TestApkArtifact {
         throw 'Invalid or missing current APK output.'
     }
     return @{ Path = $path; MetadataPath = $metadataPath; LocatorPath = $locator; Element = $matches[0] }
+}
+
+function New-ResourceApkPair {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryRoot,
+        [Parameter(Mandatory = $true)][ValidateSet('arm64-v8a', 'armeabi-v7a', 'x86_64')][string]$Abi,
+        [Parameter(Mandatory = $true)][scriptblock]$BuildAndVerify
+    )
+
+    $delivery = Join-Path $RepositoryRoot 'build/delivery'
+    $staging = Join-Path $delivery ('.pending-' + [guid]::NewGuid().ToString('N'))
+    $bundles = @('full', 'lite')
+    New-Item -ItemType Directory -Path $staging -ErrorAction Stop | Out-Null
+    try {
+        foreach ($bundle in $bundles) {
+            $path = Join-Path $staging "zeroinput-$bundle-$Abi-debug.apk"
+            & $BuildAndVerify $bundle $path
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText("$path.sha256", "$hash  $([IO.Path]::GetFileName($path))`n")
+        }
+        # A failed second build or check must leave both previous deliveries intact.
+        foreach ($bundle in $bundles) {
+            $destination = Join-Path $delivery $bundle
+            New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
+            $path = Join-Path $staging "zeroinput-$bundle-$Abi-debug.apk"
+            Move-Item -LiteralPath $path, "$path.sha256" -Destination $destination -Force -ErrorAction Stop
+            Write-Output (Join-Path $destination ([IO.Path]::GetFileName($path)))
+        }
+    } finally {
+        foreach ($bundle in $bundles) {
+            $path = Join-Path $staging "zeroinput-$bundle-$Abi-debug.apk"
+            foreach ($file in @($path, "$path.sha256")) {
+                if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file -Force }
+            }
+        }
+        [IO.Directory]::Delete($staging)
+    }
 }

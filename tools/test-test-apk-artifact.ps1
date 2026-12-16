@@ -48,6 +48,20 @@ try {
     $result = Resolve-TestApkArtifact $fixture 'arm64-v8a'
     if ((Get-Content $result.Path -Raw).Trim() -ne 'current') { throw 'Selected stale APK.' }
     Assert-Rejected { Resolve-TestApkArtifact $fixture 'x86_64' }
+    $density = @{ filterType = 'DENSITY'; value = 'xxhdpi' }
+    $densityOnly = @{ filters = @($density); outputFile = 'app.apk' }
+    $mixed = @{ filters = @($element.filters[0], $density); outputFile = 'app.apk' }
+    Write-FixtureMetadata $currentDirectory @($densityOnly, $mixed)
+    Assert-Rejected { Resolve-TestApkArtifact $fixture 'universal' }
+    Assert-Rejected { Resolve-TestApkArtifact $fixture 'arm64-v8a' }
+    Write-FixtureMetadata $currentDirectory @($element, $mixed)
+    $result = Resolve-TestApkArtifact $fixture 'arm64-v8a'
+    if ($result.Element.filters.Count -ne 1) { throw 'Expected only the exact ABI split.' }
+    Copy-Item -LiteralPath $result.MetadataPath -Destination (Join-Path $currentDirectory 'previous.json')
+    Set-Content $locator 'listingFile=../../../apk/debug/previous.json'
+    Assert-Rejected { Resolve-TestApkArtifact $fixture 'arm64-v8a' }
+    Set-Content $locator 'listingFile=../../../apk/debug/output-metadata.json'
+    Write-Output 'PASS: only the Gradle output listing and exact ABI or unfiltered outputs are accepted.'
     Write-FixtureMetadata $currentDirectory @($element, $element)
     Assert-Rejected { Resolve-TestApkArtifact $fixture 'arm64-v8a' }
     $element.outputFile = '../../../../../outside.apk'
@@ -93,6 +107,37 @@ try {
     Remove-Item -LiteralPath (Join-Path $directory 'fixture.apk')
     Assert-Rejected $resolveTest
     Write-Output 'PASS: instrumentation APK follows its own locator and rejects stale, missing or ambiguous outputs.'
+
+    $delivery = Join-Path $fixture 'build/delivery'
+    foreach ($round in @('original', 'failed', 'updated')) {
+        $build = {
+            param($bundle, $path)
+            [IO.File]::WriteAllText($path, "$round-$bundle")
+            if ($round -eq 'failed' -and $bundle -eq 'lite') { throw 'Rejected lite fixture.' }
+        }
+        if ($round -eq 'failed') {
+            try {
+                New-ResourceApkPair $fixture 'x86_64' $build
+                throw 'Expected lite rejection.'
+            } catch {
+                if ($_.Exception.Message -cne 'Rejected lite fixture.') { throw }
+            }
+        } else {
+            $published = @(New-ResourceApkPair $fixture 'x86_64' $build)
+            if ($published.Count -ne 2) { throw 'Expected two delivery paths.' }
+        }
+        $expected = if ($round -eq 'failed') { 'original' } else { $round }
+        foreach ($bundle in @('full', 'lite')) {
+            $name = "zeroinput-$bundle-x86_64-debug.apk"
+            $apk = Join-Path $delivery "$bundle/$name"
+            if ($apk -notin $published) { throw 'Unexpected delivery path.' }
+            if ([IO.File]::ReadAllText($apk) -cne "$expected-$bundle") { throw 'Mixed APK deliveries.' }
+            $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ([IO.File]::ReadAllText("$apk.sha256") -cne "$hash  $name`n") { throw 'Wrong delivery checksum.' }
+        }
+        if (Get-ChildItem -LiteralPath $delivery -Filter '.pending-*' -Force) { throw 'Staging data left behind.' }
+    }
+    Write-Output 'PASS: rejected lite build preserves both previous APKs and checksums; verified replacement succeeds.'
 
     $nativeSentinel = Join-Path $fixture 'engine-rime/build/native-sentinel'
     $deliverySentinel = Join-Path $fixture 'app/build/outputs/test-apk/sentinel'
