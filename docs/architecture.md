@@ -503,6 +503,9 @@ Both caret views check the path of a touch, including up to 32 historical
 samples per event. A larger batch or a path outside the touch slop cancels
 draft tap positioning and disarms pending long-press selection in the
 pinyin header. A second pointer in the same view cancels the gesture.
+Both caret views and candidate cells discard a press on window focus loss,
+pending input cancellation or a cancelled release. Cancelling a pinyin drag
+also brings the original caret back into view without changing the selection.
 See [ADR 0037](adr/0037-isolated-draft-caret.md).
 It uses full pinyin/English and an empty personalization port. Search is limited
 to 64 UTF-16 units. Keys, candidates, paging, language switching and composition

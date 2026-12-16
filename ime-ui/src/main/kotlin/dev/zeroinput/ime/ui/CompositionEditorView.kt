@@ -92,7 +92,7 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
             else -> editable
         }
         val displayChanged = text.toString() != display
-        if (input != snapshot.rawInput || selection != next || editableText != editable || displayChanged) cancelGesture()
+        if (input != snapshot.rawInput || selection != next || editableText != editable || displayChanged) clearGesture()
         if (input != snapshot.rawInput || editableText != editable || displayChanged) {
             setOffsets(snapshot.rawInput, editable, display.length)
         }
@@ -122,10 +122,10 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (selection == null) return false
-        if (event.pointerCount > 1) { cancelGesture(); return true }
+        if (event.pointerCount > 1 || event.isCancelledRelease) { cancelGesture(); return true }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                cancelGesture()
+                clearGesture()
                 touching = true
                 downX = event.x
                 downY = event.y
@@ -148,7 +148,7 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
                 // A final move may be missing. Reusing the same x after auto-scroll would move twice.
                 if (event.x != lastX) updateDrag(event)
                 performClick()
-                cancelGesture()
+                clearGesture()
             }
             MotionEvent.ACTION_CANCEL -> cancelGesture()
         }
@@ -174,7 +174,14 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
         return true
     }
 
-    fun cancelGesture() {
+    private fun cancelGesture() {
+        if (!touching) return
+        clearGesture()
+        // Dragging may have scrolled the actual selection out of view.
+        revealCaret()
+    }
+
+    private fun clearGesture() {
         touching = false
         selecting = false
         heldCharacter = false
@@ -236,7 +243,17 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
         return true
     }
 
-    override fun onDetachedFromWindow() { cancelGesture(); super.onDetachedFromWindow() }
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelGesture()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelGesture()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onDetachedFromWindow() { clearGesture(); super.onDetachedFromWindow() }
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != VISIBLE) cancelGesture()

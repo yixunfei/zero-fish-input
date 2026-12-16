@@ -42,6 +42,27 @@ class CandidateTouchBoundaryTest {
         send(MotionEvent.ACTION_UP, item.width / 2f)
     }
 
+    @Test fun losingWindowFocusRetiresTheOldCandidatePress() = withCandidate { item, send ->
+        send(MotionEvent.ACTION_DOWN, item.width / 2f)
+        item.onWindowFocusChanged(false)
+        item.onWindowFocusChanged(true)
+        send(MotionEvent.ACTION_UP, item.width / 2f)
+    }
+
+    @Test fun oversizedMovementBatchCancelsCandidateEvenIfAllPointsAreInside() = withCandidate { item, send ->
+        val x = item.width / 2f
+        val y = item.height / 2f
+        send(MotionEvent.ACTION_DOWN, x)
+        val now = SystemClock.uptimeMillis()
+        val move = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, x, y, 0)
+        try {
+            repeat(33) { move.addBatch(now + it + 1, x, y, 1f, 1f, 0) }
+            assertEquals(33, move.historySize)
+            item.dispatchTouchEvent(move)
+        } finally { move.recycle() }
+        send(MotionEvent.ACTION_UP, x)
+    }
+
     @Test fun hidingAndRestoringTheCandidateRowCannotResumeItsPress() = withCandidate { item, send ->
         send(MotionEvent.ACTION_DOWN, item.width / 2f)
         val row = item.parent as View

@@ -46,12 +46,7 @@ class CandidateWindowContinuityTest {
             var clicks = 0
             panel.onCandidateSelected = { _, _ -> clicks++ }
             touch(target, MotionEvent.ACTION_DOWN)
-            val time = SystemClock.uptimeMillis()
-            val point = MotionEvent.PointerCoords().apply { x = target.width / 2f; y = target.height / 2f }
-            val pointer = MotionEvent.PointerProperties().apply { id = 0 }
-            val event = MotionEvent.obtain(time, time, MotionEvent.ACTION_UP, 1, arrayOf(pointer), arrayOf(point),
-                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.FLAG_CANCELED)
-            try { target.dispatchTouchEvent(event) } finally { event.recycle() }
+            target.dispatchCancelledLift()
             assertEquals(0, clicks)
         }
     }

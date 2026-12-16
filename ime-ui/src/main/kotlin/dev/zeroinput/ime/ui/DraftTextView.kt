@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import androidx.appcompat.widget.AppCompatTextView
 
@@ -53,6 +54,15 @@ internal class DraftTextView(context: Context) : AppCompatTextView(context) {
             pressed = null
             return false
         }
+        if (event.isCancelledRelease) {
+            pressed = null
+            // Cancel the TextView click as well as the draft's caret request.
+            val cancel = MotionEvent.obtainNoHistory(event)
+            try {
+                cancel.action = MotionEvent.ACTION_CANCEL
+                return super.dispatchTouchEvent(cancel)
+            } finally { cancel.recycle() }
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = if (isEnabled && event.pointerCount == 1) caret else null
@@ -77,6 +87,21 @@ internal class DraftTextView(context: Context) : AppCompatTextView(context) {
             onCaretRequested(KeyboardAction.MoveDraftCaret(offset, request.revision))
         }
         return handled
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        pressed = null
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) pressed = null
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != VISIBLE) pressed = null
     }
 
     override fun onDetachedFromWindow() {

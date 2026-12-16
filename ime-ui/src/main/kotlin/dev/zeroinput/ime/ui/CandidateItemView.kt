@@ -76,6 +76,11 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
         cancelPendingTouch()
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelPendingTouch()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != VISIBLE) cancelPendingTouch()
@@ -162,12 +167,11 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
                 isPressed = true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (holding && !stayedInside(event)) cancelPendingTouch()
+                if (holding && !stayedOnKey(event)) cancelPendingTouch()
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
-                val cancelled = android.os.Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0
-                val click = holding && !cancelled && stayedInside(event)
+                val click = holding && stayedOnKey(event)
                 holding = false
                 isPressed = false
                 if (click) performClick()
@@ -179,15 +183,6 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
                 isPressed = false
                 touchRevision = null
             }
-        }
-        return true
-    }
-
-    private fun stayedInside(event: MotionEvent): Boolean {
-        fun inside(x: Float, y: Float) = x >= 0 && y >= 0 && x < width && y < height
-        if (!inside(event.x, event.y)) return false
-        for (sample in 0 until event.historySize) {
-            if (!inside(event.getHistoricalX(sample), event.getHistoricalY(sample))) return false
         }
         return true
     }

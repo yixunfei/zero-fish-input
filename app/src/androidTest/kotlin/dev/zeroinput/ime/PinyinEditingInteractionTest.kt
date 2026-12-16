@@ -97,6 +97,61 @@ class PinyinEditingInteractionTest {
         }
     }
 
+    @Test fun panelCancellationAndFocusLossDiscardThePendingCaretMove() = withPanel { panel ->
+        onMain {
+            val selections = mutableListOf<CompositionSelection>()
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            panel.renderSession(InputSessionState(snapshot = snapshot()))
+            measure(panel)
+            val editor = editor(panel)
+            for (loseFocus in listOf(false, true)) {
+                touch(editor, MotionEvent.ACTION_DOWN, 1)
+                touch(editor, MotionEvent.ACTION_MOVE, 3)
+                if (loseFocus) {
+                    editor.onWindowFocusChanged(false)
+                    editor.onWindowFocusChanged(true)
+                } else panel.cancelPendingGestures()
+                touch(editor, MotionEvent.ACTION_UP, 4)
+                assertTrue(selections.isEmpty())
+            }
+            touch(editor, MotionEvent.ACTION_DOWN, 2)
+            touch(editor, MotionEvent.ACTION_UP, 2)
+            assertEquals(CompositionSelection(2), selections.single())
+        }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledLiftCannotMoveTheCaretOrExtendTheSelection() = withPanel { panel ->
+        onMain {
+            val selections = mutableListOf<CompositionSelection>()
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            for (range in listOf(CompositionSelection(6), CompositionSelection(1, 3))) {
+                panel.renderSession(InputSessionState(snapshot = snapshot(range = range)))
+                measure(panel)
+                val editor = editor(panel)
+                touch(editor, MotionEvent.ACTION_DOWN, 1)
+                touch(editor, MotionEvent.ACTION_MOVE, 4)
+                editor.dispatchCancelledLift(editor.totalPaddingLeft + editor.layout.getPrimaryHorizontal(4) - editor.scrollX)
+                assertTrue(selections.isEmpty())
+            }
+        }
+    }
+
+    @Test fun cancellingAScrolledPreviewBringsTheOriginalCaretBackIntoView() = withPanel { panel ->
+        onMain {
+            val state = snapshot("chaxun".repeat(8), CompositionSelection(0))
+            panel.renderSession(InputSessionState(snapshot = state))
+            measure(panel)
+            val editor = editor(panel)
+            editor.scrollTo(0, 0)
+            touch(editor, MotionEvent.ACTION_DOWN, 1)
+            repeat(4) { touchAt(editor, MotionEvent.ACTION_MOVE, editor.width.toFloat()) }
+            assertTrue(editor.scrollX > 0)
+            touchAt(editor, MotionEvent.ACTION_CANCEL, editor.width.toFloat())
+            assertEquals(0, editor.scrollX)
+        }
+    }
+
     @Test fun scrollBetweenLastMoveAndReleaseDoesNotMoveTheCaretTwice() = withPanel { panel ->
         onMain {
             val selections = mutableListOf<CompositionSelection>()

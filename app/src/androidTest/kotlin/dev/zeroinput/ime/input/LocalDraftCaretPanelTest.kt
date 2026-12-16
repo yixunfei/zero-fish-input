@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.dispatchCancelledLift
 import dev.zeroinput.ime.ui.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -218,6 +219,33 @@ class LocalDraftCaretPanelTest {
         body.isEnabled = false
         tap(body, 0)
         assertEquals(0, moves)
+        panel.reset()
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledDraftTapsLeaveTheCaretInPlaceAndAllowAFreshTap() = onMain {
+        val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext, R.style.Theme_ZeroInput_InputMethod)
+        val panel = AiWorkbenchPanelView(context)
+        val moves = mutableListOf<KeyboardAction.MoveDraftCaret>()
+        panel.onDraftCaretRequested = { moves += it }
+        panel.renderDraftCaret(DraftCaretUi(2, 10))
+        panel.renderDraft("abcdefgh", InputLanguage.ENGLISH)
+        layout(panel)
+        val body = descendants(panel).filterIsInstance<TextView>().single { it.id == dev.zeroinput.ime.ui.R.id.ai_draft_text }
+        val now = SystemClock.uptimeMillis()
+        touch(body, 0, MotionEvent.ACTION_DOWN, now)
+        body.dispatchCancelledLift(body.totalPaddingLeft + body.layout.getPrimaryHorizontal(0) - body.scrollX,
+            body.totalPaddingTop + body.layout.getLineBottom(0) / 2f - body.scrollY)
+        touch(body, 0, MotionEvent.ACTION_DOWN, now)
+        body.cancelPendingInputEvents()
+        touch(body, 0, MotionEvent.ACTION_UP, now + 20)
+        touch(body, 0, MotionEvent.ACTION_DOWN, now)
+        body.onWindowFocusChanged(false)
+        body.onWindowFocusChanged(true)
+        touch(body, 0, MotionEvent.ACTION_UP, now + 20)
+        assertTrue(moves.isEmpty())
+        tap(body, 4)
+        assertEquals(KeyboardAction.MoveDraftCaret(4, 10), moves.single())
         panel.reset()
     }
 
