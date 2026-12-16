@@ -30,7 +30,7 @@ class KeyboardWindowIntegrationTest {
             shell("ime enable $method"); shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
-            await { host() != null }
+            await(activity.initialKeyboardReady { host() != null })
             onMain {
                 val keyboard = requireNotNull(host()).keyboard
                 views(keyboard).filterIsInstance<android.widget.TextView>()
@@ -76,7 +76,7 @@ class KeyboardWindowIntegrationTest {
             shell("ime enable $method"); shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
-            await { host() != null }
+            await(activity.initialKeyboardReady { host() != null })
             onMain { requireNotNull(host()).selectMode(KeyboardPlacementMode.FLOATING) }
             await { host()?.let { it.height > it.inputBounds().height() + 100 } == true }
             var touches = 0
@@ -158,7 +158,8 @@ class KeyboardWindowIntegrationTest {
             shell("ime enable $method"); shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
-            await { host()?.placement?.mode == KeyboardPlacementMode.FLOATING }
+            val bound = activity.initialKeyboardReady { host() != null }
+            await { bound() && host()?.placement?.mode == KeyboardPlacementMode.FLOATING }
             automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
             await { host()?.let { it.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
                 it.placement.mode == KeyboardPlacementMode.RIGHT_HAND } == true }

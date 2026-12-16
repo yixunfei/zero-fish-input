@@ -43,7 +43,7 @@ class KeyboardEditorIntegrationTest {
                 .putExtra("input_type", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
             ) as InputFixtureActivity
             activity = fixture
-            await { findKey(UiR.string.key_language) != null }
+            awaitInitialKey(fixture, UiR.string.key_language)
             onMain {
                 val language = checkNotNull(findKey(UiR.string.key_language)) as TextView
                 if (language.text.toString() != "En") switched = language.performClick()
@@ -93,7 +93,7 @@ class KeyboardEditorIntegrationTest {
             val fixture = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
             activity = fixture
-            await { findKey(UiR.string.key_language) != null }
+            awaitInitialKey(fixture, UiR.string.key_language)
             onMain {
                 val language = checkNotNull(findKey(UiR.string.key_language)) as TextView
                 if (language.text.toString() != "En") switched = language.performClick()
@@ -131,7 +131,7 @@ class KeyboardEditorIntegrationTest {
             val fixture = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
             activity = fixture
-            await { findKey(UiR.string.key_symbols) != null }
+            awaitInitialKey(fixture, UiR.string.key_symbols)
             onMain { checkNotNull(findKey(UiR.string.key_symbols)).performClick() }
             await { findKey(UiR.string.key_previous_symbols) != null }
 
@@ -167,7 +167,7 @@ class KeyboardEditorIntegrationTest {
             val fixture = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
             activity = fixture
-            await { findKey(UiR.string.key_numbers) != null }
+            awaitInitialKey(fixture, UiR.string.key_numbers)
             onMain { checkNotNull(findKey(UiR.string.key_numbers)).performClick() }
             for ((index, digit) in "1234567890".withIndex()) {
                 onMain { key(panel(), digit.toString()).performClick() }
@@ -203,7 +203,9 @@ class KeyboardEditorIntegrationTest {
             shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
-            await { findKey(UiR.string.key_shift) != null && views(panel()).any { it.isShown && it is TextView && it.text.toString() == "c" } }
+            awaitInitialKey(activity, UiR.string.key_shift) {
+                views(panel()).any { it.isShown && it is TextView && it.text.toString() == "c" }
+            }
             onMain {
                 val language = checkNotNull(findKey(UiR.string.key_language)) as TextView
                 if (language.text.toString() == "En") language.performClick()
@@ -255,7 +257,7 @@ class KeyboardEditorIntegrationTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("input_type", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL)
                 .putExtra("ime_options", EditorInfo.IME_ACTION_DONE)) as InputFixtureActivity
-            await { findKey(UiR.string.key_done) != null }
+            awaitInitialKey(activity, UiR.string.key_done)
             onMain { for (label in listOf("-", "1", ".", "2")) key(panel(), label).performClick() }
             await { activity.editor.text.toString() == "-1.2" }
             onMain { checkNotNull(findKey(UiR.string.key_done)).performClick() }
@@ -303,7 +305,13 @@ class KeyboardEditorIntegrationTest {
         } finally { onMain { activity.finish() } }
     }
 
-    private fun panel() = WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<ZeroInputView>().first { it.isShown }
+    private fun awaitInitialKey(activity: InputFixtureActivity, label: Int, ready: () -> Boolean = { true }) {
+        val bound = activity.initialKeyboardReady { panelOrNull() != null }
+        await { bound() && findKey(label) != null && ready() }
+    }
+
+    private fun panelOrNull() = WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<ZeroInputView>().firstOrNull { it.isShown }
+    private fun panel() = checkNotNull(panelOrNull())
     private fun findKey(label: Int): View? = WindowInspector.getGlobalWindowViews().flatMap(::views)
         .filterIsInstance<ZeroInputView>().filter { it.isShown }.flatMap(::views)
         .firstOrNull { it.isShown && it.contentDescription?.toString() == it.context.getString(label) }
