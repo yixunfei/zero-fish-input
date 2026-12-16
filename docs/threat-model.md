@@ -490,6 +490,11 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   the Activity flag alone does not protect a dialog window. Dialogs and metadata
   views disable state saving, autofill and content capture. Dismissal clears editable
   drafts, and stopping the page dismisses private dialogs. Tests use public fixtures.
+- A delayed tap could open a deletion prompt for a newly bound row. The manager
+  clears old labels and actions before replacing its list and cancels pending
+  clicks when rebinding a delete button. Leaving or rebuilding the keyboard
+  clipboard panel removes its listeners so a retired control cannot confirm
+  another copy or paste. The service still checks the editor and grant separately.
 - AI SSE responses reject non-string content and explicit truncated, filtered or
   tool-call finish reasons even when followed by DONE. Such output is not an
   insertable or persistable completion. Conversation titles do not split UTF-16

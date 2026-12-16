@@ -126,6 +126,29 @@ class ManagementFeedbackTest {
         assertEquals(1, reauthentications)
     }
 
+    @Test fun replacingClipboardEntriesImmediatelyRetiresOldLabelsAndDeleteActions() {
+        val ctx = context("en")
+        val view = SecureClipboardManagerView(ctx)
+        val actions = mutableListOf<String>()
+        view.onDeleteRequested = { actions += it.id }
+        val item = SecureClipboardMetadata("first", "Public label", 4, 0)
+        view.renderEntries(listOf(item))
+        measure(view)
+        val label = descendants(view).filterIsInstance<TextView>().single { it.text == item.label }
+        fun delete() = descendants(view).single { it.contentDescription == ctx.getString(R.string.delete_secure_item) }
+        val old = delete()
+        view.renderEntries(listOf(item.copy(id = "second")))
+        old.performClick()
+        assertTrue(actions.isEmpty())
+        assertTrue(label.text.isEmpty())
+        measure(view)
+        val current = delete()
+        current.performClick()
+        view.renderEntries(emptyList())
+        current.performClick()
+        assertEquals(listOf("second"), actions)
+    }
+
     @Test fun clipboardDatesUseThePageLanguageEvenWhenTheSystemLanguageDiffers() {
         val texts = listOf("en", "zh").map { language ->
             val adapter = SecureClipboardAdapter {}

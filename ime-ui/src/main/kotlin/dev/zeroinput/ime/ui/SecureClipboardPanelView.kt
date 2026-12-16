@@ -1,12 +1,13 @@
 package dev.zeroinput.ime.ui
 
 import android.content.Context
-import androidx.core.view.isNotEmpty
 import android.util.AttributeSet
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.forEach
+import androidx.core.view.isNotEmpty
 import com.google.android.material.button.MaterialButton
 
 data class SecureClipboardItemUi(
@@ -44,15 +45,8 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     private var renderedPasteConfirmation = false
     private var importAvailable = false
     private var renderedImportAvailable = false
-    private val copySelection = MaterialButton(context).apply {
-        setText(R.string.secure_clipboard_copy_selection)
-        isAllCaps = false
-        minHeight = dp(48)
-        isEnabled = false
-        filterTouchesWhenObscured = true
-        layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        setOnClickListener { onCopySelectionRequested() }
-    }
+    private var copyAvailable = false
+    private var copySelection: MaterialButton? = null
 
     private val list = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -62,6 +56,22 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     init {
         isFillViewport = true
         addView(list)
+    }
+
+    internal fun setPanelVisible(visible: Boolean) {
+        val target = if (visible) VISIBLE else GONE
+        if (visibility == target) return
+        visibility = target
+        if (visible) render(enabled, items, failed, loading) else clearActions()
+    }
+
+    private fun clearActions() {
+        if (list.childCount == 0) return
+        // A detached button must never dispatch into the next confirmation or editor.
+        list.cancelPendingInputEvents()
+        list.forEach { if (it.hasOnClickListeners()) it.setOnClickListener(null) }
+        copySelection = null
+        list.removeAllViews()
     }
 
     fun render(enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean = false, loading: Boolean = false) {
@@ -75,7 +85,8 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         this.items = items
         this.failed = failed
         this.loading = loading
-        list.removeAllViews()
+        if (visibility == GONE) return
+        clearActions()
         copyConfirmation?.let {
             renderCopyReview(it)
             return
@@ -86,7 +97,9 @@ class SecureClipboardPanelView @JvmOverloads constructor(
             addCommand(R.string.secure_clipboard_cancel_paste) { onPasteCancelled() }
             return
         }
-        list.addView(copySelection)
+        copySelection = addCommand(R.string.secure_clipboard_copy_selection) {
+            if (copyAvailable) onCopySelectionRequested()
+        }.apply { isEnabled = copyAvailable }
         if (enabled && (failed || loading)) addCommand(R.string.secure_clipboard_open_management) { onManageRequested() }
         else list.addView(manageButton())
         if (enabled && importAvailable) addCommand(R.string.import_title) { onImportRequested() }
@@ -108,7 +121,15 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         render(enabled, items, failed, loading)
     }
 
-    fun renderCopyAvailable(available: Boolean) { copySelection.isEnabled = available }
+    fun renderCopyAvailable(available: Boolean) {
+        if (copyAvailable == available) return
+        copyAvailable = available
+        copySelection?.apply {
+            cancelPendingInputEvents()
+            isPressed = false
+            isEnabled = available
+        }
+    }
 
     fun renderCopyConfirmation(state: ClipboardCopyUi?) {
         if (copyConfirmation == state) return
@@ -141,16 +162,15 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         render(enabled, items, failed, loading)
     }
 
-    private fun addCommand(label: Int, action: () -> Unit) {
-        list.addView(MaterialButton(context).apply {
+    private fun addCommand(label: Int, action: () -> Unit): MaterialButton =
+        MaterialButton(context).apply {
             setText(label)
             minHeight = dp(48)
             isAllCaps = false
             filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             setOnClickListener { action() }
-        })
-    }
+        }.also { list.addView(it) }
 
     private fun addStatus(value: String) {
         list.addView(TextView(context).apply {

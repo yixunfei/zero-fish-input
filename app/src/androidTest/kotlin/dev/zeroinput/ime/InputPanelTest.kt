@@ -329,6 +329,29 @@ class InputPanelTest {
         assertTrue("Panel changes must invalidate pending authenticated actions", interactions >= 5)
     }
 
+    @Test fun clipboardActionsCannotFollowThePanelIntoAnotherEditor() = onMain {
+        val panel = panel(false)
+        var pastes = 0
+        panel.onPasteConfirmed = { pastes++ }
+        fun confirm(): View {
+            panel.renderPasteConfirmation(true)
+            measure(panel, 320)
+            return visible(panel).filterIsInstance<TextView>().single {
+                it.text == panel.context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_confirm_paste)
+            }
+        }
+        val old = confirm()
+        panel.returnToKeyboard()
+        old.performClick()
+        val reopened = confirm()
+        panel.startEditor(dev.zeroinput.ime.core.EditorInputOptions())
+        val latest = confirm()
+        reopened.performClick()
+        latest.performClick()
+        assertEquals(1, pastes)
+        panel.release()
+    }
+
     @Test
     fun secureClipboardManagementUsesACompactActionTarget() = onMain {
         val panel = panel(false)

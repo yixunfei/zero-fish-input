@@ -10,6 +10,8 @@ import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
+import dev.zeroinput.ime.ui.ClipboardCopyUi
+import dev.zeroinput.ime.ui.SecureClipboardItemUi
 import dev.zeroinput.ime.ui.SecureClipboardPanelView
 import java.io.File
 import java.util.Locale
@@ -17,12 +19,48 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ClipboardCopyPanelTest {
+    @Test fun onlyCurrentButtonsCanSelectCopyOrConfirmAfterPanelChanges() = Device.onMain {
+        val panel = SecureClipboardPanelView(ContextThemeWrapper(Device.context, R.style.Theme_ZeroInput))
+        val actions = mutableListOf<String>()
+        panel.onItemSelected = { actions += it }
+        panel.onCopySelectionRequested = { actions += "copy" }
+        panel.onCopyConfirmationAction = { actions += "save" }
+        panel.onPasteConfirmed = { actions += "paste" }
+        panel.onPasteCancelled = { actions += "cancel" }
+        fun buttons() = descendants(panel).filterIsInstance<MaterialButton>()
+        val items = listOf(SecureClipboardItemUi("row", "Public row"))
+        panel.render(true, items)
+        panel.renderCopyAvailable(true)
+        val initial = buttons()
+        panel.renderCopyAvailable(false)
+        initial.first().performClick()
+        panel.renderCopyAvailable(true)
+        panel.renderCopyConfirmation(ClipboardCopyUi.Review(4, false))
+        val review = buttons().first()
+        panel.renderCopyConfirmation(ClipboardCopyUi.Authenticating)
+        panel.renderCopyConfirmation(ClipboardCopyUi.ConfirmSave)
+        review.performClick()
+        buttons().first().performClick()
+        panel.renderCopyConfirmation(null)
+        panel.renderPasteConfirmation(true)
+        val previous = buttons()
+        panel.renderPasteConfirmation(false)
+        panel.renderPasteConfirmation(true)
+        previous.forEach { it.performClick() }
+        buttons().first().performClick()
+        panel.renderPasteConfirmation(false)
+        initial.forEach { it.performClick() }
+        buttons().first().performClick()
+        buttons().last().performClick()
+        assertEquals(listOf("save", "paste", "copy", "row"), actions)
+    }
+
     @Test fun failedListIsDistinctFromEmptyAndCannotOfferOldRows() = Device.onMain {
         val context = ContextThemeWrapper(Device.context, R.style.Theme_ZeroInput)
         val panel = SecureClipboardPanelView(context)
         val failure = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_load_failed)
         val empty = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_empty)
-        val items = listOf(dev.zeroinput.ime.ui.SecureClipboardItemUi("fixture", "public row"))
+        val items = listOf(SecureClipboardItemUi("fixture", "public row"))
         val reload = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_reload)
         val manage = context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_open_management)
         var reloads = 0

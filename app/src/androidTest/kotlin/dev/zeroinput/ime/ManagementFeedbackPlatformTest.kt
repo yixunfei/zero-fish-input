@@ -47,26 +47,32 @@ class ManagementFeedbackPlatformTest {
         val actions = mutableListOf<String>()
         val phrases = UserDictionaryAdapter({ actions += "edit:${it.id}" }, { actions += "delete:${it.id}" })
         val expressions = ExpressionManagerAdapter({ actions += "edit:${it.id}" }, { actions += "delete:${it.id}" })
+        val clipboard = SecureClipboardAdapter { actions += "delete:${it.id}" }
         lateinit var phrase: UserDictionaryAdapter.Holder
         lateinit var expression: ExpressionManagerAdapter.Holder
+        lateinit var entry: SecureClipboardAdapter.Holder
         fun bind(position: Int) {
             phrases.onBindViewHolder(phrase, position)
             expressions.onBindViewHolder(expression, position)
+            clipboard.onBindViewHolder(entry, position)
         }
         ActivityScenario.launch(ExpressionManagerFixtureActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val parent = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 phrases.submit(List(2) { UserTerm("phrase$it", "cs", "Public $it", InputLanguage.CHINESE, 3, 0) })
                 expressions.submit(List(2) { PersonalExpression("face$it", "(public$it)", "Public $it", "", "happy") })
+                clipboard.submitList(List(2) { SecureClipboardMetadata("clip$it", "Public $it", 4, 0) })
                 phrase = phrases.onCreateViewHolder(parent, 0)
                 expression = expressions.onCreateViewHolder(parent, 0)
+                entry = clipboard.onCreateViewHolder(parent, 0)
                 bind(0)
                 parent.addView(phrase.itemView)
                 parent.addView(expression.itemView)
+                parent.addView(entry.itemView)
                 activity.setContentView(parent)
             }
             instrumentation.waitForIdleSync()
-            val targets = listOf(phrase.texts, phrase.remove, expression.texts, expression.delete)
+            val targets = listOf(phrase.texts, phrase.remove, expression.texts, expression.delete, entry.delete)
             onMain {
                 for (target in targets) {
                     bind(0)
@@ -88,7 +94,7 @@ class ManagementFeedbackPlatformTest {
             }
             instrumentation.waitForIdleSync()
             onMain {
-                assertEquals(listOf("edit:phrase1", "delete:phrase1", "edit:face1", "delete:face1"), actions)
+                assertEquals(listOf("edit:phrase1", "delete:phrase1", "edit:face1", "delete:face1", "delete:clip1"), actions)
             }
         }
     }

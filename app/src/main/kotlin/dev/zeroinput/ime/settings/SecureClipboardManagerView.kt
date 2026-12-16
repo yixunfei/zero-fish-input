@@ -104,8 +104,10 @@ internal class SecureClipboardManagerView(context: Context) : LinearLayout(conte
     }
 
     fun renderEntries(items: List<SecureClipboardMetadata>) {
+        // Retire the previous authenticated rows before ListAdapter can schedule an async diff.
+        if (adapter.itemCount != 0) clearItemsImmediately()
         assemble.visibility = if (items.isEmpty()) GONE else VISIBLE
-        adapter.submitList(items)
+        if (items.isNotEmpty()) adapter.submitList(items)
         val isEmpty = items.isEmpty()
         stateText.setText(R.string.secure_clipboard_empty)
         state.visibility = if (isEmpty) View.VISIBLE else View.GONE

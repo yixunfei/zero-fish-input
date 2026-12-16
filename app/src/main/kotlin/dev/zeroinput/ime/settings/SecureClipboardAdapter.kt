@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.management.bindRowAction
 import dev.zeroinput.userdata.SecureClipboardMetadata
 import java.text.DateFormat
 import java.util.Date
@@ -64,7 +65,7 @@ internal class SecureClipboardAdapter(
         val context = holder.itemView.context
         holder.details.text = item.valueLength?.let { context.getString(R.string.secure_item_details, it, updatedAt) }
             ?: context.getString(R.string.secure_item_unavailable, updatedAt)
-        holder.delete.setOnClickListener { onDelete(item) }
+        holder.delete.bindRowAction { onDelete(item) }
     }
 
     override fun onViewRecycled(holder: Holder) {
@@ -85,7 +86,7 @@ internal class SecureClipboardAdapter(
         fun clearMetadata() {
             label.text = ""
             details.text = ""
-            delete.setOnClickListener(null)
+            delete.bindRowAction(null)
         }
     }
 

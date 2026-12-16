@@ -756,6 +756,11 @@ connection and interaction sequence. The unused grant expires within 30 seconds;
 settings/default-IME changes cancel it. Leaving or editing after return binding
 also cancels. Programmatic panel resets and background engine adoption do not
 count as new user confirmation, and never cause a paste. See ADR 0012.
+The keyboard clipboard panel owns its buttons for one visible rendering. Hiding
+or rebuilding it cancels pending clicks and removes listeners. The management
+view retires the previous metadata rows synchronously before displaying a new
+list. Neither view owns an authentication grant.
+
 Whole-vault purge advances the deletion generation on the storage worker.
 The coordinator cancels the revoked consent on the main thread. A paste UI
 observer cannot prevent the worker from purging the vault.
