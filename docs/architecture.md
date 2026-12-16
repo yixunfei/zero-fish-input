@@ -949,7 +949,12 @@ The panel checks the interaction revision across the host's privacy refresh
 for taps, category swipes, search controls, management and menu actions.
 Resetting the session retires the action even if the next grid looks identical.
 The service rechecks the same panel revision, editor binding and expression
-after resetting composition and before writing to the editor.
+after resetting composition, before writing to the editor and again before
+recording an accepted selection. A synchronous editor callback cannot submit
+another expression during the same session's write. The guard ends when the
+call returns, including rejected writes, so subsequent taps remain independent.
+The panel cache tracks the expression library revision and the history clear
+revision separately. It checks both on delivery and when reusing cached rows.
 An unchanged personal snapshot leaves the active search and pending taps
 intact. History updates refresh only the Recent grid. Other categories retain
 the new history for the next visit to Recent. Changes to personal access,

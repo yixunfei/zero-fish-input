@@ -929,6 +929,11 @@ callbacks have been delayed.
   learning hide all personal expressions and prevent IME history/favorite writes.
 - Clear personal data invalidates queued mutations and deletes the new file/key
   as well as phrases/history. Failed deletion blocks access until retry. History
+  reads and writes cannot use a new revision while a clear waits for the storage
+  lock. Reads carry the clear revision through main-thread delivery and cache reuse.
+  A clear after decryption invalidates the pending rows even before the next
+  library notification. A nested editor callback cannot repeat a selection, and
+  an obsolete panel cannot record a selection after the editor returns. History
   format 1 is preserved with a larger text bound and strict decoding. Unsaved
   mutations cannot appear as successful history; old custom history values are
   not offered after the associated custom entry is removed or edited.

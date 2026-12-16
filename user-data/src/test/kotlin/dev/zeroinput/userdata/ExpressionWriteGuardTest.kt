@@ -78,12 +78,55 @@ class ExpressionWriteGuardTest {
         assertTrue(history.recent().isEmpty())
     }
 
+    @Test fun pendingClearCannotExposeOldRowsOrAcceptWritesUnderItsNewRevision() {
+        val history = EmojiHistoryRepository(StagingStore())
+        history.record("🌏")
+        val old = history.currentRevision()
+        val clearer = FutureTask { history.clear() }
+        var started = false
+        var pending: List<String>? = null
+        val rows = history.recent {
+            if (!started) {
+                started = true
+                Thread(clearer).start()
+                val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+                while (history.currentRevision() == old && System.nanoTime() < end) Thread.yield()
+                assertNotEquals(old, history.currentRevision())
+                // Reenter while we still hold the lock to deterministically run ahead of deletion.
+                pending = history.recent()
+                assertFalse(history.recordIfRevision("🌙", history.currentRevision()))
+            }
+            true
+        }
+        clearer.get(5, TimeUnit.SECONDS)
+        assertTrue(pending?.isEmpty() == true)
+        assertTrue(rows.isEmpty())
+        history.record("🌙")
+        assertTrue(history.recent() == listOf("🌙"))
+    }
+
+    @Test fun failedHistoryClearBlocksAccessUntilSuccessfulRetry() {
+        val store = StagingStore()
+        val history = EmojiHistoryRepository(store)
+        history.record("🌏")
+        store.failDelete = true
+        assertThrows(java.io.IOException::class.java) { history.clear() }
+        assertThrows(ExpressionException::class.java) { history.recent() }
+        assertThrows(ExpressionException::class.java) { history.record("🌙") }
+        store.failDelete = false
+        history.clear()
+        assertTrue(store.deletedKey && history.recent().isEmpty())
+        history.record("🌙")
+        assertTrue(history.recent() == listOf("🌙"))
+    }
+
     private class StagingStore : EncryptedStore {
         private var saved: ByteArray? = null
         lateinit var pending: ByteArray
         var commits = 0
         var staged: () -> Unit = {}
         var deletedKey = false
+        var failDelete = false
 
         override fun read() = saved?.copyOf()
         override fun write(plaintext: ByteArray) = writeGuarded(plaintext) {}
@@ -99,6 +142,7 @@ class ExpressionWriteGuardTest {
             }
         }
         override fun delete(deleteKey: Boolean) {
+            if (failDelete) throw java.io.IOException()
             deletedKey = deleteKey
             saved = null
         }

@@ -39,7 +39,7 @@ import dev.zeroinput.ime.ui.InputEngineStatus
 import dev.zeroinput.ime.ui.EmojiCatalog
 import dev.zeroinput.ime.ui.EmojiEntry
 import dev.zeroinput.ime.ui.PersonalExpressionsUi
-import dev.zeroinput.ime.expressions.presentation
+import dev.zeroinput.ime.expressions.ExpressionPanelCache
 import dev.zeroinput.ime.expressions.ExpressionManagerActivity
 import dev.zeroinput.ime.expressions.KaomojiCandidateIndex
 import dev.zeroinput.ime.handwriting.HandwritingCoordinator
@@ -59,13 +59,13 @@ import dev.zeroinput.ai.api.AiStreamEvent
 class ZeroInputService : InputMethodService() {
     private var clipboardGuardObserver: AutoCloseable? = null
     private var expressionObserver: AutoCloseable? = null
-    private var personalExpressionCache = PersonalExpressionsUi()
-    private var personalExpressionRevision = -1L
+    private val expressionCache = ExpressionPanelCache(
+        libraryRevision = { graph.expressions.revision() },
+        historyRevision = { graph.emojiHistory.currentRevision() },
+    )
+    private var insertingExpression: InputSession? = null
     private val kaomojiCandidates by lazy {
-        KaomojiCandidateIndex {
-            if (personalExpressionRevision == graph.expressions.revision()) personalExpressionCache
-            else PersonalExpressionsUi()
-        }
+        KaomojiCandidateIndex { expressionCache.personal }
     }
     private val graph: AppGraph
         get() = (application as ZeroInputApplication).graph
@@ -144,8 +144,6 @@ class ZeroInputService : InputMethodService() {
         },
         render = { enabled, items, failed, loading -> inputView?.renderSecureClipboard(enabled, items, failed, loading) },
     )
-    @Volatile
-    private var recentEmojiCache: List<String> = emptyList()
     @Volatile
     private var localPanelRevision = 0L
     private var localPanelTask: Future<*>? = null
@@ -330,8 +328,7 @@ class ZeroInputService : InputMethodService() {
         pasteConsentObserver = graph.securePaste.observe { bindPasteConsent(authenticationFinished = true) }
         expressionObserver = graph.observeExpressions {
             mainHandler.post {
-                personalExpressionCache = PersonalExpressionsUi()
-                personalExpressionRevision = -1L
+                expressionCache.clearLibrary()
                 inputView?.let(::renderLocalPanels)
             }
         }
@@ -1146,8 +1143,8 @@ class ZeroInputService : InputMethodService() {
         view.onShapeAction = shapeLookup::type
         view.onShapeChoice = shapeLookup::choose
         view.onShapeReset = shapeLookup::resetSelection
-        view.onEmojiSelected = ::commitEmoji
-        view.onExpressionFavoriteRequested = ::setExpressionFavorite
+        view.onEmojiSelected = { commitEmoji(view, it) }
+        view.onExpressionFavoriteRequested = { entry, selected -> setExpressionFavorite(view, entry, selected) }
         view.onExpressionManagementRequested = { id ->
             syncSessionPrivacy()
             if (view === inputView && inputViewActive && activeSession?.controller?.state?.privacy?.personalizationAllowed == true) {
@@ -1893,11 +1890,21 @@ class ZeroInputService : InputMethodService() {
         }
     }
 
-    private fun commitEmoji(entry: EmojiEntry) {
-        val view = inputView ?: return
-        val revision = view.expressionRevision ?: return
-        syncSessionPrivacy()
+    private fun commitEmoji(view: ZeroInputView, entry: EmojiEntry) {
         val session = activeSession ?: return
+        if (view !== inputView || !inputViewActive || insertingExpression === session) return
+        val revision = view.expressionRevision ?: return
+        // Reset and commitText can both synchronously call back into the IME.
+        val previous = insertingExpression
+        insertingExpression = session
+        try {
+            if (syncSessionPrivacy()) insertExpression(session, view, revision, entry)
+        } finally {
+            insertingExpression = previous
+        }
+    }
+
+    private fun insertExpression(session: InputSession, view: ZeroInputView, revision: Long, entry: EmojiEntry) {
         val connection = currentInputConnection ?: return
         val boundConnection = session.connectionBinding.resolve(connection) ?: return
         fun current() = inputViewActive && inputView === view && view.expressionRevision == revision &&
@@ -1908,31 +1915,21 @@ class ZeroInputService : InputMethodService() {
         val emojiRevision = graph.emojiHistory.currentRevision()
         val writeGeneration = personalizationWriteGeneration.get()
         session.controller.reset()
-        if (!current()) return
-        if (editorConnection?.commitPanelText(value) != true) return
-        if (personalizationAllowed) {
-            // Recording history is encrypted I/O and must not delay the key
-            // event that just committed the emoji.
-            runCatching {
-                BoundedExecutors.purge(localDataExecutor)
-                localDataExecutor.execute {
-                    if (personalizationWriteGeneration.get() == writeGeneration) {
-                        runCatching { graph.emojiHistory.recordIfRevision(value, emojiRevision) {
-                            personalizationWriteGeneration.get() == writeGeneration
-                        } }
-                    }
-                    mainHandler.post {
-                        if (activeSession === session &&
-                            personalizationWriteGeneration.get() == writeGeneration &&
-                            inputView != null
-                        ) {
-                            inputView?.let(::renderLocalPanels)
-                        }
-                    }
-                }
+        if (!current() || editorConnection?.commitPanelText(value) != true || !current()) return
+        if (personalizationAllowed) recordEmoji(session.token, value, emojiRevision, writeGeneration)
+        renderLocalPanels(view)
+    }
+
+    private fun recordEmoji(token: Long, value: String, revision: Long, generation: Long) {
+        val current = { personalizationWriteGeneration.get() == generation }
+        runCatching {
+            BoundedExecutors.purge(localDataExecutor)
+            localDataExecutor.execute {
+                if (!current()) return@execute
+                runCatching { graph.emojiHistory.recordIfRevision(value, revision, current) }
+                postForSession(token) { if (current()) inputView?.let(::renderLocalPanels) }
             }
         }
-        inputView?.let(::renderLocalPanels)
     }
 
     /** Clearing the old composing span can synchronously restart even the same editor connection. */
@@ -1965,24 +1962,28 @@ class ZeroInputService : InputMethodService() {
     private fun expressionIsCurrent(entry: EmojiEntry, allowed: Boolean): Boolean = if (entry.customId == null) {
         EmojiCatalog.find(entry.value) == entry
     } else {
-        allowed && personalExpressionRevision == graph.expressions.revision() && entry in personalExpressionCache.custom
+        allowed && entry in expressionCache.personal.custom
     }
 
-    private fun setExpressionFavorite(entry: EmojiEntry, selected: Boolean) {
-        syncSessionPrivacy()
+    private fun setExpressionFavorite(view: ZeroInputView, entry: EmojiEntry, selected: Boolean) {
+        val revision = view.expressionRevision ?: return
+        if (inputView !== view || !inputViewActive || !syncSessionPrivacy()) return
+        if (inputView !== view || !inputViewActive || view.expressionRevision != revision) return
         val session = activeSession ?: return
-        if (!session.controller.state.privacy.personalizationAllowed || !expressionIsCurrent(entry, true)) return
+        val token = session.token
+        if (session.connectionBinding.resolve(currentInputConnection) == null) return
         val generation = personalizationWriteGeneration.get()
         val deletion = graph.expressions.generation()
         val contentRevision = graph.expressions.revision()
+        if (!session.controller.state.privacy.personalizationAllowed || !expressionIsCurrent(entry, true)) return
         val current = { personalizationWriteGeneration.get() == generation &&
-            activeSession === session && (entry.customId == null || contentRevision == graph.expressions.revision()) }
+            activeSession?.token == token && (entry.customId == null || contentRevision == graph.expressions.revision()) }
         runCatching {
             localDataExecutor.execute {
                 val result = runCatching { graph.expressions.favorite(entry.value, selected, deletion, current) }
                 if (result.isSuccess) graph.notifyExpressionsChanged()
-                mainHandler.post {
-                    if (personalizationWriteGeneration.get() != generation || activeSession !== session) return@post
+                postForSession(token) {
+                    if (personalizationWriteGeneration.get() != generation) return@postForSession
                     if (result.isFailure) Toast.makeText(this, R.string.expression_operation_failed, Toast.LENGTH_SHORT).show()
                     inputView?.let(::renderLocalPanels)
                 }
@@ -2128,11 +2129,8 @@ class ZeroInputService : InputMethodService() {
         val personalizationAllowed = inputViewActive && session?.controller?.state?.privacy?.personalizationAllowed == true
         view.renderImportAvailable(graph.clipboardGuardPreferences.options.foregroundImport && eligibleForClipboardImport(view))
         view.renderCopySelectionAvailable(inputViewActive && session?.controller?.state?.privacy?.isSensitive == false)
-        if (!personalizationAllowed) recentEmojiCache = emptyList()
-        if (!personalizationAllowed || personalExpressionRevision != graph.expressions.revision()) {
-            personalExpressionCache = PersonalExpressionsUi()
-        }
-        view.renderExpressions(personalizationAllowed, personalExpressionCache, if (personalizationAllowed) recentEmojiCache else emptyList())
+        if (!personalizationAllowed) expressionCache.clear()
+        view.renderExpressions(personalizationAllowed, expressionCache.personal, expressionCache.recent)
         scheduleLocalPanelRefresh(personalizationAllowed)
         refreshClipboardIndex(view)
     }
@@ -2200,45 +2198,38 @@ class ZeroInputService : InputMethodService() {
 
     private fun scheduleLocalPanelRefresh(personalizationAllowed: Boolean) {
         val revision = ++localPanelRevision
-        val session = activeSession
+        localPanelTask?.cancel(false)
+        localPanelTask = null
+        BoundedExecutors.purge(localDataExecutor)
+        if (!personalizationAllowed) return
+        val token = activeSession?.token ?: return
         val generation = personalizationWriteGeneration.get()
         val deletion = graph.expressions.generation()
-        val current = { revision == localPanelRevision && activeSession === session &&
+        val historyRevision = graph.emojiHistory.currentRevision()
+        val current = { revision == localPanelRevision && activeSession?.token == token &&
             generation == personalizationWriteGeneration.get() }
-        localPanelTask?.cancel(false)
-        BoundedExecutors.purge(localDataExecutor)
+        val historyCurrent = { current() && graph.emojiHistory.currentRevision() == historyRevision }
         localPanelTask = runCatching {
             localDataExecutor.submit {
                 if (!current()) return@submit
-                val personal = if (personalizationAllowed) {
-                    runCatching { graph.expressions.snapshot(deletion, current) }.getOrNull()
-                } else null
-                val recent = if (personalizationAllowed && current()) {
-                    runCatching { graph.emojiHistory.recent(isCurrent = current) }.getOrDefault(emptyList())
+                val personal = runCatching { graph.expressions.snapshot(deletion, current) }.getOrNull()
+                val recent = if (historyCurrent()) {
+                    runCatching { graph.emojiHistory.recent(isCurrent = historyCurrent) }.getOrDefault(emptyList())
                 } else {
                     emptyList()
                 }
-                mainHandler.post {
-                    if (!current() || inputView == null) return@post
-                    val currentPersonalizationAllowed =
-                        inputViewActive && activeSession?.controller?.state?.privacy?.personalizationAllowed == true
-                    // Do not retain personal panel data in memory after the
-                    // session has become private/disabled, even if the worker
-                    // completed a read that started under the old policy.
-                    recentEmojiCache = if (currentPersonalizationAllowed) recent else emptyList()
-                    personalExpressionRevision = personal?.revision ?: -1L
-                    personalExpressionCache = if (currentPersonalizationAllowed && personal != null &&
-                        personal.revision == graph.expressions.revision()) personal.data.presentation() else PersonalExpressionsUi()
-                    inputView?.renderExpressions(currentPersonalizationAllowed, personalExpressionCache, recentEmojiCache)
+                postForSession(token) { session ->
+                    if (!current() || inputView == null) return@postForSession
+                    val allowed = inputViewActive && session.controller.state.privacy.personalizationAllowed
+                    if (allowed) expressionCache.publish(personal, historyRevision, recent) else expressionCache.clear()
+                    inputView?.renderExpressions(allowed, expressionCache.personal, expressionCache.recent)
                 }
             }
         }.getOrNull()
         if (localPanelTask == null && current()) {
             Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
-            recentEmojiCache = emptyList()
-            personalExpressionCache = PersonalExpressionsUi()
-            personalExpressionRevision = -1L
-            inputView?.renderExpressions(personalizationAllowed, personalExpressionCache, emptyList())
+            expressionCache.clear()
+            inputView?.renderExpressions(personalizationAllowed, expressionCache.personal, emptyList())
         }
     }
 
@@ -2322,9 +2313,7 @@ class ZeroInputService : InputMethodService() {
         localPanelRevision++
         localPanelTask?.cancel(false)
         BoundedExecutors.purge(localDataExecutor)
-        recentEmojiCache = emptyList()
-        personalExpressionCache = PersonalExpressionsUi()
-        personalExpressionRevision = -1L
+        expressionCache.clear()
         inputView?.clearExpressionSession()
         clipboardIndex.clear()
     }

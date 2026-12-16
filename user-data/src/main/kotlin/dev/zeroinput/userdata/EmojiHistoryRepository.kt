@@ -12,6 +12,9 @@ class EmojiHistoryRepository(private val store: EncryptedStore) {
 
     private val lock = Any()
     private val clearRevision = AtomicLong()
+    // A clear revokes readers before acquiring the lock. Count completions under the lock
+    // so even overlapping clears cannot label old rows with a newly requested revision.
+    private var completedClears = 0L
     private var deletionPending = false
     private var lastUsedHighWater = 0L
 
@@ -21,7 +24,8 @@ class EmojiHistoryRepository(private val store: EncryptedStore) {
 
     fun recordIfRevision(emoji: String, expectedRevision: Long, isCurrent: () -> Boolean = { true }): Boolean =
         synchronized(lock) {
-            fun active() = expectedRevision == currentRevision() && !Thread.currentThread().isInterrupted && isCurrent()
+            fun active() = expectedRevision == completedClears && expectedRevision == currentRevision() &&
+                !Thread.currentThread().isInterrupted && isCurrent()
             if (!active()) return@synchronized false
             if (!ExpressionLimits.validText(emoji)) throw ExpressionException(ExpressionFailure.INVALID)
             val current = load().associateByTo(linkedMapOf(), EmojiUsage::value)
@@ -47,8 +51,8 @@ class EmojiHistoryRepository(private val store: EncryptedStore) {
 
     fun recent(limit: Int = 32, isCurrent: () -> Boolean = { true }): List<String> = synchronized(lock) {
         require(limit in 0..EmojiHistoryFormat.MAX_ENTRIES)
-        if (!isCurrent()) return@synchronized emptyList()
         val revision = currentRevision()
+        if (revision != completedClears || !isCurrent()) return@synchronized emptyList()
         val loaded = load()
         if (!isCurrent() || revision != currentRevision()) return@synchronized emptyList()
         loaded.sortedWith(compareByDescending<EmojiUsage> { it.lastUsed }.thenByDescending { it.count })
@@ -66,9 +70,8 @@ class EmojiHistoryRepository(private val store: EncryptedStore) {
                 // failure the store may be half-deleted, so load()/record()
                 // keep rejecting access until a retried clear() succeeds.
                 deletionPending = false
-            } catch (error: Throwable) {
-                deletionPending = true
-                throw error
+            } finally {
+                completedClears++
             }
         }
     }

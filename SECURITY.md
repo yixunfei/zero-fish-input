@@ -180,8 +180,12 @@ Floating/one-hand keyboard uses only the IME window,
 with touches limited to its visible surface, and adds no overlay permission.
 Cancelled placement gestures discard their previews. A late release cannot
 save a previous layout over the current one.
-Public emoji variants do not grant access to personal favorites/history. Explicit
-Backspace reads at most 64 cursor-local UTF-16 units to delete complete sequences,
+Public emoji variants do not grant access to personal favorites/history.
+Clearing history invalidates both pending reads and cached recent expressions.
+Each tap can submit an expression only once, even if the editor calls back
+during the write. Only accepted selections in the current panel and session
+can update history.
+Explicit Backspace reads at most 64 cursor-local UTF-16 units to delete complete sequences,
 without retaining context. See ADR 0016/0017 and docs/threat-model.md.
 
 请勿在公开 Issue 中提交可能泄露用户输入、密钥或本地文件的安全报告。本仓库已启用

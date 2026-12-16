@@ -460,6 +460,42 @@ class InternalSearchInputTest {
         onMain { assertTrue(activity.editor.text.isEmpty()) }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun nestedEmojiSelectionCannotRepeatAWriteButLaterTapsStillWork() = withEditor { activity ->
+        val service = onMain { inputService() }
+        val ime = onMain { service.onCreateInputMethodInterface() }
+        val original = onMain { checkNotNull(service.currentInputConnection) }
+        val info = onMain { checkNotNull(service.currentInputEditorInfo) }
+        var attempts = 0
+        val editor = object : InputConnectionWrapper(original, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                assertTrue(text.toString() == "😀")
+                if (++attempts == 1) {
+                    checkNotNull(panel()).onEmojiSelected(checkNotNull(EmojiCatalog.find("😀")))
+                    return false
+                }
+                return true
+            }
+        }
+        try {
+            onMain { ime.restartInput(editor, info) }
+            openExpressions()
+            await { EmojiCatalog.find("😀") != null && panel()?.expressionRevision != null }
+            onMain {
+                val keyboard = checkNotNull(panel())
+                val entry = checkNotNull(EmojiCatalog.find("😀"))
+                keyboard.onEmojiSelected(entry)
+                assertEquals(1, attempts)
+                keyboard.onEmojiSelected(entry)
+                keyboard.onEmojiSelected(entry)
+                assertEquals(3, attempts)
+                assertTrue(activity.editor.text.isEmpty())
+            }
+        } finally {
+            onMain { ime.restartInput(original, info) }
+        }
+    }
+
     @Test fun onlyAFreshEmojiTapAfterPanelResetReachesTheEditor() = withEditor { activity ->
         openExpressions()
         val keyboard = onMain { checkNotNull(panel()) }
