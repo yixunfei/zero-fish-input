@@ -8,6 +8,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelRankingTest {
+    @Test fun declinedFirstPagePreservesThePromotedWordAndItsSpaceRoute() {
+        val editor = Editor()
+        val engine = Engine(state().snapshot.copy(hasNextPage = true))
+        InputSessionController(editor, { engine }, NoOpPersonalizationStore).use { controller ->
+            controller.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
+                InputLanguage.CHINESE, PrivacyConfiguration())
+            assertTrue(controller.applyModelWinner(controller.state.candidateRevision, 2))
+            val ranked = controller.state.snapshot
+            controller.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
+            assertEquals(ranked, controller.state.snapshot)
+            assertTrue(controller.state.modelRanked)
+            controller.handle(InputCommand.Space)
+            assertEquals("芝士", editor.committed)
+            assertEquals(2, engine.selected)
+        }
+    }
+
     @Test fun `personalization refresh preserves the model winner and its native selection route`() {
         for (index in 0..2) {
             val editor = Editor()

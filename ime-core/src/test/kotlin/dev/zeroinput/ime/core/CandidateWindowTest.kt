@@ -5,6 +5,61 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CandidateWindowTest {
+    @Test fun declinedPageWithDifferentSeparatorsKeepsPriorRowsAndAcceptsTheNextRequest() {
+        val engine = Pages().apply { formatByPage = true }
+        val window = CandidateWindow()
+        var current = engine.snapshot
+        repeat(3) { current = window.changePage(engine, current, PageDirection.NEXT).snapshot }
+        val before = window.snapshot(current)
+        engine.deferPage = true
+        val waiting = window.changePage(engine, current, PageDirection.NEXT)
+        assertFalse(waiting.consumed)
+        assertEquals(before, window.snapshot(waiting.snapshot))
+        engine.deferPage = false
+        val next = window.changePage(engine, waiting.snapshot, PageDirection.NEXT)
+        assertTrue(next.consumed)
+        val visible = window.snapshot(next.snapshot)
+        assertEquals(before.candidates, visible.candidates.take(before.candidates.size))
+        assertEquals(20, visible.candidates.size)
+        val first = checkNotNull(window.route(before.candidates.first().id))
+        assertEquals("entry0", window.select(engine, first, next.snapshot).committedText)
+    }
+
+    @Test fun exhaustedPageKeepsHistoryButWithdrawsTheNextEdge() {
+        val engine = Pages().apply { formatByPage = true }
+        val window = CandidateWindow()
+        val next = window.changePage(engine, engine.snapshot, PageDirection.NEXT)
+        val before = window.snapshot(next.snapshot)
+        engine.deferPage = true
+        engine.exhausted = true
+        val end = window.changePage(engine, next.snapshot, PageDirection.NEXT)
+        assertEquals(before.copy(hasNextPage = false), window.snapshot(end.snapshot))
+    }
+
+    @Test fun declinedPageWithChangedInputStillDropsOldRows() {
+        val engine = Pages()
+        val window = CandidateWindow()
+        val next = window.changePage(engine, engine.snapshot, PageDirection.NEXT)
+        engine.deferPage = true
+        engine.changedInput = true
+        val changed = window.changePage(engine, next.snapshot, PageDirection.NEXT)
+        assertEquals("hao", changed.snapshot.rawInput)
+        assertFalse(window.isBrowsing)
+        assertEquals(changed.snapshot, window.snapshot(changed.snapshot))
+    }
+
+    @Test fun unavailableFirstPageDoesNotChangeTheHighlightOrStartBrowsing() {
+        for (advertised in listOf(false, true)) {
+            val engine = Pages().apply { deferPage = true; initialHighlight = 2 }
+            val window = CandidateWindow()
+            val first = engine.snapshot.copy(hasNextPage = advertised)
+            val update = window.changePage(engine, first, PageDirection.NEXT)
+            assertFalse(update.consumed)
+            assertEquals(first, window.snapshot(update.snapshot))
+            assertFalse(window.isBrowsing)
+        }
+    }
+
     @Test fun matchingPersonalAndEngineWordsUseOnlyTheVisibleSelectionRoute() {
         for (restoreNative in listOf(false, true)) {
             val editor = PageEditor()
@@ -269,6 +324,9 @@ class CandidateWindowTest {
         var selections = 0
         var changed = false
         var formatByPage = false
+        var deferPage = false
+        var exhausted = false
+        var initialHighlight = 0
         var changedInput = false
         var transform: (Candidate) -> Candidate = { it }
         override val descriptor = EngineDescriptor("fixture", "fixture", "1", setOf(InputLanguage.CHINESE))
@@ -276,7 +334,7 @@ class CandidateWindowTest {
             if (formatByPage && page % 2 != 0) "n i" else "ni", List(4) {
             val id = page * 4 + it
             transform(Candidate("entry$id", if (changed) "changed$id" else "entry$id"))
-        }, hasNextPage = page < 19, hasPreviousPage = page > 0)
+        }, highlightedIndex = initialHighlight, hasNextPage = !exhausted && page < 19, hasPreviousPage = page > 0)
         override fun start(context: EditorContext) = reset()
         override fun handle(key: EngineKey) =
             EngineUpdate(if (selections > 0) EngineSnapshot.Empty else snapshot, consumed = false)
@@ -285,6 +343,7 @@ class CandidateWindowTest {
             return EngineUpdate(EngineSnapshot.Empty, snapshot.candidates[index].text)
         }
         override fun changePage(direction: PageDirection): EngineUpdate {
+            if (deferPage) return EngineUpdate(snapshot, consumed = false)
             page = (page + if (direction == PageDirection.NEXT) 1 else -1).coerceIn(0, 19)
             return EngineUpdate(snapshot)
         }

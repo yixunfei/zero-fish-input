@@ -25,20 +25,27 @@ internal class CandidateWindow {
     fun clear() { pages.clear(); routes = emptyMap(); cursor = 0 }
 
     fun changePage(engine: InputEngine, current: EngineSnapshot, direction: PageDirection): EngineUpdate {
-        if (pages.isEmpty()) pages[cursor] = current
-        val edge = (if (direction == PageDirection.NEXT) pages.lastEntry() else pages.firstEntry())
-            ?: return EngineUpdate(current, consumed = false)
-        val allowed = if (direction == PageDirection.NEXT) edge.value.hasNextPage else edge.value.hasPreviousPage
+        val forward = direction == PageDirection.NEXT
+        val edge = if (forward) pages.lastEntry() else pages.firstEntry()
+        val boundary = edge?.value ?: current
+        val allowed = if (forward) boundary.hasNextPage else boundary.hasPreviousPage
         if (!allowed) return EngineUpdate(current, consumed = false)
-        val target = edge.key + if (direction == PageDirection.NEXT) 1 else -1
+        val origin = cursor
+        val target = (edge?.key ?: origin) + if (forward) 1 else -1
         val update = moveTo(engine, target, current)
-        if (!update.consumed && pages.containsKey(cursor)) pages[cursor] = update.snapshot
-        if (cursor == target && update.snapshot.rawInput == current.rawInput && update.snapshot.composition == current.composition) {
+        if (update.committedText.isNotEmpty() || update.snapshot.rawInput != current.rawInput) {
+            clear()
+        } else if (cursor == target) {
+            // A deferred first request is still the original page, with its original highlight.
+            if (pages.isEmpty()) pages[origin] = current
             pages[target] = update.snapshot
             while (pages.size > MAX_PAGES) {
-                if (direction == PageDirection.NEXT) pages.pollFirstEntry() else pages.pollLastEntry()
+                if (forward) pages.pollFirstEntry() else pages.pollLastEntry()
             }
-        } else if (update.snapshot.rawInput != current.rawInput || update.snapshot.composition != current.composition) clear()
+        } else if (pages.containsKey(cursor)) {
+            // A declined move can still withdraw an exhausted edge.
+            pages[cursor] = update.snapshot
+        }
         return update
     }
 
@@ -82,14 +89,13 @@ internal class CandidateWindow {
         while (cursor != target) {
             val direction = if (target > cursor) PageDirection.NEXT else PageDirection.PREVIOUS
             update = engine.changePage(direction)
-            if (!update.consumed || update.committedText.isNotEmpty()) return update
-            cursor += if (direction == PageDirection.NEXT) 1 else -1
-            // Some engines reformat preedit separators for the newly highlighted
-            // candidate. Browsing is not an edit: retain the composing presentation
-            // or the window/UI will treat every such page as a new input and reset.
-            if (update.snapshot.rawInput == current.rawInput) {
+            if (update.committedText.isNotEmpty() || update.snapshot.rawInput != current.rawInput) return update
+            // A deferred request can return the last native page's separator formatting too.
+            if (update.snapshot.composition != current.composition) {
                 update = update.copy(snapshot = update.snapshot.copy(composition = current.composition))
-            } else return update
+            }
+            if (!update.consumed) return update
+            cursor += if (direction == PageDirection.NEXT) 1 else -1
         }
         return update
     }

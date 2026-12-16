@@ -845,7 +845,9 @@ class InputSessionController(
             // keys need no extra binder calls to rewrite or clear that span.
             duringEdit { connection.clearComposingText() } ?: return
         }
-        publish(update.snapshot)
+        val unchangedPage = browsing && !update.consumed && update.committedText.isEmpty() &&
+            update.snapshot.candidates == rawEngineSnapshot.candidates
+        publish(update.snapshot, preserveModelRanking = unchangedPage)
     }
 
     private fun learnOnConfirmation(prepare: () -> (() -> Unit)): (() -> Unit)? {
@@ -1083,7 +1085,7 @@ class InputSessionController(
             InputLanguage.ENGLISH -> withEnglishSpelling(associated)
             InputLanguage.CHINESE -> withKaomoji(associated)
         }
-        // Only a personal-data refresh may retain a model winner. New personal
+        // A personal refresh or declined page request may retain a model winner. New personal
         // priority, dictionary edits, browsing or privacy restrictions take precedence.
         val winner = state.snapshot.candidates.firstOrNull()?.id?.takeIf {
             preserveModelRanking && state.modelRanked && state.snapshot.rawInput == unranked.rawInput &&

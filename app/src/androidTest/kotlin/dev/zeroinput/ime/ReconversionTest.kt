@@ -86,17 +86,55 @@ class ReconversionTest {
         }
     }
 
+    @Test fun deferredNativePageKeepsTheAndroidPreeditAndEarlierHighlightSelectable() {
+        var visiblePreedit = ""
+        var deferred = false
+        fun deferSecondRequest(native: InputEngine) = object : InputEngine by native {
+            var requests = 0
+            override fun changePage(direction: PageDirection): EngineUpdate {
+                if (direction == PageDirection.NEXT && ++requests == 2) {
+                    // Model a no-op during related-reading preparation with page-specific spacing.
+                    deferred = true
+                    val alternate = if (visiblePreedit == "ni hao") "nihao" else "ni hao"
+                    return EngineUpdate(snapshot.copy(composition = alternate), consumed = false)
+                }
+                return native.changePage(direction)
+            }
+        }
+        withNativeReading("nihao", EmptyPersonalization, KaomojiCandidateSource.Empty, ::deferSecondRequest) { input, editor ->
+            val next = InputCommand.ChangeCandidatePage(PageDirection.NEXT)
+            val first = input.state.snapshot
+            input.handle(next)
+            val visible = input.state.snapshot
+            assertTrue(visible.candidates.size > first.candidates.size)
+            assertTrue(visible.hasNextPage)
+            assertEquals("你好", visible.candidates[visible.highlightedIndex].text)
+            val before = editor.text.toString()
+            visiblePreedit = visible.composition
+            input.handle(next)
+            assertTrue(deferred)
+            input.refreshPersonalization()
+            assertEquals(before, editor.text.toString())
+            assertEquals(visible, input.state.snapshot)
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
+            input.handle(InputCommand.Space)
+            assertEquals("前缀你好后缀", editor.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+        }
+    }
+
     private fun withKaomoji(reading: String, check: (InputSessionController, EditText) -> Unit) {
         val expressions = KaomojiCandidateSource { input, _ ->
             if (input == reading) listOf(KaomojiSuggestion("public:hello", "(^_^)")) else emptyList()
         }
-        withNativeReading(reading, EmptyPersonalization, expressions, check)
+        withNativeReading(reading, EmptyPersonalization, expressions, check = check)
     }
 
     private fun withNativeReading(
         reading: String,
         store: PersonalizationStore,
         expressions: KaomojiCandidateSource,
+        wrapEngine: (InputEngine) -> InputEngine = { it },
         check: (InputSessionController, EditText) -> Unit,
     ) {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
@@ -109,7 +147,7 @@ class ReconversionTest {
             val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
             val connection = checkNotNull(editor.onCreateInputConnection(info))
             val adapter = AndroidEditorConnection(2, 2) { connection }
-            InputSessionController(adapter, { engine }, store, kaomojiCandidates = expressions).use { controller ->
+            InputSessionController(adapter, { wrapEngine(engine) }, store, kaomojiCandidates = expressions).use { controller ->
                 controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
                 reading.forEach { controller.handle(InputCommand.Text(it.toString())) }
                 check(controller, editor)

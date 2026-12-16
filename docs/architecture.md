@@ -430,9 +430,11 @@ Both candidate views remember only the last attempted direction for the
 current snapshot. Editing the input and returning to the same first page
 allows a fresh request. Replacing a composition starts a new fill even when
 the previous page and the new first page share no candidates.
-Paging preserves the active preedit presentation when raw input is unchanged:
-engine highlight-dependent separator formatting is not a new composition. Actual
-input edits and candidate selection still publish their updated composition.
+Paging preserves the active preedit presentation when raw input is unchanged,
+including when the engine defers a page or reports the end of the list. Only
+a successful move starts the six-page window. A deferred request keeps the
+existing pages selectable and can update the availability of the next page.
+Actual input edits and candidate selection still publish their updated composition.
 Prefetch follows the current direction after layout in both directions and uses
 actual packed rows for its edge distance. Drag/fling continuation survives window
 eviction, while idle filling stops at eviction within the same composition.
@@ -1039,9 +1041,10 @@ offline ONNX Runtime. `app` composes it through `CandidateScorer`; Rime/JNI neve
 owns the model. `ime-core/ModelRankingPolicy` and controller revisions preserve
 candidate identity and routing. The app coordinator owns successful-commit context
 and UI/privacy lifecycle; `AsyncCandidateRanker` owns one lazy worker, one pending
-request and a coalesced content-free delivery. A personal-data-only refresh
-reapplies the current model winner by candidate identity and rebuilds native
-selection routes. Fresh personal priority, dictionary edits, browsing, privacy
+request and a coalesced content-free delivery. A personal-data refresh or
+a declined first page request with unchanged candidates rechecks the current
+model winner by identity and rebuilds native selection routes. Fresh personal
+priority, dictionary edits, successful paging, privacy
 restrictions, changed input and explicit ranking clear revoke that preservation.
 Disabled input creates no model
 or worker. See [ADR 0011](adr/0011-experimental-model-ranking.md) and
