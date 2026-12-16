@@ -128,6 +128,28 @@ internal class EditorSelectionState(start: Int, end: Int) {
     fun expectsPreedit(): Boolean = ownsPreedit ||
         unanchored.lastOrNull()?.let { (length, composing) -> composing && length > 0 } == true
 
+    /** Only the adapter that still owns the preceding span may roll back a refused replacement. */
+    fun restorePreeditAfterRejection(): Boolean {
+        if (unanchored.isNotEmpty()) {
+            val (length, composing) = unanchored.getOrNull(unanchored.size - 2) ?: return false
+            if (!composing || length <= 0) return false
+            unanchored.removeLast()
+        } else {
+            // A synchronous report may already have consumed the attempted replacement.
+            if (pending.lastOrNull() !== predicted) return false
+            val previous = pending.getOrNull(pending.size - 2) ?: observed
+            if (previous.composingStart < 0 || previous.composingEnd <= previous.composingStart ||
+                previous.start != previous.composingEnd || previous.end != previous.start) return false
+            pending.removeLast()
+            predicted = previous
+            ownsPreedit = true
+        }
+        // Keep delayed acknowledgements for typing, never a learning or reconversion receipt.
+        reported = Selection(-1, -1)
+        committed = null
+        return true
+    }
+
     fun confirmsCommit(range: CommitRange, before: Selection, oldStart: Int, oldEnd: Int): Boolean {
         return followsObservation(before, oldStart, oldEnd) && before.replacementStart() == range.start &&
             reported == Selection(range.end, range.end)

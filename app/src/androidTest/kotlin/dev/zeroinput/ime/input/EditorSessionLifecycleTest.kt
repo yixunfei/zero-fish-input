@@ -338,6 +338,48 @@ class EditorSessionLifecycleTest {
         }
     }
 
+    @Test fun delayedPreeditReportsAfterARefusedLanguageSwitchKeepTheWordEditable() {
+        for (language in InputLanguage.entries) {
+            withEditor(2, 2, wrap = { connection ->
+                object : InputConnectionWrapper(connection, false) {
+                    override fun commitText(text: CharSequence?, newCursorPosition: Int) = false
+                }
+            }) { editor, _, adapter, input ->
+                input.setLanguage(language)
+                input.handle(InputCommand.Text("n"))
+                input.handle(InputCommand.Text("i"))
+                input.switchLanguage()
+                assertEquals(language, input.state.language)
+                assertEquals(CommitTextResult.REJECTED, input.state.directCommitFailure)
+                for (end in 3..4) {
+                    val update = adapter.updateSelection(end, end, 2, end, end - 1, end - 1)
+                    if (update == CursorUpdate.MOVED) input.finishCompositionForCursorMove()
+                    assertEquals("ni", input.state.snapshot.rawInput)
+                }
+                input.handle(InputCommand.Backspace)
+                assertEquals("n", input.state.snapshot.rawInput)
+                assertEquals("前缀n选中词后缀", editor.text.toString())
+                input.handle(InputCommand.Backspace)
+                assertSelection(editor, 2, 2)
+            }
+        }
+    }
+
+    @Test fun rejectedPreeditUpdateKeepsTheOlderSpanThroughItsDelayedReport() {
+        withEditor(2, 2, wrap = { connection ->
+            object : InputConnectionWrapper(connection, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int) =
+                    text != "ni" && super.setComposingText(text, newCursorPosition)
+            }
+        }) { editor, _, adapter, input ->
+            input.handle(InputCommand.Text("n"))
+            input.handle(InputCommand.Text("i"))
+            assertEquals(CursorUpdate.ACKNOWLEDGED, adapter.updateSelection(3, 3, 2, 3, 2, 2))
+            input.reset()
+            assertSelection(editor, 2, 2)
+        }
+    }
+
     @Test fun subtypeDuringARefusedUpdateAllowsClearingOnlyTheEarlierSpan() {
         for (language in InputLanguage.entries) {
             lateinit var subtypeChanged: () -> Unit

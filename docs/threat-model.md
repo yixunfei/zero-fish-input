@@ -234,6 +234,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   the composing span. The adapter checks the edit boundary and connection
   before allowing a later clear. A lost reply or a rejected first preedit
   cannot authorize replacing an ordinary selection.
+  A refusal preserves earlier composing expectations only while the refused
+  replacement is still pending. If the editor already reported the replacement,
+  the old span cannot authorize a clear. Retaining earlier expectations does
+  not restore a learning receipt or a range for reconversion.
   Clearing a span during restart or finish can itself start a new session.
   The interrupted callback must neither replace the new controller nor
   finish its composition. A reused connection alone cannot authorize an

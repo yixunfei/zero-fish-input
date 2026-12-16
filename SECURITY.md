@@ -695,6 +695,9 @@ fallback Delete or Enter even within the same text field. If the editor
 reports a new selection or starts a new edit during key down, a failure
 on key up cannot discard that selection or the new edit's pending receipt.
 An idle session can revoke pending learning without replacing text in the editor.
+After a refused language switch, a delayed acknowledgement of the original
+spelling keeps it editable. If the editor already reported its replacement,
+the keyboard cannot use the old composing span to clear text.
 
 ## Isolated clipboard acquisition research
 

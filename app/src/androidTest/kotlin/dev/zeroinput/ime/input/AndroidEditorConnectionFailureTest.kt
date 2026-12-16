@@ -367,6 +367,28 @@ class AndroidEditorConnectionFailureTest {
         assertEquals(0, finishes)
     }
 
+    @Test fun refusalCannotRestoreAnOldSpanWhenTheEditorAlreadyReportedItsReplacement() {
+        for (initial in listOf(-1, 3)) {
+            lateinit var adapter: AndroidEditorConnection
+            var clears = 0
+            val input = object : Fixture("") {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (text.isNullOrEmpty()) clears++
+                    return true
+                }
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    adapter.updateSelection(5, 5, previousStart = 3, previousEnd = 3)
+                    return false
+                }
+            }
+            adapter = AndroidEditorConnection(initial, initial) { input }
+            adapter.setComposingText("n")
+            assertFalse(adapter.commitText("ni"))
+            assertFalse(adapter.clearComposingText())
+            assertEquals(0, clears)
+        }
+    }
+
     @Test fun rejectedUpdateStillAllowsOneCancellationOfAnEarlierPreedit() {
         for (rejectCommit in listOf(false, true)) {
             val writes = mutableListOf<String>()

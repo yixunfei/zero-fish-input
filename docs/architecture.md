@@ -89,6 +89,11 @@ If a subtype notification arrives during a preedit update, it revokes
 pending learning. On the same connection, the adapter still tracks the
 accepted span for Backspace or cancellation. A definite refusal retains
 only the earlier accepted span. A new edit or cursor move supersedes both.
+When the editor refuses a replacement, the adapter removes only its pending
+cursor prediction if the previous composing span still belongs to this edit.
+This preserves delayed acknowledgements for the original spelling even
+when the editor supplied no initial cursor. An acknowledged replacement
+cannot be rolled back. Learning needs a fresh observation after refusal.
 The IME service captures the session being closed before clearing its preedit.
 If that call starts a new session, the interrupted lifecycle callback leaves
 the new binding intact. Editor notifications and candidate rendering check

@@ -79,9 +79,10 @@ class AndroidEditorConnection(
             canClearPreedit = selection.expectsPreedit()
         } else {
             // Explicit rejection leaves an earlier accepted span in place.
-            canClearPreedit = previousSpan && result == false && current() === connection
+            canClearPreedit = previousSpan && result == false && current() === connection &&
+                selection.restorePreeditAfterRejection()
             composingAfterCommit = 0
-            selection.unknown()
+            if (!canClearPreedit) selection.unknown()
             onContextInvalidated()
         }
     }
@@ -190,9 +191,12 @@ class AndroidEditorConnection(
             return CommitTextResult.ACCEPTED
         }
         val rejected = result == false && connection === current()
-        canClearPreedit = previousSpan && rejected
+        canClearPreedit = previousSpan && rejected && selection.restorePreeditAfterRejection()
         if (rejected && !earlierCommitUnconfirmed) unconfirmedCommit = false
-        val failure = invalidateContext(if (rejected && trackContext && pairOffset == null) onTextRejected else onContextInvalidated)
+        val failure = invalidateContext(
+            if (rejected && trackContext && pairOffset == null) onTextRejected else onContextInvalidated,
+            keepCursor = canClearPreedit,
+        )
         if (trackContext && failure == editRevision) onCommitted(null)
         return if (rejected) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
     }

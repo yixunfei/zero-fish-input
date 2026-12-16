@@ -6,6 +6,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun refusingAnEditKeepsOnlyTheEarlierPreeditAndItsPendingReports() {
+        for (initial in listOf(-1, 3)) for (composing in listOf(false, true)) {
+            val state = EditorSelectionState(initial, initial)
+            state.replaced(1, composing = true)
+            state.replaced(2, composing = true)
+            repeat(2) {
+                state.replaced(3, composing)
+                assertTrue(state.restorePreeditAfterRejection())
+                assertTrue(state.expectsPreedit())
+                assertTrue(state.requiresHostBackspace())
+                assertNull(state.expectedCommitRange(1))
+                assertNull(state.verifiedRange(3))
+                assertNull(state.selectedLength())
+            }
+            assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(4, 4, 3, 4, 3, 3))
+            assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(5, 5, 3, 5, 4, 4))
+            assertEquals(3, state.insertionStart())
+            assertEquals(CursorUpdate.MOVED, state.updated(6, 6, previousStart = 5, previousEnd = 5))
+            assertFalse(state.expectsPreedit())
+            assertNull(state.verifiedRange(3))
+        }
+    }
+
+    @Test fun aReportDuringDispatchCannotRestoreASupersededSpan() {
+        for (initial in listOf(-1, 3)) {
+            val state = EditorSelectionState(initial, initial)
+            state.replaced(1, composing = true)
+            state.replaced(2, composing = false)
+            assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(5, 5, previousStart = 3, previousEnd = 3))
+            assertFalse(state.restorePreeditAfterRejection())
+            assertFalse(state.expectsPreedit())
+        }
+    }
+
+    @Test fun refusingAnEditAfterTheEarlierSpanWasReportedDoesNotReuseTheLearningOrigin() {
+        val state = EditorSelectionState(3, 3)
+        state.replaced(2, composing = true)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(5, 5, 3, 5, 3, 3))
+        state.replaced(1, composing = false)
+        assertTrue(state.restorePreeditAfterRejection())
+        assertNull(state.expectedCommitRange(1))
+        assertEquals(CursorUpdate.MOVED, state.updated(6, 4, previousStart = 5, previousEnd = 5))
+        assertFalse(state.expectsPreedit())
+        assertEquals(2, state.selectedLength())
+    }
+
     @Test fun losingLongPreeditHistoryKeepsEachEarlierCursorReportFromAuthorizingDeletion() {
         for (origin in listOf(-1, 3)) for (commits in listOf(1, 3, 35)) {
             val state = EditorSelectionState(origin, origin)

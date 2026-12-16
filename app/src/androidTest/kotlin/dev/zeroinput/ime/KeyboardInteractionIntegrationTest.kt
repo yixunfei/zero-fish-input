@@ -402,6 +402,11 @@ class KeyboardInteractionIntegrationTest {
                     assertEquals(before, settings.lastLanguage)
                 }
                 if (interruption == Interruption.REJECT) {
+                    if (repeatDuringWrite) {
+                        // The editor acknowledges the original preedit only after declining the switch.
+                        val start = minOf(info.initialSelStart, info.initialSelEnd).coerceAtLeast(0)
+                        service.onUpdateSelection(info.initialSelStart, info.initialSelEnd, start + 1, start + 1, start, start + 1)
+                    }
                     panel.onKeyboardAction(KeyboardAction.Text("i"))
                     assertTrue(preedit == "ni")
                     assertEquals(1, attempts)
