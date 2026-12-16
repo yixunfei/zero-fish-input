@@ -26,16 +26,13 @@ import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.settings.SettingsCategory
 import dev.zeroinput.ime.settings.SettingsDeletion
 import dev.zeroinput.ime.settings.SettingsScreenView
+import dev.zeroinput.ime.testing.languagePackArchive
 import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.userdata.ExpressionException
 import dev.zeroinput.userdata.UserDictionaryException
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -185,7 +182,7 @@ class SettingsProductUxTest {
             assertTrue(graph.languagePacks.setEnabled(original, false))
             graph.refreshLanguagePacks()
             val label = "Picker fixture"
-            source.writeBytes(archive(version, label, "更新词"))
+            source.writeBytes(languagePackArchive(version, label, "更新词"))
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     screen(activity).navigateTo(SettingsCategory.DICTIONARIES)
@@ -283,7 +280,7 @@ class SettingsProductUxTest {
                     val label = activity.getString(R.string.language_pack_remove_action, original.manifest.displayName, "row")
                     remove = descendants(activity.window.decorView).single { it.contentDescription == label }
                 }
-                val replacement = archive("row", original.manifest.displayName, "替换词")
+                val replacement = languagePackArchive("row", original.manifest.displayName, "替换词")
                     .inputStream().use(graph.languagePacks::install)
                 assertEquals(original.key, replacement.key)
                 assertNotEquals(original.manifest, replacement.manifest)
@@ -424,23 +421,5 @@ class SettingsProductUxTest {
     }
 
     private fun install(version: String, displayName: String = "Public UX fixture"): InstalledLanguagePack =
-        archive(version, displayName, "试验词").inputStream().use(graph.languagePacks::install)
-
-    private fun archive(version: String, displayName: String, value: String): ByteArray {
-        val dictionary = "nihao\t$value\n".toByteArray()
-        val digest = MessageDigest.getInstance("SHA-256").digest(dictionary).joinToString("") { "%02x".format(it) }
-        val manifest = """{"formatVersion":1,"id":"product-ux-fixture","displayName":"$displayName",
-            "languageTag":"zh","version":"$version","engineId":"fixture",
-            "files":[{"path":"dictionary.txt","sha256":"$digest","size":${dictionary.size}}]}"""
-        val output = ByteArrayOutputStream()
-        ZipOutputStream(output).use { zip ->
-            zip.putNextEntry(ZipEntry("manifest.json"))
-            zip.write(manifest.toByteArray())
-            zip.closeEntry()
-            zip.putNextEntry(ZipEntry("dictionary.txt"))
-            zip.write(dictionary)
-            zip.closeEntry()
-        }
-        return output.toByteArray()
-    }
+        languagePackArchive(version, displayName, "试验词").inputStream().use(graph.languagePacks::install)
 }

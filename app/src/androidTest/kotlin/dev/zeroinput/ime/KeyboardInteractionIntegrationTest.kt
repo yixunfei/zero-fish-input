@@ -23,6 +23,7 @@ import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.testing.InputFixtureActivity
+import dev.zeroinput.ime.testing.languagePackArchive
 import dev.zeroinput.ime.ui.InputEngineStatus
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
@@ -303,6 +304,57 @@ class KeyboardInteractionIntegrationTest {
             }
         } finally {
             onMain { settings.soundEffectsEnabled = sound }
+        }
+    }
+
+    @Test fun clearingCompositionLoadsAReplacedPackBeforeTheNextWord() =
+        checkDeferredPackReplacement(moveCursor = false)
+
+    @Test fun movingTheCursorLoadsAReplacedPackBeforeTheNextWord() =
+        checkDeferredPackReplacement(moveCursor = true)
+
+    private fun checkDeferredPackReplacement(moveCursor: Boolean) = withEditor { activity ->
+        val graph = (activity.application as ZeroInputApplication).graph
+        val version = "edit-${java.util.UUID.randomUUID()}"
+        fun install(word: String) = languagePackArchive(version, "Input fixture", word)
+            .inputStream().use(graph.languagePacks::install).also { graph.refreshLanguagePacks() }
+        fun drainPreparation() {
+            instrumentation.waitForIdleSync()
+            graph.engineExecutor.submit {}.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            instrumentation.waitForIdleSync()
+        }
+        fun type() = onMain {
+            val panel = checkNotNull(panelOrNull())
+            "nihao".forEach { panel.onKeyboardAction(KeyboardAction.Text(it.toString())) }
+        }
+        fun candidate(word: String) = views(checkNotNull(panelOrNull())).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text.toString() == word }
+        var pack = install("原词典")
+        try {
+            onMain { graph.settings.selectLanguage(InputLanguage.CHINESE, pack.key) }
+            await { (find(UiR.string.key_language) as? TextView)?.text == activity.getString(UiR.string.language_short_pack) }
+            drainPreparation()
+            type()
+            await { candidate("原词典") != null && activity.editor.text.toString() == "nihao" }
+            pack = install("新词典")
+            drainPreparation()
+            onMain {
+                assertNotNull("The current word must keep its dictionary", candidate("原词典"))
+                if (moveCursor) activity.editor.setSelection(0)
+                else assertTrue(checkNotNull(panelOrNull()).onClearCompositionRequested())
+            }
+            await { candidate("原词典") == null && BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+            drainPreparation()
+            type()
+            onMain {
+                val next = candidate("新词典")
+                assertNotNull("The next word still used the retired dictionary", next)
+                checkNotNull(next).performClick()
+            }
+            await { activity.editor.text.toString() == if (moveCursor) "新词典nihao" else "新词典" }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
         }
     }
 

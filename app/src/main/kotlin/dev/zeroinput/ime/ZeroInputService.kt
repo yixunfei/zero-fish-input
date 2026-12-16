@@ -555,6 +555,7 @@ class ZeroInputService : InputMethodService() {
             if (activeSession?.token == token) connectionBinding.resolve(currentInputConnection) else null
         }
         editorConnection = editor
+        var wasComposing = false
         val newController = InputSessionController(
             connection = editor,
             // The first frame must not wait for librime construction or a
@@ -563,6 +564,13 @@ class ZeroInputService : InputMethodService() {
             engineProvider = graph::createImmediateEngine,
             personalization = graph.personalization,
             onStateChanged = { state ->
+                // Clearing the preedit or moving the cursor can finish a word outside key dispatch.
+                // Wait for the controller to finish publishing before attempting an engine change.
+                val composing = state.snapshot.isComposing
+                if (wasComposing && !composing && (editorWarmup.retryWhenIdle || languagePackReloadPending)) {
+                    postForSession(token) { retryEngineWarmupIfIdle() }
+                }
+                wasComposing = composing
                 val enteredEnglish = inputView?.acceptsSentenceCase == false
                 inputView?.renderSession(state)
                 if (enteredEnglish && inputView?.acceptsSentenceCase == true) refreshSentenceCase()
