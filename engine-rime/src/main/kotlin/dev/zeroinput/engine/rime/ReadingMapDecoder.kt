@@ -21,30 +21,38 @@ internal object ReadingMapDecoder {
             readings[index * 32] = size.toByte()
             input.readFully(readings, index * 32 + 1, size)
         }
-        val row = ByteArray(MAX_ROW)
-        var length = 0
+        // Scan complete rows in place. Only a split row moves to the next block.
+        val rows = ByteArray(MAX_ROW)
+        var retained = 0
         val output = destination.buffered(65536)
         while (true) {
-            val next = input.read()
-            if (next < 0) break
-            require(length < row.size)
-            row[length++] = next.toByte()
-            if (next == 10) {
-                if (row[0] == 0.toByte()) output.write(row, 1, length - 1)
-                else expandRow(row, length, offsets, readings, output)
-                length = 0
+            val read = input.read(rows, retained, rows.size - retained)
+            if (read < 0) break
+            require(read > 0)
+            val limit = retained + read
+            var start = 0
+            for (i in retained until limit) {
+                if (rows[i] != 10.toByte()) continue
+                if (rows[start] == 0.toByte()) output.write(rows, start + 1, i - start)
+                else expandRow(rows, start, i + 1, offsets, readings, output)
+                start = i + 1
             }
+            retained = limit - start
+            require(retained < MAX_ROW)
+            if (start > 0 && retained > 0) rows.copyInto(rows, 0, start, limit)
         }
-        require(length == 0)
+        require(retained == 0)
         output.flush()
     }
 
-    private fun expandRow(row: ByteArray, length: Int, offsets: IntArray, readings: ByteArray, output: OutputStream) {
-        var end = 0
-        while (end < length && row[end] != 9.toByte()) end++
-        require(end in 3 until length && end % 3 == 0)
-        output.write(row, 0, end + 1)
-        for (i in 0 until end step 3) {
+    private fun expandRow(
+        row: ByteArray, start: Int, limit: Int, offsets: IntArray, readings: ByteArray, output: OutputStream,
+    ) {
+        var end = start
+        while (end < limit && row[end] != 9.toByte()) end++
+        require(end < limit && end > start && (end - start) % 3 == 0)
+        output.write(row, start, end - start + 1)
+        for (i in start until end step 3) {
             val first = row[i].toInt() and 255
             val second = row[i + 1].toInt() and 255
             val third = row[i + 2].toInt() and 255
@@ -52,9 +60,9 @@ internal object ReadingMapDecoder {
             val code = ((first and 15) shl 12) or ((second and 63) shl 6) or (third and 63)
             val offset = offsets[code]
             require(offset >= 0)
-            if (i > 0) output.write(32)
+            if (i > start) output.write(32)
             output.write(readings, offset + 1, readings[offset].toInt())
         }
-        output.write(row, end, length - end)
+        output.write(row, end, limit - end)
     }
 }

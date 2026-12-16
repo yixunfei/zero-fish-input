@@ -7,7 +7,13 @@ of their respective worker queues. A task can start during inspection, so only
 successful removal permits cancellation. Running work keeps its generation
 checks. Personalization preserves queued deletion requests during revocation.
 
-Two bundled public tables use a per-table character-to-reading map inside XZ. The packaging step stores exceptional rows verbatim. Deployment reconstructs original rows in order and verifies compressed and restored hashes. Rime and dictionary management consume the same verified bytes.
+Twelve of the sixteen bundled public tables use a character-to-reading map
+inside each XZ stream. The packer stores exceptional rows verbatim. For
+`zi`, `cuoyin`, `fangyan` and `taifeng`, compressing the original bytes
+directly produces smaller archives. The worker scans complete rows in an
+8 KiB buffer and carries only a partial row across reads. It restores rows
+in order and verifies both compressed and restored hashes. Rime and
+dictionary management consume the same verified bytes.
 
 E6 keeps ordinary DisplayManager/Presentation ownership in AiVirtualScreen,
 with a lifecycle-owned capability dialog and local TextureView. Its fixed public

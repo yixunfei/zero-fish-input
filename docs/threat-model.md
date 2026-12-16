@@ -2,7 +2,7 @@
 
 Personalization writes carry the originating session or management authorization through encryption to the pre-publication check. A deletion invalidates a pending form or export even when the picker returns later. Export approval lives in the current process. An uncertain document write prompts the user to inspect the destination. Password and unknown-field deletion dispatches a host Delete gesture without reading surrounding text. Ordinary AI configuration callbacks carry redacted profiles.
 
-The bundled reading-map decoder bounds map entries, reading and row lengths, restored bytes and XZ memory. Both the archive and restored public data must match the reviewed hashes before activation.
+The bundled reading-map decoder bounds map entries, reading and row lengths, restored bytes and XZ memory. A row may span several reads, but must end with a newline within 8,192 bytes. An incomplete or oversized row aborts deployment. Before activation the archive must match its manifest and the restored table must match the reviewed source hash.
 
 The APK checker also validates the deployed dictionary identity, the base dictionary definition, the archive manifest and its declared lengths and digests. It applies the runtime's single-stream XZ rule before checking the restored bytes against the reviewed source lock.
 

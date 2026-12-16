@@ -1,5 +1,55 @@
 # APK size optimization
 
+## Full dictionary set with twelve reading maps, 2026-12-16
+
+All three standard full Release splits passed the 80,000,000-byte gate
+without an extra recompression step. Build them together from the
+repository root with
+`./gradlew.bat :app:assembleRelease -PrequireRime=true --no-parallel`.
+These 0.8.0 APKs are unsigned. Check the final size again after signing.
+
+| Full Release ABI | Physical bytes | Bytes under target |
+| --- | ---: | ---: |
+| arm64-v8a | 78,839,593 | 1,160,407 |
+| armeabi-v7a | 78,067,439 | 1,932,561 |
+| x86_64 | 79,153,822 | 846,178 |
+
+Each APK passed alignment, Release manifest, native library and resource
+checks. All 3,972 emoji images and the catalog matched their pinned hashes.
+The 36 license and source notices matched the files in the repository.
+The ARM64 APK SHA-256 was
+`8b66204480e6dd78f847a543a0c24f15618b15e285d510437060d7d3befd7072`.
+
+The sixteen dictionary archives now occupy 12,201,224 bytes, down from
+13,772,664. The packer uses the existing per-table reading map for ten
+more phrase tables. The largest saving comes from `lianxiang` (799,688
+bytes). Direct XZ compression remains smaller for `zi`, `cuoyin`, `fangyan`
+and `taifeng`. All streams retain preset 6 and CRC64. Each table restores
+to the original size and reviewed SHA-256, totaling 70,601,147 bytes.
+
+The x86_64 full Debug APK went from 94,864,472 to 93,293,300 bytes.
+Of its 5,005 entries, only the ten archives, their manifest and one DEX
+file changed content. Lite Debug went from 82,650,611 to 81,079,443 bytes.
+Both still exceed 80 MB.
+
+On one API 36 x86_64 emulator, each run measured three fresh deployments
+with native verification and three reuses. Expanding more tables with the
+old byte-at-a-time reader gave an 8,675 ms cold median. Scanning complete
+rows in the existing 8 KiB row buffer avoids that per-byte stream call.
+The decoder retains only an unfinished row between reads.
+
+| Full Debug | Fresh deployment and native verification (ms) | Reuse (ms) |
+| --- | --- | --- |
+| Two maps, original reader | 6,705 / 6,417 / 6,504 | 707 / 715 / 738 |
+| Two maps, original reader, repeat | 8,948 / 6,494 / 7,439 | 773 / 686 / 773 |
+| Twelve maps, final reader | 6,304 / 6,240 / 6,958 | 717 / 759 / 782 |
+
+Every run selected the reviewed generation `ae165bd3c065ad102852eda9`.
+These small samples describe the emulator only. The final full APK passed
+39 device tests including Mini inference, custom dictionary compilation
+and recovery after corruption. Lite passed 31 tests including offline
+pinyin, reconversion and English spelling.
+
 ## Compact ARM64 Release, 2026-12-16
 
 The compact build now passes `-Pandroid.injected.testOnly=false` alongside

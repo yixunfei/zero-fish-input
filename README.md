@@ -179,7 +179,7 @@ python -B tools/prepare-handwriting-stroke-model.py
   "-Pandroid.injected.build.abi=x86_64" -PrequireRime=true --no-parallel
 ```
 
-通用测试包附带许可证、手写模型对应源码和 SHA-256 清单。通用包实测大小见[发布验证](docs/releases/v0.8.0-validation.md)。80 MB 包体目标针对 ARM64 完整包单独验收。基础词表和诗词表采用可逆的读音编码，部署时逐字节还原并校验原始词表。
+通用测试包附带许可证、手写模型对应源码和 SHA-256 清单。通用包实测大小见[发布验证](docs/releases/v0.8.0-validation.md)。80 MB 包体目标针对 ARM64 完整包单独验收，详见[包体测量](docs/apk-size-optimization.md)。16 张核心词表都能离线使用。其中 12 张采用可逆的读音编码，安装词库时会还原并校验原始内容，保留词条顺序、读音和词频。
 
 ```powershell
 ./tools/package-test-apk.ps1 -Abi universal -MaxApkBytes 180000000

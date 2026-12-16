@@ -11,7 +11,12 @@ SOURCE = ROOT / 'engine-rime/build/generated/publicDictionaryAssets/rime'
 TARGET = ROOT / 'engine-rime/build/generated/compressedDictionaryAssets/rime'
 
 
-READING_TABLES = {'dicts/jichu.dict.yaml', 'dicts/shici.dict.yaml'}
+# These phrase tables shrink after XZ. For zi and the three small tables
+# (cuoyin, fangyan, taifeng), the reading map costs more than it saves.
+READING_TABLES = {f'dicts/{table}.dict.yaml' for table in (
+    'jichu', 'shici', 'lianxiang', 'diming', 'wuzhong', 'mingren',
+    'yixue', 'huaxue', 'renming', 'yaopin', 'duoyin', 'yiren',
+)}
 
 
 def predictable_row(line):

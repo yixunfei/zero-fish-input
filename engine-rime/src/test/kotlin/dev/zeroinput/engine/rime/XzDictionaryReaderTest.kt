@@ -5,6 +5,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.tukaani.xz.LZMA2Options
 import org.tukaani.xz.XZOutputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
@@ -67,6 +68,32 @@ class XzDictionaryReaderTest {
         for (bad in listOf("中\t1", "文\t1\n", "a".repeat(9000))) {
             assertThrows(Exception::class.java) {
                 ReadingMapDecoder.copy((mapping + bad.toByteArray()).inputStream(), ByteArrayOutputStream())
+            }
+        }
+    }
+
+    @Test fun readingMapPreservesSplitCharactersAndMaximumRowsAcrossShortReads() {
+        val header = byteArrayOf(0, 1, 0x4e, 0x2d, 5) + "zhong".toByteArray()
+        val longRow = "x".repeat(8190) + "\n"
+        val payload = header + ("中中\t01\n\u0000$longRow\u0000\n中\t7\n").repeat(10).toByteArray()
+        val expected = ("中中\tzhong zhong\t01\n$longRow\n中\tzhong\t7\n").repeat(10).toByteArray()
+        for (blockSize in listOf(1, 7, 8191, 8192, 65536)) {
+            val input = object : ByteArrayInputStream(payload) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    super.read(buffer, offset, minOf(length, blockSize))
+                override fun available() = 0
+            }
+            val output = ByteArrayOutputStream()
+            ReadingMapDecoder.copy(input, output)
+            assertArrayEquals(expected, output.toByteArray())
+        }
+    }
+
+    @Test fun readingMapRejectsOversizedAndIncompleteRowsAfterValidRows() {
+        val prefix = byteArrayOf(0, 0) + "\u0000header\n".toByteArray()
+        for (tail in listOf("\u0000" + "x".repeat(8191) + "\n", "\u0000missing newline", "\n", "\t1\n")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ReadingMapDecoder.copy((prefix + tail.toByteArray()).inputStream(), ByteArrayOutputStream())
             }
         }
     }
