@@ -18,6 +18,34 @@ import org.junit.Test
 import java.io.File
 
 class DictionaryManagementPlatformTest {
+    @Test fun cancellationAfterEncryptionPreservesTheCommittedFileAndDiscardsTheStagedEdit() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "edit-cancel-").toFile()
+        val isolated = object : ContextWrapper(context) { override fun getNoBackupFilesDir() = root }
+        val alias = "zeroinput.test.dictionary-cancellation"
+        fun open() = DictionaryEditRepository(EncryptedFileStore(isolated, "fixture.bin", alias))
+        val edits = open()
+        val file = File(root, "encrypted/fixture.bin")
+        val staged = File(root, "encrypted/fixture.bin.new")
+        try {
+            edits.rename("fixture", "Original")
+            val original = file.readBytes()
+            var observed = false
+            assertThrows(java.util.concurrent.CancellationException::class.java) {
+                edits.rename("fixture", "Cancelled") {
+                    observed = staged.isFile && staged.length() > 0
+                    !observed
+                }
+            }
+            assertTrue(observed)
+            assertFalse(staged.exists())
+            assertTrue(original.contentEquals(file.readBytes()))
+            assertTrue(open().read().names["fixture"] == "Original")
+            edits.rename("fixture", "Updated")
+            assertTrue(open().read().names["fixture"] == "Updated")
+        } finally { edits.clear(); root.deleteRecursively() }
+    }
+
     @Test fun oldSelectionCannotIncrementTheNewReadingOfAnEncryptedOverride() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "selection-").toFile()

@@ -1678,6 +1678,14 @@ checked before private reads and opening public originals; retained overrides
 stay manageable even if their upstream original disappears after redownload.
 Malformed, truncated, duplicate, oversized or unauthenticated edit data fails closed.
 
+Cancellation can arrive while the encrypted edit file is being staged. The
+last check before publication covers the originating management task, thread
+interruption and the edit generation. A rejected write discards the staged
+file without notifying observers of a change. Reads check for pending resets
+and clears before and after loading so older rows cannot be returned under a
+new deletion generation. Failed global deletion blocks access until a
+successful retry.
+
 A queued selection can outlive a change to a replacement under the same original
 dictionary key. The worker discards the selection if the current display text or
 reading differs. The selection ID stays in memory and must never be logged.

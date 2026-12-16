@@ -158,7 +158,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             addView(text); addView(reading); addView(weight)
             if (entry != null) addView(button(R.string.dictionary_undo_entry) {
-                mutate(expected) { graph.dictionaryEdits.undo(dictionaryId, entry.key, expected) }
+                mutate { current -> graph.dictionaryEdits.undo(dictionaryId, entry.key, expected, current) }
             })
         }
         val editor = MaterialAlertDialogBuilder(this).setTitle(R.string.dictionary_entries)
@@ -177,10 +177,10 @@ class DictionaryEntryActivity : AppCompatActivity() {
                     }.getOrNull()
                     if (replacement == null) { weight.error = getString(R.string.dictionary_invalid_entry); return@setOnClickListener }
                     val value = DictionaryEdit(dictionaryId, entry?.original, replacement)
-                    mutate(expected) {
+                    mutate { current ->
                         if (entry != null && entry.original == null && entry.key != value.key) {
-                            graph.dictionaryEdits.replaceAddition(entry, value, expected)
-                        } else graph.dictionaryEdits.save(value, expected)
+                            graph.dictionaryEdits.replaceAddition(entry, value, expected, current)
+                        } else graph.dictionaryEdits.save(value, expected, current)
                     }
                 }
             }
@@ -192,32 +192,29 @@ class DictionaryEntryActivity : AppCompatActivity() {
         dialog = MaterialAlertDialogBuilder(this).setMessage(if (entry.original == null)
             R.string.dictionary_delete_added_confirm else R.string.dictionary_delete_entry_confirm)
             .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.delete) { _, _ ->
-                mutate(expected) {
-                    if (entry.original == null) graph.dictionaryEdits.undo(dictionaryId, entry.key, expected)
-                    else graph.dictionaryEdits.save(entry.copy(replacement = null), expected)
+                mutate { current ->
+                    if (entry.original == null) graph.dictionaryEdits.undo(dictionaryId, entry.key, expected, current)
+                    else graph.dictionaryEdits.save(entry.copy(replacement = null), expected, current)
                 }
             }.show().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 
-    private fun mutate(expected: Long, operation: () -> Unit) {
+    private fun mutate(operation: (() -> Boolean) -> Unit) {
         val submittedDialog = dialog
-        runTask({
-            if (expected != graph.dictionaryEdits.generation()) throw java.util.concurrent.CancellationException()
-            operation()
-        }, mutation = true) {
+        runTask(operation, mutation = true) {
             submittedDialog?.dismiss()
             if (dialog === submittedDialog) dialog = null
             refresh()
         }
     }
 
-    private fun <T> runTask(work: () -> T, mutation: Boolean = false, complete: (T) -> Unit) {
+    private fun <T> runTask(work: (() -> Boolean) -> T, mutation: Boolean = false, complete: (T) -> Unit) {
         if (busy && mutating) return
         cancel()
         mutating = mutation
         rows.removeAllViews()
         status.loading()
-        tasks.execute({ work() }, complete)
+        tasks.execute(work, complete)
     }
 
     private fun button(label: Int, action: () -> Unit) = MaterialButton(this).apply {

@@ -134,7 +134,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
             snapshot.builtin.forEach { management.builtIn(it, snapshot.names) }
             val focusId = if (focusHandwriting) PublicResourceCatalog.HANDWRITING_ID else null
             val resourceRow = ResourceSettingsRows(this, graph.publicResources, transport, content, ::command,
-                { work, complete -> runTask(work) { complete() } }, { changed(); showInstalled() },
+                { work, complete -> runTask({ work() }) { complete() } }, { changed(); showInstalled() },
                 ::downloadProgress, ::showDialog).show(resources, focusId)
             focusHandwriting = false
             resourceRow?.let { row ->
@@ -272,7 +272,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
         }
     }
 
-    private fun <T> runTask(work: () -> T, failure: Int = R.string.management_operation_failed,
+    private fun <T> runTask(work: (() -> Boolean) -> T, failure: Int = R.string.management_operation_failed,
         loading: Int = R.string.public_dictionary_working, complete: (T) -> Unit) {
         if (busy) {
             android.widget.Toast.makeText(this, R.string.public_dictionary_working, android.widget.Toast.LENGTH_SHORT).show()
@@ -283,7 +283,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
         taskFailure = failure
         progress.isIndeterminate = true
         status.show(getString(loading))
-        tasks.execute({ work() }) { result ->
+        tasks.execute(work) { result ->
             status.clear()
             complete(result)
         }

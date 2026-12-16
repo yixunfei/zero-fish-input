@@ -570,7 +570,9 @@ displayed text and reading when the worker resolves the selection.
 Restore-original and global personal-data deletion revoke old saves; global deletion
 also removes the dedicated key. Redownload keeps edits and uses only the approved
 public transport. Editor forms retain their original deletion generation, so a
-delayed UI revocation cannot let an old Save recreate reset changes. Bundled
+delayed UI revocation cannot let an old Save recreate reset changes. Local edits
+recheck cancellation after encryption, before replacing the saved file. Pending
+resets and clears prevent readers from returning the previous rows. Bundled
 replacements require the reviewed archive hash. Logical built-in deletion retains
 APK originals and mandatory basic characters. See
 [ADR 0023](docs/adr/0023-dictionary-management.md).

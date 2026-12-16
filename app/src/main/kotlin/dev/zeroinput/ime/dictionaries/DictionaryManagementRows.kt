@@ -17,7 +17,7 @@ internal class DictionaryManagementRows(
     private val activity: AppCompatActivity,
     private val graph: AppGraph,
     private val command: (String, () -> Unit) -> Unit,
-    private val run: (() -> Unit, () -> Unit) -> Unit,
+    private val run: ((() -> Boolean) -> Unit, () -> Unit) -> Unit,
     private val refresh: () -> Unit,
     private val download: (String?, InstalledPublicDictionary?) -> Unit,
 ) {
@@ -68,9 +68,9 @@ internal class DictionaryManagementRows(
         action(R.string.dictionary_redownload) { download(builtin?.table, remote) }
         if (builtin != null) action(R.string.dictionary_offline_restore) { operation { graph.builtInDictionaries.restore(builtin.table) } }
         action(R.string.dictionary_restore_original) {
-            confirm(R.string.dictionary_restore_original_confirm) { operation {
+            confirm(R.string.dictionary_restore_original_confirm) { operation { current ->
                 if (builtin != null) graph.builtInDictionaries.restore(builtin.table)
-                graph.dictionaryEdits.reset(id)
+                graph.dictionaryEdits.reset(id, current)
             } }
         }
         if (builtin?.required != true) action(R.string.public_dictionary_remove) {
@@ -94,7 +94,7 @@ internal class DictionaryManagementRows(
             shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = field.text.toString().trim()
                 if (name.isBlank()) { field.error = activity.getString(R.string.dictionary_invalid_entry); return@setOnClickListener }
-                operation { graph.dictionaryEdits.rename(id, name, generation) }
+                operation { current -> graph.dictionaryEdits.rename(id, name, generation, current) }
             }
         }
         dialog = shown
@@ -105,7 +105,7 @@ internal class DictionaryManagementRows(
         dialog = MaterialAlertDialogBuilder(activity).setMessage(message).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ -> action() }.show().secure()
     }
-    private fun operation(work: () -> Unit) {
+    private fun operation(work: (() -> Boolean) -> Unit) {
         run(work, refresh)
     }
     fun close() { dialog?.dismiss(); dialog = null }

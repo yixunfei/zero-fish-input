@@ -1509,6 +1509,11 @@ Entry search lists retained local changes before unmodified public rows, so an
 upstream removal cannot hide an active override from management. Editor forms
 capture the displayed data generation when opened; saving cannot adopt a newer
 generation after reset. Completion callbacks close only their submitting dialog.
+Both dictionary pages pass the management task's cancellation check through
+to the encrypted store. Each local change rechecks the task and the repository
+generation just before the staged file replaces the committed file. Reads and
+ordinary updates wait for the repository lock and reject any generation with
+an outstanding reset or clear.
 
 Installed dictionaries, bundled table selections and optional resources use a
 shared bounded UTF-8 registry reader. It checks the base, backup and temporary

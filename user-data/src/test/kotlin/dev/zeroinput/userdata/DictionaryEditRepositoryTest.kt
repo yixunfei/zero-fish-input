@@ -6,6 +6,8 @@ import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 class DictionaryEditRepositoryTest {
@@ -86,6 +88,72 @@ class DictionaryEditRepositoryTest {
         assertTrue(repository.read().names.isEmpty())
     }
 
+    @Test fun cancelledRenameSaveAndUndoLeaveTheLastCommittedEditsIntact() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        repository.save(entry)
+        val before = repository.read()
+        var published = 0
+        repository.onPublished = { published++ }
+        fun cancelWhileStaged(operation: (() -> Boolean) -> Unit) {
+            var active = true
+            store.onWrite = { active = false }
+            assertThrows(CancellationException::class.java) { operation { active } }
+            assertTrue(requireNotNull(store.lastWrite).all { it == 0.toByte() })
+            assertTrue(DictionaryEditRepository(store).read() == before)
+            assertEquals(0, published)
+        }
+        cancelWhileStaged { repository.rename(entry.dictionaryId, "Other", isCurrent = it) }
+        cancelWhileStaged { repository.save(entry.copy(replacement = null), isCurrent = it) }
+        cancelWhileStaged { repository.undo(entry.dictionaryId, entry.key, isCurrent = it) }
+        store.onWrite = {}
+        repository.undo(entry.dictionaryId, entry.key)
+        assertTrue(repository.read().entries.isEmpty())
+        assertEquals(1, published)
+    }
+
+    @Test fun cancellationDuringReplacementOrResetKeepsTheAdditionAndAllowsFreshOperations() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        val old = entry.copy(original = null)
+        val changed = old.copy(replacement = original.copy(text = "测试"))
+        repository.save(old)
+        var active = true
+        store.onWrite = { active = false }
+        assertThrows(CancellationException::class.java) { repository.replaceAddition(old, changed) { active } }
+        val expected = repository.generation()
+        active = true
+        assertThrows(CancellationException::class.java) { repository.reset(entry.dictionaryId) { active } }
+        assertTrue(repository.read().entries == listOf(old))
+        assertEquals(1, store.commits)
+        assertThrows(CancellationException::class.java) { repository.save(entry, expected) }
+        store.onWrite = {}
+        repository.replaceAddition(old, changed)
+        assertTrue(repository.read().entries == listOf(changed))
+        repository.reset(entry.dictionaryId)
+        assertTrue(repository.read().entries.isEmpty())
+    }
+
+    @Test fun pendingClearCannotExposeOldRowsUnderTheNewGeneration() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        repository.save(entry)
+        val expected = repository.generation()
+        val clearer = FutureTask { repository.clear() }
+        store.onRead = {
+            store.onRead = {}
+            Thread(clearer).start()
+            awaitRevocation(repository, expected)
+            // The reader owns the lock. Re-enter before the queued clear acquires it.
+            assertThrows(CancellationException::class.java) { repository.read() }
+            assertThrows(CancellationException::class.java) { repository.save(entry) }
+            assertThrows(CancellationException::class.java) { repository.reset(entry.dictionaryId) }
+        }
+        assertThrows(CancellationException::class.java) { repository.read() }
+        clearer.get(5, TimeUnit.SECONDS)
+        assertTrue(store.deletedKey && repository.read().entries.isEmpty())
+    }
+
     @Test fun clearDuringWriteCannotRevivePreviouslyQueuedEdits() {
         val store = MemoryStore()
         val repository = DictionaryEditRepository(store)
@@ -93,19 +161,31 @@ class DictionaryEditRepositoryTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         store.onWrite = { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
-        val writer = Thread { repository.save(entry, expected) }.apply { start() }
-        assertTrue(entered.await(5, TimeUnit.SECONDS))
-        val clearer = Thread { repository.clear() }.apply { start() }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (repository.generation() == expected && System.nanoTime() < deadline) Thread.yield()
-        assertNotEquals(expected, repository.generation())
-        release.countDown(); writer.join(5000); clearer.join(5000)
-        assertFalse(writer.isAlive); assertFalse(clearer.isAlive)
+        val writer = FutureTask { repository.save(entry, expected) }
+        val clearer = FutureTask { repository.clear() }
+        Thread(writer).start()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            Thread(clearer).start()
+            awaitRevocation(repository, expected)
+        } finally { release.countDown() }
+        clearer.get(5, TimeUnit.SECONDS)
+        val failure = assertThrows(ExecutionException::class.java) { writer.get(5, TimeUnit.SECONDS) }
+        assertTrue(failure.cause is CancellationException)
+        assertEquals(0, store.commits)
+        assertTrue(requireNotNull(store.lastWrite).all { it == 0.toByte() })
         assertThrows(CancellationException::class.java) { repository.save(entry, expected) }
         assertTrue(repository.read().entries.isEmpty())
     }
 
+    private fun awaitRevocation(repository: DictionaryEditRepository, expected: Long) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+        while (repository.generation() == expected && System.nanoTime() < deadline) Thread.yield()
+        assertNotEquals(expected, repository.generation())
+    }
+
     private class MemoryStore : EncryptedStore {
+        var commits = 0
         var bytes: ByteArray? = null
         var lastRead: ByteArray? = null
         var lastWrite: ByteArray? = null
@@ -115,10 +195,13 @@ class DictionaryEditRepositoryTest {
         var onRead: () -> Unit = {}
         var onWrite: () -> Unit = {}
         override fun read(): ByteArray? { onRead(); return bytes?.copyOf().also { lastRead = it } }
-        override fun write(plaintext: ByteArray) {
+        override fun write(plaintext: ByteArray) = writeGuarded(plaintext) {}
+        override fun writeGuarded(plaintext: ByteArray, beforeCommit: () -> Unit) {
             lastWrite = plaintext; onWrite()
             if (failWrite) throw IOException()
+            beforeCommit()
             bytes = plaintext.copyOf()
+            commits++
         }
         override fun delete(deleteKey: Boolean) {
             if (failDelete) throw IOException()

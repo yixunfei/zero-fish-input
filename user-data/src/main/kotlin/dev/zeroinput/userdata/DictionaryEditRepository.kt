@@ -12,11 +12,18 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
     constructor(context: Context) : this(EncryptedFileStore(context, "dictionary-edits.bin", SecurityAliases.DICTIONARY_EDITS))
     private val lock = Any()
     private val generation = AtomicLong()
+    // Revocation precedes lock acquisition. A new generation is usable only once
+    // every requested reset or clear has finished, even if they ran out of order.
+    private var completedRevocations = 0L
     private var deletionPending = false
     fun generation(): Long = generation.get()
     var onPublished: () -> Unit = {}
 
-    fun read(): DictionaryEdits = synchronized(lock) { load() }
+    fun read(): DictionaryEdits = synchronized(lock) {
+        val expected = completedRevocations
+        ensureCurrent(expected)
+        load().also { ensureCurrent(expected) }
+    }
 
     fun rename(id: String, name: String, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
         DictionaryEditLimits.id(id)
@@ -41,25 +48,36 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         }
     }
 
-    fun replaceAddition(old: DictionaryEdit, value: DictionaryEdit, expected: Long = generation()) {
+    fun replaceAddition(
+        old: DictionaryEdit, value: DictionaryEdit, expected: Long = generation(), isCurrent: () -> Boolean = { true },
+    ) {
         require(old.original == null && value.original == null && old.dictionaryId == value.dictionaryId)
-        update(expected, { true }) { current ->
+        update(expected, isCurrent) { current ->
             current.copy(entries = current.entries.filterNot { it.dictionaryId == old.dictionaryId && it.key == old.key } + value)
         }
     }
 
-    fun reset(id: String) {
+    fun reset(id: String, isCurrent: () -> Boolean = { true }) {
         DictionaryEditLimits.id(id)
-        val expected = generation.incrementAndGet()
-        update(expected, { true }) { it.copy(names = it.names - id, entries = it.entries.filterNot { row -> row.dictionaryId == id }) }
+        if (!isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException()
+        revoke { expected ->
+            if (completedRevocations != expected - 1) throw CancellationException()
+            write(expected, isCurrent) {
+                it.copy(names = it.names - id, entries = it.entries.filterNot { row -> row.dictionaryId == id })
+            }
+        }
     }
 
-    fun clear() {
-        generation.incrementAndGet()
+    fun clear() = revoke {
+        deletionPending = true
+        store.delete(deleteKey = true)
+        deletionPending = false
+    }
+
+    private fun revoke(operation: (Long) -> Unit) {
+        val expected = generation.incrementAndGet()
         synchronized(lock) {
-            deletionPending = true
-            store.delete(deleteKey = true)
-            deletionPending = false
+            try { operation(expected) } finally { completedRevocations++ }
         }
         onPublished()
     }
@@ -72,17 +90,22 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
 
     private fun update(expected: Long, isCurrent: () -> Boolean, transform: (DictionaryEdits) -> DictionaryEdits) {
         synchronized(lock) {
-            ensureCurrent(expected, isCurrent)
-            val bytes = DictionaryEditFormat.encode(transform(load()))
-            try {
-                ensureCurrent(expected, isCurrent)
-                store.write(bytes)
-            } finally { bytes.fill(0) }
+            if (expected != completedRevocations) throw CancellationException()
+            write(expected, isCurrent, transform)
         }
         onPublished()
     }
 
-    private fun ensureCurrent(expected: Long, isCurrent: () -> Boolean) {
+    private fun write(expected: Long, isCurrent: () -> Boolean, transform: (DictionaryEdits) -> DictionaryEdits) {
+        ensureCurrent(expected, isCurrent)
+        val bytes = DictionaryEditFormat.encode(transform(load()))
+        try {
+            ensureCurrent(expected, isCurrent)
+            store.writeGuarded(bytes) { ensureCurrent(expected, isCurrent) }
+        } finally { bytes.fill(0) }
+    }
+
+    private fun ensureCurrent(expected: Long, isCurrent: () -> Boolean = { true }) {
         if (expected != generation() || !isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException()
         check(!deletionPending) { "Dictionary edits unavailable" }
     }
