@@ -334,7 +334,11 @@ class ZeroInputView @JvmOverloads constructor(
         aiButton, toolsButton, numbersButton, emojiButton, copySelectionButton)
     private val toolbarRow = createToolbar()
     private val additionalTools = (primaryTools.size until toolbarRow.childCount).map(toolbarRow::getChildAt)
-    private var additionalToolsFirst = false
+    private val standardOrder = primaryTools + additionalTools
+    private val compactOrder = listOf(toolsButton, aiButton) + standardOrder.filterNot { it === toolsButton || it === aiButton }
+    private val expandedOrder = listOf(copySelectionButton, aiButton) + additionalTools +
+        primaryTools.filterNot { it === copySelectionButton || it === aiButton }
+    private var toolbarOrder = standardOrder
     private val toolbar = android.widget.HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
@@ -600,8 +604,10 @@ class ZeroInputView @JvmOverloads constructor(
         // measuring children so the keyboard cannot extend below the IME window.
         val insetHeight = paddingTop + paddingBottom
         val contentLimit = (parentLimit - insetHeight).coerceAtLeast(0)
+        val contentWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        arrangeToolbar(contentWidth)
         val plan = KeyboardViewportPolicy.resolve(
-            widthPx = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0),
+            widthPx = contentWidth,
             // LinearLayout's second pass offers the collapsed child height.
             // Keep layout decisions tied to the host window to avoid oscillation.
             heightPx = hostViewportHeight?.let { (it - insetHeight).coerceAtLeast(0) } ?: contentLimit,
@@ -1435,6 +1441,31 @@ class ZeroInputView @JvmOverloads constructor(
         if (params.marginEnd != margin) { params.marginEnd = margin; view.layoutParams = params }
     }
 
+    private fun arrangeToolbar(contentWidth: Int) {
+        val params = toolbar.layoutParams as FrameLayout.LayoutParams
+        val available = contentWidth - params.marginStart - params.marginEnd
+        // The scroll row itself can be wider than its viewport. Count only visible shortcuts
+        // through the tools button, accounting for the fixed controls on both ends.
+        var required = 0
+        for (button in primaryTools) {
+            if (button.isVisible) required += button.layoutParams.width
+            if (button === toolsButton) break
+        }
+        val order = when {
+            manualTools -> expandedOrder
+            toolsButton.isVisible && contentWidth > 0 && required > available -> compactOrder
+            else -> standardOrder
+        }
+        if (toolbarOrder === order) return
+        toolbarOrder = order
+        toolbar.cancelPendingInputEvents()
+        order.forEach {
+            it.isPressed = false
+            toolbarRow.bringChildToFront(it)
+        }
+        toolbar.scrollTo(0, 0)
+    }
+
     private fun refreshHeader() {
         backNavigation.refresh()
         val snapshot = visibleSnapshot()
@@ -1445,17 +1476,6 @@ class ZeroInputView @JvmOverloads constructor(
             glideSuggestionsActive, canNavigateBack, commitRecovery.hasPendingEdit)
         if (renderedHeader == state) return
         renderedHeader = state
-        if (additionalToolsFirst != manualTools) {
-            additionalToolsFirst = manualTools
-            // Keep AI reachable beside the selection shortcut in the expanded tools row.
-            // Restore the primary order when leaving it so repeated visits do not reorder keys.
-            val order = if (manualTools) {
-                listOf(copySelectionButton, aiButton) + additionalTools +
-                    primaryTools.filterNot { it === copySelectionButton || it === aiButton }
-            } else primaryTools + additionalTools
-            order.forEach(toolbarRow::bringChildToFront)
-            toolbar.scrollTo(0, 0)
-        }
         expansionButton.visibility = if (mode == PanelMode.KEYBOARD || isPrivateDraftOpen) GONE else VISIBLE
         expansionButton.setImageResource(if (mode == PanelMode.CANDIDATES) R.drawable.ic_handwriting_fullscreen else R.drawable.ic_panel_expand)
         expansionButton.rotation = if (isPanelExpanded) 180f else 0f
@@ -1517,6 +1537,7 @@ class ZeroInputView @JvmOverloads constructor(
         scriptButton.isVisible = chineseTools && EngineCapability.CHINESE_SCRIPT in capabilities
         layoutButton.visibility = if (chineseTools && mode == PanelMode.KEYBOARD &&
             EngineCapability.NINE_KEY_PINYIN in capabilities && editorOptions.layout == EditorLayout.TEXT) VISIBLE else GONE
+        arrangeToolbar(width - paddingLeft - paddingRight)
     }
 
     private fun setPanelVisible(panel: View, visible: Boolean) {

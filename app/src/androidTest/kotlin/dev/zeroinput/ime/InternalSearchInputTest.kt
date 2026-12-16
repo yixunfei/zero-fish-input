@@ -2,6 +2,8 @@ package dev.zeroinput.ime
 
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -12,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.HorizontalScrollView
 import android.widget.TextView
+import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -526,7 +529,9 @@ class InternalSearchInputTest {
         }
     }
 
-    @Test fun realHandwritingFullscreenGrowsTheImeWindowAndReturnsToItsOriginalSize() = withEditor {
+    @Test fun realHandwritingFullscreenGrowsTheImeWindowAndReturnsToItsOriginalSize() = withEditor { activity ->
+        // The 1.5x growth assertion needs a tall window. A short window is tested against its exact bounds below.
+        orientEditor(activity, landscape = false)
         openToolsIfNeeded()
         val sizes = mutableListOf<String>()
         var layouts = 0
@@ -560,14 +565,62 @@ class InternalSearchInputTest {
         await { panel()?.height == compact }
     }
 
-    private fun withEditor(action: (InputFixtureActivity) -> Unit) {
+    @Test fun landscapeHandwritingFillsTheSafeWindowAndRestoresTheCanvas() = withEditor(landscape = true) { activity ->
+        orientEditor(activity, landscape = true)
+        openToolsIfNeeded()
+        onMain { labelled(UiR.string.handwriting_open).performClick() }
+        instrumentation.waitForIdleSync()
+        fun canvas() = labelled(UiR.string.handwriting_canvas)
+        val compact = onMain { checkNotNull(panel()).height }
+        val compactCanvas = onMain { canvas().height }
+        assertTrue(compactCanvas > 0)
+        DeviceTouch.tapVisible { labelled(UiR.string.handwriting_fullscreen) }
+        await { panel()?.let { it.isPanelExpanded && it.isHandwritingOpen && !it.isLayoutRequested } == true }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panel())
+            val bars = WindowInsetsCompat.toWindowInsetsCompat(checkNotNull(panel.rootWindowInsets), panel)
+                .getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val origin = IntArray(2).also(panel::getLocationInWindow)
+            assertEquals("Fullscreen top", bars.top, origin[1])
+            assertEquals("Fullscreen bottom", panel.rootView.height - bars.bottom, origin[1] + panel.height)
+            assertEquals("Fullscreen width", panel.rootView.width - bars.left - bars.right, panel.width)
+            assertEquals("The canvas should receive all extra height", compactCanvas + panel.height - compact, canvas().height)
+        }
+        DeviceTouch.tapVisible { labelled(UiR.string.handwriting_exit_fullscreen) }
+        await { panel()?.let { !it.isPanelExpanded && it.height == compact && canvas().height == compactCanvas } == true }
+    }
+
+    private fun orientEditor(activity: InputFixtureActivity, landscape: Boolean) {
+        val requested = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        val expected = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        onMain { activity.requestedOrientation = requested }
+        val ready = activity.initialKeyboardReady { panel() != null }
+        // Resources can change orientation before Android replaces the old input view.
+        var previous: ZeroInputView? = null
+        var stableSince = 0L
+        await {
+            val decor = activity.window.decorView
+            val current = panel()?.takeIf {
+                it.resources.configuration.orientation == expected && !it.isLayoutRequested &&
+                    it.isAttachedToWindow && it.width > 0 && (decor.width > decor.height) == landscape
+            }
+            val now = SystemClock.uptimeMillis()
+            if (current !== previous) stableSince = now
+            previous = current
+            ready() && current != null && now - stableSince >= 300
+        }
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun withEditor(landscape: Boolean = false, action: (InputFixtureActivity) -> Unit) {
         val original = shell("settings get secure default_input_method").trim()
         val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
         val language = settings.lastLanguage
-        val placement = settings.keyboardPlacement(false)
+        val placement = settings.keyboardPlacement(landscape)
         var activity: InputFixtureActivity? = null
         try {
-            onMain { settings.lastLanguage = InputLanguage.CHINESE; settings.saveKeyboardPlacement(false, KeyboardPlacement()) }
+            onMain { settings.lastLanguage = InputLanguage.CHINESE; settings.saveKeyboardPlacement(landscape, KeyboardPlacement()) }
             shell("ime enable dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService")
             shell("ime set dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
@@ -578,7 +631,7 @@ class InternalSearchInputTest {
         } finally {
             activity?.let { onMain { it.finish() } }
             if (original.isNotBlank() && original != "null") shell("ime set $original")
-            onMain { settings.lastLanguage = language; settings.saveKeyboardPlacement(false, placement) }
+            onMain { settings.lastLanguage = language; settings.saveKeyboardPlacement(landscape, placement) }
         }
     }
 

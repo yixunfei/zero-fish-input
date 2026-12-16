@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
@@ -73,6 +74,66 @@ class KeyboardToolbarRegressionTest {
             assertEquals(2, requests)
             assertTrue(visible(panel).filterIsInstance<TextView>().any { it.text.toString() == "你" })
         }
+    }
+
+    @Test fun narrowToolbarKeepsToolsAndAiFullyVisibleAndRestoresTheWideOrder() = withPanel { panel ->
+        onMain {
+            panel.setExternalInsets(true)
+            fun layout(width: Int) {
+                panel.measure(View.MeasureSpec.makeMeasureSpec(dp(panel, width), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(dp(panel, 680), View.MeasureSpec.AT_MOST))
+                panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
+            }
+            val tools = checkNotNull(find(panel, UiR.string.keyboard_tools))
+            val ai = checkNotNull(find(panel, UiR.string.ai_open))
+            val shape = checkNotNull(find(panel, UiR.string.shape_open))
+            val row = tools.parent as ViewGroup
+            val scroll = row.parent as HorizontalScrollView
+            fun checkWide() {
+                assertEquals(0, row.indexOfChild(shape))
+                assertTrue(row.indexOfChild(ai) < row.indexOfChild(tools))
+                assertTrue(tools.right <= scroll.width)
+            }
+            layout(411)
+            checkWide()
+            for (width in listOf(320, 240)) {
+                layout(width)
+                assertEquals(0, row.indexOfChild(tools))
+                assertEquals(1, row.indexOfChild(ai))
+                assertEquals(0, scroll.scrollX)
+                assertTrue(tools.left >= 0 && ai.right <= scroll.width)
+                assertTrue(scroll.right <= checkNotNull(find(panel, UiR.string.keyboard_hide)).left)
+                assertTrue(scroll.canScrollHorizontally(1))
+            }
+            scroll.scrollTo(row.width, 0)
+            layout(411)
+            checkWide()
+            assertEquals(0, scroll.scrollX)
+        }
+    }
+
+    @Test fun swipingTheCompactToolbarRevealsAndOpensAnOffscreenShortcut() = withPanel { panel ->
+        onMain {
+            panel.setExternalInsets(true)
+            panel.layoutParams = panel.layoutParams.apply { width = dp(panel, 240) }
+        }
+        instrumentation.waitForIdleSync()
+        val shortcut = onMain { checkNotNull(find(panel, UiR.string.secure_clipboard_open)) }
+        val scroll = onMain { (shortcut.parent as View).parent as HorizontalScrollView }
+        val swipe = onMain {
+            assertTrue(shortcut.left >= scroll.width)
+            val origin = IntArray(2).also(scroll::getLocationOnScreen)
+            val y = origin[1] + scroll.height / 2
+            val start = origin[0] + scroll.width - dp(panel, 12)
+            val end = origin[0] + dp(panel, 12)
+            "input swipe $start $y $end $y 240"
+        }
+        ClipboardDeviceTestSupport.shell(swipe)
+        ClipboardDeviceTestSupport.await("Shortcut did not scroll into view") {
+            onMain { shortcut.left >= scroll.scrollX && shortcut.right <= scroll.scrollX + scroll.width }
+        }
+        DeviceTouch.tapVisible { shortcut }
+        onMain { assertTrue(panel.isSecureClipboardOpen) }
     }
 
     @Test fun aiIsDirectWhenIdleAndFirstInToolsDuringComposition() = withPanel { panel ->

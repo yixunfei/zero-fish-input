@@ -327,7 +327,12 @@ measurement remains bounded by the parent's supplied height. Very short wide
 windows reserve editor space and compress rows only when their preferred height
 cannot fit. Docked and one-hand surfaces consume the window's supplied bottom
 edge directly; only floating and expanded full-window panels reserve system-bar safety
-insets. Candidate viewports retain browsing width by moving secondary actions
+insets. The idle toolbar measures the visible shortcuts through More against
+the width left after insets and fixed controls. When they do not fit, More
+and AI move to the front of the scrollable row. The other shortcuts keep
+their relative order. Widening the keyboard restores the standard order.
+The expanded tools row keeps its selection and AI shortcuts first.
+Candidate viewports retain browsing width by moving secondary actions
 to the left tools entry, with a direct expand/collapse control on the right.
 Expanded candidates pack consecutive words by measured text width and share the
 remaining row width, while preserving the bounded window and scroll anchor.
