@@ -1248,6 +1248,12 @@ Language-pack and AI configuration callbacks also require that token, even
 when a restart reuses the editor connection. Screen protection continues
 to follow the current settings and visible panel across restarts.
 
+Clearing an unfinished composition can reopen the same panel on the same
+view before the original request returns. A failed transfer may clear only
+its own AI draft. Opening a steganography workspace must recheck its
+generation and editor binding before consuming a one-use return. Queued
+settings cleanup must revoke the old workspace without closing a new one.
+
 The settings model probe reuses the sole transport and sends only a fixed public
 prompt to the saved selected model after an explicit click and enabled network
 switches. It has no editor, draft, history, attachment or persistence ports. Output

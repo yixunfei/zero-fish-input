@@ -1,5 +1,7 @@
 package dev.zeroinput.ime.ai
 
+import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.input.LocalDraftInput
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -17,6 +19,21 @@ internal class AiDraftInputBinding(
         view.onAiDeviceAgentDraftChanged = { action -> target(view, device = true)?.handle(action) }
         view.onAiCandidateSelected = { index, id -> command(view, InputCommand.SelectCandidate(index, id)) }
         view.onAiCandidatePageChanged = { command(view, InputCommand.ChangeCandidatePage(it)) }
+    }
+
+    fun openChat(view: ZeroInputView, language: InputLanguage, options: ChineseInputOptions,
+        transfer: ((String) -> Boolean) -> Boolean): Boolean {
+        task.close()
+        view.setAiDeviceAgentMode(false)
+        chat.start(language, options)
+        val revision = chat.sessionRevision ?: return false
+        val accepted = transfer(chat::appendPreedit)
+        // A restarted editor can already own a new draft when the old transfer returns.
+        if (chat.sessionRevision != revision || view.isAiDeviceAgentMode) return false
+        if (accepted && allowed(view)) return true
+        chat.clear()
+        view.returnToKeyboard()
+        return false
     }
 
     fun command(view: ZeroInputView, command: InputCommand) {

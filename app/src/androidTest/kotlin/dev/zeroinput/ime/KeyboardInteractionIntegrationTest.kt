@@ -24,6 +24,7 @@ import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.testing.languagePackArchive
+import dev.zeroinput.ime.ui.CandidateStripView
 import dev.zeroinput.ime.ui.InputEngineStatus
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
@@ -375,6 +376,99 @@ class KeyboardInteractionIntegrationTest {
                 ime.restartInput(original, info)
             }
         }
+    }
+
+    @Test fun restartDuringAiOpeningCannotClearTheNewEditorsDraft() = checkPanelRestart(ai = true)
+
+    @Test fun restartDuringStegoOpeningCannotReplaceTheNewEditorsDraft() = checkPanelRestart(ai = false)
+
+    @Suppress("DEPRECATION")
+    private fun checkPanelRestart(ai: Boolean) = withEditor(ordinary = true) { activity ->
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            val requestConversations = panel.onAiConversationsRequested
+            var loads = 0
+            fun openPanel() {
+                if (ai) views(panel).filterIsInstance<CandidateStripView>().single().onAiRequested()
+                else panel.onTextStegoRequested()
+            }
+            fun type(value: String) {
+                val action = KeyboardAction.LiteralText(value)
+                if (ai) panel.onAiDraftChanged(action) else panel.onKeyboardAction(action)
+            }
+            var restarted = false
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (text.isNullOrEmpty() && !restarted) {
+                        restarted = true
+                        ime.restartInput(this, info)
+                        openPanel()
+                        type("x")
+                        assertDraft(panel, ai, "x")
+                    }
+                    return true
+                }
+                override fun finishComposingText() = true
+            }
+            try {
+                panel.onAiConversationsRequested = { loads++ }
+                ime.restartInput(editor, info)
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                openPanel()
+                assertTrue(restarted)
+                assertDraft(panel, ai, "x")
+                assertEquals(if (ai) 1 else 0, loads)
+                type("y")
+                assertDraft(panel, ai, "xy")
+                assertTrue(activity.editor.text.isEmpty())
+            } finally {
+                panel.onAiConversationsRequested = requestConversations
+                ime.restartInput(original, info)
+            }
+        }
+    }
+
+    private fun assertDraft(panel: ZeroInputView, ai: Boolean, expected: String) {
+        assertTrue("The newer panel was closed", if (ai) panel.isAiEditing else panel.isTextStegoOpen)
+        val hint = panel.context.getString(if (ai) UiR.string.ai_input_hint else UiR.string.stego_cover_hint)
+        assertTrue("The newer draft changed", views(panel).filterIsInstance<TextView>().any {
+            it.hint?.toString() == hint && it.text.toString() == expected
+        })
+    }
+
+    @Test fun queuedSettingsCannotClearTheNewEditorsStegoDraft() = withEditor(ordinary = true) { activity ->
+        val settings = (activity.application as ZeroInputApplication).graph.settings
+        val sound = settings.soundEffectsEnabled
+        try {
+            instrumentation.waitForIdleSync()
+            onMain {
+                val panel = checkNotNull(panelOrNull())
+                val service = panel.imeService()
+                val info = checkNotNull(service.currentInputEditorInfo)
+                panel.onTextStegoRequested()
+                panel.onKeyboardAction(KeyboardAction.LiteralText("old"))
+                assertDraft(panel, false, "old")
+                settings.soundEffectsEnabled = !sound
+                service.onStartInput(info, restarting = true)
+                panel.onTextStegoRequested()
+                panel.onKeyboardAction(KeyboardAction.LiteralText("x"))
+                assertDraft(panel, false, "x")
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                val panel = checkNotNull(panelOrNull())
+                panel.onKeyboardAction(KeyboardAction.LiteralText("y"))
+                assertDraft(panel, false, "xy")
+                assertTrue(activity.editor.text.isEmpty())
+                settings.soundEffectsEnabled = sound
+            }
+            await { panelOrNull()?.isTextStegoOpen == false }
+        } finally { onMain { settings.soundEffectsEnabled = sound } }
     }
 
     @Test fun queuedSettingsCannotCloseTheNewEditorsShapeQuery() = withEditor { activity ->

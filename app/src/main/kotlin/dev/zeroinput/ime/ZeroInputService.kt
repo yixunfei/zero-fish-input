@@ -1251,20 +1251,17 @@ class ZeroInputService : InputMethodService() {
         }
         view.onAiVisibilityChanged = aiVisibility@{ open ->
             if (open) {
+                val session = activeSession
                 syncSessionPrivacy()
-                if (!aiAllowed()) {
+                if (activeSession !== session || view !== inputView) return@aiVisibility
+                if (session == null || !aiAllowed()) {
                     view.returnToKeyboard()
                     return@aiVisibility
                 }
-                deviceAgentDraft.close()
-                view.setAiDeviceAgentMode(false)
-                aiDraft.start(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions)
-                if (activeSession?.controller?.handoffComposition(dev.zeroinput.ai.api.AiLimits.MAX_INPUT_CHARS,
-                        aiDraft::appendPreedit) != true) {
-                    aiDraft.clear()
-                    view.returnToKeyboard()
-                    return@aiVisibility
+                val opened = aiDraftInput.openChat(view, session.controller.state.language, sessionChineseOptions) { receive ->
+                    session.controller.handoffComposition(dev.zeroinput.ai.api.AiLimits.MAX_INPUT_CHARS, receive)
                 }
+                if (!opened || activeSession !== session) return@aiVisibility
                 aiWorkbench.restoreModelMode()
                 view.renderLocalModelMode(aiWorkbench.localMode)
                 aiWorkbench.refreshModels()
@@ -1457,25 +1454,29 @@ class ZeroInputService : InputMethodService() {
             openLocalNote = { carrier -> launchStegoSource(dev.zeroinput.ime.textstego.StegoHandoff.Request(
                 dev.zeroinput.ime.textstego.StegoHandoff.Kind.LOCAL_NOTE, carrier)) })
         textStego = workspace
-        view.onTextStegoRequested = {
+        view.onTextStegoRequested = request@{
+            val session = activeSession
             syncSessionPrivacy()
+            if (session !== activeSession || view !== inputView) return@request
             val restriction = textStegoRestriction(view)
             if (restriction == null) {
                 registerInteraction(preserveStegoPaste = true)
                 view.openTextStego()
             } else Toast.makeText(this, restriction, Toast.LENGTH_SHORT).show()
         }
-        view.onTextStegoVisibilityChanged = { visible ->
+        view.onTextStegoVisibilityChanged = visibility@{ visible ->
             updateScreenCapturePolicy()
             if (visible) {
-                // An empty composition must not replace the user's selected carrier.
-                // reset() clears an editor composing span through setComposingText.
-                if (controller?.state?.snapshot?.isComposing == true) controller?.reset()
+                val session = boundDraftSession(view) ?: return@visibility
+                val ready = workspace.prepareOpening {
+                    if (session.controller.state.snapshot.isComposing) session.controller.reset()
+                }
+                if (!ready || boundDraftSession(view) !== session) return@visibility
                 val file = graph.stegoHandoff.takeFile(pasteEditorIdentity())
                 val paste = graph.stegoHandoff.takePaste(pasteEditorIdentity())
                 try {
                     val carrier = paste?.let { if (it.target == dev.zeroinput.ime.ui.StegoField.CARRIER) it.text else it.carrier }?.let(::String)
-                    workspace.open(controller?.state?.language ?: InputLanguage.CHINESE, sessionChineseOptions, carrier, file?.factor,
+                    workspace.open(session.controller.state.language, sessionChineseOptions, carrier, file?.factor,
                         wording = paste?.wording, fileUse = file?.use)
                     if (paste != null && paste.target != dev.zeroinput.ime.ui.StegoField.CARRIER)
                         paste.text?.let { workspace.pasteText(paste.target, String(it)) }

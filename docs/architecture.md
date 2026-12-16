@@ -696,6 +696,11 @@ composition handed over from the editor is re-entered as a composition instead o
 committed as its raw reading. Action selection does not submit; fixed primary commands
 and a draft-language indicator distinguish editing from result browsing.
 
+Opening the AI or text steganography panel can clear a composing span in the
+editor. The service checks the editor session and the destination draft or
+workspace again after that call. If the host restarted input, only the new
+panel may finish opening and load its content.
+
 `AiConfigurationState` publishes loaded configuration and revokes it under the same
 short lock. Its revision is independent of editor/data generations: an editor
 privacy change cancels requests without discarding configuration initialization,

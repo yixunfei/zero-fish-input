@@ -77,7 +77,7 @@ internal class StegoWorkspace(
     private var vaultGeneration = 0L
     private var workspaceGeneration = 0L
     private var draftInteraction = 0L
-    private val valid = AtomicBoolean(false)
+    @Volatile private var valid = AtomicBoolean(false)
     private val expire = object : Runnable {
         override fun run() {
             if (!current()) { closeInactiveWorkspace(); return }
@@ -86,11 +86,18 @@ internal class StegoWorkspace(
         }
     }
 
+    /** Clearing a composing span may close this panel and open a new workspace on the same view. */
+    fun prepareOpening(clearComposition: () -> Unit): Boolean {
+        val generation = workspaceGeneration
+        clearComposition()
+        return generation == workspaceGeneration && view.isTextStegoOpen && canUse()
+    }
+
     fun open(language: InputLanguage, chinese: ChineseInputOptions, carrier: String? = null, file: ByteArray? = null,
              localNote: Boolean = false, wording: StegoWordingProfile? = null, fileUse: StegoWordingFile? = null) {
         close()
         gate.open()
-        valid.set(true)
+        valid = AtomicBoolean(true)
         val defaults = graph().settings.stegoDefaults
         mappingChoices = MappingCatalog.choices(view.context, defaults.mappings).map { it.name to it.codec }
         dictionaries = MappingCatalog.dictionaries(view.context, defaults.mappings)
@@ -172,7 +179,13 @@ internal class StegoWorkspace(
     fun current(): Boolean = valid.get() && gate.current() && canUse() && view.isTextStegoOpen &&
         vaultGeneration == graph().secureClipboard.captureGeneration()
 
-    fun invalidate() { valid.set(false); pending?.close(); main.post { close() } }
+    fun invalidate() {
+        val revoked = valid
+        revoked.set(false)
+        val operation = pending
+        if (valid === revoked) operation?.close()
+        main.post { if (valid === revoked) close() }
+    }
 
     fun dismissOptions(): Boolean = dialogs.dismissShowing()
 

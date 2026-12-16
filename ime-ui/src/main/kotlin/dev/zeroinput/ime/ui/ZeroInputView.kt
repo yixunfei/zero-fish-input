@@ -194,6 +194,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private var mode = PanelMode.KEYBOARD
+    private var aiVisibilityRevision = 0L
     private var editorOptions = EditorInputOptions()
     private var manualTools = false
     private var released = false
@@ -1357,9 +1358,10 @@ class ZeroInputView @JvmOverloads constructor(
             onHandwritingVisibilityChanged(target == PanelMode.HANDWRITING)
         }
         if (aiChanged) {
+            val revision = ++aiVisibilityRevision
             onAiVisibilityChanged(target == PanelMode.AI)
-            // The service can reject opening the workbench and return to the keyboard synchronously.
-            if (released || mode != target) return
+            // A synchronous restart can close and reopen AI on the same view.
+            if (released || mode != target || revision != aiVisibilityRevision) return
             if (target == PanelMode.AI) ai.setEditing(true)
             else {
                 ai.reset()
