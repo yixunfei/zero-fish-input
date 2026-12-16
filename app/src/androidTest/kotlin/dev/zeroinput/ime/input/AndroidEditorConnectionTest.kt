@@ -16,6 +16,49 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionTest {
+    @Test fun delayedCommitReportCannotRedirectBackspaceBeforeANewerUnreportedPreedit() = onMain {
+        for (initial in listOf(-1, 3)) for (timing in listOf("before", "during", "after")) {
+            for (clear in listOf(false, true)) checkDelayedCommit(initial, timing, clear)
+        }
+    }
+
+    private fun checkDelayedCommit(initial: Int, timing: String, clear: Boolean) {
+        val editor = editor("abc")
+        editor.setSelection(3)
+        var reads = 0
+        lateinit var adapter: AndroidEditorConnection
+        fun report(at: String) {
+            if (at == timing) adapter.updateSelection(4, 4, previousStart = 3, previousEnd = 3)
+        }
+        val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+            override fun finishComposingText(): Boolean { report("during"); return false }
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (!text.isNullOrEmpty()) return super.setComposingText(text, newCursorPosition)
+                report("during")
+                return false
+            }
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                reads++
+                // A short reply can fit the stale cursor even while a newer span is active.
+                return super.getTextBeforeCursor(minOf(n, 1), flags)
+            }
+            override fun sendKeyEvent(event: KeyEvent) = editor.dispatchKeyEvent(event)
+        }
+        adapter = AndroidEditorConnection(initial, initial) { connection }
+        assertTrue(adapter.commitText("d"))
+        adapter.setComposingText("n")
+        report("before")
+        if (clear) assertFalse(adapter.clearComposingText()) else adapter.finishComposingText()
+        report("after")
+        adapter.deleteBeforeCursor()
+        assertTrue("Backspace changed the preceding word ($initial, $timing, $clear)", editor.text.toString() == "abcd")
+        assertEquals(0, reads)
+        adapter.updateSelection(editor.selectionStart, editor.selectionEnd)
+        adapter.deleteBeforeCursor()
+        assertTrue(editor.text.toString() == "abc")
+        assertEquals(1, reads)
+    }
+
     @Test fun backspaceAfterRefusedPreeditCleanupPreservesThePrecedingWordWithoutCursorReports() = onMain {
         for (finish in listOf(false, true)) {
             val editor = editor("abc")

@@ -2028,6 +2028,15 @@ operation cannot authorize a fallback Delete or Enter after such a change.
 An uncertain edit or an exception during text or span access ends the old
 gesture while preserving any newer edit's confirmation.
 
+A delayed commit callback can report the same cursor as a later request to
+clear a composing region. Even a short cursor-local read can then fit the
+stale offset and cause Android to delete text before the region. When the
+origin is lost or those callbacks are indistinguishable, a bounded count of
+earlier edits keeps Backspace on the host's Delete path without a read or
+length fallback. The count carries no text or offsets and grants no selection
+or reconversion access. Coalesced callbacks can extend host handling until
+the next unambiguous update.
+
 Dictionary replacement learning rejects disabled/removed entries and respects
 the existing learning flag and queued-write generations. Tests cover persistence,
 unchanged public weights, disabled learning and stale selection IDs. Existing

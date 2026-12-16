@@ -6,6 +6,73 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun aDistinctFinalCursorCanStillAcknowledgeTheEntireBatch() {
+        val state = EditorSelectionState(3, 3)
+        state.replaced(1, composing = false)
+        state.replaced(2, composing = true)
+        state.replaced(1, composing = false)
+        assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(5, 5, previousStart = 3, previousEnd = 3))
+        assertFalse(state.requiresHostBackspace())
+        assertEquals(EditorSelectionState.CommitRange(4, 5), state.verifiedRange(1))
+    }
+
+    @Test fun anEarlierCommitAndAClearCanReportTheSameCursorDuringDispatch() {
+        for (initial in listOf(-1, 3)) {
+            val state = EditorSelectionState(initial, initial)
+            state.replaced(1, composing = false)
+            state.replaced(1, composing = true)
+            state.replaced(0, composing = true)
+            state.updated(4, 4, previousStart = 3, previousEnd = 3)
+            state.unknown()
+            assertTrue(state.requiresHostBackspace())
+            state.updated(4, 4)
+            assertFalse(state.requiresHostBackspace())
+        }
+    }
+
+    @Test fun anOldCommitCannotReleaseBackspaceProtectionWhileTheFirstPreeditIsUnreported() {
+        for (lostAnchor in listOf(false, true)) {
+            val origin = if (lostAnchor) 3 else -1
+            val state = EditorSelectionState(origin, origin)
+            state.replaced(1, composing = false)
+            state.replaced(1, composing = false)
+            state.replaced(1, composing = true)
+            if (lostAnchor) {
+                state.replaced(0, composing = true)
+                state.unknown()
+            }
+            for (end in 4..5) {
+                state.updated(end, end, previousStart = end - 1, previousEnd = end - 1)
+                assertTrue(state.requiresHostBackspace())
+                assertNull(state.verifiedRange(1))
+                assertNull(state.selectedLength())
+                assertFalse(state.expectsPreedit())
+            }
+            state.updated(6, 6, previousStart = 5, previousEnd = 5)
+            assertFalse(state.requiresHostBackspace())
+        }
+    }
+
+    @Test fun aReportedSpanOrSelectionSupersedesTheOldUnconfirmedCommits() {
+        for (selection in listOf(false, true)) {
+            val state = EditorSelectionState(-1, -1)
+            repeat(3) { state.replaced(1, composing = false) }
+            state.replaced(1, composing = true)
+            state.updated(4, 4)
+            assertTrue(state.requiresHostBackspace())
+            if (selection) {
+                state.updated(5, 2)
+                assertEquals(3, state.selectedLength())
+                assertFalse(state.requiresHostBackspace())
+            } else {
+                state.updated(7, 7, 6, 7)
+                assertTrue(state.requiresHostBackspace())
+                state.updated(7, 7)
+                assertFalse(state.requiresHostBackspace())
+            }
+        }
+    }
+
     @Test fun `an unreported preedit protects adjacent text after a failed cleanup`() {
         for (start in listOf(-1, 3)) {
             val state = EditorSelectionState(start, start)

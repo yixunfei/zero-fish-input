@@ -1729,7 +1729,16 @@ The adapter sets the same guard before sending a nonempty preedit or
 reopening a word. Android may apply the region before reporting its position.
 If cleanup fails in that interval, the guard survives loss of the cursor
 anchor. A no-span report for an earlier edit cannot release it while later
-edits are pending. A single final report can acknowledge the entire batch.
+edits are pending. A distinct final cursor can acknowledge the entire batch.
+
+The cursor after clearing a preedit can equal the cursor after the preceding
+commit. The editor can even deliver the commit notification while rejecting
+the clear. If the offsets are ambiguous or the origin was lost, the deletion
+guard counts earlier no-span edits before the last pending preedit, up to
+the 32-entry history limit. Each possible earlier cursor report leaves
+Backspace with the host. A further valid cursor report restores normal
+deletion. A new selection or a reported composing region takes precedence.
+This count is independent of cursor movement and learning confirmation.
 
 Before replacing a selection, the adapter withdraws the range. If both
 the replacement and the fallback
