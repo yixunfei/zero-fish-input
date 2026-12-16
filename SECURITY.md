@@ -134,6 +134,9 @@ notification carries no phrase data. Delayed candidate refreshes and dictionary
 resets check the original session token even when Android reuses the editor connection.
 The phrase and expression lists cancel pending taps before reusing a row.
 An edit or delete gesture cannot transfer to the new entry.
+Clearing personal data also clears the search and unsaved edits in an open
+phrase manager. An old search cannot restore the cleared rows, and an old
+confirmation cannot start an import or export for the new dictionary.
 Before committing a personal candidate, the keyboard checks that its page
 is still valid. If an edit or clear has revoked it, the keyboard keeps the
 typed spelling and refreshes the choices without recording a use.

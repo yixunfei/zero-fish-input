@@ -10,6 +10,7 @@ import android.os.LocaleList
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
@@ -26,6 +27,7 @@ import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.settings.SettingsCategory
 import dev.zeroinput.ime.settings.SettingsDeletion
 import dev.zeroinput.ime.settings.SettingsScreenView
+import dev.zeroinput.ime.settings.UserDictionaryActivity
 import dev.zeroinput.ime.testing.languagePackArchive
 import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.userdata.ExpressionException
@@ -42,6 +44,55 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = 29)
 class SettingsProductUxTest {
     private val graph get() = (Device.context.applicationContext as ZeroInputApplication).graph
+
+    @Test fun clearingPersonalizationRetiresTheOpenPhraseAndSearchWithoutStoppingThePage() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicProductUx") == "true")
+        assumeTrue(graph.userLexicon.list().isEmpty() && graph.expressions.read().custom.isEmpty())
+        val term = graph.userLexicon.addPhrase("public", "public fixture", InputLanguage.ENGLISH)
+        try {
+            ActivityScenario.launch(UserDictionaryActivity::class.java).use { scenario ->
+                lateinit var root: View
+                lateinit var search: EditText
+                lateinit var row: TextView
+                lateinit var fields: List<EditText>
+                scenario.onActivity { activity ->
+                    root = activity.window.decorView
+                    search = descendants(root).filterIsInstance<EditText>().single()
+                    search.setText(term.shortcut)
+                }
+                fun waitForText(value: String) = Device.await {
+                    var found = false
+                    scenario.onActivity { found = hasText(root, value) }
+                    found
+                }
+                waitForText(term.value)
+                scenario.onActivity {
+                    row = descendants(root).filterIsInstance<TextView>().first { it.text == term.value }
+                    assertTrue((row.parent as View).performClick())
+                }
+                Device.instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    fields = descendants(checkNotNull(dialog())).filterIsInstance<EditText>().toList()
+                    assertEquals(3, fields.size)
+                    fields[1].setText("unsaved fixture")
+                }
+                graph.clearPersonalizationData()
+                Device.instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    assertTrue(search.text.isEmpty())
+                    assertTrue(row.text.isEmpty())
+                    assertNull(dialog())
+                    assertTrue(fields.all { it.text.isEmpty() })
+                }
+                waitForText(root.context.getString(R.string.user_dictionary_empty))
+                val fresh = graph.userLexicon.addPhrase("fresh", "new fixture", InputLanguage.ENGLISH)
+                try {
+                    scenario.onActivity { search.setText(fresh.shortcut) }
+                    waitForText(fresh.value)
+                } finally { graph.userLexicon.remove(fresh) }
+            }
+        } finally { graph.userLexicon.remove(term) }
+    }
 
     @Test fun bothLocalesWarnBeforeClearingAndOnlyConfirmationInvalidatesTheOldFiles() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicProductUx") == "true")

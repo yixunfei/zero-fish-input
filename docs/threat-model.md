@@ -2034,6 +2034,12 @@ callbacks run after releasing the stage 6 controller's lock.
 
 The personal suggestion manager uses `FLAG_SECURE`, disables autofill/content capture and saved field state, and returns at most 50 rows per worker query. Pinyin matching loads only the verified public character dictionary, with bounded reading alternatives; private words and search strings are never persisted outside the existing encrypted lexicon. Queries may inspect at most the repository's 20,000 terms off the input thread. Editing/deleting invalidates queued learning, preserves repository generation checks, and rejects duplicate identities, invalid weights and deleted edit targets. Worker callbacks use immutable form values rather than reading Views. Personalization notifications contain no phrase data; the IME checks captured session identity and reevaluates privacy before refreshing. Hidden association rounds cannot be resurrected. Implicit commit learning is opt-in and disabled for restricted editors; rejected editor commits never learn.
 
+The phrase manager can stay visible while a different window clears personal
+data. Both the change notification and a returning search check the clear
+generation. A revoked page drops its query, unsaved form, row actions and
+transfer confirmations. Failed deletion keeps the list unavailable. A reload
+can read the current page but cannot replay an interrupted document write.
+
 The keyboard may still show a personal row while a change notification waits
 on the main thread. The queued store revokes old page revisions on clearing
 or replacement, even if a new preload finishes before the tap. Explicit taps

@@ -10,6 +10,7 @@ import androidx.activity.result.ActivityResultLauncher
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.management.UncertainBackupWrite
+import dev.zeroinput.userdata.UserLexiconRepository
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,28 +76,110 @@ class UserDictionaryPickerStateTest {
         verifyExportDuringListRead(ExportResult.STOPPED)
     }
 
-    private enum class ExportResult { SUCCESS, UNCERTAIN, STOPPED }
+    @Test fun clearDuringAnExportKeepsTheWarningAndNeverReplaysTheWrite() {
+        verifyExportDuringListRead(ExportResult.CLEARED)
+    }
 
-    private fun verifyExportDuringListRead(result: ExportResult) {
-        var encryptions = 0
+    private enum class ExportResult { SUCCESS, UNCERTAIN, STOPPED, CLEARED }
+
+    private fun withLexicon(
+        encrypt: () -> ByteArray = { error("Unexpected export") },
+        failDelete: Boolean = false,
+        test: (UserLexiconRepository) -> Unit,
+    ) {
         val application = org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication
         val graph = application.graph
         val slot = graph.javaClass.getDeclaredField("userLexicon").apply { isAccessible = true }
         val old = slot.get(graph)
-        val repository = dev.zeroinput.userdata.UserLexiconRepository(object : dev.zeroinput.security.EncryptedStore {
+        val repository = UserLexiconRepository(object : dev.zeroinput.security.EncryptedStore {
             private var stored: ByteArray? = null
             override fun read(): ByteArray? = stored?.copyOf()
             override fun write(plaintext: ByteArray) { stored = plaintext.copyOf() }
-            override fun delete(deleteKey: Boolean) = Unit
-        }, object : dev.zeroinput.userdata.EncryptedExportCipher {
-            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray {
-                encryptions++
-                if (result == ExportResult.UNCERTAIN) throw UncertainBackupWrite()
-                return byteArrayOf(42)
+            override fun delete(deleteKey: Boolean) {
+                if (failDelete) throw java.io.IOException()
+                stored?.fill(0)
+                stored = null
             }
+        }, object : dev.zeroinput.userdata.EncryptedExportCipher {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray) = encrypt()
             override fun decrypt(payload: ByteArray, associatedData: ByteArray) = error("Unexpected import")
         })
         slot.set(graph, repository)
+        try { test(repository) } finally { slot.set(graph, old) }
+    }
+
+    @Test fun aCompletedSearchCannotPublishItsRowsAfterClear() = checkSearchAfterClear(failDelete = false)
+
+    @Test fun failedDeletionHidesQueuedRowsAndOffersReloadInsteadOfAnEmptyList() =
+        checkSearchAfterClear(failDelete = true)
+
+    private fun checkSearchAfterClear(failDelete: Boolean) = withLexicon(failDelete = failDelete) { repository ->
+        repository.addPhrase("public", "public fixture", dev.zeroinput.engine.api.InputLanguage.ENGLISH)
+        val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+        try {
+            val activity = page.get()
+            val root = activity.window.decorView
+            val worker = UserDictionaryActivity::class.java.getDeclaredField("worker").apply { isAccessible = true }
+                .get(activity) as java.util.concurrent.ExecutorService
+            fun finishWork() = worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            val main = shadowOf(android.os.Looper.getMainLooper())
+            finishWork()
+            main.idle()
+            val rows = checkNotNull(descendants(root).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single().adapter)
+            assertEquals(1, rows.itemCount)
+            val search = searchField(root)
+            search.setText("public")
+            search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)
+            var inserts = 0
+            rows.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+                override fun onItemRangeInserted(positionStart: Int, itemCount: Int) { inserts += itemCount }
+            })
+            finishWork()
+            // The old page is queued on the main looper, ahead of any clear notification.
+            if (failDelete) assertThrows(java.io.IOException::class.java) { repository.clear() }
+            else repository.clear()
+            main.idle()
+            finishWork()
+            main.idle()
+            assertEquals(0, inserts)
+            assertTrue(search.text.isEmpty())
+            assertEquals(0, rows.itemCount)
+            val message = if (failDelete) R.string.management_load_failed else R.string.user_dictionary_empty
+            assertEquals(activity.getString(message),
+                activity.findViewById<android.widget.TextView>(R.id.management_status_message).text.toString())
+            assertEquals(failDelete, activity.findViewById<View>(R.id.management_status_retry).visibility == View.VISIBLE)
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun clearedDictionaryCannotAuthorizeAPickerFromAnOldConfirmation() = withLexicon { repository ->
+        for (method in listOf("confirmImport", "confirmExport")) {
+            val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+            try {
+                val activity = page.get()
+                val type = UserDictionaryActivity::class.java
+                type.getDeclaredMethod(method).apply { isAccessible = true }.invoke(activity)
+                val dialog = type.getDeclaredField("phraseDialog").apply { isAccessible = true }
+                    .get(activity) as androidx.appcompat.app.AlertDialog
+                repository.clear()
+                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertNull(shadowOf(activity).nextStartedActivityForResult)
+            } finally { page.pause().stop().destroy() }
+        }
+    }
+
+    private fun verifyExportDuringListRead(result: ExportResult) {
+        var encryptions = 0
+        withLexicon(encrypt = {
+            encryptions++
+            if (result == ExportResult.UNCERTAIN) throw UncertainBackupWrite()
+            byteArrayOf(42)
+        }) { repository ->
+            checkExportDuringListRead(result, repository) { encryptions }
+        }
+    }
+
+    private fun checkExportDuringListRead(result: ExportResult, repository: UserLexiconRepository, encryptions: () -> Int) {
         val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
         val activity = page.get()
         val file = java.io.File.createTempFile("public-dictionary", ".bin", activity.cacheDir)
@@ -116,6 +199,7 @@ class UserDictionaryPickerStateTest {
                 activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
                     Intent().setData(dev.zeroinput.ime.management.fixtureBackupDocument(file)))
                 if (result == ExportResult.STOPPED) page.pause().stop().restart().start().resume()
+                if (result == ExportResult.CLEARED) repository.clear()
             } finally { release.countDown() }
             fun settle() = repeat(4) { worker.submit {}.get(); shadowOf(android.os.Looper.getMainLooper()).idle() }
             settle()
@@ -129,8 +213,13 @@ class UserDictionaryPickerStateTest {
                 assertFalse(status.text.contains(activity.getString(R.string.user_dictionary_export_uncertain)))
             }
             assertEquals(View.GONE, retry.visibility)
-            assertEquals(if (result == ExportResult.STOPPED) 0 else 1, encryptions)
+            val interrupted = result == ExportResult.STOPPED || result == ExportResult.CLEARED
+            assertEquals(if (interrupted) 0 else 1, encryptions())
             assertArrayEquals(if (result == ExportResult.SUCCESS) byteArrayOf(42) else byteArrayOf(), file.readBytes())
+            if (result == ExportResult.CLEARED) {
+                assertEquals(0, rows.adapter?.itemCount)
+                return
+            }
             val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
             while (rows.adapter?.itemCount == 0 && System.nanoTime() < deadline) {
                 shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -139,7 +228,6 @@ class UserDictionaryPickerStateTest {
             assertEquals(1, rows.adapter?.itemCount)
         } finally {
             page.pause().stop().destroy()
-            slot.set(graph, old)
             file.delete()
         }
     }

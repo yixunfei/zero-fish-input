@@ -44,10 +44,12 @@ class UserDictionaryActivity : AppCompatActivity() {
     private lateinit var toolbar: MaterialToolbar
     private var busy = false
     private var active = false
+    private var pageGeneration = 0L
+    private var revocationObserver: AutoCloseable? = null
     private lateinit var status: ManagementStatusView
     private var loadingList = false
     private val tasks by lazy { ManagementTaskRunner(worker, { runOnUiThread(it) },
-        { active && !isFinishing && !isDestroyed }, ::setBusy, ::showFailure) }
+        { active && !isFinishing && !isDestroyed }, ::setBusy, { if (!retireClearedPage()) showFailure(it) }) }
     private lateinit var searchField: EditText
     private val searchRefresh = Runnable { refresh() }
     private var searchRevision = 0L
@@ -119,6 +121,33 @@ class UserDictionaryActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         active = true
+        pageGeneration = graph.userLexicon.generation()
+        revocationObserver = graph.addPersonalizationListener {
+            runOnUiThread { if (active) retireClearedPage() }
+        }
+        reloadPage()
+    }
+
+    override fun onStop() {
+        active = false
+        revocationObserver?.close()
+        revocationObserver = null
+        retirePage()
+        status.clear()
+        super.onStop()
+    }
+
+    // A completed search may reach the main queue before the application posts its clear notification.
+    private fun retireClearedPage(): Boolean {
+        val current = graph.userLexicon.generation()
+        if (current == pageGeneration) return false
+        pageGeneration = current
+        retirePage()
+        reloadPage()
+        return true
+    }
+
+    private fun reloadPage() {
         if (transfer.interrupted) {
             transfer.interrupted = false
             reportUncertainExport()
@@ -126,8 +155,7 @@ class UserDictionaryActivity : AppCompatActivity() {
         refresh()
     }
 
-    override fun onStop() {
-        active = false
+    private fun retirePage() {
         if (transfer.writing) {
             transfer.interrupted = true
             transfer.writing = false
@@ -137,10 +165,11 @@ class UserDictionaryActivity : AppCompatActivity() {
         phraseDialog = null
         adapter.submit(emptyList())
         pageOffset = 0
+        hasMore = false
+        searchPending = false
         searchField.text.clear()
         searchField.removeCallbacks(searchRefresh)
-        status.clear()
-        super.onStop()
+        updatePaging()
     }
 
     override fun onDestroy() {
@@ -249,7 +278,7 @@ class UserDictionaryActivity : AppCompatActivity() {
         menu.add(0, MENU_IMPORT, 1, R.string.user_dictionary_import)
         menu.add(0, MENU_EXPORT, 2, R.string.user_dictionary_export)
         setOnMenuItemClickListener {
-            if (!busy) when (it.itemId) {
+            if (active && !busy && !retireClearedPage()) when (it.itemId) {
                 MENU_ADD -> showAddDialog()
                 MENU_IMPORT -> confirmImport()
                 MENU_EXPORT -> confirmExport()
@@ -258,21 +287,29 @@ class UserDictionaryActivity : AppCompatActivity() {
         }
     }
 
-    private fun confirmExport() {
-        phraseDialog = UserDictionaryTransferDialogs.export(this, ::launchExport)
-            .also { it.show() }
-    }
+    private fun confirmExport() = confirmTransfer(UserDictionaryTransferDialogs::export, ::launchExport)
 
     private fun launchExport() {
-        transfer.exportGeneration = graph.userLexicon.generation()
+        transfer.exportGeneration = pageGeneration
         exporter.launch("zeroinput-phrases.zlex")
     }
 
-    private fun confirmImport() {
-        phraseDialog = UserDictionaryTransferDialogs.import(this) {
-            transfer.importGeneration = graph.userLexicon.generation()
-            importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-lexicon"))
-        }.also { it.show() }
+    private fun confirmImport() = confirmTransfer(UserDictionaryTransferDialogs::import) {
+        transfer.importGeneration = pageGeneration
+        importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-lexicon"))
+    }
+
+    private fun confirmTransfer(
+        create: (android.content.Context, () -> Unit) -> androidx.appcompat.app.AlertDialog,
+        launch: () -> Unit,
+    ) {
+        val expected = pageGeneration
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        dialog = create(this) {
+            if (active && phraseDialog === dialog && expected == pageGeneration && !retireClearedPage()) launch()
+        }
+        phraseDialog = dialog
+        dialog.show()
     }
 
     private fun exportTo(uri: Uri, expected: Long, current: () -> Boolean) {
@@ -289,9 +326,10 @@ class UserDictionaryActivity : AppCompatActivity() {
     private fun showEditDialog(term: UserTerm) = showPhraseEditor(term)
 
     private fun showPhraseEditor(term: UserTerm?) {
-        if (busy) return
-        val expected = graph.userLexicon.generation()
+        if (!active || busy || retireClearedPage()) return
+        val expected = pageGeneration
         phraseDialog = UserPhraseEditor.show(this, term, { busy }) { edit, dialog ->
+            if (!active || phraseDialog !== dialog || retireClearedPage()) return@show
             graph.personalization.invalidatePendingWrites()
             runOperation({ current ->
                 if (term == null) graph.userLexicon.addPhrase(edit.shortcut, edit.value, edit.language, edit.weight, expected, current)
@@ -315,13 +353,14 @@ class UserDictionaryActivity : AppCompatActivity() {
         UserPhraseEditor.field(this, hint, maxLength, maxLines)
 
     private fun confirmDelete(term: UserTerm) {
-        if (busy) return
-        val expected = graph.userLexicon.generation()
+        if (!active || busy || retireClearedPage()) return
+        val expected = pageGeneration
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.user_dictionary_delete)
             .setMessage(term.value)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete) { _, _ ->
+            .setPositiveButton(R.string.delete) { source, _ ->
+                if (!active || phraseDialog !== source || retireClearedPage()) return@setPositiveButton
                 graph.personalization.invalidatePendingWrites()
                 runOperation({ current -> graph.userLexicon.remove(term, expected, current) }) { removed ->
                     if (removed) refresh() else showFailure(UserDictionaryException(UserDictionaryFailure.ENTRY_CHANGED))
@@ -363,6 +402,7 @@ class UserDictionaryActivity : AppCompatActivity() {
     private fun <T> runOperation(operation: (() -> Boolean) -> T, listRead: Boolean = false, onSuccess: (T) -> Unit) {
         loadingList = listRead
         tasks.execute(operation) {
+            if (retireClearedPage()) return@execute
             onSuccess(it)
             if (searchPending && !busy) refresh()
         }
