@@ -7,6 +7,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.forEach
+import androidx.core.view.isEmpty
+import androidx.core.view.isGone
 import androidx.core.view.isNotEmpty
 import com.google.android.material.button.MaterialButton
 
@@ -66,7 +68,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     }
 
     private fun clearActions() {
-        if (list.childCount == 0) return
+        if (list.isEmpty()) return
         // A detached button must never dispatch into the next confirmation or editor.
         list.cancelPendingInputEvents()
         list.forEach { if (it.hasOnClickListeners()) it.setOnClickListener(null) }
@@ -85,7 +87,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
         this.items = items
         this.failed = failed
         this.loading = loading
-        if (visibility == GONE) return
+        if (isGone) return
         clearActions()
         copyConfirmation?.let {
             renderCopyReview(it)
