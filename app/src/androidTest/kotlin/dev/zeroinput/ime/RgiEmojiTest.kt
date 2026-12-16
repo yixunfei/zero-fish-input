@@ -18,10 +18,15 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.input.LocalDraftInput
+import dev.zeroinput.ime.input.UnicodeDeletionBoundary
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
+import dev.zeroinput.ime.ui.DraftCaretUi
 import dev.zeroinput.ime.ui.EmojiCatalog
 import dev.zeroinput.ime.ui.EmojiEntry
 import dev.zeroinput.ime.ui.EmojiPanelView
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.PersonalExpressionsUi
 import java.io.Closeable
 import java.util.concurrent.CountDownLatch
@@ -59,10 +64,46 @@ class RgiEmojiTest {
     @Test fun deletionKeepsOptionalPresentationSequencesWhole() {
         for (value in listOf("👩‍❤‍💋‍👩", "👩‍❤️‍💋‍👩", "🏳‍🌈", "1\u20E3")) {
             assertEquals(value.length, EmojiCatalog.longestEmojiSuffixLength("public-prefix" + value))
-            assertEquals(value.length,
-                dev.zeroinput.ime.input.UnicodeDeletionBoundary.precedingLength("public-prefix" + value))
+            assertEquals(value.length, UnicodeDeletionBoundary.precedingLength("public-prefix" + value))
         }
-        assertEquals(1, dev.zeroinput.ime.input.UnicodeDeletionBoundary.precedingLength("123"))
+        assertEquals(1, UnicodeDeletionBoundary.precedingLength("123"))
+    }
+
+    @Test fun deletionKeepsBundledEmojiWholeEvenWithATrailingCombiningMark() {
+        for (entry in EmojiCatalog.entries) {
+            if (entry.artworkKey == null || entry.isComponent) continue
+            for (cluster in listOf(entry.value, entry.value + "\u0301")) {
+                assertEquals("Boundary for public emoji ${entry.artworkKey}", cluster.length,
+                    UnicodeDeletionBoundary.precedingLength("a$cluster"))
+                val text = "a${cluster}z"
+                for (offset in 1 until cluster.length) {
+                    assertEquals("Caret for public emoji ${entry.artworkKey} at $offset", 1,
+                        UnicodeDeletionBoundary.caretAtOrBefore(text, 1 + offset))
+                }
+                assertEquals(1 + cluster.length, UnicodeDeletionBoundary.caretAtOrBefore(text, 1 + cluster.length))
+            }
+        }
+    }
+
+    @Test fun draftCaretAndBackspaceTreatJoinedEmojiAsOneCharacter() = onMain {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        var cursor = DraftCaretUi(0, 0)
+        LocalDraftInput({ graph }, { false }, {}, { _, _, _ -> }, maxChars = 64,
+            renderCaret = { cursor = it }).use { draft ->
+            draft.start(InputLanguage.ENGLISH)
+            for (cluster in listOf("🫱🏻‍🫲🏿", "👨‍👩‍👧‍👦", "🐦‍🔥", "👩🏽‍🚀\u0301", "1️⃣")) {
+                assertTrue(draft.replaceCommittedText("a${cluster}z"))
+                for (offset in 1 until cluster.length) {
+                    draft.handle(KeyboardAction.MoveDraftCaret(1 + offset, cursor.revision))
+                    assertEquals("Inside cluster at $offset", 1, cursor.offset)
+                }
+                draft.handle(KeyboardAction.LiteralText("x"))
+                assertEquals("ax${cluster}z", draft.committedText())
+                draft.handle(KeyboardAction.MoveDraftCaret(2 + cluster.length, cursor.revision))
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals("axz", draft.committedText())
+            }
+        }
     }
 
     @Test fun flagDeletionRespectsRegionalIndicatorPairingFromTheStartOfEachRun() {
@@ -72,10 +113,14 @@ class RgiEmojiTest {
             for (count in 1..12) {
                 val run = (0 until count).joinToString("") { if (it % 2 == 0) c else n }
                 assertEquals(if (count % 2 == 0) 4 else 2,
-                    dev.zeroinput.ime.input.UnicodeDeletionBoundary.precedingLength(prefix + run))
+                    UnicodeDeletionBoundary.precedingLength(prefix + run))
             }
         }
-        assertEquals(2, dev.zeroinput.ime.input.UnicodeDeletionBoundary.precedingLength("🇨🇳 🇨"))
+        assertEquals(2, UnicodeDeletionBoundary.precedingLength("🇨🇳 🇨"))
+        val clipped = "🇳🇨\u0301"
+        assertEquals(3, UnicodeDeletionBoundary.editorDeletion(clipped, clipped.length + 2)?.length)
+        assertEquals(3, UnicodeDeletionBoundary.editorDeletion(clipped, null)?.length)
+        assertEquals(clipped.length, UnicodeDeletionBoundary.editorDeletion(clipped, clipped.length)?.length)
     }
 
     @Test fun replacementSpansCannotSplitAnyBundledEmojiBeforeALabel() {
@@ -89,7 +134,7 @@ class RgiEmojiTest {
                 text.setSpan(android.text.style.ImageSpan(drawable), 1 + offset, text.length,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 assertNull("Unsafe boundary in public emoji ${entry.artworkKey} at $offset",
-                    dev.zeroinput.ime.input.UnicodeDeletionBoundary.editorDeletion(text, text.length))
+                    UnicodeDeletionBoundary.editorDeletion(text, text.length))
                 offset += Character.charCount(value.codePointAt(offset))
             }
         }

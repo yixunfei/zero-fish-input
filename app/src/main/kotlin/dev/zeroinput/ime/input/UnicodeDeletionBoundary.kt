@@ -80,20 +80,41 @@ internal object UnicodeDeletionBoundary {
         if (mayBeTruncated && isRegionalIndicator(first) && startsWithIndicatorRun(text, start)) return false
         val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
         iterator.setText(text)
-        if (!iterator.isBoundary(start)) return false
-        // Older ICU versions can split newer joined or skin-tone sequences. Check
-        // possible emoji endings even when a label follows inside the same span.
-        if (text[start - 1] == '\u200D' || continuesCluster(first)) {
-            val prefix = CharBuffer.wrap(text)
-            val limit = minOf(text.length, start + EmojiCatalog.maximumEmojiUtf16Length - 1)
-            var end = start
-            while (end < limit) {
-                end += Character.charCount(text.codePointAt(end))
-                prefix.limit(end)
-                if (EmojiCatalog.longestEmojiSuffixLength(prefix) > end - start) return false
-            }
+        return iterator.isBoundary(start) && emojiStartAcross(text, start) == start
+    }
+
+    /** Snap a local draft tap to the same character boundary used by Backspace. */
+    fun caretAtOrBefore(text: String, offset: Int): Int {
+        require(offset in 0..text.length)
+        if (offset == 0 || offset == text.length) return offset
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+        iterator.setText(text)
+        val point = if (text[offset].isLowSurrogate() && text[offset - 1].isHighSurrogate()) offset - 1 else offset
+        val boundary = if (iterator.isBoundary(point)) point else iterator.preceding(point)
+        return alignEmojiStart(text, iterator, boundary)
+    }
+
+    private fun alignEmojiStart(text: String, iterator: BreakIterator, boundary: Int): Int {
+        if (boundary <= 0) return 0
+        val start = emojiStartAcross(text, boundary)
+        // The bundled sequence may itself have a prefix grouped with it by ICU.
+        return if (start == boundary || iterator.isBoundary(start)) start else iterator.preceding(start).coerceAtLeast(0)
+    }
+
+    // Older ICU can split joined or modified emoji. Match across the proposed
+    // boundary even if a combining mark or a replacement label follows the emoji.
+    private fun emojiStartAcross(text: String, boundary: Int): Int {
+        if (text[boundary - 1] != '\u200D' && !continuesCluster(text.codePointAt(boundary))) return boundary
+        val prefix = CharBuffer.wrap(text)
+        val limit = minOf(text.length, boundary + EmojiCatalog.maximumEmojiUtf16Length - 1)
+        var start = boundary
+        var end = boundary
+        while (end < limit) {
+            end += Character.charCount(text.codePointAt(end))
+            prefix.limit(end)
+            start = minOf(start, end - EmojiCatalog.longestEmojiSuffixLength(prefix))
         }
-        return true
+        return start
     }
 
     private fun precedingLength(value: CharSequence, text: String, mayBeTruncated: Boolean): Int {
@@ -102,21 +123,19 @@ internal object UnicodeDeletionBoundary {
             return if (isReplacementBoundary(text, text.length - it, mayBeTruncated)) it else 0
         }
         val last = text.last()
-        if (last.code in 0x20..0x7e && (text.length < 2 || text[text.lastIndex - 1] != '\r')) return 1
+        // A non-ASCII Prepend character can join an ordinary digit or letter.
+        if (last.code in 0x20..0x7e && (text.length < 2 || text[text.lastIndex - 1].code < 0x80)) return 1
         val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
         iterator.setText(text)
-        val boundary = iterator.preceding(text.length)
-        val platformLength = if (boundary == BreakIterator.DONE) text.length else text.length - boundary
-        // Regional indicators pair from the start of their run. A catalog suffix
-        // can otherwise pair the last unpaired indicator with half of the prior flag.
-        if (isRegionalIndicator(text.codePointBefore(text.length))) {
-            // The host can end the window inside a run or inside its first surrogate pair.
-            // In that case at most one code point can be removed without risking the previous flag.
-            if (mayBeTruncated && startsWithIndicatorRun(text, text.length)) return 2
-            return platformLength.coerceAtLeast(1)
+        val boundary = iterator.preceding(text.length).coerceAtLeast(0)
+        // A clipped run has unknown flag parity. Keep the first indicator of
+        // a possible pair and delete the last one with its trailing marks.
+        if (mayBeTruncated && isRegionalIndicator(text.codePointAt(boundary))) {
+            val second = boundary + 2
+            if (second < text.length && isRegionalIndicator(text.codePointAt(second)) &&
+                startsWithIndicatorRun(text, boundary)) return text.length - second
         }
-        val emojiLength = EmojiCatalog.longestEmojiSuffixLength(text)
-        return maxOf(platformLength, emojiLength, 1).coerceAtMost(text.length)
+        return text.length - alignEmojiStart(text, iterator, boundary)
     }
 
     private fun startsWithIndicatorRun(text: String, end: Int): Boolean {

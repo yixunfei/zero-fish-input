@@ -330,6 +330,15 @@ class AndroidEditorConnectionTest {
         } finally { preparation.close() }
     }
 
+    @Test fun backspaceKeepsPrependCharactersWithTheFollowingDigit() = onMain {
+        val editor = editor("a\u06001z")
+        editor.setSelection(3)
+        val connection = checkNotNull(editor.onCreateInputConnection(EditorInfo()))
+        AndroidEditorConnection(3, 3) { connection }.deleteBeforeCursor()
+        assertEquals("az", editor.text.toString())
+        assertEquals(1, editor.selectionStart)
+    }
+
     @Test fun backspaceDeletesOnlySelectedTextInEitherSelectionDirection() = onMain {
         for ((selectionStart, selectionEnd) in listOf(1 to 5, 5 to 1)) {
             val editor = editor("a选中🙂z")

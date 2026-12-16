@@ -311,8 +311,12 @@ public-image cache supplies older Android versions independently of system fonts
 Variant selection emits the exact sequence. Cursor deletion combines bounded system
 grapheme segmentation with the bundled RGI suffix trie; it reads at most 64 UTF-16
 units only for the user's explicit Backspace action and retains no context history.
-Regional-indicator runs retain the system grapheme boundary: a flag suffix must
-not regroup an unpaired final indicator with half of the preceding flag.
+The draft caret and Backspace use the same boundary check. Where older ICU
+splits a joined emoji, the matcher checks for a sequence crossing that boundary
+within the catalog's maximum length. A trailing combining mark stays with its
+emoji. Full regional-indicator runs retain the system's pairing from the start
+of the run. If an editor clips that start, deletion keeps the first indicator
+of a possible pair and removes only the last indicator and its trailing marks.
 
 1. `ZeroInputService` 是唯一输入法服务并持有当前输入会话。每个会话都有单调递增的令牌，
    安全剪贴板在认证后返回编辑器，由用户再次确认时绑定当前令牌、实际 `InputConnection` 和

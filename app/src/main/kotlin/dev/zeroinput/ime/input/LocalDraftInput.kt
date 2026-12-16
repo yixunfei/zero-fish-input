@@ -148,9 +148,7 @@ internal class LocalDraftInput(
         val previousLength = text.length
         if (!finishComposition()) return
         if (offset >= previousCaret) offset += text.length - previousLength
-        val boundaries = android.icu.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
-        boundaries.setText(text.toString())
-        caret = if (boundaries.isBoundary(offset)) offset else boundaries.preceding(offset).coerceAtLeast(0)
+        caret = UnicodeDeletionBoundary.caretAtOrBefore(text.toString(), offset)
         emit(input.state)
     }
 

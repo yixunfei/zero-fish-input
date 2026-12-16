@@ -1985,6 +1985,9 @@ A replacement span that starts inside a grapheme or a bundled emoji sequence
 cannot authorize partial deletion. The same applies if a clipped run of
 regional indicators leaves flag pairing unknown at the start of the span.
 In both cases the editor receives one Delete gesture without a guessed retry.
+For ordinary text, a clipped flag run cannot authorize deleting two indicators
+even when a combining mark follows the last one. The check uses the same
+bounded cursor response and does not request more text.
 A host can truncate even a short result. A replacement
 span at its left edge requires a window shorter than the limit and an acknowledged
 cursor position equal to its length before it can expand deletion. No cursor
