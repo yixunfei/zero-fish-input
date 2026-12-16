@@ -57,14 +57,26 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
 
     fun restore(table: String) = synchronized(lock) {
         require(table in tables())
-        val restored = readState() - table
-        downloads.remove("builtin_$table")
-        writeState(restored)
+        restoreTables(setOf(table), disableExtras = false)
     }
 
-    fun restoreAll() = synchronized(lock) {
-        tables().forEach { downloads.remove("builtin_$it") }
-        writeState(emptyMap())
+    fun restoreAll(disableExtras: Boolean = false) = synchronized(lock) {
+        restoreTables(tables().toSet(), disableExtras)
+    }
+
+    private fun restoreTables(tables: Set<String>, disableExtras: Boolean) {
+        val restored = readState() - tables
+        val replacementIds = tables.mapTo(HashSet()) { "builtin_$it" }
+        var selectionSaved = false
+        try {
+            downloads.restoreBuiltIns(replacementIds, disableExtras) {
+                saveSelection(restored)
+                selectionSaved = true
+            }
+        } finally {
+            // Never let a listener read a staged list. A failed final rename can still leave a saved selection.
+            if (selectionSaved) onPublished()
+        }
     }
 
     fun archiveAddress(): String = catalog.getJSONObject("archive").getString("url")
@@ -95,7 +107,8 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
         require(table in tables() && (table != "zi" || value == "enabled"))
         val current = readState().toMutableMap()
         if (value == "enabled") current.remove(table) else current[table] = value
-        writeState(current)
+        saveSelection(current)
+        onPublished()
     }
 
     private fun readState(): Map<String, String> {
@@ -108,9 +121,8 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
         }
     }
 
-    private fun writeState(values: Map<String, String>) {
+    private fun saveSelection(values: Map<String, String>) {
         root.mkdirs()
         state.writeRegistry(JSONObject(values).toString())
-        onPublished()
     }
 }

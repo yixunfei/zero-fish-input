@@ -1549,6 +1549,11 @@ confirmed absence of both committed file and backup permits first-use defaults.
 Strict UTF-8 and JSON parsing rejects trailing documents and duplicate keys.
 Installed dictionary flags must be booleans and sizes and counts must be exact
 integers. Invalid records cannot authorize deletion of dictionary files.
+Offline dictionary restoration checks both registries before changing either.
+A failed selection write aborts the staged download list and skips cleanup.
+The two files commit separately. A crash or failed final rename can leave the
+new table selection with the previous download list. The replacement files
+remain available for another explicit restore in that case.
 Language-pack imports reject zero-progress reads and invalid byte counts.
 The picker stream and ZIP must close successfully before activation.
 Copying and extraction check interruption between reads and the installer

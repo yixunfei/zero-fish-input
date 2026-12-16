@@ -7,6 +7,7 @@ import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.engine.dictionary.importer.RimeTextDictionaryParser
 import dev.zeroinput.ime.dictionaries.DictionaryManagerActivity
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
 import org.junit.Assert.assertEquals
@@ -40,6 +41,34 @@ class DictionaryManagerTaskTest {
                 Device.shell("input keyevent KEYCODE_BACK")
                 scenario.onActivity { it.control(R.string.public_dictionary_home).performClick() }
             }
+        }
+    }
+
+    @Test fun confirmingBuiltInsOnlyRestoresTheOriginalAndKeepsExtrasDisabled() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val graph = (context.applicationContext as ZeroInputApplication).graph
+        val downloads = graph.publicDictionaries
+        val builtIns = graph.builtInDictionaries
+        check(downloads.list().isEmpty() && builtIns.list().all { it.enabled })
+        fun install(id: String) = downloads.install(id, "Fixture", "WANXIANG", "1",
+            "---\nname: fixture\n...\n测试\tce shi\t1\n".byteInputStream(), RimeTextDictionaryParser())
+        try {
+            val extra = install("restore_fixture")
+            install("builtin_jichu")
+            builtIns.setEnabled("jichu", false)
+            ActivityScenario.launch(DictionaryManagerActivity::class.java).use { scenario ->
+                await(scenario, "Installed list") { it.hasInstalledRows() }
+                scenario.onActivity { it.control(R.string.public_dictionary_restore).performClick() }
+                clickDialog(context.getString(android.R.string.ok))
+                await(scenario, "Restored dictionary list") {
+                    it.hasInstalledRows() && it.status() == it.getString(R.string.public_dictionary_pending)
+                }
+                assertTrue(downloads.list() == listOf(extra.copy(enabled = false)))
+                assertTrue(builtIns.list().all { it.enabled && it.replacement == null })
+            }
+        } finally {
+            builtIns.restore("jichu")
+            downloads.remove("restore_fixture")
         }
     }
 

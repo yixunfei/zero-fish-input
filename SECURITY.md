@@ -540,8 +540,9 @@ files are unused. An earlier update cannot clean up files after a newer one
 has published its own list.
 Unreadable registry paths also disable optional resources and block updates
 until storage is available again. Public dictionary cleanup requires a complete,
-validated installation list. A failed selection read during offline restoration
-leaves the downloaded replacement in place.
+validated installation list. If offline restoration cannot read or save the
+table selection, downloaded replacements and extra dictionary settings stay
+in place. A bulk restore updates the download list once.
 Language-pack startup recovery checks the restored package before exposure
 and removes interrupted staging data.
 

@@ -83,8 +83,21 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
         writeState(entries.map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
-    fun disableAll() = synchronized(lock) {
-        writeState(readState().map { it.copy(enabled = false) })
+    internal fun restoreBuiltIns(
+        replacementIds: Set<String>,
+        disableExtras: Boolean,
+        saveSelection: () -> Unit,
+    ) = synchronized(lock) {
+        val current = readState()
+        val restored = current.filterNot { it.id in replacementIds }
+            .map { if (disableExtras) it.copy(enabled = false) else it }
+        if (restored == current) {
+            saveSelection()
+        } else {
+            // Stage the list first. Only a saved selection can authorize dropping replacements.
+            writeState(restored, beforeCommit = saveSelection)
+            cleanUnusedBlobs()
+        }
     }
 
     fun remove(id: String) = synchronized(lock) {
@@ -171,13 +184,13 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
         return items
     }
 
-    private fun writeState(items: List<InstalledPublicDictionary>) {
+    private fun writeState(items: List<InstalledPublicDictionary>, beforeCommit: () -> Unit = {}) {
         root.mkdirs()
         val array = JSONArray()
         items.forEach { item -> array.put(JSONObject().put("id", item.id).put("title", item.title)
             .put("source", item.source).put("version", item.version).put("sha256", item.sha256)
             .put("entries", item.entries).put("bytes", item.bytes).put("enabled", item.enabled)) }
-        state.writeRegistry(array.toString())
+        state.writeRegistry(array.toString(), beforeCommit)
         // Publication is irrevocable at this point, even if the requesting Activity has stopped.
         onPublished()
     }

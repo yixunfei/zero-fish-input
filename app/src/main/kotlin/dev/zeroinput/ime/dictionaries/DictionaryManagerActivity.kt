@@ -146,7 +146,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
                 showDialog(MaterialAlertDialogBuilder(this).setMessage(R.string.public_dictionary_restore_confirm)
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok) { _, _ ->
-                        runTask({ graph.publicDictionaries.disableAll(); graph.builtInDictionaries.restoreAll() }) {
+                        runTask({ graph.builtInDictionaries.restoreAll(disableExtras = true) }) {
                             changed(); showInstalled()
                         }
                     }.create())

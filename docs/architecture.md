@@ -1502,7 +1502,10 @@ Installed dictionaries, bundled table selections and optional resources use a
 shared bounded UTF-8 registry reader. It checks the base, backup and temporary
 file types before Android's atomic recovery and parses the entire JSON document.
 Dictionary list errors stop mutations that depend on the list. Offline restore
-of a single table reads its selection before removing the downloaded copy.
+holds the selection lock and then the download lock. It stages any download
+changes, saves the selection and commits the download list before cleanup.
+Restoring bundled originals from settings removes replacements and disables
+extras in one list update. The extra files and local edits remain available.
 Optional resource readers disable packs on I/O errors. Writes require readable
 storage so a temporary failure cannot authorize collection of active files.
 

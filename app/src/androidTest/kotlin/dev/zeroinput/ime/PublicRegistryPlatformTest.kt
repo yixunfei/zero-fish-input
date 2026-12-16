@@ -60,12 +60,81 @@ class PublicRegistryPlatformTest {
         val valid = registry.readText()
         registry.writeText("{")
         assertThrows(IllegalArgumentException::class.java) { store.restore("jichu") }
+        assertThrows(IllegalArgumentException::class.java) { store.restoreAll(disableExtras = true) }
         assertTrue(downloads.list() == listOf(replacement))
         assertEquals(replacement.sha256, downloads.enabledFiles().single().sha256)
         registry.writeText(valid)
         store.restore("jichu")
         assertTrue(store.list().single { it.table == "jichu" }.enabled)
         assertTrue(downloads.list().isEmpty())
+    }
+
+    @Test fun failedSelectionWriteKeepsTheReplacementUntilOfflineRestoreSucceeds() = fixture { context ->
+        val downloads = PublicDictionaryStore(context)
+        val store = BuiltInDictionaryStore(context, downloads)
+        val replacement = downloads.installFixture("builtin_jichu")
+        store.setEnabled("jichu", false)
+        val blob = File(downloads.enabledFiles().single().path)
+        withReadOnlyDirectory(File(context.noBackupFilesDir, "builtin-dictionaries")) {
+            assertThrows(IOException::class.java) { store.restore("jichu") }
+        }
+        assertTrue(downloads.list() == listOf(replacement))
+        assertTrue(blob.isFile)
+        assertFalse(store.list().single { it.table == "jichu" }.enabled)
+        store.restore("jichu")
+        assertTrue(store.list().single { it.table == "jichu" }.enabled)
+        assertFalse(blob.exists())
+    }
+
+    @Test fun restoringDefaultsDoesNotPublishPartialChangesWhenEitherDirectoryIsReadOnly() = fixture { context ->
+        val downloads = PublicDictionaryStore(context)
+        val store = BuiltInDictionaryStore(context, downloads)
+        val original = listOf("builtin_zi", "builtin_jichu", "extra").map { downloads.installFixture(it) }
+        store.setEnabled("jichu", false)
+        val files = downloads.enabledFiles()
+        var publications = 0
+        downloads.onPublished = { publications++ }
+        store.onPublished = { publications++ }
+        for (directory in listOf("public-dictionaries", "builtin-dictionaries")) {
+            withReadOnlyDirectory(File(context.noBackupFilesDir, directory)) {
+                assertThrows(IOException::class.java) { store.restoreAll(disableExtras = true) }
+            }
+            assertEquals(0, publications)
+            assertTrue(downloads.list() == original)
+            assertTrue(downloads.enabledFiles() == files)
+            assertFalse(store.list().single { it.table == "jichu" }.enabled)
+        }
+    }
+
+    @Test fun restoringDefaultsPublishesOneCompleteDownloadListAndRetainsExtraFiles() = fixture { context ->
+        val downloads = PublicDictionaryStore(context)
+        val store = BuiltInDictionaryStore(context, downloads)
+        downloads.installFixture("builtin_zi")
+        downloads.installFixture("builtin_jichu")
+        val extra = downloads.installFixture("extra")
+        store.setEnabled("jichu", false)
+        val files = downloads.enabledFiles()
+        var publications = 0
+        downloads.onPublished = {
+            publications++
+            assertTrue(downloads.list() == listOf(extra.copy(enabled = false)))
+            assertTrue(store.list().all { it.enabled && it.replacement == null })
+        }
+        store.restoreAll(disableExtras = true)
+        assertEquals(1, publications)
+        assertTrue(downloads.enabledFiles().isEmpty())
+        assertTrue(files.filterNot { it.id == extra.id }.none { File(it.path).exists() })
+        downloads.onPublished = {}
+        downloads.setEnabled(extra.id, true)
+        assertEquals(extra.sha256, downloads.enabledFiles().single().sha256)
+    }
+
+    private fun PublicDictionaryStore.installFixture(id: String) = install(id, "Fixture", "WANXIANG", "1",
+        "---\nname: fixture\n...\n测试\tce shi\t1\n".byteInputStream(), RimeTextDictionaryParser())
+
+    private fun withReadOnlyDirectory(directory: File, test: () -> Unit) {
+        check(directory.setWritable(false, false))
+        try { test() } finally { check(directory.setWritable(true, true)) }
     }
 
     @Test fun unreadableResourceRegistryCannotReenableDefaultsOrPublishChanges() = fixture { context ->
