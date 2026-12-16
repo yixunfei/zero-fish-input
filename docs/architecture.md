@@ -469,6 +469,12 @@ Paging preserves the active preedit presentation when raw input is unchanged,
 including when the engine defers a page or reports the end of the list. Only
 a successful move starts the six-page window. A deferred request keeps the
 existing pages selectable and can update the availability of the next page.
+Restoring a visible choice can require several page moves. If the engine
+pauses on an unchanged cached page, the controller tracks that position
+and keeps the visible window. It stops the current selection and any
+following punctuation. A fresh action restores the requested page and
+checks the candidate identity and reading again. A changed intermediate
+page invalidates the window.
 Actual input edits and candidate selection still publish their updated composition.
 Prefetch follows the current direction after layout in both directions and uses
 actual packed rows for its edge distance. Drag/fling continuation survives window

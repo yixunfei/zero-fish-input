@@ -969,7 +969,7 @@ class InputSessionController(
                 val update = engineOperation {
                     candidateWindow.select(activeEngine, route.reference, rawEngineSnapshot, beforeSymbol)
                 }
-                apply(update, learningShortcut, learn)
+                apply(update, learningShortcut, learn, browsing = candidateWindow.isBrowsing)
                 if (!update.consumed && update.committedText.isEmpty()) return false
             }
             is CandidateRoute.Personal -> {

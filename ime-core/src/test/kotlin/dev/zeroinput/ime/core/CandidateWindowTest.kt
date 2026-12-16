@@ -5,6 +5,76 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CandidateWindowTest {
+    @Test fun deferredReturnToAnEarlierChoiceKeepsItsHighlightAndStopsTheSuffix() {
+        for ((command, suffix) in listOf(InputCommand.Space to "", InputCommand.SelectCandidate(0, "entry0") to "",
+            InputCommand.Text(",") to ",", InputCommand.LiteralText("。") to "。",
+            InputCommand.PairedText("（", "）") to "（）")) {
+            val editor = PageEditor()
+            val engine = Pages().apply { formatByPage = true }
+            browsing(editor, 3, engine).use { input ->
+                val visible = input.state.snapshot
+                engine.deferPage = true
+                input.handle(command)
+                assertEquals(0, engine.selections)
+                assertTrue(editor.attempts.isEmpty())
+                assertTrue("Deferred selection must preserve the window", visible == input.state.snapshot)
+                engine.deferPage = false
+                input.handle(command)
+                assertEquals(1, engine.selections)
+                assertEquals(listOf("entry0", suffix).filter(String::isNotEmpty), editor.attempts)
+            }
+        }
+    }
+
+    @Test fun deferredReturnPartwayThroughAnEvictedWindowCanResumeInEitherDirection() {
+        for (chooseLast in listOf(false, true)) {
+            val editor = PageEditor()
+            val engine = Pages().apply { formatByPage = true }
+            browsing(editor, CandidateWindow.MAX_PAGES + 2, engine).use { input ->
+                val before = input.state.snapshot
+                engine.deferAt = 5
+                input.handle(InputCommand.Space)
+                assertTrue(editor.attempts.isEmpty())
+                input.refreshPersonalization()
+                assertTrue("A partial return must keep both ends selectable", before == input.state.snapshot)
+                engine.deferAt = null
+                val index = if (chooseLast) before.candidates.lastIndex else 0
+                val choice = before.candidates[index]
+                input.handle(InputCommand.SelectCandidate(index, choice.id))
+                assertEquals(listOf(choice.text), editor.attempts)
+                assertEquals(1, engine.selections)
+            }
+        }
+    }
+
+    @Test fun changedPageDuringADeferredReturnDiscardsTheStaleWindow() {
+        val editor = PageEditor()
+        val engine = Pages()
+        browsing(editor, 2, engine).use { input ->
+            engine.deferPage = true
+            engine.changed = true
+            input.handle(InputCommand.Space)
+            assertTrue(editor.attempts.isEmpty())
+            assertEquals(0, engine.selections)
+            assertTrue("Only the refreshed page should be visible", engine.snapshot == input.state.snapshot)
+        }
+    }
+
+    @Test fun retryAfterDeferredReturnMustReverifyTheOriginalReading() {
+        val editor = PageEditor()
+        val engine = Pages()
+        browsing(editor, 2, engine).use { input ->
+            engine.deferPage = true
+            input.handle(InputCommand.Space)
+            engine.deferPage = false
+            engine.transform = { it.copy(input = "other") }
+            input.handle(InputCommand.Space)
+            assertTrue(editor.attempts.isEmpty())
+            assertEquals(0, engine.selections)
+            assertEquals("other", input.state.snapshot.candidates.first().input)
+        }
+    }
+
     @Test fun declinedPageWithDifferentSeparatorsKeepsPriorRowsAndAcceptsTheNextRequest() {
         val engine = Pages().apply { formatByPage = true }
         val window = CandidateWindow()
@@ -325,6 +395,7 @@ class CandidateWindowTest {
         var changed = false
         var formatByPage = false
         var deferPage = false
+        var deferAt: Int? = null
         var exhausted = false
         var initialHighlight = 0
         var changedInput = false
@@ -343,7 +414,7 @@ class CandidateWindowTest {
             return EngineUpdate(EngineSnapshot.Empty, snapshot.candidates[index].text)
         }
         override fun changePage(direction: PageDirection): EngineUpdate {
-            if (deferPage) return EngineUpdate(snapshot, consumed = false)
+            if (deferPage || deferAt == page) return EngineUpdate(snapshot, consumed = false)
             page = (page + if (direction == PageDirection.NEXT) 1 else -1).coerceIn(0, 19)
             return EngineUpdate(snapshot)
         }

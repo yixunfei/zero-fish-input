@@ -74,6 +74,10 @@ internal class CandidateWindow {
 
     fun select(engine: InputEngine, route: Route, current: EngineSnapshot, beforeSymbol: Boolean = false): EngineUpdate {
         val moved = moveTo(engine, route.page, current)
+        // Restoring a visible choice can pause on an intermediate page. Keep the window
+        // only if the engine is still on that exact page. A fresh action retries the route.
+        if (cursor != route.page && !moved.consumed && moved.committedText.isEmpty() &&
+            route.page in pages && moved.snapshot == pages[cursor]) return moved
         val candidate = moved.snapshot.candidates.getOrNull(route.index)
         if (cursor != route.page || moved.snapshot.rawInput != current.rawInput || !route.matches(candidate)) {
             clear()

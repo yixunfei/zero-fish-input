@@ -123,6 +123,35 @@ class ReconversionTest {
         }
     }
 
+    @Test fun deferredReturnToTheHighlightedNativeWordDoesNotReplaceItWithTheLastPage() {
+        var deferred = false
+        fun deferReturn(native: InputEngine) = object : InputEngine by native {
+            override fun changePage(direction: PageDirection): EngineUpdate {
+                if (direction == PageDirection.PREVIOUS && !deferred) {
+                    deferred = true
+                    return EngineUpdate(snapshot, consumed = false)
+                }
+                return native.changePage(direction)
+            }
+        }
+        withNativeReading("nihao", EmptyPersonalization, KaomojiCandidateSource.Empty, ::deferReturn) { input, editor ->
+            val first = input.state.snapshot
+            input.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
+            val visible = input.state.snapshot
+            assertTrue(visible.candidates.size > first.candidates.size)
+            assertEquals("你好", visible.candidates[visible.highlightedIndex].text)
+            val before = editor.text.toString()
+            input.handle(InputCommand.LiteralText("。"))
+            assertTrue(deferred)
+            assertEquals(before, editor.text.toString())
+            assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
+            assertTrue("A deferred return must preserve the visible window", visible == input.state.snapshot)
+            input.handle(InputCommand.Space)
+            assertEquals("前缀你好后缀", editor.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+        }
+    }
+
     private fun withKaomoji(reading: String, check: (InputSessionController, EditText) -> Unit) {
         val expressions = KaomojiCandidateSource { input, _ ->
             if (input == reading) listOf(KaomojiSuggestion("public:hello", "(^_^)")) else emptyList()
