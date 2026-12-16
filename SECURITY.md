@@ -6,6 +6,9 @@ later edits. It skips learning from the incomplete transition and does not
 inspect surrounding text to fill the gap.
 If the editor restarts input during an edit, the keyboard drops the old
 learning request and stops any remaining steps of that key press.
+Shape lookup checks the selected result and editor binding before writing
+and before closing the panel. A callback during the write cannot submit a
+second result or dismiss a newly opened query.
 During an explicit retry, callbacks cannot submit the edit again. Recovery
 text alone never authorizes the keyboard to clear or finish a composing span.
 

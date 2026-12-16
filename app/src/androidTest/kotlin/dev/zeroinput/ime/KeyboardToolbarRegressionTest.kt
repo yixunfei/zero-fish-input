@@ -199,7 +199,12 @@ class KeyboardToolbarRegressionTest {
         val chosen = mutableListOf<String>()
         tap(panel, UiR.string.shape_open)
         onMain {
-            panel.onShapeChoice = { _, value -> chosen.add(value) }
+            panel.onShapeChoice = { _, value, current ->
+                assertTrue(current())
+                chosen.add(value)
+                panel.renderShapeLookup("qing", null, listOf(ShapeChoice("青", "qīng")), false, false)
+                assertFalse("Even identical results belong to the new list", current())
+            }
             panel.renderShapeLookup("", null, listOf(ShapeChoice("青")), false, false)
         }
         instrumentation.waitForIdleSync()

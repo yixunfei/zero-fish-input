@@ -1126,10 +1126,8 @@ class ZeroInputService : InputMethodService() {
         view.onPrivateDraftFinished = privateDraft::finish
         view.onShapeVisibilityChanged = { visible ->
             if (!visible) shapeLookup.hide()
-            else if (canUseShapeLookup(view)) {
-                controller?.reset()
-                shapeLookup.open(view)
-            } else view.returnToKeyboard()
+            else if (canUseShapeLookup(view)) shapeLookup.open(view) { controller?.reset() }
+            else view.returnToKeyboard()
         }
         view.onShapeAction = shapeLookup::type
         view.onShapeChoice = shapeLookup::choose
@@ -1380,14 +1378,13 @@ class ZeroInputService : InputMethodService() {
         view === inputView && view.isShapeLookupOpen && inputViewActive &&
             activeSession?.controller?.state?.privacy?.isSensitive == false
 
-    private fun commitShape(view: ZeroInputView, value: String): Boolean {
+    private fun commitShape(view: ZeroInputView, value: String, visible: () -> Boolean): Boolean {
+        val session = boundDraftSession(view) ?: return false
+        fun current() = visible() && canUseShapeLookup(view) && boundDraftSession(view) === session
         syncSessionPrivacy()
-        if (!canUseShapeLookup(view)) return false
-        val session = activeSession ?: return false
-        val connection = session.connectionBinding.resolve(currentInputConnection) ?: return false
+        if (!current()) return false
         registerInteraction()
-        return isSessionActive(session, connection) &&
-            editorConnection?.commitPanelText(value) == true
+        return current() && editorConnection?.commitPanelText(value) == true && current()
     }
 
     private fun boundDraftSession(view: ZeroInputView): InputSession? {

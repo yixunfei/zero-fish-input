@@ -1707,7 +1707,12 @@ preserves key repeat. A reset press survives completion of the same search
 and expires when the query, seed or definition changes. Opening a definition
 retires list gestures. Back reveals the same list at its previous position.
 Only a visible choice from the current revision can select a seed or commit
-a result into the currently bound editor. No Rime contract changes are needed.
+a result into the currently bound editor. The cell supplies a synchronous
+visibility check for its binding and list revision. The service checks it
+alongside the original session and connection before writing and again before
+closing the panel. Shape lookup ignores nested selections during a write.
+Opening a query also checks its generation after resetting the editor so
+a synchronous restart cannot replace a newer query.
 
 Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
 replacement spans with a known left boundary can be deleted as one unit. A span

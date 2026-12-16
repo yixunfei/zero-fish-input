@@ -16,7 +16,7 @@ import dev.zeroinput.engine.api.Candidate
 data class ShapeChoice(val character: String, val pinyin: String = "", val meaning: String = "")
 
 internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
-    var onChoice: (Int, String) -> Unit = { _, _ -> }
+    var onChoice: (Int, String, () -> Boolean) -> Unit = { _, _, _ -> }
     var onReset: () -> Unit = {}
 
     private var appearance = ExpandedCandidateAppearance()
@@ -158,9 +158,9 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
                     }
                 })
                 onSelected = { index ->
-                    if (isShown && renderRevision == revision && holder.bindingAdapterPosition == index) {
-                        onChoice(index, choice.character)
-                    }
+                    // The editor can synchronously replace this list or show a definition.
+                    fun current() = isShown && renderRevision == revision && holder.bindingAdapterPosition == index
+                    if (current()) onChoice(index, choice.character, ::current)
                 }
             }
         }

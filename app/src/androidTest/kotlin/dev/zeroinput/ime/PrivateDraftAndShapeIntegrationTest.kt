@@ -170,8 +170,14 @@ class PrivateDraftAndShapeIntegrationTest {
 
     @Test fun pinyinSeedAndRadicalLookupCommitOnlyTheChosenResult() {
         assumeTrue(!graph.settings.privateDraftEnabled)
-        val activity = startEditor()
+        val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
+        val original = Device.shell("settings get secure default_input_method").trim()
+        val enabled = Device.shell("ime list -s").lineSequence().any { it.trim() == method }
+        var fixture: InputFixtureActivity? = null
         try {
+            if (!enabled) Device.shell("ime enable $method")
+            if (original != method) Device.shell("ime set $method")
+            val activity = startEditor().also { fixture = it }
             Device.showFixtureKeyboard(activity)
             openShape()
             "qing".forEach { letter -> clickText(letter.toString()) }
@@ -209,7 +215,9 @@ class PrivateDraftAndShapeIntegrationTest {
             }
             Device.onMain { assertEquals("清", activity.editor.text.toString()) }
         } finally {
-            Device.onMain { activity.finish() }
+            fixture?.let { Device.onMain { it.finish() } }
+            if (original != method && original.isNotBlank() && original != "null") Device.shell("ime set $original")
+            if (!enabled) Device.shell("ime disable $method")
         }
     }
 

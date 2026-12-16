@@ -2002,7 +2002,10 @@ See [ADR 0036](adr/0036-private-temporary-input.md).
 Shape lookup processes public index data offline. The typed query only exists
 for the active panel and is never used for learning. Stale results are dropped
 on close or query change. Only a currently displayed choice may be committed
-after revalidating the current editor.
+after revalidating the current editor. A synchronous editor callback could
+repeat a selection or close a new query. Nested selections are blocked until
+the write returns. An accepted write can close only the original result list
+while the selected cell is still visible in the same editor session.
 
 Deletion style metadata comes only from the existing 64-unit cursor-local read.
 Formatting spans and plain bracketed text cannot authorize larger deletion. A

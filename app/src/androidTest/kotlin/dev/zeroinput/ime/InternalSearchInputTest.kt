@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.HorizontalScrollView
@@ -142,6 +143,78 @@ class InternalSearchInputTest {
             result.performClick()
         }
         await { activity.editor.text.toString() == "清" }
+    }
+
+    @Test fun acceptedShapeCannotCloseTheNextEditorsQuery() = checkShapeWrite(ShapeInterruption.RESTART)
+
+    @Test fun acceptedShapeCannotCloseTheRestoredSeedList() = checkShapeWrite(ShapeInterruption.RESET)
+
+    @Test fun acceptedShapeCannotDismissANewerDefinition() = checkShapeWrite(ShapeInterruption.DEFINITION)
+
+    @Test fun nestedShapeSelectionCannotRepeatTheWrite() = checkShapeWrite(ShapeInterruption.REENTER)
+
+    @Test fun rejectedShapeCanBeSelectedAgainAfterTheWriteReturns() = checkShapeWrite(ShapeInterruption.REJECT)
+
+    private enum class ShapeInterruption { RESTART, RESET, DEFINITION, REENTER, REJECT }
+
+    @Suppress("DEPRECATION") // Simulate a synchronous callback from the editor handling commitText.
+    private fun checkShapeWrite(interruption: ShapeInterruption) = withEditor { activity ->
+        val service = onMain { inputService() }
+        val ime = onMain { service.onCreateInputMethodInterface() }
+        val original = onMain { checkNotNull(service.currentInputConnection) }
+        val info = onMain { checkNotNull(service.currentInputEditorInfo) }
+        var attempts = 0
+        val editor = object : InputConnectionWrapper(original, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                assertTrue(text.toString() == "清")
+                if (++attempts == 1) {
+                    when (interruption) {
+                        ShapeInterruption.RESTART -> {
+                            ime.restartInput(original, info)
+                            labelled(UiR.string.shape_open).performClick()
+                            checkNotNull(panel()).onShapeAction(KeyboardAction.Text("q"))
+                            assertTrue(panel()?.isShapeLookupOpen == true)
+                        }
+                        ShapeInterruption.RESET -> labelled(UiR.string.shape_reset).performClick()
+                        ShapeInterruption.DEFINITION -> assertTrue(checkNotNull(shapeChoice("清")).performLongClick())
+                        ShapeInterruption.REENTER -> checkNotNull(shapeChoice("清")).performClick()
+                        ShapeInterruption.REJECT -> return false
+                    }
+                }
+                return true
+            }
+        }
+        try {
+            onMain { ime.restartInput(editor, info) }
+            openShapeQuery()
+            onMain { checkNotNull(shapeChoice("青")).performClick() }
+            awaitShapeChoice("青", "清")
+            onMain {
+                val result = checkNotNull(shapeChoice("清"))
+                result.performClick()
+                assertEquals(1, attempts)
+                val owner = checkNotNull(panel())
+                when (interruption) {
+                    ShapeInterruption.REENTER -> assertFalse(owner.isShapeLookupOpen)
+                    ShapeInterruption.REJECT -> {
+                        assertTrue(result.isShown)
+                        result.performClick()
+                        assertEquals(2, attempts)
+                        assertFalse(owner.isShapeLookupOpen)
+                    }
+                    ShapeInterruption.DEFINITION -> {
+                        assertTrue(owner.isShapeLookupOpen && !result.isShown)
+                        assertTrue(owner.navigateBack() && result.isShown)
+                    }
+                    else -> assertTrue("Old write closed a newer query", owner.isShapeLookupOpen)
+                }
+                assertTrue(activity.editor.text.isEmpty())
+            }
+            if (interruption == ShapeInterruption.RESTART) await { hasShapeStatus("q") }
+            if (interruption == ShapeInterruption.RESET) awaitShapeChoice("qing", "青")
+        } finally {
+            onMain { ime.restartInput(original, info) }
+        }
     }
 
     @Test fun heldResetCannotClearANewerShapeQuery() = withEditor { activity ->

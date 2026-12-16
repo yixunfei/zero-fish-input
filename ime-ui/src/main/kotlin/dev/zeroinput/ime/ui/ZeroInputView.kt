@@ -56,7 +56,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onSecureClipboardSelected: (String) -> Unit = {}
     var onShapeVisibilityChanged: (Boolean) -> Unit = {}
     var onShapeAction: (KeyboardAction) -> Unit = {}
-    var onShapeChoice: (Int, String) -> Unit = { _, _ -> }
+    var onShapeChoice: (Int, String, () -> Boolean) -> Unit = { _, _, _ -> }
     var onShapeReset: () -> Unit = {}
     val isShapeLookupOpen: Boolean get() = mode == PanelMode.SHAPE_LOOKUP
     var onPrivateDraftRequested: (Boolean) -> Unit = {}
@@ -721,7 +721,7 @@ class ZeroInputView @JvmOverloads constructor(
         onSecureClipboardSelected = {}
         onShapeVisibilityChanged = {}
         onShapeAction = {}
-        onShapeChoice = { _, _ -> }
+        onShapeChoice = { _, _, _ -> }
         onShapeReset = {}
         onPrivateDraftRequested = {}
         onPrivateDraftVisibilityChanged = {}
@@ -1160,7 +1160,7 @@ class ZeroInputView @JvmOverloads constructor(
             if (isHandwritingOpen) changePanelExpansion(if (fullScreen) PanelExpansion.FULLSCREEN else PanelExpansion.COMPACT)
         }
         secureClipboard.onItemSelected = { onSecureClipboardSelected(it) }
-        shapeLookup.onChoice = { index, value -> if (isShapeLookupOpen) onShapeChoice(index, value) }
+        shapeLookup.onChoice = { index, value, current -> if (isShapeLookupOpen) onShapeChoice(index, value, current) }
         shapeLookup.onReset = {
             if (isShapeLookupOpen) {
                 // Clearing a query keeps the keyboard visible and skips the mode transition.

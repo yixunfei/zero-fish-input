@@ -12,7 +12,7 @@ import java.util.concurrent.RejectedExecutionException
 internal class ShapeLookup(
     assets: AssetManager,
     private val main: Handler,
-    private val commit: (ZeroInputView, String) -> Boolean,
+    private val commit: (ZeroInputView, String, () -> Boolean) -> Boolean,
 ) : AutoCloseable {
     private val worker = BoundedExecutors.singleThread("zeroinput-han-shapes", 1)
     private val index by lazy {
@@ -24,9 +24,13 @@ internal class ShapeLookup(
     private var query = ""
     private var seed: String? = null
     private var choices = RADICALS
+    private var committing = false
 
-    fun open(owner: ZeroInputView) {
+    fun open(owner: ZeroInputView, resetEditor: () -> Unit) {
         hide()
+        val revision = generation
+        resetEditor()
+        if (generation != revision || !owner.isShapeLookupOpen) return
         view = owner
         render()
     }
@@ -72,11 +76,16 @@ internal class ShapeLookup(
         }
     }
 
-    fun choose(position: Int, value: String) {
+    fun choose(position: Int, value: String, visible: () -> Boolean) {
         val owner = view ?: return
-        if (choices.getOrNull(position)?.character != value) return
+        if (committing || choices.getOrNull(position)?.character != value) return
         if (seed != null) {
-            if (commit(owner, value)) owner.returnToKeyboard()
+            committing = true
+            try {
+                if (commit(owner, value, visible)) owner.returnToKeyboard()
+            } finally {
+                committing = false
+            }
             return
         }
         val radical = query.isEmpty()

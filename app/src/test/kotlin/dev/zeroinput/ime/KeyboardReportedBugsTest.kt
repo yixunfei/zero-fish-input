@@ -1,12 +1,15 @@
 package dev.zeroinput.ime
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.TextView
+import dev.zeroinput.ime.input.ShapeLookup
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -107,6 +110,36 @@ class KeyboardReportedBugsTest {
         assertTrue(pages.flatten().containsAll(listOf("【", "∫", "→", "℃", "ǜ")))
         key(panel, UiR.string.key_numbers).performClick()
         assertTrue(labels().containsAll(listOf("1", "2", "3")))
+    }
+
+    @Test fun resettingTheEditorCannotOverwriteAReopenedShapeQuery() = withActivity { activity ->
+        val panel = ZeroInputView(activity)
+        activity.setContentView(panel)
+        val lookup = ShapeLookup(activity.assets, Handler(Looper.getMainLooper())) { _, _, _ ->
+            error("Opening a query must not commit")
+        }
+        try {
+            val open = key(panel, UiR.string.shape_open)
+            var restart = true
+            panel.onShapeVisibilityChanged = { visible ->
+                if (!visible) lookup.hide() else lookup.open(panel) {
+                    if (restart) {
+                        restart = false
+                        panel.returnToKeyboard()
+                        open.performClick()
+                        lookup.type(KeyboardAction.Text("q"))
+                    }
+                }
+            }
+            open.performClick()
+            assertTrue(panel.isShapeLookupOpen)
+            assertTrue("The newer query should still be editable", key(panel, UiR.string.shape_reset).isShown)
+            lookup.type(KeyboardAction.Backspace)
+            assertFalse(key(panel, UiR.string.shape_reset).isShown)
+        } finally {
+            panel.release()
+            lookup.close()
+        }
     }
 
     @Test fun privateCopyMovesFromPrimaryToolbarToMoreTools() = withActivity { activity ->
