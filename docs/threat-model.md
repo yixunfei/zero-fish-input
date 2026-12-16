@@ -380,7 +380,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 - `allowBackup=false` 且不启用数据提取规则。
 - 密码、PIN、可见密码及应用请求的无个性化输入上下文强制禁用学习和个性化数据读取；邮箱、
   URI、隐身模式及用户关闭学习时同样不读取个人词组或 emoji 历史。运行中收紧隐私设置会立即
-  取消当前组合状态。
+  取消当前组合状态。系统语言切换通知可能早于排队的设置刷新到达，切换前也要检查最新隐私设置，
+  避免把刚取消的拼音或英文单词提交给编辑器。如果清除组合时编辑器重启，即使它复用同一个
+  `InputConnection`，原会话的切换和清除操作也随之失效。
 - `TYPE_TEXT_FLAG_NO_SUGGESTIONS` does not disable Chinese conversion in known
   non-sensitive text fields. The user-approved ADR 0038 permits only bounded
   composing-candidate personal reads and accepted explicit-choice learning in

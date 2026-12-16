@@ -118,6 +118,79 @@ class KeyboardInteractionIntegrationTest {
             }
         }
 
+    @Test fun systemLanguageSwitchHonorsPrivacyBeforeQueuedSettingsRefresh() =
+        checkPrivacyTransition { _, switchSubtype -> switchSubtype() }
+
+    @Test fun disablingLearningBeforeSystemLanguageSwitchClearsTheOldPreedit() =
+        checkPrivacyTransition(disableLearning = true) { _, switchSubtype -> switchSubtype() }
+
+    @Test fun privacyCleanupRestartSupersedesTheSystemLanguageSwitch() =
+        checkPrivacyTransition(restart = true) { _, switchSubtype -> switchSubtype() }
+
+    @Test fun privacyCleanupRestartSupersedesTheKeyboardLanguageSwitch() =
+        checkPrivacyTransition(restart = true) { panel, _ -> panel.onKeyboardAction(KeyboardAction.SwitchLanguage) }
+
+    @Test fun privacyCleanupRestartProtectsNewCompositionFromOldClear() =
+        checkPrivacyTransition(restart = true) { panel, _ -> assertTrue(panel.onClearCompositionRequested()) }
+
+    @Suppress("DEPRECATION")
+    private fun checkPrivacyTransition(
+        disableLearning: Boolean = false,
+        restart: Boolean = false,
+        action: (ZeroInputView, () -> Unit) -> Unit,
+    ) = withEditor(ordinary = true) { activity ->
+        val settings = (activity.application as ZeroInputApplication).graph.settings
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            val incognito = settings.incognitoMode
+            var preedit = ""
+            var clears = 0
+            var writes = 0
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    preedit = text.toString()
+                    if (preedit.isEmpty() && ++clears == 1 && restart) {
+                        // Android can reuse the connection when restarting the same field.
+                        ime.restartInput(this, info)
+                        panel.onKeyboardAction(KeyboardAction.Text("q"))
+                    }
+                    return true
+                }
+                override fun finishComposingText() = true
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    writes++
+                    return true
+                }
+            }
+            try {
+                settings.incognitoMode = false
+                ime.restartInput(editor, info)
+                val before = settings.lastLanguage
+                val target = if (before == InputLanguage.CHINESE) InputLanguage.ENGLISH else InputLanguage.CHINESE
+                val subtype = InputMethodSubtype.InputMethodSubtypeBuilder()
+                    .setLanguageTag(if (target == InputLanguage.ENGLISH) "en-US" else "zh-CN")
+                    .setSubtypeMode("keyboard").build()
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                assertTrue(preedit == "n")
+                // Deliver the action before the posted settings refresh can run.
+                if (disableLearning) settings.learningEnabled = false else settings.incognitoMode = true
+                action(panel) { ime.changeInputMethodSubtype(subtype) }
+                assertEquals(0, writes)
+                assertEquals(1, clears)
+                assertTrue(preedit == if (restart) "q" else "")
+                assertEquals(if (restart) before else target, settings.lastLanguage)
+            } finally {
+                settings.incognitoMode = incognito
+                ime.restartInput(original, info)
+            }
+        }
+    }
+
     @Test fun rejectedSubtypeSwitchKeepsOriginalLanguageAndEditablePreedit() =
         checkInterruptedSubtypeSwitch(Interruption.REJECT)
 

@@ -215,7 +215,7 @@ class ZeroInputService : InputMethodService() {
         renderCaret = { inputView?.renderAiDraftCaret(it, deviceTask = true) },
     )
     private val aiDraftInput = dev.zeroinput.ime.ai.AiDraftInputBinding(
-        aiDraft, deviceAgentDraft, syncPrivacy = ::syncSessionPrivacy,
+        aiDraft, deviceAgentDraft, syncPrivacy = { syncSessionPrivacy() },
         allowed = { it === inputView && aiAllowed() }, stopChat = { aiWorkbench.stop() },
     )
     private var deviceAgentRequestHandle: dev.zeroinput.ai.api.AiRequestHandle? = null
@@ -460,7 +460,7 @@ class ZeroInputService : InputMethodService() {
             refreshKeyboardAppearance()
             updateScreenCapturePolicy()
             val session = activeSession ?: return@post
-            syncSessionPrivacy()
+            if (!syncSessionPrivacy()) return@post
             if (pendingVisibleWarmup == null) session.controller.requestAssociationWarmup()
             reconcileChineseOptions()
             scheduleEngineWarmup(session)
@@ -947,7 +947,9 @@ class ZeroInputService : InputMethodService() {
         // pending authenticated paste just like a keyboard-page change.
         registerInteraction(subtypeChange = true)
         invalidatePendingPersonalization()
-        if (session == null || session !== activeSession) return
+        // A system switch can precede the posted settings refresh. Retire the old
+        // composition before setLanguage can submit it under the previous policy.
+        if (session == null || session !== activeSession || !syncSessionPrivacy()) return
         if (language != null) applySubtypeLanguage(session, language)
         if (session !== activeSession) return
         scheduleEngineWarmup(session, force = true)
@@ -1061,7 +1063,7 @@ class ZeroInputService : InputMethodService() {
             if (view.isAiOpen) return@clearComposition aiDraftInput.clearComposition(view)
             registerInteraction()
             val hadComposition = controller?.state?.snapshot?.isComposing == true
-            syncSessionPrivacy()
+            if (!syncSessionPrivacy()) return@clearComposition true
             val composing = controller?.state?.snapshot?.isComposing == true
             if (composing) controller?.reset()
             maybeReloadEngine()
@@ -1777,7 +1779,7 @@ class ZeroInputService : InputMethodService() {
         }
         if (inputView?.isHandwritingOpen == true) inputView?.clearHandwriting()
         registerInteraction(preserveWordAssociations = true)
-        syncSessionPrivacy()
+        if (!syncSessionPrivacy()) return
         maybeReloadLanguagePack()
         if (action is KeyboardAction.Text || action == KeyboardAction.Backspace) modelRanking.typing()
         else if (action != KeyboardAction.Space && action != KeyboardAction.Enter) modelRanking.invalidate()
@@ -1841,7 +1843,7 @@ class ZeroInputService : InputMethodService() {
             command is InputCommand.SelectReading || command == InputCommand.SelectSyllable ||
             command == InputCommand.InsertPinyinSeparator || command is InputCommand.SelectComposition) modelRanking.invalidate()
         registerInteraction(preserveReconversion = command == InputCommand.ReconvertLast, preserveWordAssociations = true)
-        syncSessionPrivacy()
+        if (!syncSessionPrivacy()) return
         maybeReloadLanguagePack()
         controller?.handle(command)
         retryEngineWarmupIfIdle()
@@ -1921,9 +1923,11 @@ class ZeroInputService : InputMethodService() {
         inputView?.let(::renderLocalPanels)
     }
 
-    private fun syncSessionPrivacy() {
-        val session = activeSession ?: return
+    /** Clearing the old composing span can synchronously restart even the same editor connection. */
+    private fun syncSessionPrivacy(): Boolean {
+        val session = activeSession ?: return false
         if (session.controller.updatePrivacy(configuredPrivacy)) {
+            if (activeSession !== session) return false
             inputView?.clearExpressionSession()
             handwritingCoordinator?.invalidate()
             inputView?.clearHandwriting()
@@ -1943,6 +1947,7 @@ class ZeroInputService : InputMethodService() {
             inputView?.let(::renderLocalPanels)
             scheduleEngineWarmup(session, force = true)
         }
+        return activeSession === session
     }
 
     private fun expressionIsCurrent(entry: EmojiEntry, allowed: Boolean): Boolean = if (entry.customId == null) {
