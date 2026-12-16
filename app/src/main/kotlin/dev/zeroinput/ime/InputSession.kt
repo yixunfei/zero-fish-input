@@ -1,5 +1,7 @@
 package dev.zeroinput.ime
 
+import android.text.TextUtils
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodSubtype
 import dev.zeroinput.engine.api.ChineseInputOptions
@@ -15,6 +17,20 @@ internal class InputSession(
     var subtype: InputMethodSubtype?,
     private val languagePacks: LanguagePackRegistry,
 ) {
+    private var initialCursor = true
+
+    fun invalidateInitialCursor() {
+        initialCursor = false
+    }
+
+    /** EditorInfo describes the original cursor, even when the keyboard is shown again. */
+    fun takeInitialSentenceHint(info: EditorInfo, restarting: Boolean): Boolean {
+        val fresh = initialCursor
+        invalidateInitialCursor()
+        return fresh && !restarting && info.initialSelStart >= 0 && info.initialSelStart == info.initialSelEnd &&
+            info.initialCapsMode and TextUtils.CAP_MODE_SENTENCES != 0
+    }
+
     fun matchesWarmup(request: EngineWarmupRequest, options: ChineseInputOptions, retry: Boolean): Boolean {
         val state = controller.state
         return request.sessionToken == token && request.packageName == packageName &&

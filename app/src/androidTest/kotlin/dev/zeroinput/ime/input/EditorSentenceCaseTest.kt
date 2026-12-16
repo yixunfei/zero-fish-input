@@ -5,8 +5,13 @@ import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.text.TextUtils
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnectionWrapper
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ime.InputSession
+import dev.zeroinput.ime.SessionConnectionBinding
+import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.InputSessionController
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -15,6 +20,33 @@ import org.junit.Test
 class EditorSentenceCaseTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val main = Handler(Looper.getMainLooper())
+
+    @Test fun initialHintIsOnlyForTheFirstViewAtAKnownUnchangedCaret() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val controller = InputSessionController(AndroidEditorConnection { null }, graph::createImmediateEngine, graph.personalization)
+        fun session() = InputSession(1, controller, SessionConnectionBinding(null), null, null, graph.languagePackRegistry)
+        val info = EditorInfo().apply {
+            initialSelStart = 3
+            initialSelEnd = 3
+            initialCapsMode = TextUtils.CAP_MODE_SENTENCES
+        }
+        controller.use {
+            val first = session()
+            assertTrue(first.takeInitialSentenceHint(info, restarting = false))
+            assertFalse(first.takeInitialSentenceHint(info, restarting = false))
+            val moved = session()
+            moved.invalidateInitialCursor()
+            assertFalse(moved.takeInitialSentenceHint(info, restarting = false))
+            val restart = session()
+            assertFalse(restart.takeInitialSentenceHint(info, restarting = true))
+            assertFalse(restart.takeInitialSentenceHint(info, restarting = false))
+            info.initialSelEnd = 4
+            assertFalse(session().takeInitialSentenceHint(info, restarting = false))
+            info.initialSelStart = -1
+            info.initialSelEnd = -1
+            assertFalse(session().takeInitialSentenceHint(info, restarting = false))
+        }
+    }
 
     @Test fun slowEditorDoesNotBlockTheNextEditorsCapitalization() {
         val hints = EditorSentenceCase()

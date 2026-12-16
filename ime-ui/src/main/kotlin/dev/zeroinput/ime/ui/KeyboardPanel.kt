@@ -283,7 +283,13 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     fun setComposing(value: Boolean) {
         if (composing == value) return
         composing = value
-        // Only the action label changes when composition starts or ends.
+        // A physical key can start a word before the platform acknowledges its preedit.
+        // Reset the automatic hint immediately, keeping manual Shift and held letters intact.
+        if (value && automaticShift) {
+            applySentenceCase(false)
+            return
+        }
+        // Otherwise only the action label changes when composition starts or ends.
         // Every layout exposes at most one Enter key, so the spec captured
         // during the last render is reused instead of rebuilding the layout.
         val spec = enterSpec ?: return

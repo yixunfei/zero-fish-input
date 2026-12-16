@@ -587,6 +587,7 @@ class ZeroInputService : InputMethodService() {
         )
         val session = InputSession(token, newController, connectionBinding, attribute.packageName, currentSubtype,
             graph.languagePackRegistry)
+        if (restarting) session.invalidateInitialCursor()
         activeSession = session
         controller = newController
         inputView?.startEditor(dev.zeroinput.ime.core.EditorInputOptions.from(attribute), restarting = preserveKeyboardPage)
@@ -621,10 +622,10 @@ class ZeroInputService : InputMethodService() {
         bindPasteConsent()
         bindCopyConfirmation()
         openDefaultPrivateDraft()
-        refreshSentenceCase(info.initialCapsMode.takeIf { !restarting && info.initialSelStart == info.initialSelEnd })
+        refreshSentenceCase(activeSession?.takeInitialSentenceHint(info, restarting) == true)
     }
 
-    private fun refreshSentenceCase(initialMode: Int? = null) {
+    private fun refreshSentenceCase(initialUppercase: Boolean = false) {
         sentenceCase.cancel()
         val view = inputView ?: return
         val session = activeSession ?: return
@@ -635,8 +636,7 @@ class ZeroInputService : InputMethodService() {
             view.applySentenceCase(false)
             return
         }
-        val hint = android.text.TextUtils.CAP_MODE_SENTENCES
-        if (initialMode != null && initialMode and hint != 0) {
+        if (initialUppercase) {
             view.applySentenceCase(true)
             return
         }
@@ -857,6 +857,7 @@ class ZeroInputService : InputMethodService() {
         if (!isSessionActive(session, connection) || editorConnection !== editor) return
         val update = editor.updateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd, oldSelStart, oldSelEnd)
         if (update == CursorUpdate.IGNORED || !isSessionActive(session, connection) || editorConnection !== editor) return
+        session.invalidateInitialCursor()
         if (update == CursorUpdate.MOVED) {
             cancelLocalDictation()
             handwritingCoordinator?.invalidate()
@@ -2431,6 +2432,7 @@ class ZeroInputService : InputMethodService() {
         preserveWordAssociations: Boolean = false, preserveCopyConfirmation: Boolean = false, preserveStegoPaste: Boolean = false) {
         sentenceCase.cancel()
         cancelLocalDictation()
+        activeSession?.invalidateInitialCursor()
         if (subtypeChange) editorConnection?.cancelForSubtypeChange() else editorConnection?.cancelPendingEditorWork()
         if (!preserveStegoPaste) graph.stegoHandoff.cancelPaste()
         glideInput?.invalidate()

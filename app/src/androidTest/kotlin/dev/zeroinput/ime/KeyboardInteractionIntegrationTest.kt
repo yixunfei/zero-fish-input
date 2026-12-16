@@ -4,7 +4,9 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
+import android.text.TextUtils
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -42,6 +44,61 @@ class KeyboardInteractionIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     private enum class Interruption { REJECT, RESTART, UNKNOWN }
+
+    @Test fun reopeningTheKeyboardDoesNotReplayTheEditorsOriginalSentenceHint() = withEnglishEditor { service, info, _ ->
+        service.onFinishInputView(false)
+        service.onStartInputView(info, false)
+        assertEquals("Reopening must wait for the current cursor hint", "i", letterI().text.toString())
+    }
+
+    @Test fun hardwareLetterConsumesSentenceHintBeforeEditorAcknowledgesComposition() = withEnglishEditor { service, _, preedit ->
+        val panel = checkNotNull(panelOrNull())
+        panel.applySentenceCase(true)
+        assertEquals("I", letterI().text.toString())
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_H)
+        assertTrue(service.onKeyDown(down.keyCode, down))
+        assertTrue(service.onKeyUp(down.keyCode, KeyEvent.changeAction(down, KeyEvent.ACTION_UP)))
+        assertTrue(preedit() == "h")
+        letterI().performClick()
+        assertTrue("A stale hint changed the second letter", preedit() == "hi")
+    }
+
+    private fun letterI() = views(checkNotNull(panelOrNull())).filterIsInstance<KeyboardPanel>()
+        .single { it.isShown }.let(::views).filterIsInstance<TextView>()
+        .single { it.isShown && it.text.toString().equals("i", ignoreCase = true) }
+
+    @Suppress("DEPRECATION")
+    private fun withEnglishEditor(action: (ZeroInputService, EditorInfo, () -> String) -> Unit) =
+        withEditor(ordinary = true) {
+            instrumentation.waitForIdleSync()
+            onMain {
+                val panel = checkNotNull(panelOrNull())
+                val service = panel.imeService()
+                val ime = service.onCreateInputMethodInterface()
+                val original = checkNotNull(service.currentInputConnection)
+                val info = checkNotNull(service.currentInputEditorInfo)
+                val originalCaps = info.initialCapsMode
+                var preedit = ""
+                val editor = object : InputConnectionWrapper(original, false) {
+                    override fun getCursorCapsMode(reqModes: Int) = 0
+                    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        preedit = text.toString()
+                        return true
+                    }
+                }
+                try {
+                    info.initialCapsMode = TextUtils.CAP_MODE_SENTENCES
+                    ime.restartInput(editor, info)
+                    ime.changeInputMethodSubtype(InputMethodSubtype.InputMethodSubtypeBuilder()
+                        .setLanguageTag("en-US").setSubtypeMode("keyboard").build())
+                    assertTrue(panel.acceptsSentenceCase)
+                    action(service, info) { preedit }
+                } finally {
+                    info.initialCapsMode = originalCaps
+                    ime.restartInput(original, info)
+                }
+            }
+        }
 
     @Test fun rejectedSubtypeSwitchKeepsOriginalLanguageAndEditablePreedit() =
         checkInterruptedSubtypeSwitch(Interruption.REJECT)
@@ -260,7 +317,7 @@ class KeyboardInteractionIntegrationTest {
         .filterIsInstance<dev.zeroinput.ime.ui.EmojiPanelView>().single().let(::views)
         .first { it.isShown && it.isSelected && it.contentDescription != null }.contentDescription.toString()
 
-    private fun withEditor(action: (InputFixtureActivity) -> Unit) {
+    private fun withEditor(ordinary: Boolean = false, action: (InputFixtureActivity) -> Unit) {
         val originalIme = shell("settings get secure default_input_method").trim()
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val options = graph.settings.chineseInputOptions
@@ -273,14 +330,14 @@ class KeyboardInteractionIntegrationTest {
                 graph.settings.chineseInputOptions = ChineseInputOptions()
                 graph.settings.lastLanguage = InputLanguage.CHINESE
                 graph.settings.lastLanguagePackKey = null
-                graph.settings.learningEnabled = false
+                graph.settings.learningEnabled = ordinary
             }
             val method = "dev.zeroinput.ime.debug/dev.zeroinput.ime.ZeroInputService"
             shell("ime enable $method")
             shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("input_type", InputType.TYPE_CLASS_TEXT)
-                .putExtra("ime_options", EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)) as InputFixtureActivity
+                .putExtra("ordinary_fixture", ordinary)) as InputFixtureActivity
             ClipboardDeviceTestSupport.showFixtureKeyboard(activity)
             await { panelOrNull() != null }
             action(activity)

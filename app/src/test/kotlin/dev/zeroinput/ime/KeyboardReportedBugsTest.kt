@@ -152,6 +152,31 @@ class KeyboardReportedBugsTest {
         assertEquals(KeyboardAction.Text("a"), action)
     }
 
+    @Test fun compositionStartedOutsideThePanelConsumesOnlyAutomaticShift() = withActivity { activity ->
+        val panel = KeyboardPanel(activity)
+        activity.setContentView(panel)
+        panel.setLanguage(dev.zeroinput.engine.api.InputLanguage.ENGLISH)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        fun tap() = descendants(panel).filterIsInstance<TextView>().single {
+            it.text.toString().equals("i", ignoreCase = true)
+        }.performClick()
+        panel.applySentenceCase(true)
+        panel.setComposing(true)
+        tap()
+        panel.setComposing(false)
+        key(panel, UiR.string.key_shift).performClick()
+        panel.setComposing(true)
+        tap()
+        tap()
+        panel.setComposing(false)
+        key(panel, UiR.string.key_shift).performLongClick()
+        panel.setComposing(true)
+        tap()
+        tap()
+        assertEquals(listOf("i", "I", "i", "I", "I").map { KeyboardAction.Text(it) }, actions)
+    }
+
     @Test fun closingExpressionSearchReturnsToBrowsingAndDropsTheDraft() = withActivity { activity ->
         val panel = dev.zeroinput.ime.ui.EmojiPanelView(activity)
         activity.setContentView(panel)
