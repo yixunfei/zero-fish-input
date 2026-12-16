@@ -2085,7 +2085,11 @@ A synchronous edit during rendering
 can replace the contents of an open draft. The interrupted submission cannot
 return that replacement as a string or character array, and a pending caret
 move cannot reposition into newly masked text. Busy private views cannot emit caret
-requests. Backspace clears vacated buffer units after preserving the suffix.
+requests. A held Backspace could resume deleting when a failed save restores
+editing. A queued reveal or submit tap could also affect a replacement draft.
+The keyboard cancels held keys and pending taps when saving starts, editing
+resumes or the panel closes. Backspace clears vacated buffer units after
+preserving the suffix.
 Deletion examines the bounded local prefix without cutting a surrogate or long
 grapheme at an artificial lookbehind boundary; it reads no external editor data.
 Device regressions cover mask/reveal, busy and stale touches, replacement drafts,

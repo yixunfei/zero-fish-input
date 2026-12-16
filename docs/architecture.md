@@ -1833,7 +1833,10 @@ The app verifies the original editor connection again before insertion.
 Both submission paths ignore nested finish actions until the editor returns.
 Direct submission checks the draft's edit revision before closing it. A save
 remains busy through insertion and checks the original request and owner
-before applying feedback. See [ADR 0036](adr/0036-private-temporary-input.md).
+before applying feedback. Entering and leaving the saving state cancels held
+keys and pending gestures in both the preview row and the command row.
+Ordinary draft refreshes preserve key repeat. See
+[ADR 0036](adr/0036-private-temporary-input.md).
 
 The shape lookup panel routes pinyin keys into an isolated query. It loads the
 verified bundled Han shape index on a single worker, ranks direct and shared

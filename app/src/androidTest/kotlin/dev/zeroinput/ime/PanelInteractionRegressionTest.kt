@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +20,7 @@ import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
+import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardLayoutHost
 import dev.zeroinput.ime.ui.KeyboardPlacement
 import dev.zeroinput.ime.ui.KeyboardPlacementMode
@@ -31,6 +33,124 @@ import dev.zeroinput.ime.ui.R as UiR
 @RunWith(AndroidJUnit4::class)
 class PanelInteractionRegressionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun heldBackspaceCannotResumeAfterAPrivateSaveFails() = withAttachedPanel { panel ->
+        onMain {
+            val router = HardwareKeyRouter(panel::dispatchKeyboardAction)
+            panel.onCancelHardwareKeys = router::cancel
+            panel.openPrivateDraft()
+            var edits = 0
+            fun render(busy: Boolean) {
+                panel.renderPrivateDraft("••••", true, InputSessionState(), busy, showFull = false)
+            }
+            panel.onKeyboardAction = {
+                assertEquals(KeyboardAction.Backspace, it)
+                edits++
+            }
+            fun press(start: Long) = KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0)
+                .also { assertTrue(router.down(it, true, true, false)) }
+            fun repeatKey(held: KeyEvent, count: Int) {
+                val event = KeyEvent.changeTimeRepeat(held, held.downTime + 100L * count, count)
+                assertTrue(router.down(event, true, true, false))
+            }
+            fun release(held: KeyEvent) {
+                assertEquals(HardwareKeyRouter.Release.CONSUME, router.up(KeyEvent.changeAction(held, KeyEvent.ACTION_UP)))
+            }
+            render(false)
+            val before = press(100)
+            render(false)
+            repeatKey(before, 1)
+            assertEquals(2, edits)
+            render(true)
+            repeatKey(before, 2)
+            assertEquals("The old hold was still dispatched during saving", 2, edits)
+            render(false)
+            repeatKey(before, 3)
+            release(before)
+            assertEquals("A hold survived the save", 2, edits)
+            render(true)
+            val during = press(400)
+            val beforeResume = edits
+            render(false)
+            repeatKey(during, 1)
+            release(during)
+            assertEquals("A press during saving reached the restored draft", beforeResume, edits)
+            val fresh = press(600)
+            repeatKey(fresh, 1)
+            release(fresh)
+            assertEquals(beforeResume + 2, edits)
+        }
+    }
+
+    @Test fun pressedLetterCannotSurviveAPrivateSaveOrStartWhileSaving() = withAttachedPanel { panel ->
+        var letters = 0
+        fun render(busy: Boolean) = panel.renderPrivateDraft("••", true, InputSessionState(), busy, showFull = false)
+        onMain {
+            panel.openPrivateDraft()
+            render(false)
+            panel.onKeyboardAction = { letters++ }
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val letter = descendants(panel).first { it.isShown && it.contentDescription == "a" }
+            fun touch(action: Int) {
+                val now = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(now, now, action, letter.width / 2f, letter.height / 2f, 0)
+                try { assertTrue(letter.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            for (startBusy in listOf(false, true)) {
+                render(startBusy)
+                touch(MotionEvent.ACTION_DOWN)
+                if (!startBusy) render(true)
+                render(false)
+                touch(MotionEvent.ACTION_UP)
+                assertEquals(0, letters)
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            render(false)
+            touch(MotionEvent.ACTION_UP)
+            assertEquals(1, letters)
+        }
+    }
+
+    @Test fun queuedPrivateActionsCannotRunOnARestoredOrReplacementDraft() = withAttachedPanel { panel ->
+        var commands = 0
+        fun render(busy: Boolean) = panel.renderPrivateDraft("••", true, InputSessionState(), busy, showFull = false)
+        onMain {
+            panel.onPrivateDraftPreview = { commands++ }
+            panel.onPrivateDraftFinished = { commands++ }
+            panel.openPrivateDraft()
+            render(false)
+        }
+        instrumentation.waitForIdleSync()
+        val actions = listOf(UiR.string.private_draft_preview, UiR.string.private_draft_save_close,
+            UiR.string.private_draft_save_submit, UiR.string.private_draft_submit_only)
+        fun queueClicks() {
+            for (id in actions) {
+                val button = visibleButton(panel, id)
+                val time = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(time, time, action, button.width / 2f, button.height / 2f, 0)
+                    try { assertTrue(button.dispatchTouchEvent(event)) } finally { event.recycle() }
+                }
+            }
+        }
+        for (replace in listOf(false, true)) {
+            onMain {
+                queueClicks()
+                if (replace) {
+                    panel.returnToKeyboard()
+                    panel.openPrivateDraft()
+                } else render(true)
+                render(false)
+            }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals(0, commands) }
+        }
+        onMain { queueClicks() }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(actions.size, commands) }
+    }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
     @Test fun cancelledPasteConfirmationCannotRequestInsertion() = withAttachedPanel { panel ->

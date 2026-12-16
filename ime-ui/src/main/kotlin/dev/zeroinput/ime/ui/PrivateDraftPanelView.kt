@@ -14,6 +14,8 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
     var onPreview: () -> Unit = {}
     var onFinish: (PrivateDraftAction) -> Unit = {}
     var onCaretRequested: (KeyboardAction.MoveDraftCaret) -> Unit = {}
+    var isSaving = false
+        private set
     private var caret: DraftCaretUi? = null
     fun renderCaret(value: DraftCaretUi) { caret = value }
 
@@ -75,6 +77,7 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
         }
 
     fun render(value: String, hasInput: Boolean, busy: Boolean, showFull: Boolean) {
+        isSaving = busy
         preview.setText(if (showFull) R.string.private_draft_mask else R.string.private_draft_preview)
         preview.isEnabled = !busy
         save.isEnabled = !busy && hasInput
@@ -96,6 +99,12 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
         draft.renderCaret(if (busy || !hasInput) null else caret)
         draftScroll.removeCallbacks(scrollToDraftCaret)
         if (showBody) draftScroll.post(scrollToDraftCaret) else draftScroll.scrollTo(0, 0)
+    }
+
+    fun cancelPendingGestures() {
+        // The draft and preview button live in a separate row above the keyboard.
+        inputRow.cancelPendingInputEvents()
+        cancelPendingInputEvents()
     }
 
     override fun onDetachedFromWindow() {

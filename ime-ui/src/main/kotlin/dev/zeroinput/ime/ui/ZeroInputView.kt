@@ -701,6 +701,7 @@ class ZeroInputView @JvmOverloads constructor(
         onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
         candidateStrip.cancelPendingInputEvents()
+        if (isPrivateDraftOpen) privateDraft.cancelPendingGestures()
         if (mode == PanelMode.AI) ai.cancelCandidateGestures()
         expandedCandidates.cancelPendingInputEvents()
         readings.cancelPendingInputEvents()
@@ -916,6 +917,8 @@ class ZeroInputView @JvmOverloads constructor(
 
     fun renderPrivateDraft(text: String, hasInput: Boolean, state: InputSessionState, busy: Boolean, showFull: Boolean) {
         if (!isPrivateDraftOpen) return
+        // A failed save can resume the same draft. Also retire presses that began while it was busy.
+        if (privateDraft.isSaving != busy) cancelPendingGestures()
         commitFailureNotice.render(state)
         privateSnapshot = if (busy) EngineSnapshot.Empty else state.snapshot
         privateDraft.render(text, hasInput, busy, showFull)
