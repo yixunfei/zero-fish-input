@@ -501,8 +501,12 @@ The external editor's 64-unit lookbehind remains unchanged.
 The same controller owns a committed-text caret for private, AI and search
 drafts. `DraftTextView` emits revision-bound tap intents without an editor
 connection. Composing text is projected at the caret in AI/search; a tap finishes
-conversion before positioning. Pair insertion and middle deletion retain the
-suffix. Masked private prefixes remain unpositionable until explicit reveal.
+conversion before positioning. A caret move or submission commits an unfinished
+English word exactly as typed. Explicit Space and candidate selection still
+include a trailing space in the same bounded write. A rejected spelling stays
+editable, and deleting its last character releases the submission block.
+Pair insertion and middle deletion retain the suffix. Masked private prefixes
+remain unpositionable until explicit reveal.
 The draft tracks edits separately from display revisions. Conversion can
 refresh the view several times while a tap or submission is in progress.
 If a callback replaces or edits the buffer, clears it or changes masking,

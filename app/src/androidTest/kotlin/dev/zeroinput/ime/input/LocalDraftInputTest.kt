@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.userdata.UserTerm
@@ -18,6 +19,72 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LocalDraftInputTest {
+    @Test fun submittingEnglishKeepsExactSpellingWithinBothDraftBudgets() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        for (masked in listOf(false, true)) {
+            var warnings = 0
+            LocalDraftInput({ graph }, { false }, {}, { _, _, _ -> }, maxChars = 6, maxUtf8Bytes = 8,
+                maskCommitted = masked, onLengthLimit = { warnings++ }).use { draft ->
+                draft.start(InputLanguage.ENGLISH)
+                assertTrue(draft.replaceCommittedText("汉"))
+                "Won't".forEach { draft.handle(KeyboardAction.Text(it.toString())) }
+                if (masked) {
+                    val chars = requireNotNull(draft.submittedChars())
+                    try { assertTrue(chars.contentEquals("汉Won't".toCharArray())) }
+                    finally { chars.fill('\u0000') }
+                } else assertEquals("汉Won't", draft.submittedText())
+                assertEquals(0, warnings)
+                assertNull(draft.submissionBlockReason)
+            }
+        }
+    }
+
+    @Test fun explicitEnglishSpaceAndCandidateStillRequireRoomForTheSeparator() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        for (command in listOf(InputCommand.Space, InputCommand.SelectCandidate(0))) {
+            LocalDraftInput({ graph }, { false }, {}, { _, _, _ -> }, maxChars = 4).use { draft ->
+                draft.start(InputLanguage.ENGLISH)
+                draft.handle(KeyboardAction.Text("x"))
+                draft.command(command)
+                assertEquals("x ", draft.submittedText())
+                assertTrue(draft.replaceCommittedText("abc"))
+                draft.handle(KeyboardAction.Text("x"))
+                draft.command(command)
+                assertNull(draft.submittedText())
+                assertEquals("abc", draft.committedText())
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals("abc", draft.submittedText())
+            }
+        }
+    }
+
+    @Test fun rejectedSpellingCanBeShortenedOrRemovedWithoutDeletingAcceptedText() = onMain {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        LocalDraftInput({ graph }, { false }, {}, { _, _, _ -> }, maxChars = 3).use { draft ->
+            draft.start(InputLanguage.ENGLISH)
+            draft.replaceCommittedText("abc")
+            draft.handle(KeyboardAction.Text("n"))
+            draft.handle(KeyboardAction.Text("o"))
+            draft.handle(KeyboardAction.Enter)
+            assertEquals(LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT, draft.submissionBlockReason)
+            draft.handle(KeyboardAction.Backspace)
+            assertNull(draft.submittedText())
+            draft.command(InputCommand.Backspace)
+            assertEquals("abc", draft.submittedText())
+
+            draft.replaceCommittedText("ab")
+            draft.handle(KeyboardAction.Text("n"))
+            draft.handle(KeyboardAction.Text("o"))
+            assertNull(draft.submittedText())
+            draft.handle(KeyboardAction.Backspace)
+            assertEquals("abn", draft.submittedText())
+            draft.handle(KeyboardAction.Text("x"))
+            assertNull(draft.submittedText())
+            draft.handle(KeyboardAction.Backspace)
+            assertEquals("abn", draft.submittedText())
+        }
+    }
+
     @Test fun rejectedDeliveryRetriesAtIdleWithoutLosingTheCurrentWord() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         assertTrue(graph.engineExecutor.submit<Boolean> { graph.rime.warmUp() }.get(60, TimeUnit.SECONDS))

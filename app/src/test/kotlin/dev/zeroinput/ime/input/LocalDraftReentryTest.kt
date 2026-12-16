@@ -47,8 +47,8 @@ class LocalDraftReentryTest {
             onRender = { input.command(InputCommand.Text("y")) }
             assertNull(input.submittedText())
             assertEquals("y", preedit)
-            assertEquals("x ", input.committedText())
-            assertEquals("x y ", input.submittedText())
+            assertEquals("x", input.committedText())
+            assertEquals("xy", input.submittedText())
         }
     }
 
@@ -80,7 +80,7 @@ class LocalDraftReentryTest {
         draft().use { input ->
             input.handle(KeyboardAction.Text("x"))
             onRender = input::refreshDisplay
-            assertEquals("x ", input.submittedText())
+            assertEquals("x", input.submittedText())
         }
     }
 }

@@ -9,6 +9,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalDraftCaretTest {
+    @Test fun movingAcrossAnEnglishWordPreservesTheSuffixAndExactCaretPosition() = onMain {
+        withDraft(maxChars = 8) { draft, cursor ->
+            draft.start(InputLanguage.ENGLISH)
+            draft.appendImported("a.txt")
+            draft.handle(KeyboardAction.MoveDraftCaret(1, cursor().revision))
+            "Hel".forEach { draft.handle(KeyboardAction.Text(it.toString())) }
+            draft.handle(KeyboardAction.MoveDraftCaret(5, cursor().revision))
+            assertEquals("aHel.txt", draft.committedText())
+            assertEquals(8, cursor().offset)
+            assertNull(draft.submissionBlockReason)
+        }
+    }
+
     @Test fun tapCannotMoveTheCaretIntoTextReplacedWhileFinishingPinyin() = onMain {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         var cursor = DraftCaretUi(0, 0)

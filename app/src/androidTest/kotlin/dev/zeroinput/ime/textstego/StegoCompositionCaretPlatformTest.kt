@@ -69,10 +69,10 @@ class StegoCompositionCaretPlatformTest {
                     layout(keyboard)
                     val body = nodes(keyboard).filterIsInstance<TextView>().single { it.isShown && it.text.toString() == "Ax😀B" }
                     tap(body, body.text.length)
-                    // Moving completes the English candidate, whose word boundary includes a space.
-                    assertEquals("Ax 😀B", draft.committedText())
+                    // Moving the caret finishes the spelling without requesting a separator.
+                    assertEquals("Ax😀B", draft.committedText())
                     workspace.type(KeyboardAction.LiteralText("!"))
-                    assertEquals("Ax 😀B!", draft.committedText())
+                    assertEquals("Ax😀B!", draft.committedText())
                 } finally { workspace.close(); keyboard.release() }
             }
         }

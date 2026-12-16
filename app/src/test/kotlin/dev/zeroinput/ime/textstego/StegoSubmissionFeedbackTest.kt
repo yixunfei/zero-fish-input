@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import dev.zeroinput.engine.api.*
-import dev.zeroinput.engine.english.EnglishInputEngine
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.input.LocalDraftInput
@@ -19,7 +18,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StegoSubmissionFeedbackTest {
-    @Test fun nonfinishingCompositionReportsUnfinishedInputForEncryptionAndDraftSave() = withWorkspace { workspace, draft, notices ->
+    @Test fun nonfinishingCompositionReportsUnfinishedInputForEncryptionAndDraftSave() = withWorkspace(InputLanguage.CHINESE) { workspace, draft, notices ->
         val controller = field(draft, "controller")
         val engine = controller.javaClass.getDeclaredField("engine").apply { isAccessible = true }
         (engine.get(controller) as InputEngine).close()
@@ -66,7 +65,10 @@ class StegoSubmissionFeedbackTest {
         assertEquals("fixture", field(workspace, "credential").toString())
     }
 
-    private fun withWorkspace(check: (StegoWorkspace, LocalDraftInput, MutableList<Int>) -> Unit) {
+    private fun withWorkspace(
+        language: InputLanguage = InputLanguage.ENGLISH,
+        check: (StegoWorkspace, LocalDraftInput, MutableList<Int>) -> Unit,
+    ) {
         val app = RuntimeEnvironment.getApplication() as ZeroInputApplication
         val view = ZeroInputView(ContextThemeWrapper(app, R.style.Theme_ZeroInput))
         val notices = mutableListOf<Int>()
@@ -74,7 +76,7 @@ class StegoSubmissionFeedbackTest {
         val workspace = StegoWorkspace({ app.graph }, Handler(Looper.getMainLooper()), view,
             { true }, { null }, { notices.add(it) }, {}, {}, false)
         try {
-            workspace.open(InputLanguage.ENGLISH, ChineseInputOptions())
+            workspace.open(language, ChineseInputOptions())
             @Suppress("UNCHECKED_CAST")
             val drafts = field(workspace, "drafts") as Map<StegoField, LocalDraftInput>
             check(workspace, drafts.getValue(StegoField.COVER), notices)
@@ -90,7 +92,7 @@ class StegoSubmissionFeedbackTest {
 
     /** A provider that cannot finish its preedit, without any budget rejection. */
     private class StalledEngine : InputEngine {
-        override val descriptor = EnglishInputEngine.Descriptor
+        override val descriptor = EngineDescriptor("fixture", "Fixture", "1", setOf(InputLanguage.CHINESE))
         override var snapshot = EngineSnapshot.Empty
         override fun start(context: EditorContext) = reset()
         override fun reset(): EngineSnapshot { snapshot = EngineSnapshot.Empty; return snapshot }

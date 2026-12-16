@@ -87,16 +87,15 @@ internal class LocalDraftInput(
     }
 
     fun handle(action: KeyboardAction) {
+        if (action == KeyboardAction.Backspace) return command(InputCommand.Backspace)
         val input = controller ?: return
         val revision = ++editRevision
-        if (cancelRejectedDirectInput(action == KeyboardAction.Backspace)) return
         val recovering = input.state.commitFailure != null
         when (action) {
             is KeyboardAction.MoveDraftCaret -> moveCaret(action.offset, action.revision)
             is KeyboardAction.Text -> input.handle(InputCommand.Text(action.value))
             is KeyboardAction.LiteralText -> input.handle(InputCommand.LiteralText(action.value))
             is KeyboardAction.PairedText -> input.handle(InputCommand.PairedText(action.opening, action.closing))
-            KeyboardAction.Backspace -> input.handle(InputCommand.Backspace)
             KeyboardAction.InsertPinyinSeparator -> input.handle(InputCommand.InsertPinyinSeparator)
             KeyboardAction.SelectSyllable -> input.handle(InputCommand.SelectSyllable)
             KeyboardAction.Space -> input.handle(InputCommand.Space)
@@ -116,8 +115,10 @@ internal class LocalDraftInput(
     fun command(command: InputCommand) {
         val input = controller ?: return
         val revision = ++editRevision
-        if (cancelRejectedDirectInput(command == InputCommand.Backspace)) return
-        val recovering = input.state.commitFailure != null
+        val backspace = command == InputCommand.Backspace
+        if (backspace && cancelRejectedDirectInput()) return
+        // A rejected raw spelling stays editable without a pending candidate.
+        val recovering = input.state.commitFailure != null || (backspace && input.state.snapshot.isComposing)
         input.handle(command)
         if (revision != editRevision) return
         if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
@@ -125,9 +126,9 @@ internal class LocalDraftInput(
         resumePreparation()
     }
 
-    private fun cancelRejectedDirectInput(backspace: Boolean): Boolean {
+    private fun cancelRejectedDirectInput(): Boolean {
         val state = controller?.state ?: return false
-        if (!preserveTextOnRejectedBackspace || !backspace || !lengthLimitReached ||
+        if (!preserveTextOnRejectedBackspace || !lengthLimitReached ||
             state.commitFailure != null || state.snapshot.isComposing) return false
         // Literal, paired and idle Enter commits have no pending engine update.
         // Match candidate-rejection recovery: the first backspace acknowledges
@@ -206,8 +207,12 @@ internal class LocalDraftInput(
         var remaining = maxChars
         while (remaining-- > 0 && input.state.snapshot.isComposing) {
             val before = input.state.snapshot
-            if (before.candidates.isEmpty()) input.handle(InputCommand.Enter)
-            else input.handle(InputCommand.SelectCandidate(before.highlightedIndex.coerceIn(before.candidates.indices)))
+            // Only an explicit English Space or candidate tap requests a word separator.
+            if (input.state.language == InputLanguage.ENGLISH || before.candidates.isEmpty()) {
+                input.handle(InputCommand.Enter)
+                break
+            }
+            input.handle(InputCommand.SelectCandidate(before.highlightedIndex.coerceIn(before.candidates.indices)))
             if (revision != editRevision) return false
             if (lengthLimitReached) break
             if (input.state.snapshot == before) {
