@@ -1857,11 +1857,14 @@ edits are pending. A distinct final cursor can acknowledge the entire batch.
 The cursor after clearing a preedit can equal the cursor after the preceding
 commit. The editor can even deliver the commit notification while rejecting
 the clear. If the offsets are ambiguous or the origin was lost, the deletion
-guard counts earlier no-span edits before the last pending preedit, up to
-the 32-entry history limit. Each possible earlier cursor report leaves
-Backspace with the host. A further valid cursor report restores normal
-deletion. A new selection or a reported composing region takes precedence.
-This count is independent of cursor movement and learning confirmation.
+guard counts earlier edits without a composing region. The cursor queues
+retain at most 32 entries each. When a long burst evicts an earlier commit,
+a fixed-size counter preserves the number of possible delayed reports even
+if the initial cursor was unknown. An unambiguous acknowledgement retires
+that count. Otherwise each possible earlier report leaves Backspace with
+the host until a further valid report restores normal deletion. A new
+selection or a reported composing region takes precedence. The count has
+no role in cursor prediction or learning confirmation.
 
 Before replacing a selection, the adapter withdraws the range. If both
 the replacement and the fallback

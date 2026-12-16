@@ -25,7 +25,13 @@ class AndroidEditorConnectionTest {
         }
     }
 
-    private fun checkDelayedCommit(initial: Int, timing: String, clear: Boolean) {
+    @Test fun longPreeditBurstCannotLetAnOldCommitRedirectBackspace() = onMain {
+        for (initial in listOf(3, -1)) for (timing in listOf("after", "during", "before")) {
+            for (clear in listOf(true, false)) checkDelayedCommit(initial, timing, clear, burst = true)
+        }
+    }
+
+    private fun checkDelayedCommit(initial: Int, timing: String, clear: Boolean, burst: Boolean = false) {
         val editor = editor("abc")
         editor.setSelection(3)
         var reads = 0
@@ -49,6 +55,10 @@ class AndroidEditorConnectionTest {
         }
         adapter = AndroidEditorConnection(initial, initial) { connection }
         assertTrue(adapter.commitText("d"))
+        if (burst) repeat(18) {
+            adapter.setComposingText("n")
+            adapter.setComposingText("ni")
+        }
         adapter.setComposingText("n")
         report("before")
         if (clear) assertFalse(adapter.clearComposingText()) else adapter.finishComposingText()

@@ -6,6 +6,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorSelectionStateTest {
+    @Test fun losingLongPreeditHistoryKeepsEachEarlierCursorReportFromAuthorizingDeletion() {
+        for (origin in listOf(-1, 3)) for (commits in listOf(1, 3, 35)) {
+            val state = EditorSelectionState(origin, origin)
+            repeat(commits) { state.replaced(1, composing = false) }
+            repeat(40) { state.replaced(it + 1, composing = true) }
+            state.replaced(0, composing = true)
+            state.unknown()
+            repeat(commits) {
+                state.updated(4 + it, 4 + it, previousStart = 3 + it, previousEnd = 3 + it)
+                assertTrue(state.requiresHostBackspace())
+                assertNull(state.verifiedRange(1))
+            }
+            state.updated(3 + commits, 3 + commits)
+            assertFalse(state.requiresHostBackspace())
+        }
+    }
+
+    @Test fun confirmedBurstDoesNotCarryOldReportsIntoTheNextWord() {
+        for (reportSpan in listOf(true, false)) {
+            val state = EditorSelectionState(3, 3)
+            state.replaced(1, composing = false)
+            repeat(40) { state.replaced(it + 1, composing = true) }
+            if (reportSpan) state.updated(44, 44, 4, 44)
+            state.replaced(1, composing = false)
+            assertEquals(CursorUpdate.ACKNOWLEDGED, state.updated(5, 5))
+            assertFalse(state.requiresHostBackspace())
+            assertEquals(EditorSelectionState.CommitRange(4, 5), state.verifiedRange(1))
+            state.replaced(1, composing = true)
+            state.unknown()
+            state.updated(5, 5)
+            assertFalse(state.requiresHostBackspace())
+        }
+    }
+
     @Test fun aDistinctFinalCursorCanStillAcknowledgeTheEntireBatch() {
         val state = EditorSelectionState(3, 3)
         state.replaced(1, composing = false)

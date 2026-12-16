@@ -16,6 +16,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         private set
     private var mayHaveComposition = false
     private var earlierCursorReports = 0
+    private var evictedCursorReports = 0
     // A host-reported span locates a replacement but does not grant permission to erase it.
     private var ownsPreedit = false
     private val pending = ArrayDeque<Selection>()
@@ -32,7 +33,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         val start = insertionStart()
         if (start == null || length > Int.MAX_VALUE - start) {
             if (predicted.start >= 0 && predicted.end >= 0) unknown()
-            if (unanchored.size == 32) unanchored.removeFirst()
+            trimUnanchored()
             unanchored.addLast(length to composing)
             return
         }
@@ -49,6 +50,9 @@ internal class EditorSelectionState(start: Int, end: Int) {
         val next = Selection(start, end, composingStart, composingEnd)
         val update = updateCursor(next, previousStart, previousEnd)
         if (update != CursorUpdate.IGNORED) {
+            // An acknowledged edit supersedes the evicted history. Ambiguous reports
+            // have already been transferred to the independent Backspace guard.
+            evictedCursorReports = 0
             val knownSelection = start >= 0 && end >= 0
             if (knownSelection) mayHaveSelection = start != end
             if (composingStart != -1 || composingEnd != -1) {
@@ -85,7 +89,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         if (expected >= 0) {
             // Clearing a preedit returns to the cursor of the preceding commit.
             // Its earlier callback can arrive while the host is rejecting the clear.
-            if (expected == pending.lastIndex && expected >= 2 && observed.composingStart < 0) {
+            if (expected == pending.lastIndex && expected >= 1 && observed.composingStart < 0) {
                 protectUnreportedPreedit(pending.indexOf(observed))
             }
             repeat(expected + 1) { remember(pending.removeFirst()) }
@@ -193,7 +197,7 @@ internal class EditorSelectionState(start: Int, end: Int) {
         ownsPreedit = false
         if (predicted.start < 0 || predicted.end < 0) {
             unanchored.lastOrNull()?.let { (length, _) ->
-                if (unanchored.size == 32) unanchored.removeFirst()
+                trimUnanchored()
                 unanchored.addLast(length to false)
             }
             return
@@ -212,19 +216,38 @@ internal class EditorSelectionState(start: Int, end: Int) {
         reported = observed
     }
 
-    // A failed cleanup or an unexpected callback can discard the anchor before
-    // Android reports the preedit. Keep only a count, never the old positions.
+    private fun trimUnanchored() {
+        if (unanchored.size < 32) return
+        val (length, composing) = unanchored.removeFirst()
+        if (!composing || length == 0) recordEvictedCursor()
+    }
+
+    private fun recordEvictedCursor() {
+        if (evictedCursorReports < Int.MAX_VALUE) evictedCursorReports++
+    }
+
+    // Losing the origin or clearing a span can make a delayed commit look current.
+    // Count possible reports even after their positions have left the bounded queues.
     private fun protectUnreportedPreedit(first: Int = 0) {
         if (!mayHaveComposition) return
         val anchored = pending.indexOfLast { it.composingStart >= 0 }
         val unknown = unanchored.indexOfLast { (length, composing) -> composing && length > 0 }
-        for (index in first until anchored) if (pending[index].composingStart < 0) earlierCursorReports++
-        for (index in 0 until unknown) if (!unanchored[index].second) earlierCursorReports++
-        earlierCursorReports = earlierCursorReports.coerceAtMost(32)
+        if (anchored < 0 && unknown < 0) return
+        var count = earlierCursorReports.toLong()
+        if (first == 0 || pending.getOrNull(anchored)?.composingStart == observed.start) {
+            count += evictedCursorReports
+        }
+        for (index in first until anchored) if (pending[index].composingStart < 0) count++
+        for (index in 0 until unknown) {
+            val (length, composing) = unanchored[index]
+            if (!composing || length == 0) count++
+        }
+        earlierCursorReports = count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun discardExpectations() {
         protectUnreportedPreedit()
+        evictedCursorReports = 0
         committed = null
         pending.clear()
         acknowledged.clear()
@@ -313,8 +336,11 @@ internal class EditorSelectionState(start: Int, end: Int) {
     }
 
     private fun recordDiscarded(selection: Selection) {
-        if (selection.composingStart < 0 || selection.composingEnd != selection.start ||
-            selection.start != selection.end) return
+        if (selection.composingStart < 0) {
+            recordEvictedCursor()
+            return
+        }
+        if (selection.composingEnd != selection.start || selection.start != selection.end) return
         val last = discardedCompositions.lastOrNull()
         if (last?.origin == selection.composingStart) {
             discardedCompositions.removeLast()
