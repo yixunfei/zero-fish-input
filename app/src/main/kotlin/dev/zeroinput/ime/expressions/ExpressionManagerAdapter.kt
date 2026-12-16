@@ -8,6 +8,7 @@ import androidx.appcompat.widget.AppCompatImageButton
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.management.bindRowAction
 import dev.zeroinput.userdata.PersonalExpression
 
 internal class ExpressionManagerAdapter(
@@ -19,13 +20,7 @@ internal class ExpressionManagerAdapter(
     private val bound = mutableSetOf<Holder>()
     fun submit(values: List<PersonalExpression>) {
         revision++
-        bound.forEach {
-            it.value.text = ""
-            it.details.text = ""
-            it.texts.contentDescription = null
-            it.texts.setOnClickListener(null)
-            it.delete.setOnClickListener(null)
-        }
+        bound.forEach(::clear)
         val previous = entries
         val next = values.toList()
         entries = next
@@ -86,18 +81,22 @@ internal class ExpressionManagerAdapter(
         holder.value.text = entry.value
         holder.details.text = listOf(entry.name, entry.keywords).filter(String::isNotBlank).joinToString(" · ")
         holder.texts.contentDescription = holder.itemView.context.getString(R.string.expression_edit_named, entry.name)
-        holder.texts.setOnClickListener { if (revision == expected) onEdit(entry) }
-        holder.delete.setOnClickListener { if (revision == expected) onDelete(entry) }
+        holder.texts.bindRowAction { if (revision == expected) onEdit(entry) }
+        holder.delete.bindRowAction { if (revision == expected) onDelete(entry) }
     }
 
     override fun onViewRecycled(holder: Holder) {
         bound -= holder
+        clear(holder)
+        super.onViewRecycled(holder)
+    }
+
+    private fun clear(holder: Holder) {
         holder.value.text = ""
         holder.details.text = ""
         holder.texts.contentDescription = null
-        holder.texts.setOnClickListener(null)
-        holder.delete.setOnClickListener(null)
-        super.onViewRecycled(holder)
+        holder.texts.bindRowAction(null)
+        holder.delete.bindRowAction(null)
     }
 
     class Holder(row: LinearLayout, val texts: LinearLayout, val value: TextView, val details: TextView,

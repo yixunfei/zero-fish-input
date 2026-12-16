@@ -84,9 +84,30 @@ class ManagementFeedbackTest {
         val holder = adapter.onCreateViewHolder(parent, 0)
         adapter.onBindViewHolder(holder, 0)
         adapter.submit(emptyList())
+        assertEquals(0, adapter.itemCount)
+        assertTrue(adapter.currentList.isEmpty())
         holder.remove.performClick()
         assertEquals(0, deletes)
         assertEquals("", holder.value.text.toString())
+        assertNull(holder.remove.contentDescription)
+    }
+
+    @Test fun rebindingDuringAPhraseDiffCannotRestoreAWithdrawnRow() {
+        val parent = LinearLayout(context("en"))
+        val actions = mutableListOf<String>()
+        val adapter = UserDictionaryAdapter({ actions += it.id }, { actions += it.id })
+        val original = UserTerm("first", "cs", "Public fixture", InputLanguage.CHINESE, 3, 0)
+        adapter.submit(listOf(original))
+        val holder = adapter.onCreateViewHolder(parent, 0)
+        adapter.onBindViewHolder(holder, 0)
+        adapter.submit(listOf(original.copy(id = "second", value = "New fixture")))
+        if (adapter.itemCount > 0) adapter.onBindViewHolder(holder, 0)
+        holder.texts.performClick()
+        holder.remove.performClick()
+        assertFalse("first" in actions)
+        assertNotEquals(original.value, holder.value.text.toString())
+        adapter.submit(emptyList())
+        assertEquals(0, adapter.itemCount)
         assertNull(holder.remove.contentDescription)
     }
 

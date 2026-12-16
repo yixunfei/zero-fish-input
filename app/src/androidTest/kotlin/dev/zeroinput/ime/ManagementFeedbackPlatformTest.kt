@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -21,6 +23,7 @@ import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.settings.SecureClipboardAdapter
 import dev.zeroinput.ime.settings.UserDictionaryActivity
 import dev.zeroinput.ime.settings.UserDictionaryAdapter
+import dev.zeroinput.ime.testing.ExpressionManagerFixtureActivity
 import dev.zeroinput.userdata.PersonalExpression
 import dev.zeroinput.userdata.SecureClipboardMetadata
 import dev.zeroinput.userdata.UserTerm
@@ -35,6 +38,66 @@ import java.util.concurrent.ExecutorService
 @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
 class ManagementFeedbackPlatformTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun aHeldEditOrDeleteCannotFollowARowToAnotherItem() = verifyRowReplacement(released = false)
+
+    @Test fun aPostedClickCannotInvokeTheNextRowsListener() = verifyRowReplacement(released = true)
+
+    private fun verifyRowReplacement(released: Boolean) {
+        val actions = mutableListOf<String>()
+        val phrases = UserDictionaryAdapter({ actions += "edit:${it.id}" }, { actions += "delete:${it.id}" })
+        val expressions = ExpressionManagerAdapter({ actions += "edit:${it.id}" }, { actions += "delete:${it.id}" })
+        lateinit var phrase: UserDictionaryAdapter.Holder
+        lateinit var expression: ExpressionManagerAdapter.Holder
+        fun bind(position: Int) {
+            phrases.onBindViewHolder(phrase, position)
+            expressions.onBindViewHolder(expression, position)
+        }
+        ActivityScenario.launch(ExpressionManagerFixtureActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val parent = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                phrases.submit(List(2) { UserTerm("phrase$it", "cs", "Public $it", InputLanguage.CHINESE, 3, 0) })
+                expressions.submit(List(2) { PersonalExpression("face$it", "(public$it)", "Public $it", "", "happy") })
+                phrase = phrases.onCreateViewHolder(parent, 0)
+                expression = expressions.onCreateViewHolder(parent, 0)
+                bind(0)
+                parent.addView(phrase.itemView)
+                parent.addView(expression.itemView)
+                activity.setContentView(parent)
+            }
+            instrumentation.waitForIdleSync()
+            val targets = listOf(phrase.texts, phrase.remove, expression.texts, expression.delete)
+            onMain {
+                for (target in targets) {
+                    bind(0)
+                    val start = SystemClock.uptimeMillis()
+                    touch(target, start, MotionEvent.ACTION_DOWN)
+                    if (released) touch(target, start, MotionEvent.ACTION_UP)
+                    bind(1)
+                    if (!released) touch(target, start, MotionEvent.ACTION_UP)
+                }
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertTrue("A retired row triggered a new action", actions.isEmpty())
+                for (target in targets) {
+                    val start = SystemClock.uptimeMillis()
+                    touch(target, start, MotionEvent.ACTION_DOWN)
+                    touch(target, start, MotionEvent.ACTION_UP)
+                }
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertEquals(listOf("edit:phrase1", "delete:phrase1", "edit:face1", "delete:face1"), actions)
+            }
+        }
+    }
+
+    private fun touch(target: View, start: Long, action: Int) {
+        assertTrue(target.isShown && target.width > 0 && target.height > 0)
+        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, target.width / 2f, target.height / 2f, 0)
+        try { assertTrue(target.dispatchTouchEvent(event)) } finally { event.recycle() }
+    }
 
     @Test fun publicRowsAndFailureActionsFitBothLanguagesThemesAndLargeFonts() = onMain {
         for (language in listOf("zh", "en")) for (night in listOf(false, true)) for (font in listOf(1f, 2f)) {

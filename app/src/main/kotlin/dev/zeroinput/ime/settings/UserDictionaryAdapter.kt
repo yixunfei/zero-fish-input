@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.appcompat.widget.AppCompatImageButton
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.management.bindRowAction
 import dev.zeroinput.userdata.UserTerm
 
 class UserDictionaryAdapter(
@@ -18,13 +19,17 @@ class UserDictionaryAdapter(
     private val onDelete: (UserTerm) -> Unit,
 ) : ListAdapter<UserTerm, UserDictionaryAdapter.Holder>(Difference) {
     private var revision = 0L
+    private var displayedRevision = 0L
     private val bound = mutableSetOf<Holder>()
 
     fun submit(values: List<UserTerm>) {
         val expected = ++revision
         bound.forEach { clear(it) }
-        submitList(values.toList()) {
-            if (revision == expected && itemCount > 0) notifyItemRangeChanged(0, itemCount)
+        // ListAdapter clears synchronously for null. An empty list would first schedule a diff.
+        submitList(if (values.isEmpty()) null else values.toList()) {
+            if (revision != expected) return@submitList
+            displayedRevision = expected
+            if (itemCount > 0) notifyItemRangeChanged(0, itemCount)
         }
     }
 
@@ -76,10 +81,12 @@ class UserDictionaryAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val term = getItem(position)
         bound += holder
+        // Until the new diff commits, getItem still points at the retired page.
+        if (displayedRevision != revision) return clear(holder)
+        val term = getItem(position)
         val expected = revision
-        holder.texts.setOnClickListener { if (revision == expected) onEdit(term) }
+        holder.texts.bindRowAction { if (revision == expected) onEdit(term) }
         holder.value.text = term.value
         val language = holder.itemView.context.getString(
             when (term.language) {
@@ -93,7 +100,7 @@ class UserDictionaryAdapter(
             language,
             term.frequency,
         )
-        holder.remove.setOnClickListener { if (revision == expected) onDelete(term) }
+        holder.remove.bindRowAction { if (revision == expected) onDelete(term) }
         holder.remove.contentDescription = holder.itemView.context.getString(R.string.user_dictionary_delete_named, term.value)
     }
 
@@ -106,8 +113,8 @@ class UserDictionaryAdapter(
     private fun clear(holder: Holder) {
         holder.value.text = ""
         holder.details.text = ""
-        holder.remove.setOnClickListener(null)
-        holder.texts.setOnClickListener(null)
+        holder.remove.bindRowAction(null)
+        holder.texts.bindRowAction(null)
         holder.remove.contentDescription = null
     }
 

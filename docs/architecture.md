@@ -1422,8 +1422,10 @@ installed list locally. A completed resource check clears the busy indicator
 and shows the previous list behind its confirmation dialog.
 Private clipboard reload always returns through its existing fresh system
 authentication entry. Personal phrase rows and drafts are cleared when the page
-stops, and retired row bindings cannot finish an old click. Unchanged expression
-rows receive fresh bindings after scrubbing. Scrollable search/forms and content
+stops. The phrase adapter clears its list synchronously and leaves rows blank
+while a replacement diff is pending. Both phrase and expression rows cancel
+held presses and posted clicks before replacing edit or delete listeners.
+Unchanged expression rows receive fresh bindings after scrubbing. Scrollable search/forms and content
 height rows support narrow windows and larger fonts without changing stored data.
 
 ## Review hardening (2026-10-18)

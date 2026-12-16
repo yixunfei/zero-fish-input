@@ -1604,7 +1604,10 @@ downloads require another explicit user action. Private clipboard failures hide
 all old metadata, and reload obtains a new one-use authentication grant; an old
 grant is never retained for retry. Page cancellation revokes queued work and
 posted callbacks. Personal phrase rows/drafts are scrubbed on stop, and retired
-phrase/expression bindings reject stale clicks. The public association scene
+phrase/expression bindings reject stale clicks. A pending list diff cannot
+rebind a withdrawn phrase. Android can deliver a posted click to a replacement
+listener, so both management lists cancel queued clicks and pressed state
+before reusing a row for another entry. The public association scene
 fixtures and before reports contain synthetic public samples only and remain in
 test resources. No personal format, permission or network boundary is extended.
 
