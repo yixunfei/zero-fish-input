@@ -19,6 +19,8 @@ internal class EmojiAdapter(
     private var favorites = emptySet<String>()
     private var allowPersonal = false
     private var searchPending = false
+    var showingRecent = false
+        private set
     private var revision = 0L
     private var popup: PopupMenu? = null
     private var variantPopup: EmojiVariantPopup? = null
@@ -52,7 +54,9 @@ internal class EmojiAdapter(
         }
     }
 
-    fun submit(entries: List<EmojiEntry>, starred: Set<String>, allowed: Boolean) {
+    fun submit(entries: List<EmojiEntry>, starred: Set<String>, allowed: Boolean, category: EmojiCategory? = null) {
+        // Identical rows can be shared by Recent and Custom without a rebind.
+        showingRecent = category == EmojiCategory.RECENT && entries.isNotEmpty()
         val wasPending = searchPending
         searchPending = false
         if (entries == values && favorites == starred && allowPersonal == allowed) {
@@ -65,13 +69,7 @@ internal class EmojiAdapter(
         }
         revision++
         dismissMenus()
-        bound.forEach { holder ->
-            holder.text.bindExpression(null)
-            holder.text.contentDescription = null
-            holder.text.setOnClickListener(null)
-            holder.text.setOnLongClickListener(null)
-            ViewCompat.removeAccessibilityAction(holder.text, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK.id)
-        }
+        bound.forEach(::clearBinding)
         val previousSize = values.size
         values = entries.toList()
         favorites = starred.toSet()
@@ -134,12 +132,19 @@ internal class EmojiAdapter(
 
     override fun onViewRecycled(holder: Holder) {
         bound -= holder
+        clearBinding(holder)
+        super.onViewRecycled(holder)
+    }
+
+    private fun clearBinding(holder: Holder) {
         holder.text.bindExpression(null)
+        holder.text.isEnabled = false
+        holder.text.isActivated = false
+        holder.text.setCompoundDrawablesRelative(null, null, null, null)
         holder.text.contentDescription = null
         holder.text.setOnClickListener(null)
         holder.text.setOnLongClickListener(null)
         ViewCompat.removeAccessibilityAction(holder.text, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK.id)
-        super.onViewRecycled(holder)
     }
 
     private fun showMenu(view: TextView, entry: EmojiEntry) {

@@ -300,6 +300,51 @@ class ExpressionPanelTest {
         onMain { assertEquals(0, selections) }
     }
 
+    @Test fun clearingRecentScrubsSearchRowsBeforeTheWorkerCanReply() = checkRecentClear(switchCategory = false)
+
+    @Test fun clearingRecentScrubsItsRowsWhileAnotherCategoryLoads() = checkRecentClear(switchCategory = true)
+
+    private fun checkRecentClear(switchCategory: Boolean) = withEmojiKeyboard { keyboard ->
+        val custom = EmojiEntry("(fixture)", EmojiCategory.CUSTOM, "fixture ni", customId = "public")
+        val library = PersonalExpressionsUi(custom = listOf(custom), favorites = setOf(custom.value))
+        val panel = openCustomSearch(keyboard, library)
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            click(panel, UiR.string.expression_recent)
+            panel.renderQuery("fixture")
+        }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            val cell = checkNotNull(firstCell(panel)) as TextView
+            assertEquals(custom.value, cell.text.toString())
+            assertNotNull(cell.contentDescription)
+            assertTrue(cell.isActivated)
+            assertNotNull(cell.compoundDrawablesRelative[2])
+            tap(cell)
+            if (switchCategory) click(panel, UiR.string.expression_custom)
+            keyboard.renderExpressions(true, library, emptyList())
+            assertTrue(cell.text.isEmpty())
+            assertNull(cell.contentDescription)
+            assertFalse(cell.isActivated)
+            assertFalse(cell.isEnabled)
+            assertNull(cell.compoundDrawablesRelative[2])
+            assertEquals(0, visible(panel).filterIsInstance<RecyclerView>().single().adapter?.itemCount)
+            cell.performClick()
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(0, selections) }
+        if (!switchCategory) onMain { click(panel, UiR.string.expression_custom) }
+        await { firstCell(panel)?.isEnabled == true }
+        onMain {
+            val current = checkNotNull(firstCell(panel)) as TextView
+            assertEquals(custom.value, current.text.toString())
+            assertTrue(current.isActivated)
+            assertTrue(current.performClick())
+            assertEquals(1, selections)
+        }
+    }
+
     @Test fun changingSearchRetiresPostedTapsBeforeReturningToTheSameList() = withEmojiKeyboard { keyboard ->
         val panel = openCustomSearch(keyboard)
         var selections = 0
@@ -373,11 +418,15 @@ class ExpressionPanelTest {
         onMain { assertEquals(1, selections) }
     }
 
-    private fun openCustomSearch(keyboard: ZeroInputView): EmojiPanelView {
+    private fun openCustomSearch(
+        keyboard: ZeroInputView,
+        library: PersonalExpressionsUi = PersonalExpressionsUi(custom = listOf(
+            EmojiEntry("(fixture)", EmojiCategory.CUSTOM, "fixture ni", customId = "public"),
+        )),
+    ): EmojiPanelView {
         lateinit var panel: EmojiPanelView
         onMain {
-            val custom = EmojiEntry("(fixture)", EmojiCategory.CUSTOM, "fixture ni", customId = "public")
-            keyboard.renderExpressions(true, PersonalExpressionsUi(custom = listOf(custom)), listOf(custom.value))
+            keyboard.renderExpressions(true, library, listOf(library.custom.single().value))
             panel = visible(keyboard).filterIsInstance<EmojiPanelView>().single()
             click(panel, UiR.string.expression_custom)
             click(panel, UiR.string.expression_search)

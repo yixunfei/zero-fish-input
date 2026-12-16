@@ -951,7 +951,11 @@ callbacks have been delayed.
   reads and writes cannot use a new revision while a clear waits for the storage
   lock. Reads carry the clear revision through main-thread delivery and cache reuse.
   A clear after decryption invalidates the pending rows even before the next
-  library notification. A nested editor callback cannot repeat a selection, and
+  library notification. When history clears, the grid uses the source of
+  the displayed rows even if a different category is loading. It removes
+  Recent text, artwork, favorite indicators, accessibility descriptions
+  and actions before the next search callback can run.
+  A nested editor callback cannot repeat a selection, and
   an obsolete panel cannot record a selection after the editor returns. History
   format 1 is preserved with a larger text bound and strict decoding. Unsaved
   mutations cannot appear as successful history; old custom history values are

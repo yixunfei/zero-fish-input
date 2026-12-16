@@ -125,7 +125,9 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
     }
 
     fun renderPersonal(allowed: Boolean, data: PersonalExpressionsUi, recent: List<String>) {
-        if (state.personalizationAllowed && (!allowed || state.personal != data)) {
+        // A pending category search may still be displaying the previous Recent grid.
+        val clearedHistory = adapter.showingRecent && recent.isEmpty()
+        if (state.personalizationAllowed && (!allowed || state.personal != data || clearedHistory)) {
             // Revocation/deletion cannot leave private rows visible while a search runs.
             adapter.submit(emptyList(), emptySet(), false)
         }
@@ -276,15 +278,16 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         }
         val request = state.request()
         val allowed = state.personalizationAllowed
-        if (!state.searchActive || state.query.isBlank()) {
+        val emptyHistory = request.category == EmojiCategory.RECENT && request.recent.isEmpty()
+        if (!state.searchActive || state.query.isBlank() || emptyHistory) {
             // Different categories or search modes can resolve to the same rows.
             if (filterChanged) {
                 adapter.dismissMenus()
                 grid.cancelPendingInputEvents()
             }
             // Public categories are pre-indexed; personal and kaomoji lists are bounded small snapshots.
-            val entries = request.resolve()
-            adapter.submit(entries, request.personal.favorites, allowed)
+            val entries = if (emptyHistory) emptyList() else request.resolve()
+            adapter.submit(entries, request.personal.favorites, allowed, request.category)
             emptyLabel.visibility = if (entries.isEmpty()) VISIBLE else GONE
             updateEmptyLabel()
             return
@@ -319,7 +322,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
             post { publishSearch(generation, entries, favorites, allowed) }
             return
         }
-        adapter.submit(entries, favorites, allowed)
+        adapter.submit(entries, favorites, allowed, state.category)
         emptyLabel.visibility = if (entries.isEmpty()) VISIBLE else GONE
         updateEmptyLabel()
     }

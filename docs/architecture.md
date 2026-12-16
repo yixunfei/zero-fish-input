@@ -982,8 +982,11 @@ intact. History updates refresh only the Recent grid. Other categories retain
 the new history for the next visit to Recent. Changes to personal access,
 custom entries or the ordered favorites still refresh the current grid.
 While a search runs, the previous grid keeps its layout with selection and
-menus disabled. Publishing an identical list restores the existing cells
-without rebinding them. Changing categories or leaving search cancels pending
+menus disabled. Clearing history immediately removes any displayed Recent
+rows, including those waiting for another category's search results. An
+empty history needs no search task. Publishing an identical list updates
+its category and restores the existing cells without rebinding them.
+Changing categories or leaving search cancels pending
 cell gestures and menus even if the same entries remain visible. Expanding
 the search candidate list cancels gestures on the expression grid and keyboard.
 
