@@ -1790,8 +1790,11 @@ a synchronous restart cannot replace a newer query.
 Backspace requests at most 64 UTF-16 units with style metadata. Complete visible
 replacement spans with a known left boundary can be deleted as one unit. A span
 starting at offset zero needs a short window whose length matches the acknowledged
-cursor position. The adapter examines at most 64 overlapping replacement spans.
-Beyond that limit it uses the ordinary grapheme boundary.
+cursor position. The adapter examines at most 64 replacement spans at the
+cursor. Beyond that limit it uses the ordinary grapheme boundary. For a
+multi-unit deletion starting inside the window, it also checks up to 64 spans
+at the proposed start. A boundary cutting an earlier icon, or too many spans
+at that boundary, delegates deletion to the editor.
 The chosen span must begin at a grapheme boundary. For newer emoji, the
 bundled suffix matcher also checks sequences crossing the span start, even
 when the span includes a trailing label. A split character or uncertain flag

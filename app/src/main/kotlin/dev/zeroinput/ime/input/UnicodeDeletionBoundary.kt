@@ -58,11 +58,12 @@ internal object UnicodeDeletionBoundary {
     fun precedingLength(value: CharSequence, mayBeTruncated: Boolean = false): Int =
         precedingLength(value, value.toString(), mayBeTruncated)
 
-    private fun replacementLength(value: Spanned, end: Int, mayBeTruncated: Boolean): Int? {
+    private fun styledLength(value: Spanned, text: String, mayBeTruncated: Boolean): Int {
         // Only an editor-provided replacement is atomic. Brackets and formatting
         // alone do not authorize deleting a larger piece of ordinary text.
+        val end = text.length
         val spans = value.getSpans(end - 1, end, ReplacementSpan::class.java)
-        if (spans.size > LOOKBEHIND_LIMIT) return null
+        if (spans.size > LOOKBEHIND_LIMIT) return graphemeLength(text, mayBeTruncated)
         var earliest = end
         for (span in spans) {
             val start = value.getSpanStart(span)
@@ -70,7 +71,20 @@ internal object UnicodeDeletionBoundary {
             if (value.getSpanEnd(span) == end && start in 0 until earliest &&
                 (start > 0 || !mayBeTruncated && end < LOOKBEHIND_LIMIT)) earliest = start
         }
-        return if (earliest < end) end - earliest else null
+        val boundary = if (earliest < end) {
+            if (!isReplacementBoundary(text, earliest, mayBeTruncated)) return 0
+            earliest
+        } else end - graphemeLength(text, mayBeTruncated)
+        // A trailing mark or overlapping icon can put this boundary inside an
+        // earlier replacement. Neither cutting it nor expanding past it is safe.
+        if (boundary == 0 || boundary == end - 1) return end - boundary
+        val crossing = value.getSpans(boundary, boundary + 1, ReplacementSpan::class.java)
+        if (crossing.size > LOOKBEHIND_LIMIT) return 0
+        for (span in crossing) {
+            if (value.getSpanStart(span) in 0 until boundary &&
+                value.getSpanEnd(span) in (boundary + 1) until end) return 0
+        }
+        return end - boundary
     }
 
     private fun isReplacementBoundary(text: String, start: Int, mayBeTruncated: Boolean): Boolean {
@@ -119,9 +133,11 @@ internal object UnicodeDeletionBoundary {
 
     private fun precedingLength(value: CharSequence, text: String, mayBeTruncated: Boolean): Int {
         if (text.isEmpty()) return 1
-        if (value is Spanned) replacementLength(value, text.length, mayBeTruncated)?.let {
-            return if (isReplacementBoundary(text, text.length - it, mayBeTruncated)) it else 0
-        }
+        if (value is Spanned) return styledLength(value, text, mayBeTruncated)
+        return graphemeLength(text, mayBeTruncated)
+    }
+
+    private fun graphemeLength(text: String, mayBeTruncated: Boolean): Int {
         val last = text.last()
         // A non-ASCII Prepend character can join an ordinary digit or letter.
         if (last.code in 0x20..0x7e && (text.length < 2 || text[text.lastIndex - 1].code < 0x80)) return 1

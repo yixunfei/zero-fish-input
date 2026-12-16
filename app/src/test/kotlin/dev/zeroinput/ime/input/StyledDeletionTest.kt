@@ -15,6 +15,31 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StyledDeletionTest {
+    @Test fun trailingMarksCannotExposePartOfAnEarlierReplacement() {
+        for (suffix in listOf("\u0301", "\uFE0F", "\u0301\u0308")) {
+            val text = SpannableString("a[笑]$suffix")
+            text.setSpan(icon(), 1, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, text.length))
+        }
+    }
+
+    @Test fun aTrailingReplacementCannotCutThroughAnOverlappingIcon() {
+        val text = SpannableString("abcdef")
+        text.setSpan(icon(), 1, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(icon(), 3, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, text.length))
+    }
+
+    @Test fun adjacentOrContainedIconsLeaveTheWholeTrailingUnitDeletable() {
+        val text = SpannableString("a[笑]e\u0301")
+        text.setSpan(icon(), 1, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(2, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+        text.setSpan(icon(), 4, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(2, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+        text.setSpan(icon(), 1, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(5, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+    }
+
     @Test fun replacementCannotStartInsideAGraphemeEvenWhenItCoversMoreText() {
         for ((left, right) in listOf("e" to "\u0301", "👍" to "🏽", "👩‍" to "🚀",
             "❤" to "\uFE0F", "1" to "\u20E3", "🇨" to "🇳", "\r" to "\n")) {
@@ -41,6 +66,23 @@ class StyledDeletionTest {
         assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, text.length + 2))
         assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, null))
         assertEquals(4, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+    }
+
+    @Test fun unrelatedIconsCannotHideACompleteLabelAtTheCursor() {
+        val text = SpannableString("ab[笑]")
+        repeat(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT + 1) {
+            text.setSpan(icon(), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        text.setSpan(icon(), 2, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals(3, UnicodeDeletionBoundary.editorDeletion(text, text.length)?.length)
+    }
+
+    @Test fun aCrowdedStartBoundaryCannotAuthorizeCuttingEarlierIcons() {
+        val text = SpannableString("a[笑]\u0301")
+        repeat(UnicodeDeletionBoundary.LOOKBEHIND_LIMIT + 1) {
+            text.setSpan(icon(), 1, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        assertEquals(null, UnicodeDeletionBoundary.editorDeletion(text, text.length))
     }
 
     @Test fun overlappingReplacementsCannotForceAnUnboundedScanOrSplitAnEmoji() {

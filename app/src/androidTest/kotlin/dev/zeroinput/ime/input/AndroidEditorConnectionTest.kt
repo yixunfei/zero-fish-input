@@ -1,6 +1,9 @@
 package dev.zeroinput.ime.input
 
+import android.graphics.drawable.ColorDrawable
 import android.text.InputType
+import android.text.Spanned
+import android.text.style.ImageSpan
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnectionWrapper
@@ -335,6 +338,17 @@ class AndroidEditorConnectionTest {
         org.junit.Assert.assertFalse(adapter.reopenCommittedText("fixture "))
     }
 
+    @Test fun trailingMarkOrOverlappingImageCannotLeaveAPartialIconAfterBackspace() = onMain {
+        for ((value, overlap) in listOf("a[笑]\u0301z" to false, "a[笑]xz" to true)) {
+            val editor = editor(value)
+            editor.text.setSpan(ImageSpan(ColorDrawable()), 1, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (overlap) {
+                editor.text.setSpan(ImageSpan(ColorDrawable()), 3, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            for (accept in listOf(true, false)) assertDelegatedBackspace(editor, value, accept)
+        }
+    }
+
     @Test fun partialImageSpanDelegatesOneGestureWithoutGuessingADeletionLength() = onMain {
         for ((left, right) in listOf("e" to "\u0301", "👩‍" to "🚀", "👍" to "🏽[笑]", "🇨" to "🇳")) {
             for (accept in listOf(true, false)) {
@@ -345,22 +359,27 @@ class AndroidEditorConnectionTest {
                 val drawable = android.graphics.drawable.ColorDrawable(android.graphics.Color.BLUE)
                 editor.text.setSpan(android.text.style.ImageSpan(drawable), prefix.length, cursor,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                editor.setSelection(cursor)
-                val keys = mutableListOf<Int>()
-                val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
-                    override fun sendKeyEvent(event: KeyEvent): Boolean {
-                        assertEquals(KeyEvent.KEYCODE_DEL, event.keyCode)
-                        keys += event.action
-                        return accept
-                    }
-                }
-                AndroidEditorConnection(cursor, cursor) { connection }.deleteBeforeCursor()
-                assertEquals(value, editor.text.toString())
-                assertEquals(cursor, editor.selectionStart)
-                val expected = if (accept) listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP) else listOf(KeyEvent.ACTION_DOWN)
-                assertEquals(expected, keys)
+                assertDelegatedBackspace(editor, value, accept)
             }
         }
+    }
+
+    private fun assertDelegatedBackspace(editor: EditText, value: String, accept: Boolean) {
+        val cursor = value.length - 1
+        editor.setSelection(cursor)
+        val keys = mutableListOf<Int>()
+        val connection = object : InputConnectionWrapper(editor.onCreateInputConnection(EditorInfo()), false) {
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                assertEquals(KeyEvent.KEYCODE_DEL, event.keyCode)
+                keys += event.action
+                return accept
+            }
+        }
+        AndroidEditorConnection(cursor, cursor) { connection }.deleteBeforeCursor()
+        assertTrue(editor.text.toString() == value)
+        assertEquals(cursor, editor.selectionStart)
+        val expected = if (accept) listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP) else listOf(KeyEvent.ACTION_DOWN)
+        assertEquals(expected, keys)
     }
 
     @Test fun backspaceDeletesAnEditorProvidedImageSpanAsOneUnit() = onMain {

@@ -2076,7 +2076,11 @@ deletion of just the final pictograph of a compound emoji.
 A replacement span that starts inside a grapheme or a bundled emoji sequence
 cannot authorize partial deletion. The same applies if a clipped run of
 regional indicators leaves flag pairing unknown at the start of the span.
-In both cases the editor receives one Delete gesture without a guessed retry.
+An overlapping replacement or a combining mark following a replacement can
+also put the deletion boundary inside an earlier icon. The keyboard checks
+that boundary in the same cursor window. It never expands deletion to include
+the earlier icon. In these cases the editor receives one Delete gesture
+without a guessed retry.
 For ordinary text, a clipped flag run cannot authorize deleting two indicators
 even when a combining mark follows the last one. The check uses the same
 bounded cursor response and does not request more text.
