@@ -9,7 +9,11 @@ import dev.zeroinput.userdata.DictionaryEditRepository
 import dev.zeroinput.userdata.DictionaryWord
 import java.io.InputStream
 
-internal data class DictionaryEntryPage(val entries: List<DictionaryEdit>, val hasMore: Boolean)
+internal data class DictionaryEntryRow(val entry: DictionaryEdit, val isLocal: Boolean) {
+    val displayedEdit get() = entry.takeIf { isLocal }
+}
+
+internal data class DictionaryEntryPage(val entries: List<DictionaryEntryRow>, val hasMore: Boolean)
 
 /** Bounded results, no plaintext index/cache; scans only on the cancellable settings worker. */
 internal class DictionaryEntrySearch(
@@ -29,25 +33,25 @@ internal class DictionaryEntrySearch(
         checkCancelled()
         val changes = edits.read().entries.filter { it.dictionaryId == id }
         val changedKeys = changes.mapTo(HashSet()) { it.key }
-        val result = ArrayList<DictionaryEdit>()
+        val result = ArrayList<DictionaryEntryRow>()
         var found = 0
-        fun add(edit: DictionaryEdit) {
+        fun add(edit: DictionaryEdit, local: Boolean) {
             checkCancelled()
             val word = edit.replacement ?: edit.original ?: return
             if (!word.text.contains(query, true) && !word.reading.replace(" ", "").contains(query.replace(" ", ""), true)) return
-            if (found++ >= offset) result += edit
+            if (found++ >= offset) result += DictionaryEntryRow(edit, local)
             if (result.size > PAGE_SIZE) throw PageFull()
         }
         try {
             // Retained overrides remain active even when an upstream revision drops
             // their original row. Always expose them so they can be edited or undone.
-            changes.forEach(::add)
+            changes.forEach { add(it, local = true) }
             checkCancelled()
             if (!changesOnly) readOriginal(id) { input ->
                 RimeTextDictionaryParser().parse(input) { entry ->
                     val word = DictionaryWord(entry.text, entry.reading, entry.weight.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                     val row = DictionaryEdit(id, word, word)
-                    if (row.key !in changedKeys) add(row)
+                    if (row.key !in changedKeys) add(row, local = false)
                 }
             }
         } catch (_: PageFull) { /* Public data was already verified before this paged read. */ }

@@ -12,6 +12,9 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.materialswitch.MaterialSwitch
 import dev.zeroinput.engine.dictionary.importer.RimeTextDictionaryParser
 import dev.zeroinput.ime.dictionaries.DictionaryEntryActivity
+import dev.zeroinput.ime.dictionaries.DictionaryManagerActivity
+import dev.zeroinput.userdata.DictionaryEdit
+import dev.zeroinput.userdata.DictionaryWord
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.TimeUnit
@@ -79,6 +82,66 @@ class DictionaryEntryInteractionTest {
     }
 
     private fun localEntries() = graph.dictionaryEdits.read().entries.filter { it.dictionaryId == id }
+
+    @Test fun staleDictionaryNameCannotOverwriteANewerRenameAndReloadAllowsRetry() {
+        check(graph.publicDictionaries.list().none { it.id == id })
+        check(id !in graph.dictionaryEdits.read().names && localEntries().isEmpty())
+        graph.publicDictionaries.install(id, "Title fixture", "ICE", "fixture",
+            "---\nname: fixture\n...\n公开原词\tgong kai yuan ci\t42\n".byteInputStream(), RimeTextDictionaryParser())
+        val activity = instrumentation.startActivitySync(Intent(context, DictionaryManagerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryManagerActivity
+        try {
+            clickText("Title fixture")
+            clickLabel(R.string.dictionary_rename)
+            fill(R.string.dictionary_name, "Old form")
+            graph.dictionaryEdits.rename(id, "New title")
+            clickLabel(R.string.save)
+            waitFor { visibleText(context.getString(R.string.management_operation_failed)) || visibleText("Old form") }
+            assertTrue(graph.dictionaryEdits.read().names[id] == "New title")
+            clickLabel(R.string.public_dictionary_home)
+            clickText("New title")
+            clickLabel(R.string.dictionary_rename)
+            fill(R.string.dictionary_name, "Updated title")
+            clickLabel(R.string.save)
+            waitFor { visibleText("Updated title") }
+            assertTrue(graph.dictionaryEdits.read().names[id] == "Updated title")
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+            graph.dictionaryEdits.reset(id)
+            graph.publicDictionaries.remove(id)
+        }
+    }
+
+    @Test fun stalePublicRowCannotReplaceANewerWeightAndReloadAllowsEditingIt() {
+        check(graph.publicDictionaries.list().none { it.id == id })
+        check(localEntries().isEmpty())
+        graph.publicDictionaries.install(id, "Fixture", "ICE", "fixture",
+            "---\nname: fixture\n...\n公开原词\tgong kai yuan ci\t42\n".byteInputStream(), RimeTextDictionaryParser())
+        val activity = instrumentation.startActivitySync(Intent(context, DictionaryEntryActivity::class.java)
+            .putExtra(DictionaryEntryActivity.EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryEntryActivity
+        try {
+            clickText("公开原词")
+            fill(R.string.dictionary_weight, "55")
+            val original = DictionaryWord("公开原词", "gong kai yuan ci", 42)
+            graph.dictionaryEdits.save(DictionaryEdit(id, original, original.copy(weight = 87)))
+            clickLabel(R.string.save)
+            waitFor { visibleText(context.getString(R.string.management_operation_failed)) || !hasEditor() }
+            assertEquals(87, localEntries().single().replacement?.weight)
+            clickLabel(android.R.string.cancel)
+            clickLabel(R.string.dictionary_search)
+            clickText("公开原词")
+            fill(R.string.dictionary_weight, "88")
+            clickLabel(R.string.save)
+            waitFor { visibleText("公开原词") && !hasEditor() }
+            assertEquals(88, localEntries().single().replacement?.weight)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+            graph.dictionaryEdits.reset(id)
+            graph.publicDictionaries.remove(id)
+        }
+    }
 
     @Test fun resetRejectsAnOpenFormEvenBeforeItsUiRevocationIsDelivered() {
         check(graph.publicDictionaries.list().none { it.id == id })

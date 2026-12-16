@@ -32,7 +32,7 @@ class DictionaryManagementPlatformTest {
             val original = file.readBytes()
             var observed = false
             assertThrows(java.util.concurrent.CancellationException::class.java) {
-                edits.rename("fixture", "Cancelled") {
+                edits.rename("fixture", "Cancelled", displayedName = "Original") {
                     observed = staged.isFile && staged.length() > 0
                     !observed
                 }
@@ -41,7 +41,7 @@ class DictionaryManagementPlatformTest {
             assertFalse(staged.exists())
             assertTrue(original.contentEquals(file.readBytes()))
             assertTrue(open().read().names["fixture"] == "Original")
-            edits.rename("fixture", "Updated")
+            edits.rename("fixture", "Updated", displayedName = "Original")
             assertTrue(open().read().names["fixture"] == "Updated")
         } finally { edits.clear(); root.deleteRecursively() }
     }
@@ -59,7 +59,8 @@ class DictionaryManagementPlatformTest {
         try {
             edits.save(DictionaryEdit("fixture", original, word))
             val old = store.suggestionsFor("chong", InputLanguage.CHINESE, 8).single()
-            edits.save(DictionaryEdit("fixture", original, word.copy(reading = "zhong")))
+            edits.save(DictionaryEdit("fixture", original, word.copy(reading = "zhong")),
+                displayed = DictionaryEdit("fixture", original, word))
             store.recordUse(old.id, true)
             assertTrue(UserLexiconRepository(disk).list().isEmpty())
             val fresh = store.suggestionsFor("zhong", InputLanguage.CHINESE, 8).single()

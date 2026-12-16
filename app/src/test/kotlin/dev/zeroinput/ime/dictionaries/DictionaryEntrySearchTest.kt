@@ -20,10 +20,10 @@ class DictionaryEntrySearchTest {
         edits.save(change)
         val search = search(listOf(DictionaryWord("新词", "xin ci", 2)))
 
-        assertEquals(listOf(change), search.search(id, "修改词", 0, false).entries)
-        assertEquals(listOf(change), search.search(id, "XIUGAI", 0, false).entries)
+        assertTrue(search.search(id, "修改词", 0, false).entries.single().displayedEdit == change)
+        assertTrue(search.search(id, "XIUGAI", 0, false).entries.single().displayedEdit == change)
         assertEquals(2, search.search(id, "", 0, false).entries.size)
-        edits.undo(id, change.key)
+        edits.undo(change)
         assertTrue(search.search(id, "修改词", 0, false).entries.isEmpty())
     }
 
@@ -38,7 +38,9 @@ class DictionaryEntrySearchTest {
         val first = search.search(id, "", 0, false)
         val second = search.search(id, "", 40, false)
         val last = search.search(id, "", 80, false)
-        val entries = first.entries + second.entries + last.entries
+        val rows = first.entries + second.entries + last.entries
+        assertTrue(rows.mapNotNull { it.displayedEdit } == listOf(changed, deleted, added))
+        val entries = rows.map { it.entry }
 
         assertEquals(40, first.entries.size)
         assertEquals(40, second.entries.size)
@@ -55,9 +57,21 @@ class DictionaryEntrySearchTest {
         val change = DictionaryEdit(id, DictionaryWord("已删词", "yi shan ci", 3), null)
         edits.save(change)
         val search = DictionaryEntrySearch({ _, _ -> error("Original unavailable") }, edits)
-        assertEquals(listOf(change), search.search(id, "yishan", 0, true).entries)
-        edits.undo(id, change.key)
+        assertTrue(search.search(id, "yishan", 0, true).entries.single().displayedEdit == change)
+        edits.undo(change)
         assertTrue(search.search(id, "", 0, true).entries.isEmpty())
+    }
+
+    @Test fun locallySavedOriginalRemainsUndoableEvenWhenItsContentIsIdentical() {
+        val word = DictionaryWord("公开词", "gong kai ci", 1)
+        val search = search(listOf(word))
+        val publicRow = search.search(id, "", 0, false).entries.single()
+        assertNull(publicRow.displayedEdit)
+        edits.save(publicRow.entry)
+        val localRow = search.search(id, "", 0, false).entries.single()
+        assertTrue(localRow.displayedEdit == publicRow.entry)
+        edits.undo(requireNotNull(localRow.displayedEdit))
+        assertNull(search.search(id, "", 0, false).entries.single().displayedEdit)
     }
 
     @Test fun cancellationBeforeSearchDoesNotReadOriginals() {

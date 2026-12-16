@@ -1515,6 +1515,14 @@ generation just before the staged file replaces the committed file. Reads and
 ordinary updates wait for the repository lock and reject any generation with
 an outstanding reset or clear.
 
+Search results distinguish public rows from saved local changes, even when
+their text, reading and weight match. The entry form keeps the displayed
+local change for Save, Delete and Undo. Rename keeps the local name and
+generation from the installed list. Under the write lock the repository
+compares just that change or name, so an unrelated edit can proceed. A new
+entry or a moved addition must leave both dictionary keys and replacement
+pairs unique within the dictionary.
+
 Installed dictionaries, bundled table selections and optional resources use a
 shared bounded UTF-8 registry reader. It checks the base, backup and temporary
 file types before Android's atomic recovery and parses the entire JSON document.

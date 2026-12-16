@@ -124,14 +124,14 @@ class DictionaryManagerActivity : AppCompatActivity() {
         visibleCatalog = null
         currentSource = null
         runTask({ InstalledView(graph.publicDictionaries.list(), graph.publicResources.list(),
-            graph.builtInDictionaries.list(), graph.dictionaryEdits.read().names) },
+            graph.builtInDictionaries.list(), graph.dictionaryEdits.generation(), graph.dictionaryEdits.read().names) },
             failure = R.string.management_load_failed, loading = feedback ?: R.string.public_dictionary_working) { snapshot ->
             val installed = snapshot.downloaded
             val resources = snapshot.resources
             content.removeAllViews()
             label(getString(R.string.public_dictionary_builtin))
             label(getString(R.string.dictionary_management_notice))
-            snapshot.builtin.forEach { management.builtIn(it, snapshot.names) }
+            snapshot.builtin.forEach { management.builtIn(it, snapshot.names[it.id], snapshot.editGeneration) }
             val focusId = if (focusHandwriting) PublicResourceCatalog.HANDWRITING_ID else null
             val resourceRow = ResourceSettingsRows(this, graph.publicResources, transport, content, ::command,
                 { work, complete -> runTask({ work() }) { complete() } }, { changed(); showInstalled() },
@@ -156,7 +156,9 @@ class DictionaryManagerActivity : AppCompatActivity() {
                 command(sourceLabel(source)) { confirmBrowse(source) }
             }
             label(getString(R.string.public_dictionary_installed))
-            installed.filterNot { it.id.startsWith("builtin_") }.forEach { management.downloaded(it, snapshot.names) }
+            installed.filterNot { it.id.startsWith("builtin_") }.forEach {
+                management.downloaded(it, snapshot.names[it.id], snapshot.editGeneration)
+            }
             val message = feedback ?: if (dirty) R.string.public_dictionary_pending else R.string.public_dictionary_offline
             status.show(getString(message))
         }
@@ -348,6 +350,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
         val downloaded: List<InstalledPublicDictionary>,
         val resources: List<dev.zeroinput.languagepack.PublicResourceStatus>,
         val builtin: List<dev.zeroinput.languagepack.BuiltInDictionary>,
+        val editGeneration: Long,
         val names: Map<String, String>,
     )
 

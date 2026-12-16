@@ -572,7 +572,9 @@ also removes the dedicated key. Redownload keeps edits and uses only the approve
 public transport. Editor forms retain their original deletion generation, so a
 delayed UI revocation cannot let an old Save recreate reset changes. Local edits
 recheck cancellation after encryption, before replacing the saved file. Pending
-resets and clears prevent readers from returning the previous rows. Bundled
+resets and clears prevent readers from returning the previous rows. Entry
+edits and renames also check the displayed local value under the write lock
+so an older form cannot overwrite a more recent change. Bundled
 replacements require the reviewed archive hash. Logical built-in deletion retains
 APK originals and mandatory basic characters. See
 [ADR 0023](docs/adr/0023-dictionary-management.md).

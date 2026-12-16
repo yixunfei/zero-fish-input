@@ -14,6 +14,74 @@ class DictionaryEditRepositoryTest {
     private val original = DictionaryWord("公开测试", "gong kai ce shi", 20)
     private val entry = DictionaryEdit("builtin_jichu", original, original.copy(weight = 42))
 
+    @Test fun aNewEditCannotSilentlyReplaceAnExistingChangeOrTombstone() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        val deleted = entry.copy(replacement = null)
+        repository.save(deleted)
+        assertThrows(IllegalArgumentException::class.java) { repository.save(entry) }
+        assertThrows(IllegalArgumentException::class.java) { repository.save(entry.copy(original = null)) }
+        assertTrue(repository.read().entries == listOf(deleted))
+        assertEquals(1, store.commits)
+    }
+
+    @Test fun changingAnAdditionCannotRecreateItAfterAnotherEditorRemovedIt() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        val old = entry.copy(original = null)
+        repository.save(old)
+        repository.undo(old)
+        val changed = old.copy(replacement = original.copy(text = "测试"))
+        assertThrows(IllegalStateException::class.java) { repository.save(changed, displayed = old) }
+        assertTrue(repository.read().entries.isEmpty())
+        assertEquals(2, store.commits)
+    }
+
+    @Test fun renamingFromThePublicTitleCannotOverwriteANewerLocalName() {
+        val repository = DictionaryEditRepository(MemoryStore())
+        repository.rename(entry.dictionaryId, "First")
+        assertThrows(IllegalStateException::class.java) { repository.rename(entry.dictionaryId, "Late") }
+        assertTrue(repository.read().names[entry.dictionaryId] == "First")
+        repository.rename(entry.dictionaryId, "Second", displayedName = "First")
+        assertThrows(IllegalStateException::class.java) {
+            repository.rename(entry.dictionaryId, "Late", displayedName = "First")
+        }
+        assertTrue(repository.read().names[entry.dictionaryId] == "Second")
+    }
+
+    @Test fun aWeightChangeInvalidatesOldSavesDeletesAndUndoWithoutBlockingOtherEntries() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        repository.save(entry)
+        val other = entry.copy(dictionaryId = "other")
+        repository.save(other)
+        val changed = entry.copy(replacement = original.copy(weight = 95))
+        repository.save(changed, displayed = entry)
+        var published = 0
+        repository.onPublished = { published++ }
+        assertThrows(IllegalStateException::class.java) { repository.save(entry, displayed = entry) }
+        assertThrows(IllegalStateException::class.java) {
+            repository.save(entry.copy(replacement = null), displayed = entry)
+        }
+        assertThrows(IllegalStateException::class.java) { repository.undo(entry) }
+        assertEquals(0, published)
+        assertEquals(3, store.commits)
+        repository.undo(other)
+        assertTrue(repository.read().entries == listOf(changed))
+        assertEquals(1, published)
+    }
+
+    @Test fun movingAnAdditionOntoAnExistingKeyPreservesBothRows() {
+        val repository = DictionaryEditRepository(MemoryStore())
+        val added = entry.copy(original = null, replacement = original.copy(text = "新词"))
+        repository.save(entry)
+        repository.save(added)
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.save(added.copy(replacement = original), displayed = added)
+        }
+        assertTrue(repository.read().entries == listOf(entry, added))
+    }
+
     @Test fun oversizedEditsAreRejectedBeforeWritingTheEncryptedStore() {
         val reading = List(85) { "abcdefghijk" }.joinToString(" ")
         val entries = (0 until 2000).map { index ->
@@ -30,11 +98,12 @@ class DictionaryEditRepositoryTest {
         repository.rename(entry.dictionaryId, "Fixture")
         assertEquals(listOf(entry), repository.read().entries)
         assertEquals("Fixture", repository.read().names[entry.dictionaryId])
-        repository.save(entry.copy(replacement = null))
+        val removed = entry.copy(replacement = null)
+        repository.save(removed, displayed = entry)
         assertNull(repository.read().entries.single().replacement)
         assertTrue(requireNotNull(store.lastRead).all { it == 0.toByte() })
         assertTrue(requireNotNull(store.lastWrite).all { it == 0.toByte() })
-        repository.undo(entry.dictionaryId, entry.key)
+        repository.undo(removed)
         assertTrue(repository.read().entries.isEmpty())
     }
 
@@ -54,7 +123,7 @@ class DictionaryEditRepositoryTest {
         val repository = DictionaryEditRepository(store)
         repository.save(entry)
         store.failWrite = true
-        assertThrows(IOException::class.java) { repository.save(entry.copy(replacement = null)) }
+        assertThrows(IOException::class.java) { repository.save(entry.copy(replacement = null), displayed = entry) }
         assertEquals(listOf(entry), repository.read().entries)
         assertTrue(requireNotNull(store.lastWrite).all { it == 0.toByte() })
         store.failDelete = true
@@ -104,10 +173,10 @@ class DictionaryEditRepositoryTest {
             assertEquals(0, published)
         }
         cancelWhileStaged { repository.rename(entry.dictionaryId, "Other", isCurrent = it) }
-        cancelWhileStaged { repository.save(entry.copy(replacement = null), isCurrent = it) }
-        cancelWhileStaged { repository.undo(entry.dictionaryId, entry.key, isCurrent = it) }
+        cancelWhileStaged { repository.save(entry.copy(replacement = null), displayed = entry, isCurrent = it) }
+        cancelWhileStaged { repository.undo(entry, isCurrent = it) }
         store.onWrite = {}
-        repository.undo(entry.dictionaryId, entry.key)
+        repository.undo(entry)
         assertTrue(repository.read().entries.isEmpty())
         assertEquals(1, published)
     }
@@ -120,7 +189,7 @@ class DictionaryEditRepositoryTest {
         repository.save(old)
         var active = true
         store.onWrite = { active = false }
-        assertThrows(CancellationException::class.java) { repository.replaceAddition(old, changed) { active } }
+        assertThrows(CancellationException::class.java) { repository.save(changed, displayed = old) { active } }
         val expected = repository.generation()
         active = true
         assertThrows(CancellationException::class.java) { repository.reset(entry.dictionaryId) { active } }
@@ -128,7 +197,7 @@ class DictionaryEditRepositoryTest {
         assertEquals(1, store.commits)
         assertThrows(CancellationException::class.java) { repository.save(entry, expected) }
         store.onWrite = {}
-        repository.replaceAddition(old, changed)
+        repository.save(changed, displayed = old)
         assertTrue(repository.read().entries == listOf(changed))
         repository.reset(entry.dictionaryId)
         assertTrue(repository.read().entries.isEmpty())

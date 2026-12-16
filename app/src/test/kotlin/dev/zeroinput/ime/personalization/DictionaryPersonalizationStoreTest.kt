@@ -193,15 +193,15 @@ class DictionaryPersonalizationStoreTest {
             fun selectThenEdit(replacement: DictionaryWord) {
                 val selected = delegate.suggestionsFor("chongxin", InputLanguage.CHINESE, 8).single()
                 queue.recordUse(selected.id, true)
-                edits.save(edit.copy(replacement = replacement))
+                edits.save(edit.copy(replacement = replacement), displayed = edit)
                 while (worker.hasTasks()) worker.runNext()
             }
             selectThenEdit(chosen.copy(text = "重心"))
             assertNull(disk.read())
-            edits.save(edit)
+            edits.save(edit, displayed = edits.read().entries.single())
             selectThenEdit(chosen.copy(reading = "zhong xin"))
             assertNull(disk.read())
-            edits.save(edit)
+            edits.save(edit, displayed = edits.read().entries.single())
             selectThenEdit(chosen.copy(weight = 3))
             val learned = UserLexiconRepository(disk).list().single()
             assertTrue(learned.value == chosen.text && learned.shortcut == "chongxin")

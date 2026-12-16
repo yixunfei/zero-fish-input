@@ -23,24 +23,30 @@ internal class DictionaryManagementRows(
 ) {
     private var dialog: AlertDialog? = null
 
-    fun builtIn(item: BuiltInDictionary, names: Map<String, String>) {
-        val title = names[item.id] ?: builtInTitle(item.table)
+    fun builtIn(item: BuiltInDictionary, localName: String?, generation: Long) {
+        val title = localName ?: builtInTitle(item.table)
         val state = activity.getString(when {
             item.required -> R.string.dictionary_required
             item.deleted -> R.string.dictionary_deleted
             item.enabled -> R.string.dictionary_enabled
             else -> R.string.dictionary_disabled
         })
-        command(activity.getString(R.string.dictionary_row, title, state)) { actions(item.id, title, item, null) }
+        command(activity.getString(R.string.dictionary_row, title, state)) {
+            actions(item.id, title, item, null) { rename(item.id, title, localName, generation) }
+        }
     }
 
-    fun downloaded(item: InstalledPublicDictionary, names: Map<String, String>) {
-        val title = names[item.id] ?: item.title
+    fun downloaded(item: InstalledPublicDictionary, localName: String?, generation: Long) {
+        val title = localName ?: item.title
         val state = activity.getString(if (item.enabled) R.string.dictionary_enabled else R.string.dictionary_disabled)
-        command(activity.getString(R.string.dictionary_row, title, state)) { actions(item.id, title, null, item) }
+        command(activity.getString(R.string.dictionary_row, title, state)) {
+            actions(item.id, title, null, item) { rename(item.id, title, localName, generation) }
+        }
     }
 
-    private fun actions(id: String, title: String, builtin: BuiltInDictionary?, remote: InstalledPublicDictionary?) {
+    private fun actions(
+        id: String, title: String, builtin: BuiltInDictionary?, remote: InstalledPublicDictionary?, onRename: () -> Unit,
+    ) {
         val form = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         if (builtin != null) form.addView(android.widget.TextView(activity).apply {
             text = activity.getString(R.string.dictionary_builtin_details,
@@ -64,7 +70,7 @@ internal class DictionaryManagementRows(
         action(R.string.dictionary_entries) {
             activity.startActivity(Intent(activity, DictionaryEntryActivity::class.java).putExtra(DictionaryEntryActivity.EXTRA_ID, id))
         }
-        action(R.string.dictionary_rename) { rename(id, title) }
+        action(R.string.dictionary_rename, onRename)
         action(R.string.dictionary_redownload) { download(builtin?.table, remote) }
         if (builtin != null) action(R.string.dictionary_offline_restore) { operation { graph.builtInDictionaries.restore(builtin.table) } }
         action(R.string.dictionary_restore_original) {
@@ -83,8 +89,7 @@ internal class DictionaryManagementRows(
             .setNegativeButton(android.R.string.cancel, null).show().secure()
     }
 
-    private fun rename(id: String, title: String) {
-        val generation = graph.dictionaryEdits.generation()
+    private fun rename(id: String, title: String, localName: String?, generation: Long) {
         val field = dictionaryField(activity, R.string.dictionary_name, 160, title)
         val shown = MaterialAlertDialogBuilder(activity).setTitle(R.string.dictionary_rename).setView(field)
             .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.save, null).create()
@@ -94,7 +99,7 @@ internal class DictionaryManagementRows(
             shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = field.text.toString().trim()
                 if (name.isBlank()) { field.error = activity.getString(R.string.dictionary_invalid_entry); return@setOnClickListener }
-                operation { current -> graph.dictionaryEdits.rename(id, name, generation, current) }
+                operation { current -> graph.dictionaryEdits.rename(id, name, generation, localName, current) }
             }
         }
         dialog = shown

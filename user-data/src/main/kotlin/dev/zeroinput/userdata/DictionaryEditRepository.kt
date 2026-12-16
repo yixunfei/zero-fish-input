@@ -25,36 +25,41 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         load().also { ensureCurrent(expected) }
     }
 
-    fun rename(id: String, name: String, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
+    fun rename(
+        id: String, name: String, expected: Long = generation(), displayedName: String? = null,
+        isCurrent: () -> Boolean = { true },
+    ) {
         DictionaryEditLimits.id(id)
         DictionaryEditLimits.text(name, 160)
-        update(expected, isCurrent) { it.copy(names = it.names + (id to name)) }
-    }
-
-    fun save(entry: DictionaryEdit, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
-        update(expected, isCurrent) { current ->
-            val entries = current.entries.filterNot { it.dictionaryId == entry.dictionaryId && it.key == entry.key } + entry
-            require(entries.none { other -> other !== entry && other.dictionaryId == entry.dictionaryId &&
-                other.replacement != null && entry.replacement != null &&
-                other.replacement.text == entry.replacement.text && other.replacement.reading == entry.replacement.reading
-            }) { "Duplicate dictionary edit" }
-            current.copy(entries = entries)
+        update(expected, isCurrent) {
+            check(it.names[id] == displayedName) { "Dictionary name changed" }
+            it.copy(names = it.names + (id to name))
         }
     }
 
-    fun undo(id: String, key: String, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
-        update(expected, isCurrent) { current ->
-            current.copy(entries = current.entries.filterNot { it.dictionaryId == id && it.key == key })
-        }
-    }
-
-    fun replaceAddition(
-        old: DictionaryEdit, value: DictionaryEdit, expected: Long = generation(), isCurrent: () -> Boolean = { true },
+    /** Null means the form displayed no local edit. Only an addition can change its key. */
+    fun save(
+        entry: DictionaryEdit, expected: Long = generation(), displayed: DictionaryEdit? = null,
+        isCurrent: () -> Boolean = { true },
     ) {
-        require(old.original == null && value.original == null && old.dictionaryId == value.dictionaryId)
+        require(displayed == null || (entry.dictionaryId == displayed.dictionaryId && entry.original == displayed.original))
         update(expected, isCurrent) { current ->
-            current.copy(entries = current.entries.filterNot { it.dictionaryId == old.dictionaryId && it.key == old.key } + value)
+            val retained = if (displayed == null) current.entries else current.without(displayed)
+            // The format rejects duplicate original and replacement keys before encryption.
+            current.copy(entries = retained + entry)
         }
+    }
+
+    fun undo(displayed: DictionaryEdit, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
+        update(expected, isCurrent) { current ->
+            current.copy(entries = current.without(displayed))
+        }
+    }
+
+    private fun DictionaryEdits.without(displayed: DictionaryEdit): List<DictionaryEdit> {
+        val retained = entries - displayed
+        check(retained.size < entries.size) { "Dictionary entry changed" }
+        return retained
     }
 
     fun reset(id: String, isCurrent: () -> Boolean = { true }) {

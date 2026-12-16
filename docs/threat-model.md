@@ -1686,6 +1686,13 @@ and clears before and after loading so older rows cannot be returned under a
 new deletion generation. Failed global deletion blocks access until a
 successful retry.
 
+Two open forms can share a deletion generation. A local edit must still
+match the displayed row, including weight and deletion state, before it
+can be changed or undone. Creating a local edit cannot displace an existing
+one. A rename checks the displayed local name, including its absence when
+the list showed the public title. A conflict leaves the encrypted file
+untouched and the page offers a reload.
+
 A queued selection can outlive a change to a replacement under the same original
 dictionary key. The worker discards the selection if the current display text or
 reading differs. The selection ID stays in memory and must never be logged.

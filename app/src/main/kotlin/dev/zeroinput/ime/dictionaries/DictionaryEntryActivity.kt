@@ -118,7 +118,8 @@ class DictionaryEntryActivity : AppCompatActivity() {
         val onlyChanges = changesOnly
         runTask({ search.search(dictionaryId, text, start, onlyChanges) }) { page ->
             rows.removeAllViews()
-            page.entries.forEach { entry ->
+            page.entries.forEach { row ->
+                val entry = row.entry
                 val word = entry.replacement ?: requireNotNull(entry.original)
                 rows.addView(TextView(this).apply {
                     this.text = getString(if (entry.replacement == null) R.string.dictionary_deleted_entry else R.string.dictionary_entry,
@@ -132,7 +133,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
                     val background = android.util.TypedValue()
                     theme.resolveAttribute(android.R.attr.selectableItemBackground, background, true)
                     setBackgroundResource(background.resourceId)
-                    setOnClickListener { edit(entry) }
+                    setOnClickListener { edit(row) }
                 })
             }
             if (start > 0) rows.addView(button(R.string.dictionary_previous) { offset = (start - DictionaryEntrySearch.PAGE_SIZE).coerceAtLeast(0); refresh() })
@@ -143,8 +144,10 @@ class DictionaryEntryActivity : AppCompatActivity() {
         }
     }
 
-    private fun edit(entry: DictionaryEdit?) {
+    private fun edit(row: DictionaryEntryRow?) {
         if (busy) return
+        val entry = row?.entry
+        val displayed = row?.displayedEdit
         // Bind to the displayed data, not the generation at Save: reset notifications
         // may still be queued on the UI thread when an old form is submitted.
         val expected = editEpoch
@@ -157,14 +160,14 @@ class DictionaryEntryActivity : AppCompatActivity() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(text); addView(reading); addView(weight)
-            if (entry != null) addView(button(R.string.dictionary_undo_entry) {
-                mutate { current -> graph.dictionaryEdits.undo(dictionaryId, entry.key, expected, current) }
+            if (displayed != null) addView(button(R.string.dictionary_undo_entry) {
+                mutate { current -> graph.dictionaryEdits.undo(displayed, expected, current) }
             })
         }
         val editor = MaterialAlertDialogBuilder(this).setTitle(R.string.dictionary_entries)
             .setView(ScrollView(this).apply { addView(form) }).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.save, null)
-        if (entry != null) editor.setNeutralButton(R.string.delete) { _, _ -> confirmDelete(entry, expected) }
+        if (row != null) editor.setNeutralButton(R.string.delete) { _, _ -> confirmDelete(row, expected) }
         dialog = editor.create().also { shown ->
             shown.setOnDismissListener { text.text.clear(); reading.text.clear(); weight.text.clear() }
             shown.setOnShowListener {
@@ -177,24 +180,21 @@ class DictionaryEntryActivity : AppCompatActivity() {
                     }.getOrNull()
                     if (replacement == null) { weight.error = getString(R.string.dictionary_invalid_entry); return@setOnClickListener }
                     val value = DictionaryEdit(dictionaryId, entry?.original, replacement)
-                    mutate { current ->
-                        if (entry != null && entry.original == null && entry.key != value.key) {
-                            graph.dictionaryEdits.replaceAddition(entry, value, expected, current)
-                        } else graph.dictionaryEdits.save(value, expected, current)
-                    }
+                    mutate { current -> graph.dictionaryEdits.save(value, expected, displayed, current) }
                 }
             }
             shown.show()
         }
     }
 
-    private fun confirmDelete(entry: DictionaryEdit, expected: Long) {
+    private fun confirmDelete(row: DictionaryEntryRow, expected: Long) {
+        val entry = row.entry
         dialog = MaterialAlertDialogBuilder(this).setMessage(if (entry.original == null)
             R.string.dictionary_delete_added_confirm else R.string.dictionary_delete_entry_confirm)
             .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.delete) { _, _ ->
                 mutate { current ->
-                    if (entry.original == null) graph.dictionaryEdits.undo(dictionaryId, entry.key, expected, current)
-                    else graph.dictionaryEdits.save(entry.copy(replacement = null), expected, current)
+                    if (entry.original == null) graph.dictionaryEdits.undo(entry, expected, current)
+                    else graph.dictionaryEdits.save(entry.copy(replacement = null), expected, row.displayedEdit, current)
                 }
             }.show().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
