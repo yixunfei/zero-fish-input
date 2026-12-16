@@ -1,7 +1,11 @@
 package dev.zeroinput.ime
 
 import android.app.Activity
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.TextView
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
@@ -13,7 +17,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(RobolectricTestRunner::class)
@@ -59,6 +65,31 @@ class KeyboardPageContinuityTest {
         val symbols = labels(keyboard)
         keyboard.setKeyboardLayout(ChineseKeyboardLayout.FULL)
         assertEquals(symbols, labels(keyboard))
+    }
+
+    @Test fun numericDeleteKeepsRepeatingAcrossLayoutRefreshAndStopsOnRestart() = withKeyboard { keyboard ->
+        keyboard.showNumbers()
+        var deletes = 0
+        keyboard.onAction = { if (it == KeyboardAction.Backspace) deletes++ }
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 5f, 5f, 0)
+        try {
+            key(keyboard, UiR.string.key_backspace).dispatchTouchEvent(down)
+            val main = shadowOf(Looper.getMainLooper())
+            main.idleFor(ViewConfiguration.getLongPressTimeout().toLong(), TimeUnit.MILLISECONDS)
+            assertTrue(deletes > 0)
+            val beforeRefresh = deletes
+            keyboard.setKeyboardLayout(ChineseKeyboardLayout.NINE_KEY)
+            main.idleFor(200, TimeUnit.MILLISECONDS)
+            assertTrue(deletes > beforeRefresh)
+            val beforeRestart = deletes
+            keyboard.startEditor(EditorInputOptions(), restarting = true)
+            main.idleFor(200, TimeUnit.MILLISECONDS)
+            assertEquals(beforeRestart, deletes)
+        } finally {
+            down.recycle()
+            keyboard.cancelPendingGestures()
+        }
     }
 
     private fun labels(view: View) = descendants(view).filterIsInstance<TextView>().map { it.text.toString() }

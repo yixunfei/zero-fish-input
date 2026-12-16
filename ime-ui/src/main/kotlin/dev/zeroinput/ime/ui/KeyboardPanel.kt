@@ -352,15 +352,14 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         if (keyboardLayout == value) return
         keyboardLayout = value
         resetCase()
-        // Engine readiness may change the letter layout during a numeric/symbol
-        // entry. Apply that layout without navigating away from the chosen page.
-        render()
+        // Rebinding an unchanged page would cancel held keys and symbol swipes.
+        if (page == KeyboardPage.LETTERS) render()
     }
 
     fun setDoublePinyinScheme(value: DoublePinyinScheme) {
         if (doublePinyinScheme == value) return
         doublePinyinScheme = value
-        render()
+        if (page == KeyboardPage.LETTERS) render()
     }
 
     val canNavigateBack: Boolean get() = page == KeyboardPage.SYMBOLS || page == KeyboardPage.MORE_SYMBOLS ||

@@ -45,12 +45,14 @@ internal object KeyboardLayouts {
     fun symbols(context: android.content.Context, page: Int): List<List<KeySpec>> {
         val entry = SymbolPages.entries[page]
         val values = entry.symbols.map(::symbolKey)
+        val upperRows = values.take(20)
+        val firstRowSize = (upperRows.size + 1) / 2
         val group = context.getString(SymbolPages.groups[entry.group].label)
         val groupLabel = if (entry.count == 1) group
             else context.getString(R.string.symbol_page, group, entry.number, entry.count)
         return listOf(
-            values.take(10),
-            values.drop(10).take(10),
+            upperRows.take(firstRowSize),
+            upperRows.drop(firstRowSize),
             listOf(
                 KeySpec("‹", context.getString(R.string.key_previous_symbols), KeyboardAction.ShowPreviousSymbols,
                     1f, KeyStyle.MODIFIER),

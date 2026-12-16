@@ -154,7 +154,8 @@ restart may retain the numeric/symbol page only while the ordinary keyboard is
 open and EditorInputOptions are unchanged. This retains no editor content,
 composition, shift state, authorization or connection: ZeroInputService still
 retires the old session and creates a new token and connection binding. Engine
-letter-layout refreshes do not navigate away from numeric/symbol pages.
+letter-layout refreshes leave numeric and symbol keys bound so held keys and
+swipes continue. An editor restart always cancels those gestures.
 
 ADR 0032 adds a separate foreground tool-task Activity. ai-api owns immutable
 tool definitions, requests/results and provider/executor ports. AiToolRun owns
@@ -1618,8 +1619,10 @@ Explicit candidate selection records usage by default. Space follows the highlig
 
 ## Input interaction repairs (2026-10-30)
 
-The UI owns eight bounded offline symbol pages with explicit page navigation and
-horizontal swipe cancellation. Shift in the Chinese full keyboard renders and
+The UI splits 13 offline symbol groups into pages of up to 27 symbols with
+explicit page navigation and horizontal swipe cancellation. In the four-row
+layout, short pages spread symbols across the first two rows in reading order
+so both rows accept touch. Shift in the Chinese full keyboard renders and
 commits half-width punctuation through the literal command; unshifted punctuation
 retains the engine route. The first toolbar control reuses explicit private
 selection import, including its existing session, sensitivity and authentication

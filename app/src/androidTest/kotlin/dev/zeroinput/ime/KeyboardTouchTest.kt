@@ -9,6 +9,7 @@ import androidx.core.view.children
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseKeyboardLayout
+import dev.zeroinput.engine.api.DoublePinyinScheme
 import dev.zeroinput.engine.api.GlideLayout
 import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.ui.KeyboardAction
@@ -167,6 +168,46 @@ class KeyboardTouchTest {
         assertEquals(0, changes)
         swipe(0)
         assertEquals(1, changes)
+    }
+
+    @Test fun numericPressSurvivesLetterLayoutRefreshButNotEditorRestart() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        panel.showNumbers()
+        measure(panel)
+        val point = listOf(0 to panel.width / 8f)
+        val y = panel.getChildAt(0).height / 2f
+        pointers(panel, MotionEvent.ACTION_DOWN, point, y)
+        panel.setKeyboardLayout(ChineseKeyboardLayout.NINE_KEY)
+        pointers(panel, MotionEvent.ACTION_UP, point, y)
+        assertEquals(listOf(KeyboardAction.LiteralText("1")), actions)
+
+        pointers(panel, MotionEvent.ACTION_DOWN, point, y)
+        panel.startEditor(EditorInputOptions(), restarting = true)
+        pointers(panel, MotionEvent.ACTION_UP, point, y)
+        assertEquals(1, actions.size)
+        panel.showLetters()
+        assertEquals("2 ABC", (panel.getChildAt(0) as ViewGroup).getChildAt(1).contentDescription)
+    }
+
+    @Test fun symbolSwipeSurvivesDoublePinyinRefreshWithoutTyping() = onMain {
+        val panel = panel(ChineseKeyboardLayout.FULL)
+        panel.key(imeUiR.string.key_symbols).performClick()
+        measure(panel)
+        var changes = 0
+        var actions = 0
+        panel.onPageChanged = { changes++ }
+        panel.onAction = { actions++ }
+        val y = panel.getChildAt(0).height / 2f
+        pointers(panel, MotionEvent.ACTION_DOWN, listOf(0 to panel.width * 0.8f), y)
+        pointers(panel, MotionEvent.ACTION_MOVE, listOf(0 to panel.width * 0.5f), y)
+        panel.setDoublePinyinScheme(DoublePinyinScheme.MICROSOFT)
+        pointers(panel, MotionEvent.ACTION_UP, listOf(0 to panel.width * 0.2f), y)
+        assertEquals(1, changes)
+        assertEquals(0, actions)
+        panel.showLetters()
+        assertNotNull(panel.key(imeUiR.string.key_semicolon))
     }
 
     @Test fun editorRestartDropsBothPendingAndActiveSymbolSwipes() = onMain {

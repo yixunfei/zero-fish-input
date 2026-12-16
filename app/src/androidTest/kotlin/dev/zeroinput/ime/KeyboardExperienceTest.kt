@@ -121,15 +121,25 @@ class KeyboardExperienceTest {
         assertNotNull(key(panel, panel.context.getString(UiR.string.key_enter)))
         click(panel, UiR.string.key_symbols)
         measure(panel)
-        var deleted = false
-        panel.onKeyboardAction = { if (it == KeyboardAction.Backspace) deleted = true }
-        repeat(8) {
+        val keyboard = views(panel).filterIsInstance<KeyboardPanel>().single()
+        val pages = mutableSetOf<String>()
+        fun pageLabel() = (key(keyboard, panel.context.getString(UiR.string.symbol_groups)) as TextView).text.toString()
+        val first = pageLabel()
+        var deletes = 0
+        panel.onKeyboardAction = { if (it == KeyboardAction.Backspace) deletes++ }
+        do {
+            assertTrue(pages.add(pageLabel()))
+            for (index in 0 until keyboard.childCount) {
+                val row = keyboard.getChildAt(index) as ViewGroup
+                assertTrue("Every row needs touch targets", row.childCount > 0)
+                assertEquals(keyboard.width, row.getChildAt(row.childCount - 1).right)
+            }
+            click(panel, UiR.string.key_backspace)
+            assertEquals(pages.size, deletes)
             click(panel, UiR.string.key_more_symbols)
             measure(panel)
-            deleted = false
-            click(panel, UiR.string.key_backspace)
-            assertTrue(deleted)
-        }
+        } while (pageLabel() != first)
+        assertTrue(pages.size >= 13)
     }
 
     @Test fun shiftedChinesePunctuationIsLiteralAndPrivateCopyIsInTheFirstToolbarPosition() = onMain {
