@@ -6,6 +6,8 @@ later edits. It skips learning from the incomplete transition and does not
 inspect surrounding text to fill the gap.
 If the editor restarts input during an edit, the keyboard drops the old
 learning request and stops any remaining steps of that key press.
+If clearing a previous composition starts a new session, the old cleanup
+leaves the new input and candidates intact.
 Shape lookup checks the selected result and editor binding before writing
 and before closing the panel. A callback during the write cannot submit a
 second result or dismiss a newly opened query.

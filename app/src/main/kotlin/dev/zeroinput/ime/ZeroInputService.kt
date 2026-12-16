@@ -149,6 +149,7 @@ class ZeroInputService : InputMethodService() {
     private var localPanelTask: Future<*>? = null
     @Volatile
     private var sessionSequence = 0L
+    private var destroying = false
     /** Monotonic UI interaction counter used to invalidate pending pastes. */
     private var interactionSequence = 0L
     private val sentenceCase = dev.zeroinput.ime.input.EditorSentenceCase()
@@ -511,36 +512,37 @@ class ZeroInputService : InputMethodService() {
         updateNavigationBarAppearance()
     }
 
+    private fun initialLanguageForEditor(info: EditorInfo, subtype: InputMethodSubtype?): InputLanguage {
+        // Writing settings for a temporary authentication editor would revoke the pending operation.
+        if (editorPrivacy.evaluate(info, configuredPrivacy).isSensitive) return graph.settings.lastLanguage
+        val language = languageForSubtype(subtype) ?: return graph.settings.lastLanguage
+        if (language != graph.settings.lastLanguage) {
+            // Android can omit the subtype callback. Persist its choice and retire the previous pack.
+            graph.settings.selectBuiltInLanguage(language)
+            refreshConfiguredSettings()
+        }
+        return language
+    }
+
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         val preserveKeyboardPage = restarting && activeSession != null && activeSession?.packageName == attribute.packageName
-        endInputSession(reset = false)
+        if (destroying || !endInputSession(reset = false)) return
         clipboardCopy.editorStarted(pasteEditorIdentity(attribute))
         val token = ++sessionSequence
         val connectionBinding = SessionConnectionBinding(currentInputConnection)
         val currentSubtype = getSystemService(InputMethodManager::class.java)?.currentInputMethodSubtype
-        // System authentication can bind a text password, a numeric PIN and an empty editor
-        // in succession. A settings write on any of them would revoke the pending operation.
-        val subtypeLanguage = if (editorPrivacy.evaluate(attribute, configuredPrivacy).isSensitive) null
-            else languageForSubtype(currentSubtype)
-        val initialLanguage = subtypeLanguage ?: graph.settings.lastLanguage
-        if (subtypeLanguage != null && subtypeLanguage != graph.settings.lastLanguage) {
-            // Android can deliver the subtype callback before this lifecycle
-            // method, or omit it while restoring an IME. Persist the system's
-            // choice so later key/settings callbacks cannot switch the session
-            // back to the previous language. A pack selected for the old
-            // language is no longer valid in that case.
-            graph.settings.selectBuiltInLanguage(subtypeLanguage)
-            refreshConfiguredSettings()
-        }
+        val initialLanguage = initialLanguageForEditor(attribute, currentSubtype)
         val initialPackKey = graph.settings.lastLanguagePackKey
         sessionChineseOptions = configuredChineseOptions
-        val discardPredictions = {
+        val discardPredictions = discard@{
+            if (activeSession?.token != token) return@discard
             glideInput?.invalidate()
             modelRanking.invalidate()
         }
         val editor = AndroidEditorConnection(attribute.initialSelStart, attribute.initialSelEnd,
-            onCommitted = { committed ->
+            onCommitted = committed@{ committed ->
+                if (activeSession?.token != token) return@committed
                 modelRanking.committed(committed)
                 if (committed != null && activeSession?.controller?.state?.privacy?.isSensitive != true) {
                     inputView?.announceCommittedText(committed)
@@ -560,7 +562,8 @@ class ZeroInputService : InputMethodService() {
             // replace this in-memory engine when the worker is ready.
             engineProvider = graph::createImmediateEngine,
             personalization = graph.personalization,
-            onStateChanged = { state ->
+            onStateChanged = render@{ state ->
+                if (activeSession?.token != token) return@render
                 // Clearing the preedit or moving the cursor can finish a word outside key dispatch.
                 // Wait for the controller to finish publishing before attempting an engine change.
                 val composing = state.snapshot.isComposing
@@ -685,7 +688,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onFinishInput() {
-        endInputSession(reset = true)
+        if (!endInputSession(reset = true)) return
         inputView?.let(::renderLocalPanels)
         super.onFinishInput()
     }
@@ -730,12 +733,12 @@ class ZeroInputService : InputMethodService() {
         // A client can disappear without a new editor starting immediately.
         // Invalidate the session here as well so pending authentication can
         // never target a connection that is no longer owned by that client.
-        endInputSession(reset = false)
-        inputView?.let(::renderLocalPanels)
+        if (endInputSession(reset = false)) inputView?.let(::renderLocalPanels)
         super.onUnbindInput()
     }
 
     override fun onDestroy() {
+        destroying = true
         cancelLocalDictation()
         localModelObserver?.close()
         localModelObserver = null
@@ -2272,7 +2275,8 @@ class ZeroInputService : InputMethodService() {
         startActivity(Intent(this, activityClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    private fun endInputSession(reset: Boolean) {
+    private fun endInputSession(reset: Boolean): Boolean {
+        val ending = activeSession
         hardwareKeys.cancel()
         cancelLocalDictation()
         hardwareEngineDemand = false
@@ -2295,10 +2299,13 @@ class ZeroInputService : InputMethodService() {
         invalidatePendingPersonalization()
         editorWarmup.cancel()
         clearLocalPanelCaches()
-        activeSession?.let { session ->
+        if (activeSession !== ending) return false
+        ending?.let { session ->
             if (reset) session.controller.reset()
             session.controller.close()
         }
+        // Clearing a composing span can synchronously start input, even on the same connection.
+        if (activeSession !== ending) return false
         activeSession = null
         controller = null
         editorConnection = null
@@ -2309,6 +2316,7 @@ class ZeroInputService : InputMethodService() {
         languagePackReloadPending = false
         cancelSecureClipboardRequest()
         invalidateAiRequest()
+        return activeSession == null
     }
 
     private fun clearLocalPanelCaches() {

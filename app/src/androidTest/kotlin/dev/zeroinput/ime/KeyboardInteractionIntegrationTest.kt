@@ -169,6 +169,59 @@ class KeyboardInteractionIntegrationTest {
             }
         }
 
+    @Test fun restartDuringOldSessionCloseKeepsTheNewCompositionOnAReusedConnection() =
+        checkRestartDuringCleanup(finish = false)
+
+    @Test fun restartDuringFinishKeepsTheNewEditorAndItsComposition() =
+        checkRestartDuringCleanup(finish = true)
+
+    @Suppress("DEPRECATION")
+    private fun checkRestartDuringCleanup(finish: Boolean) = withEditor(ordinary = true) {
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            var restarted = false
+            var preedit = ""
+            var finishes = 0
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    preedit = text.toString()
+                    if (preedit.isEmpty() && !restarted) {
+                        restarted = true
+                        val next = if (finish) InputConnectionWrapper(this, false) else this
+                        ime.restartInput(next, info)
+                        panel.onKeyboardAction(KeyboardAction.Text("q"))
+                    }
+                    return true
+                }
+                override fun finishComposingText(): Boolean {
+                    if (restarted) finishes++
+                    return true
+                }
+            }
+            try {
+                ime.restartInput(editor, info)
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                assertTrue(preedit == "n")
+                if (finish) service.onFinishInput() else ime.restartInput(editor, info)
+                assertTrue(restarted && preedit == "q")
+                assertTrue("The closed controller cleared the new candidate strip", views(panel)
+                    .filterIsInstance<TextView>().any {
+                        it.javaClass.simpleName == "CompositionEditorView" && it.text.toString() == "q"
+                    })
+                panel.onKeyboardAction(KeyboardAction.Text("u"))
+                assertTrue("The previous cleanup displaced the new composition", preedit == "qu")
+                assertEquals(0, finishes)
+            } finally {
+                ime.restartInput(original, info)
+            }
+        }
+    }
+
     @Test fun systemLanguageSwitchHonorsPrivacyBeforeQueuedSettingsRefresh() =
         checkPrivacyTransition { _, switchSubtype -> switchSubtype() }
 

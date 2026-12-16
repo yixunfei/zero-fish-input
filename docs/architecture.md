@@ -85,6 +85,10 @@ compound key or record learning.
 After close, only an explicit start can open the controller again. The Android
 adapter independently checks its edit revision between composing calls, even
 when the editor reuses the same connection.
+The IME service captures the session being closed before clearing its preedit.
+If that call starts a new session, the interrupted lifecycle callback leaves
+the new binding intact. Editor notifications and candidate rendering check
+their originating session token, including the empty snapshot sent on close.
 
 Rejected engine commits are owned by one bounded, session-local PendingEngineCommit.
 It retains the immutable EngineUpdate and the prior visible composition while the
