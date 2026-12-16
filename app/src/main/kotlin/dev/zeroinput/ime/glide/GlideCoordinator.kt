@@ -6,13 +6,23 @@ import dev.zeroinput.engine.api.GlideLayout
 import dev.zeroinput.engine.api.GlideRequest
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.ui.GlideLetterCase
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 
 internal data class GlideSessionIdentity(val session: Long, val interaction: Long, val layout: GlideLayout)
-internal data class GlideSelection(val candidate: GlideCandidate, val letterCase: GlideLetterCase)
+
+private fun GlideCandidate.withEnglishCase(case: GlideLetterCase): GlideCandidate {
+    val spelling = when (case) {
+        GlideLetterCase.LOWER -> inputCode
+        GlideLetterCase.INITIAL_CAPITAL -> inputCode.replaceFirstChar(Char::uppercaseChar)
+        GlideLetterCase.UPPER -> inputCode.uppercase(Locale.ROOT)
+    }
+    return if (inputCode == spelling && displayText == spelling) this
+    else copy(inputCode = spelling, displayText = spelling)
+}
 
 /** Main-thread owner. Background work only sees immutable public geometry and a cancellation ticket. */
 internal class GlideCoordinator(
@@ -29,7 +39,6 @@ internal class GlideCoordinator(
     private var selectedIdentity: GlideSessionIdentity? = null
     private var selectedGeneration = -1L
     private var choices = emptyList<GlideCandidate>()
-    private var letterCase = GlideLetterCase.LOWER
     private val deliveryLock = Any()
     private var delivery: Runnable? = null
     @Volatile private var closed = false
@@ -47,7 +56,6 @@ internal class GlideCoordinator(
         invalidate()
         val identity = currentIdentity() ?: return
         if (closed || identity.layout != request.layout) return
-        letterCase = case
         val ticket = generation.get()
         try {
             task = worker.submit {
@@ -55,7 +63,10 @@ internal class GlideCoordinator(
                 if (cancelled()) return@submit
                 val result = runCatching {
                     val backend = decoder ?: createDecoder().also { decoder = it }
-                    if (cancelled()) emptyList() else backend.decode(request, cancelled)
+                    if (cancelled()) return@submit
+                    val matches = backend.decode(request, cancelled).take(request.maxCandidates)
+                    if (request.layout == GlideLayout.ENGLISH_QWERTY) matches.map { it.withEnglishCase(case) }
+                    else matches
                 }
                 if (result.isFailure) {
                     runCatching { decoder?.close() }
@@ -77,7 +88,7 @@ internal class GlideCoordinator(
                 delivery = null
             }
             if (closed || generation.get() != ticket || currentIdentity() != identity) return@Runnable
-            choices = result.getOrDefault(emptyList()).take(16)
+            choices = result.getOrDefault(emptyList())
             selectedIdentity = identity
             selectedGeneration = ticket
             deliver(choices, result.isFailure)
@@ -90,12 +101,11 @@ internal class GlideCoordinator(
         }
     }
 
-    fun consume(candidate: GlideCandidate): GlideSelection? {
+    fun consume(candidate: GlideCandidate): String? {
         if (closed || selectedGeneration != generation.get() || selectedIdentity == null ||
             selectedIdentity != currentIdentity() || candidate !in choices) return null
-        val selection = GlideSelection(candidate, letterCase)
         invalidate()
-        return selection
+        return candidate.inputCode
     }
 
     fun invalidate() {

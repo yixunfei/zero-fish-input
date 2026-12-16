@@ -317,7 +317,10 @@ or unavailable glide layout retires the row and any pending button clicks.
 Loss of window focus, Android input cancellation and view detachment also
 cancel decoding and queued code replay. The replay can outlive its row after
 a tap, so the view signals interruption even when no choices are visible.
-Chinese readings append through normal conversion; English choices finish a word.
+Chinese choices keep their reading hints and append only the input code through
+normal conversion. For English, the worker applies the stroke's Shift or Caps
+Lock state to each suggested word. The candidate label, accessibility description
+and replay use that same spelling. Choosing a word finishes it with a space.
 Public lookup never queries editor context or personal data. See [ADR 0017](adr/0017-glide-placement-and-rgi-emoji.md).
 
 `ime-ui/KeyboardLayoutHost` owns a single surface containing all panels, placement

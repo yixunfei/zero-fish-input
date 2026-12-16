@@ -38,7 +38,7 @@ class GlideCoordinatorTest {
     }
 
     private val candidate = GlideCandidate("hello", "hello", 0.9f)
-    private fun request() = GlideRequest(GlideLayout.ENGLISH_QWERTY,
+    private fun request(layout: GlideLayout = GlideLayout.ENGLISH_QWERTY) = GlideRequest(layout,
         listOf(GlidePoint(0.1f, 0.1f, 0), GlidePoint(0.9f, 0.1f, 100)),
         listOf(GlideKey('h', 0f, 0f, 0.2f, 0.3f), GlideKey('o', 0.8f, 0f, 1f, 0.3f)))
 
@@ -83,13 +83,36 @@ class GlideCoordinatorTest {
         }
     }
 
-    @Test fun validChoiceIsConsumedOnceAndRetainsLetterCase() {
-        Harness(GlideDecoder { _, _ -> listOf(candidate) }).use { test ->
-            test.coordinator.request(request(), GlideLetterCase.INITIAL_CAPITAL)
+    @Test fun englishChoicesShowTheExactSpellingAvailableForOneReplay() {
+        val contraction = GlideCandidate("can't", "can't", 0.8f)
+        val spellings = mapOf(
+            GlideLetterCase.LOWER to listOf("hello", "can't"),
+            GlideLetterCase.INITIAL_CAPITAL to listOf("Hello", "Can't"),
+            GlideLetterCase.UPPER to listOf("HELLO", "CAN'T"),
+        )
+        for ((case, expected) in spellings) {
+            Harness(GlideDecoder { _, _ -> listOf(candidate, contraction) }).use { test ->
+                test.coordinator.request(request(), case)
+                test.complete()
+                assertEquals(expected, test.results.map { it.displayText })
+                assertEquals(listOf(candidate.score, contraction.score), test.results.map { it.score })
+                if (case != GlideLetterCase.LOWER) assertNull(test.coordinator.consume(contraction))
+                val choice = test.results.last()
+                assertEquals(choice.displayText, test.coordinator.consume(choice))
+                assertNull(test.coordinator.consume(choice))
+            }
+        }
+    }
+
+    @Test fun pinyinKeepsItsReadingHintAndReplaysOnlyTheCode() {
+        val pinyin = GlideCandidate("nihao", "ni hao", 0.9f)
+        Harness(GlideDecoder { _, _ -> listOf(pinyin) }).use { test ->
+            val layout = GlideLayout.PINYIN_QWERTY
+            test.identity = GlideSessionIdentity(1, 1, layout)
+            test.coordinator.request(request(layout), GlideLetterCase.UPPER)
             test.complete()
-            assertEquals(listOf(candidate), test.results)
-            assertEquals(GlideSelection(candidate, GlideLetterCase.INITIAL_CAPITAL), test.coordinator.consume(candidate))
-            assertNull(test.coordinator.consume(candidate))
+            assertEquals(listOf(pinyin), test.results)
+            assertEquals(pinyin.inputCode, test.coordinator.consume(pinyin))
         }
     }
 

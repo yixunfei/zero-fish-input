@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.*
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.*
+import dev.zeroinput.ime.ui.R as UiR
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +25,27 @@ class GlideEndToEndTest {
     @Test fun allFiveGlideLayoutsDecodeAndCommitThroughTheRealEditor() = verifyLayouts(dense = false)
 
     @Test fun denseGlidesStillDecodeAndCommitAfterThePointLimit() = verifyLayouts(dense = true)
+
+    @Test fun shiftAndCapsLockPreviewTheSpellingCommittedByTheChosenGlide() =
+        withLayouts(listOf(GlideLayout.ENGLISH_QWERTY)) { activity, _ ->
+            fun shiftKey() = visibleText().single { it.contentDescription == it.context.getString(UiR.string.key_shift) }
+            fun chooseWord(word: String, prefix: String) {
+                onMain { views(checkNotNull(panel())).filterIsInstance<KeyboardPanel>().single().traceGlide("HELLO") }
+                await { visibleText().any { it.text.toString().equals("hello", ignoreCase = true) } }
+                onMain {
+                    val choice = visibleText().first { it.text.toString().equals("hello", ignoreCase = true) }
+                    assertEquals(word, choice.text.toString())
+                    assertEquals(choice.context.getString(UiR.string.glide_choose, word), choice.contentDescription)
+                    assertEquals(prefix, activity.editor.text.toString())
+                    assertTrue(choice.performClick())
+                }
+                await { activity.editor.text.toString() == "$prefix$word " }
+            }
+            onMain { assertTrue(shiftKey().performClick()) }
+            chooseWord("Hello", "")
+            onMain { assertTrue(shiftKey().performLongClick()) }
+            chooseWord("HELLO", "Hello ")
+        }
 
     @Test fun pendingInputCancellationStopsAChosenWord() = checkCancelledChoice { it.cancelPendingInputEvents() }
 

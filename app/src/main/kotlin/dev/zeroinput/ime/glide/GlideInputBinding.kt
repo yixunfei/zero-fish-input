@@ -6,9 +6,7 @@ import android.os.Looper
 import dev.zeroinput.engine.api.GlideCandidate
 import dev.zeroinput.engine.api.GlideLayout
 import dev.zeroinput.ime.core.InputSessionController
-import dev.zeroinput.ime.ui.GlideLetterCase
 import dev.zeroinput.ime.ui.ZeroInputView
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /** Binds public decoding to the current view and revalidates every engine replay slice. */
@@ -47,19 +45,13 @@ internal class GlideInputBinding(
     }
 
     private fun select(source: ZeroInputView, candidate: GlideCandidate) {
-        val selection = coordinator.consume(candidate) ?: return
+        val code = coordinator.consume(candidate) ?: return
         val target = controller() ?: return
         val binding = coordinator.beginInteraction(beforeAction) ?: return
         if (view !== source || controller() !== target) return
         replay?.cancel()
         replay = null
         val ticket = revision.get()
-        val code = when {
-            binding.layout != GlideLayout.ENGLISH_QWERTY -> candidate.inputCode
-            selection.letterCase == GlideLetterCase.UPPER -> candidate.inputCode.uppercase(Locale.ROOT)
-            selection.letterCase == GlideLetterCase.INITIAL_CAPITAL -> candidate.inputCode.replaceFirstChar(Char::uppercaseChar)
-            else -> candidate.inputCode
-        }
         val operation = GlideCodeReplay(code, binding.layout == GlideLayout.ENGLISH_QWERTY,
             isCurrent = { revision.get() == ticket && identity() == binding && controller() === target },
             send = target::handle, post = { handler.post(it) }, remove = { handler.removeCallbacks(it) })
