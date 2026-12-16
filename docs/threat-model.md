@@ -620,6 +620,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   key must not let the engine commit a hidden candidate. The controller preserves
   fixed segments and the unfinished reading without learning them. A rejected
   replacement leaves the composition editable. An uncertain result blocks replay.
+  A failed Chinese page query or a revision revoked during ranking also leaves
+  filtering unverified. The controller discards cached personal pages so an
+  unresolved follow-up query cannot restore stale rows.
 - Default-off typo rules and related-reading enumeration use only public Rime
   resources. Temporary alternate input belongs to an isolated session and is
   cleared on reset/close. No coordinates, key history, model context, private

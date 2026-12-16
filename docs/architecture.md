@@ -145,7 +145,10 @@ page. When filtering leaves no candidates, Space and punctuation first commit
 the raw input or, after a segment selection, the visible preedit with its fixed
 characters. This step does not learn a conversion. Only an accepted edit allows
 the following space or punctuation through. Enter keeps the full raw reading.
-Pending queries retain resolved pages only within the same input and revision.
+Pending queries retain resolved pages only within the same input and revision
+while the filters remain verified. A failed Chinese page lookup, missing
+filter metadata or revocation during ranking discards the cached personal
+pages. The next lookup starts at the first page even if its revision is unchanged.
 Native LinkageError inside
 an engine operation enters controlled editor fallback; cancellation, interruption,
 other fatal errors and failures outside the engine call retain their propagation.
@@ -1937,8 +1940,9 @@ retire the engine. An ordinary engine-operation failure retains the controlled
 literal fallback: preserve the last preedit without learning, retire the failed
 engine and process the explicit key. Sensitive sessions take the independent
 editor path before engine dispatch. Language changes share the explicit switch's accepted-commit
-guard. Pending dictionary edits retain composition on Space; fully filtered
-candidates use raw text plus a literal space. Browsing and personalization retain
+guard. When dictionary filters are unverified or hide every candidate, Space
+preserves fixed characters and the unfinished input before a literal space.
+Browsing and personalization retain
 distinct native candidate routes even when their displayed text is identical.
 
 The existing AI transport now uses the already bundled OkHttp implementation

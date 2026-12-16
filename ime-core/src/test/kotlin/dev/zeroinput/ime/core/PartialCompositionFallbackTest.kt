@@ -10,6 +10,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PartialCompositionFallbackTest {
+    @Test fun failedDictionaryQueryNeverCommitsTheHiddenSuffixOverAFixedSegment() {
+        for ((command, suffix) in listOf(InputCommand.Space to " ", InputCommand.Text(",") to ",",
+            InputCommand.LiteralText("。") to "。", InputCommand.PairedText("（", "）") to "（）")) {
+            val editor = Editor()
+            val store = object : PagedPersonalizationStore, PersonalizationStore by Store {
+                override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                    error("Fixture query failed")
+            }
+            InputSessionController(editor, { PartialEngine(false, withChoice = true) }, store).use { input ->
+                input.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
+                    InputLanguage.CHINESE, PrivacyConfiguration())
+                input.handle(command)
+                assertEquals(listOf("你hso", suffix), editor.commits)
+                assertFalse(input.state.snapshot.isComposing)
+            }
+        }
+    }
+
     @Test fun hiddenSuffixChoicesKeepFixedSegmentsForSpaceAndSymbolsButNotEnter() {
         for (page in listOf(
             PersonalSuggestionPage(dictionaryEditsApplied = true, suppressedDictionaryTexts = setOf("手")),

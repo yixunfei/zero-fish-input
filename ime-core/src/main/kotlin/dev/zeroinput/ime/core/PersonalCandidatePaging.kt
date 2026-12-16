@@ -3,7 +3,7 @@ package dev.zeroinput.ime.core
 import dev.zeroinput.engine.api.*
 import java.util.TreeMap
 
-/** A bounded personal page; unresolved worker queries preserve the last visible page. */
+/** Keep resolved pages during a cache miss only while their dictionary filters remain valid. */
 internal class PersonalCandidatePaging {
     private var input = ""
     private var composition = ""
@@ -41,6 +41,13 @@ internal class PersonalCandidatePaging {
         first = page
         pages.clear()
         revision = null
+    }
+
+    private fun unverified(native: EngineSnapshot): EngineSnapshot {
+        // A later cache miss may use the same revision. It must not resurrect these pages.
+        clear()
+        editsPending = true
+        return native.copy(candidates = emptyList(), highlightedIndex = 0)
     }
 
     fun changePage(direction: PageDirection, native: EngineSnapshot): Boolean {
@@ -87,7 +94,12 @@ internal class PersonalCandidatePaging {
         val query = recoverable {
             (store as? PagedPersonalizationStore)?.suggestionPage(input, language, requested, PAGE_SIZE)
                 ?: PersonalSuggestionPage(store.suggestionsFor(input, language, PAGE_SIZE))
-        }.getOrDefault(PersonalSuggestionPage())
+        }.getOrElse {
+            // Only paged Chinese lookups can carry dictionary suppression metadata.
+            if (language == InputLanguage.CHINESE && store is PagedPersonalizationStore) return unverified(native)
+            PersonalSuggestionPage()
+        }
+        if (query.editsUnproven) return unverified(native)
         // Whole-input rows cannot replace a segment the user already selected.
         // Keep the query's dictionary suppression metadata for the native rows.
         val loaded = if (fixedSegment) query.copy(items = emptyList(), hasMore = false) else query
@@ -107,8 +119,6 @@ internal class PersonalCandidatePaging {
         }
         revision = loaded.revision
         editsApplied = loaded.dictionaryEditsApplied
-        editsPending = loaded.editsUnproven
-        if (editsPending) return native.copy(candidates = emptyList(), highlightedIndex = 0)
         if (loaded.ready) {
             val goingBack = requested < offset
             offset = requested
@@ -146,6 +156,10 @@ internal class PersonalCandidatePaging {
         val personalTexts = HashSet<String>()
         val distinctItems = items.filter { !it.id.startsWith("personal:") ||
             it.text !in nativeTexts && personalTexts.add(it.text) }.distinctBy(Candidate::id)
+        // Management can revoke a page during normalization or frequency lookup.
+        if (language == InputLanguage.CHINESE && store is PagedPersonalizationStore && !canSelect(store)) {
+            return unverified(native)
+        }
         val highlightedId = native.candidates.getOrNull(native.highlightedIndex)?.id
         // "Previous" is a personal affordance only while the merged first
         // page has been evicted by deeper browsing (changePage then owns it);

@@ -5,6 +5,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DictionaryCandidatePagingTest {
+    @Test fun queryFailureHidesChineseRowsUntilTheFiltersAreAvailableAgain() {
+        val paging = PersonalCandidatePaging()
+        val store = Store(PersonalSuggestionPage(suppressedDictionaryTexts = setOf("你好"), dictionaryEditsApplied = true))
+        fun publish() = paging.publish(native, store, InputLanguage.CHINESE, true) { it }
+        val before = publish()
+        store.fail = true
+        assertTrue(publish().candidates.isEmpty())
+        assertTrue(paging.editsPending)
+        store.fail = false
+        assertEquals(before, publish())
+        assertFalse(paging.editsPending)
+    }
+
+    @Test fun failedEnglishQueryKeepsPublicCompletionsAvailable() {
+        val paging = PersonalCandidatePaging()
+        val store = Store(PersonalSuggestionPage()).apply { fail = true }
+        val english = EngineSnapshot("hel", "hel", listOf(Candidate("word", "hello")))
+        assertEquals(english, paging.publish(english, store, InputLanguage.ENGLISH, true) { it })
+        assertFalse(paging.editsPending)
+    }
+
+    @Test fun unverifiedFiltersDiscardSavedPagesEvenIfTheNextQueryUsesTheSameRevision() {
+        val paging = PersonalCandidatePaging()
+        val store = Store(PersonalSuggestionPage(listOf(PersonalSuggestion("old", "您好", 8)), hasMore = true))
+        fun publish() = paging.publish(native, store, InputLanguage.CHINESE, true) { it }
+        assertTrue(publish().hasNextPage)
+        store.page = PersonalSuggestionPage(ready = false, editsUnproven = true)
+        assertTrue(publish().candidates.isEmpty())
+        store.page = PersonalSuggestionPage(ready = false, dictionaryEditsApplied = true,
+            suppressedDictionaryTexts = setOf("你好"))
+        val restored = publish()
+        assertEquals(listOf("other"), restored.candidates.map { it.id })
+        assertFalse(restored.hasNextPage)
+    }
+
+    @Test fun revocationDuringNormalizationDiscardsTheEntireMergedPage() {
+        val paging = PersonalCandidatePaging()
+        val store = Store(PersonalSuggestionPage(listOf(PersonalSuggestion("old", "您好", 8))))
+        val revoked = paging.publish(native, store, InputLanguage.CHINESE, true) {
+            store.valid = false
+            it
+        }
+        assertTrue(revoked.candidates.isEmpty())
+        assertTrue(paging.editsPending)
+        assertFalse(paging.hasPersonalPriority)
+        store.valid = true
+        store.page = PersonalSuggestionPage(revision = 1)
+        assertEquals(native, paging.publish(native, store, InputLanguage.CHINESE, true) { it })
+    }
+
     @Test fun pendingAnswersKeepFilteredNativeRowsAndTheLastResolvedPersonalPage() {
         val paging = PersonalCandidatePaging()
         val store = Store(PersonalSuggestionPage(listOf(PersonalSuggestion("replacement", "您好", 100)),
@@ -71,7 +121,14 @@ class DictionaryCandidatePagingTest {
     }
     private class Store(var page: PersonalSuggestionPage) : PagedPersonalizationStore {
         var calls = 0
-        override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int): PersonalSuggestionPage { calls++; return page }
+        var fail = false
+        var valid = true
+        override fun canSelectSuggestion(revision: Long) = valid
+        override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int): PersonalSuggestionPage {
+            calls++
+            check(!fail)
+            return page
+        }
         override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = page.items
         override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) = Unit
         override fun recordUse(id: String, learningAllowed: Boolean) = Unit

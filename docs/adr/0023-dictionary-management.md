@@ -41,10 +41,11 @@ without canonical readings use the bounded spelling matcher; native phrase
 synthesis containing a deleted word inside a different phrase is not removed. Private/learning-disabled sessions use public
 originals and never read the encrypted overlay.
 
-Candidate queries are bounded and asynchronous. Pending edit queries hide native
-candidates until resolution; Space waits without submitting an unfiltered native
-default. When all candidates are deleted, Space commits raw input. Punctuation
-uses the visible candidate or raw input. Native candidate routes retain their IDs.
+Candidate queries are bounded and asynchronous. Verified filters can remain
+active while suggestions load. Unverified filters hide the candidate page.
+When filtering is unverified or removes every choice, Space and punctuation
+preserve fixed characters and the remaining reading before inserting the key.
+Enter commits the original reading. Native candidate routes retain their IDs.
 Runtime/script changes and dictionary publication invalidate prepared caches.
 
 Explicit restore-original clears the dictionary's local name and edits; offline
