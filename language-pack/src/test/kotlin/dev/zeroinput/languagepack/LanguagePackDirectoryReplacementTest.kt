@@ -134,6 +134,43 @@ class LanguagePackDirectoryReplacementTest {
         }
     }
 
+    @Test fun `committed removal awaiting cleanup only blocks reinstalling that version`() = withDirectories { root ->
+        val retained = object : File(root, ".!remove-v1") {
+            override fun delete() = false
+        }.apply { mkdir() }
+        File(retained, "dictionary.txt").writeText("old")
+        val interrupted = File(root, ".!remove-v2").apply { mkdir() }
+        val parent = object : File(root.path) {
+            override fun listFiles() = arrayOf(retained, interrupted)
+        }
+        val blocked = LanguagePackRemoval.recover(parent, { error("Unambiguous stage") }) { it == "v2" }
+        assertEquals(setOf("v1"), blocked)
+        assertTrue(retained.isDirectory)
+        assertFalse(File(root, "v1").exists())
+        assertTrue(File(root, "v2").isDirectory)
+        assertTrue(LanguagePackRemoval.recover(root, { error("Unambiguous stage") }) { false }.isEmpty())
+        assertFalse(retained.exists())
+    }
+
+    @Test fun `an ambiguous removal cannot become a backup after partial cleanup`() = withDirectories { root ->
+        val staged = File(root, ".remove-v1.backup-123").apply { mkdir() }
+        val version = "v1.backup-123"
+        // An existing stage prevents moving the legacy one into an unambiguous location.
+        val conflict = File(root, ".!remove-$version").apply { mkdir() }
+        File(staged, "version").writeText(version)
+        val parent = object : File(root.path) {
+            override fun listFiles() = arrayOf(staged, conflict)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            LanguagePackRemoval.recover(parent, { File(it, "version").readText() }) { false }
+        }
+        assertEquals(version, File(staged, "version").readText())
+        assertTrue(conflict.delete())
+        assertTrue(LanguagePackRemoval.recover(root, { File(it, "version").readText() }) { false }.isEmpty())
+        LanguagePackDirectoryReplacement.recover(root)
+        assertTrue(checkNotNull(root.listFiles()).isEmpty())
+    }
+
     private class SimulatedProcessStop : Error()
 
     private fun withDirectories(test: (File) -> Unit) {

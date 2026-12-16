@@ -1370,6 +1370,10 @@ snapshot and the installer's latest in-memory list. This covers the interval
 between same-version replacement and registry refresh without file access on
 the UI thread. Only the currently displayed removal dialog can submit once.
 The installer verifies the manifest again under its lock before removal.
+Once the enabled-state entry is removed, a leftover uninstall directory
+stays outside discovery. A failed cleanup blocks reinstalling that ID and
+version until a later scan can finish deleting it. The registry can retire
+the removed engine and continue serving other versions in the meantime.
 
 AI storage errors have a distinct user-visible classification; failed mutations
 do not claim history loading failed. All stream failures show the result pane.

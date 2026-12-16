@@ -87,24 +87,25 @@ class LanguagePackInstaller(
         val enabled = readEnabledState()
         return installedParents()
             .flatMap { idDirectory ->
-                idDirectory.packEntries().filter { it.isDirectory }.mapNotNull { versionDirectory ->
+                idDirectory.packEntries().filter { it.isDirectory && IDENTIFIER.matches(it.name) }.mapNotNull { versionDirectory ->
                     readInstalled(versionDirectory, enabled)
                 }
             }
             .sortedWith(compareBy({ it.manifest.displayName }, { it.manifest.id }, { it.manifest.version }))
     }
 
-    /** Keys whose current directories must stay in place until a later cleanup succeeds. */
+    /** Keys that cannot be installed or removed until a later cleanup succeeds. */
     private fun recoverInterruptedInstallations(): Set<String> = buildSet {
         stagingRoot.listFiles().orEmpty().filter {
             it.name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}--?[0-9]+"))
         }.forEach { it.deleteRecursively() }
         installedParents().forEach { parent ->
-            LanguagePackRemoval.recover(parent, { staged ->
+            val pendingCleanup = LanguagePackRemoval.recover(parent, { staged ->
                 File(staged, MANIFEST_PATH).inputStream().use {
                     LanguagePackParser.parse(LanguagePackManifestReader.read(it, MAX_MANIFEST_BYTES.toInt())).version
                 }
             }) { version -> key(parent.name, version) in removalState() }
+            pendingCleanup.forEach { version -> add(key(parent.name, version)) }
             LanguagePackDirectoryReplacement.recover(parent).forEach { version -> add(key(parent.name, version)) }
         }
     }

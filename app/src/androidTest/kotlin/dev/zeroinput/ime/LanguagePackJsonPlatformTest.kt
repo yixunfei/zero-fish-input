@@ -386,6 +386,46 @@ class LanguagePackJsonPlatformTest {
         } finally { engine.close() }
     }
 
+    @Test fun failedRemovalCleanupRetiresTheEngineAndKeepsOtherVersionsUsable() = withInstaller { installer ->
+        val removed = install(installer, manifest())
+        val other = install(installer, manifest().replace("\"version\":\"1\"", "\"version\":\"2\""))
+        val parent = checkNotNull(removed.directory.parentFile)
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            val originalRevision = registry.revision(removed.key)
+            val otherRevision = registry.revision(other.key)
+            assertTrue(originalRevision > 0 && otherRevision > 0)
+            // The rename succeeds, but the files inside the moved directory cannot be deleted.
+            check(removed.directory.setWritable(false, false))
+            try {
+                assertTrue(installer.remove(removed))
+                assertFalse(removed.directory.exists())
+                assertEquals(listOf(other), registry.refresh())
+                assertFalse(registry.contains(removed.key))
+                assertTrue(registry.create(removed.key) == null)
+                assertEquals(otherRevision, registry.revision(other.key))
+                assertThrows(IllegalStateException::class.java) { install(installer, manifest()) }
+                assertTrue(installer.setEnabled(other, false))
+                assertFalse(registry.refresh().single().enabled)
+                assertTrue(installer.setEnabled(other, true))
+                registry.refresh()
+                checkNotNull(registry.create(other.key)).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    "ni".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    assertEquals("你", engine.snapshot.candidates.single().text)
+                }
+            } finally {
+                parent.listFiles().orEmpty().filter(File::isDirectory).forEach { check(it.setWritable(true, true)) }
+            }
+            assertEquals(listOf(other), registry.refresh())
+            val replacement = install(installer, manifest().replace("Fixture", "Replacement"))
+            assertTrue(replacement in registry.refresh())
+            assertTrue(registry.revision(replacement.key) > originalRevision)
+            assertTrue(installer.remove(replacement))
+            assertEquals(listOf(other), registry.refresh())
+        }
+    }
+
     @Test fun failedBackupCleanupCannotResurrectAnUninstalledLanguagePack() = withInstaller { installer ->
         val current = withReadOnlyBackup(installer) { active ->
             val removed = installer.remove(active)

@@ -1589,6 +1589,13 @@ replacement of that exact ID and version until cleanup succeeds. Discovery
 and operations on unrelated versions remain available.
 Imported display names reject controls and directional formatting.
 An incomplete directory listing aborts language-pack recovery and discovery.
+After a committed removal, failure to delete the staged files must not
+keep the old engine registered. Recovery retries cleanup and reserves the
+affected version to prevent a later enablement entry from restoring the
+discarded files. When an old staging name could also identify a replacement
+backup, recovery checks the manifest and moves a confirmed removal to an
+unambiguous name before deleting any files. An unreadable owner or a naming
+conflict stops recovery.
 Cancellation during discovery also prevents publishing new registrations or
 changing the selected pack. Only the previously verified in-memory engines
 remain available until a successful refresh. A completed scan still excludes

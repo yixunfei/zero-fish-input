@@ -18,11 +18,14 @@ internal object LanguagePackRemoval {
             check(staged.renameTo(directory))
             throw failure
         }
-        // Garbage collection is safe to repeat after the state update, even after partial deletion.
-        staged.deleteRecursively()
+        discard(staged)
     }
 
-    fun recover(parent: File, readVersion: (File) -> String, stillRegistered: (String) -> Boolean) {
+    // After the state update, cleanup can be retried without undoing the removal.
+    private fun discard(staged: File): Boolean = recoverable { staged.deleteRecursively() }.getOrDefault(false)
+
+    /** Versions with committed removals that still occupy their staging location. */
+    fun recover(parent: File, readVersion: (File) -> String, stillRegistered: (String) -> Boolean): Set<String> = buildSet {
         parent.packEntries().forEach { staged ->
             val version = stagedName.matchEntire(staged.name)?.groupValues?.get(1) ?: run {
                 val old = previousName.matchEntire(staged.name)?.groupValues?.get(1) ?: return@forEach
@@ -39,9 +42,16 @@ internal object LanguagePackRemoval {
             if (stillRegistered(version)) {
                 val directory = File(parent, version)
                 check(!directory.exists() && staged.renameTo(directory))
-            } else {
-                check(staged.deleteRecursively())
+                return@forEach
             }
+            // A partial deletion could erase the only manifest distinguishing an older
+            // removal from a replacement backup. Disambiguate before deleting any files.
+            val retired = if (LanguagePackDirectoryReplacement.backupVersion(staged.name) != null) {
+                val target = File(parent, PREFIX + version)
+                check(!target.exists() && staged.renameTo(target))
+                target
+            } else staged
+            if (!discard(retired)) add(version)
         }
     }
 }
