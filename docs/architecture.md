@@ -128,9 +128,12 @@ The November 18 review separates personal answer readiness from unproven diction
 edits. DictionaryPersonalizationStore prepares immutable suppression sets on its
 worker; an uncached query can filter native rows without storage or a dictionary
 scan on key dispatch. Only absent/invalidated suppression hides the whole candidate
-page. Space then commits the raw composition and a space without learning, rather
-than dropping the key or selecting an unchecked deleted row. Pending answers retain
-resolved pages only within the same input and revision. Native LinkageError inside
+page. When filtering leaves no candidates, Space and punctuation first commit
+the raw input or, after a segment selection, the visible preedit with its fixed
+characters. This step does not learn a conversion. Only an accepted edit allows
+the following space or punctuation through. Enter keeps the full raw reading.
+Pending queries retain resolved pages only within the same input and revision.
+Native LinkageError inside
 an engine operation enters controlled editor fallback; cancellation, interruption,
 other fatal errors and failures outside the engine call retain their propagation.
 The engine-specific recovery policy also applies to construction, startup,
@@ -247,7 +250,7 @@ An expired choice refreshes the list without committing a replacement. Enter
 still submits the raw reading. A whole-reading expression remains selectable
 after segment selection and replaces the full preedit, including fixed segments.
 While dictionary suppression is unverified the entire page stays hidden,
-including expressions, so Space retains its raw-input fallback.
+including expressions, so Space preserves any fixed segments and the remaining input.
 
 Handwriting is a separate single-character panel. `ime-ui` owns bounded touch
 strokes, `app/handwriting` owns debouncing and editor-generation cancellation,
@@ -1450,8 +1453,9 @@ AI submission receives the current editor privacy policy. The isolated local dra
 captures Chinese layout options and shares preedit validation with the editor
 session, retaining nine-key digits and double-pinyin codes during engine handoff.
 It continues to bypass personalization. Pending dictionary filtering hides unsafe
-native candidates while Space commits raw input. A missing runtime engine exposes
-failure and allows explicit preparation retry within the session.
+native candidates while Space preserves any fixed segments and the remaining input.
+A missing runtime engine exposes failure and allows explicit preparation retry
+within the session.
 
 Language-pack factories share a linear-space prefix candidate index rather than
 allocating a bucket for every shortcut prefix on each session. Public resource

@@ -600,6 +600,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   expression's identity, text and availability just as a tap does. A changed
   or removed expression cannot silently select a different row or commit the
   reading in its place.
+- When dictionary filtering is unverified or removes every choice, a punctuation
+  key must not let the engine commit a hidden candidate. The controller preserves
+  fixed segments and the unfinished reading without learning them. A rejected
+  replacement leaves the composition editable. An uncertain result blocks replay.
 - Default-off typo rules and related-reading enumeration use only public Rime
   resources. Temporary alternate input belongs to an isolated session and is
   cleared on reset/close. No coordinates, key history, model context, private

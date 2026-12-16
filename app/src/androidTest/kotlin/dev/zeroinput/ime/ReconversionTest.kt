@@ -62,21 +62,54 @@ class ReconversionTest {
         assertFalse(controller.state.canReconvert)
     }
 
+    @Test fun punctuationPreservesTheChosenSegmentWhileDictionaryEditsArePending() {
+        var pending = false
+        val store = object : PagedPersonalizationStore, PersonalizationStore by EmptyPersonalization {
+            override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                PersonalSuggestionPage(ready = !pending, dictionaryEditsApplied = pending, editsUnproven = pending)
+        }
+        withNativeReading("nihao", store, KaomojiCandidateSource.Empty) { controller, editor ->
+            controller.handle(InputCommand.SelectSyllable)
+            val first = controller.state.snapshot.candidates.indexOfFirst { it.text == "你" }
+            assertTrue(first >= 0)
+            controller.handle(InputCommand.SelectCandidate(first))
+            assertTrue(controller.state.snapshot.canUndoSelection)
+            pending = true
+            controller.refreshPersonalization()
+            assertTrue(controller.state.snapshot.candidates.isEmpty())
+            controller.handle(InputCommand.Text(","))
+            assertEquals("前缀你hao，后缀", editor.text.toString())
+            assertEquals(7, editor.selectionStart)
+            assertEquals(7, editor.selectionEnd)
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+            assertFalse(controller.state.snapshot.isComposing)
+        }
+    }
+
     private fun withKaomoji(reading: String, check: (InputSessionController, EditText) -> Unit) {
+        val expressions = KaomojiCandidateSource { input, _ ->
+            if (input == reading) listOf(KaomojiSuggestion("public:hello", "(^_^)")) else emptyList()
+        }
+        withNativeReading(reading, EmptyPersonalization, expressions, check)
+    }
+
+    private fun withNativeReading(
+        reading: String,
+        store: PersonalizationStore,
+        expressions: KaomojiCandidateSource,
+        check: (InputSessionController, EditText) -> Unit,
+    ) {
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {
             check(graph.rime.warmUp())
             checkNotNull(graph.rime.createNativeOrNull())
         }.get(60, TimeUnit.SECONDS)
-        val expressions = KaomojiCandidateSource { input, _ ->
-            if (input == reading) listOf(KaomojiSuggestion("public:hello", "(^_^)")) else emptyList()
-        }
         onMain {
             val editor = editor("前缀后缀").apply { setSelection(2) }
             val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
             val connection = checkNotNull(editor.onCreateInputConnection(info))
             val adapter = AndroidEditorConnection(2, 2) { connection }
-            InputSessionController(adapter, { engine }, EmptyPersonalization, kaomojiCandidates = expressions).use { controller ->
+            InputSessionController(adapter, { engine }, store, kaomojiCandidates = expressions).use { controller ->
                 controller.start(info, InputLanguage.CHINESE, PrivacyConfiguration())
                 reading.forEach { controller.handle(InputCommand.Text(it.toString())) }
                 check(controller, editor)

@@ -746,13 +746,12 @@ class InputSessionController(
         // Resolve the displayed choice first, then let the engine format punctuation.
         val reroutedChinese = key is EngineKey.Character && language == InputLanguage.CHINESE &&
             state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() && hasReroutedHighlight()
-        if ((state.modelRanked || personalPaging.editsApplied || reroutedChinese) && key is EngineKey.Character &&
+        if ((state.modelRanked || personalPaging.editsApplied || personalPaging.editsPending || reroutedChinese) &&
+            key is EngineKey.Character &&
             key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } } == true) {
             if (state.snapshot.candidates.isNotEmpty()) {
                 if (!selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning, beforeSymbol = true)) return
-            } else if (state.snapshot.isComposing) {
-                if (!handleEnter(activeEngine, allowLearning = allowLearning)) return
-            }
+            } else if (!flushUnconsumedComposition(activeEngine, state.snapshot)) return
             if (engine !== activeEngine) {
                 if (engine == null) handleEditorFallback(InputCommand.Text(key.text))
                 return

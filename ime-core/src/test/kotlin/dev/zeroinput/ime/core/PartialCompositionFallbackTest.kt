@@ -6,9 +6,54 @@ import dev.zeroinput.engine.api.*
 import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PartialCompositionFallbackTest {
+    @Test fun hiddenSuffixChoicesKeepFixedSegmentsForSpaceAndSymbolsButNotEnter() {
+        for (page in listOf(
+            PersonalSuggestionPage(dictionaryEditsApplied = true, suppressedDictionaryTexts = setOf("手")),
+            PersonalSuggestionPage(ready = false, dictionaryEditsApplied = true, editsUnproven = true),
+            PersonalSuggestionPage(ready = false, editsUnproven = true),
+        )) {
+            for ((command, expected) in listOf(
+                InputCommand.Space to listOf("你hso", " "),
+                InputCommand.Text(",") to listOf("你hso", ","),
+                InputCommand.LiteralText("。") to listOf("你hso", "。"),
+                InputCommand.PairedText("（", "）") to listOf("你hso", "（）"),
+                InputCommand.Enter to listOf("nihso"),
+            )) {
+                val editor = Editor()
+                controller(editor, page = page).use { input ->
+                    assertTrue(input.state.snapshot.candidates.isEmpty())
+                    input.handle(command)
+                    assertEquals(expected, editor.commits)
+                    assertFalse(input.state.snapshot.isComposing)
+                }
+            }
+        }
+    }
+
+    @Test fun failedPartialWriteStopsPunctuationAndOnlyDefiniteRejectionAllowsAnotherAttempt() {
+        for (result in listOf(CommitTextResult.REJECTED, CommitTextResult.UNKNOWN)) {
+            val editor = Editor(result)
+            val pending = PersonalSuggestionPage(ready = false, dictionaryEditsApplied = true, editsUnproven = true)
+            controller(editor, page = pending).use { input ->
+                val before = input.state.snapshot
+                input.handle(InputCommand.Text(","))
+                assertEquals(listOf("你hso"), editor.attempts)
+                if (result == CommitTextResult.REJECTED) {
+                    assertEquals(before, input.state.snapshot)
+                    assertEquals(result, input.state.directCommitFailure)
+                } else assertEquals(result, input.state.commitFailure)
+                editor.result = CommitTextResult.ACCEPTED
+                input.handle(InputCommand.Text(","))
+                val expected = if (result == CommitTextResult.REJECTED) listOf("你hso", ",") else listOf("你hso")
+                assertEquals(expected, editor.commits)
+            }
+        }
+    }
+
     @Test fun externalCursorMoveFinishesPreeditWithoutRewritingOrDeletingEditorText() {
         val editor = Editor()
         val controller = controller(editor)
@@ -79,18 +124,24 @@ class PartialCompositionFallbackTest {
         }
     }
 
-    private fun controller(editor: Editor, fails: Boolean = false) =
-        InputSessionController(editor, { PartialEngine(fails) }, Store).apply {
+    private fun controller(editor: Editor, fails: Boolean = false, page: PersonalSuggestionPage? = null): InputSessionController {
+        val store = if (page == null) Store else object : PagedPersonalizationStore, PersonalizationStore by Store {
+            override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) = page
+        }
+        return InputSessionController(editor, { PartialEngine(fails, page != null) }, store).apply {
             start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT },
                 InputLanguage.CHINESE, PrivacyConfiguration())
         }
+    }
 
-    private class PartialEngine(private val fails: Boolean) : InputEngine {
+    private class PartialEngine(private val fails: Boolean, withChoice: Boolean) : InputEngine {
         override val descriptor = EngineDescriptor("partial", "partial", "1", setOf(InputLanguage.CHINESE))
-        override var snapshot = EngineSnapshot("nihso", "你hso", canUndoSelection = true)
+        override var snapshot = EngineSnapshot("nihso", "你hso",
+            candidates = if (withChoice) listOf(Candidate("suffix", "手")) else emptyList(), canUndoSelection = true)
         override fun start(context: EditorContext) = snapshot
         override fun handle(key: EngineKey): EngineUpdate {
             check(!fails) { "Fixture engine unavailable" }
+            if (snapshot.candidates.isNotEmpty()) return EngineUpdate(reset(), "你手")
             return EngineUpdate(snapshot, consumed = false)
         }
         override fun selectCandidate(index: Int) = EngineUpdate(snapshot, consumed = false)
