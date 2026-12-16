@@ -503,6 +503,9 @@ engine/schema effective-mask contract remain unchanged.
 thread. A press is registered before dispatch so a synchronous change of input
 target can cancel it. `ZeroInputView` signals panel and draft transitions, and
 `ZeroInputService` cancels held keys on editor restart or view replacement.
+The input view also retires held keys when it loses window focus, receives
+Android's pending input cancellation or detaches. These callbacks only end
+existing presses. A fresh press does not require a focusable IME window.
 `StegoWorkspace` tracks which field can receive keyboard input, using no
 target while editing is paused. When this target changes, it cancels held
 keys and keyboard touches through the same view. Rendering another update

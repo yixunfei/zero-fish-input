@@ -63,6 +63,24 @@ class KeyboardInteractionIntegrationTest {
         assertTrue("A stale hint changed the second letter", preedit() == "hi")
     }
 
+    @Test fun interruptedHardwarePressCannotResumeEditingTheSameComposition() = withEnglishEditor { service, _, preedit ->
+        val panel = checkNotNull(panelOrNull())
+        val code = KeyEvent.KEYCODE_H
+        val start = SystemClock.uptimeMillis()
+        val held = KeyEvent(start, start, KeyEvent.ACTION_DOWN, code, 0)
+        assertTrue(service.onKeyDown(code, held))
+        assertTrue(service.onKeyDown(code, KeyEvent.changeTimeRepeat(held, start + 100, 1)))
+        assertTrue(preedit() == "hh")
+        panel.cancelPendingInputEvents()
+        assertTrue(service.onKeyDown(code, KeyEvent.changeTimeRepeat(held, start + 200, 2)))
+        assertTrue(service.onKeyUp(code, KeyEvent.changeAction(held, KeyEvent.ACTION_UP)))
+        assertTrue("A cancelled press continued typing", preedit() == "hh")
+        val fresh = KeyEvent(start + 300, start + 300, KeyEvent.ACTION_DOWN, code, 0)
+        assertTrue(service.onKeyDown(code, fresh))
+        assertTrue(service.onKeyUp(code, KeyEvent.changeAction(fresh, KeyEvent.ACTION_UP)))
+        assertTrue("The next press should edit normally", preedit() == "hhh")
+    }
+
     private fun letterI() = views(checkNotNull(panelOrNull())).filterIsInstance<KeyboardPanel>()
         .single { it.isShown }.let(::views).filterIsInstance<TextView>()
         .single { it.isShown && it.text.toString().equals("i", ignoreCase = true) }

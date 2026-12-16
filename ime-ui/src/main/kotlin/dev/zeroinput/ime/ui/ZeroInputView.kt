@@ -366,7 +366,18 @@ class ZeroInputView @JvmOverloads constructor(
         post { backNavigation.refresh() }
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) onCancelHardwareKeys()
+        super.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        onCancelHardwareKeys()
+    }
+
     override fun onDetachedFromWindow() {
+        onCancelHardwareKeys()
         keyboard.cancelPendingGestures()
         clearGlideCandidates()
         commitFailureNotice.clear()

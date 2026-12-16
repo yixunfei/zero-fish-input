@@ -1,11 +1,15 @@
 package dev.zeroinput.ime
 
+import android.app.Activity
 import android.view.KeyEvent
+import android.view.View
 import dev.zeroinput.ime.HardwareKeyRouter.Release
 import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -14,6 +18,48 @@ import org.robolectric.annotation.Config
 class HardwareKeyRouterTest {
     private val actions = mutableListOf<KeyboardAction>()
     private val router = HardwareKeyRouter { actions.add(it) }
+
+    @Test fun losingWindowFocusRetiresHeldKeysEvenAfterFocusReturns() = checkInterruption { panel ->
+        panel.dispatchWindowFocusChanged(false)
+        panel.dispatchWindowFocusChanged(true)
+    }
+
+    @Test fun cancellingPendingInputRetiresHeldKeys() = checkInterruption { it.cancelPendingInputEvents() }
+
+    @Test fun detachingTheInputViewRetiresHeldKeys() = checkInterruption { panel ->
+        val activity = panel.context as Activity
+        activity.setContentView(View(activity))
+        assertFalse(panel.isAttachedToWindow)
+    }
+
+    private fun checkInterruption(interrupt: (ZeroInputView) -> Unit) {
+        val owner = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = owner.get().apply { setTheme(R.style.Theme_ZeroInput) }
+            val panel = ZeroInputView(activity)
+            activity.setContentView(panel)
+            panel.onCancelHardwareKeys = router::cancel
+            val delete = key()
+            val back = key(KeyEvent.KEYCODE_BACK)
+            assertTrue(down(delete))
+            assertTrue(down(back, panel = true))
+            panel.dispatchWindowFocusChanged(true)
+            assertTrue(down(repeat(delete)))
+            assertEquals(2, actions.size)
+            interrupt(panel)
+            assertTrue(down(repeat(delete)))
+            assertEquals(2, actions.size)
+            assertTrue(router.consumeMultiple(batch(delete), isolated = false))
+            assertEquals(Release.CONSUME, up(back, KeyEvent.FLAG_TRACKING))
+            assertEquals(Release.CONSUME, up(delete))
+            val fresh = key(start = 200)
+            assertTrue(down(fresh))
+            assertTrue(down(repeat(fresh)))
+            assertEquals(4, actions.size)
+            assertEquals(Release.CONSUME, up(fresh))
+            panel.release()
+        } finally { owner.pause().stop().destroy() }
+    }
 
     @Test fun draftBatchesNeitherDispatchNorReplaceAnActivePress() {
         val press = key()
