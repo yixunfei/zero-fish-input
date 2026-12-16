@@ -193,6 +193,8 @@ with touches limited to its visible surface, and adds no overlay permission.
 Cancelled placement gestures discard their previews. A late release cannot
 save a previous layout over the current one.
 Public emoji variants do not grant access to personal favorites/history.
+Reusing an expression cell cancels its pending actions and closes its menus,
+even when the same expression returns at the same position.
 Clearing history invalidates both pending reads and cached recent expressions.
 Saving, deleting or importing custom expressions notifies the keyboard even
 if the manager closes immediately after the write. The notification carries

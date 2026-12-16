@@ -2,7 +2,6 @@ package dev.zeroinput.ime.ui
 
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.TextView
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.withStyledAttributes
 import androidx.core.view.ViewCompat
@@ -21,7 +20,7 @@ internal class EmojiAdapter(
     private var searchPending = false
     var showingRecent = false
         private set
-    private var revision = 0L
+    private var menuAnchor: Holder? = null
     private var popup: PopupMenu? = null
     private var variantPopup: EmojiVariantPopup? = null
     var interactionRevision = 0L
@@ -37,6 +36,7 @@ internal class EmojiAdapter(
 
     fun dismissMenus() {
         interactionRevision++
+        menuAnchor = null
         popup?.dismiss()
         popup = null
         variantPopup?.dismiss()
@@ -67,14 +67,13 @@ internal class EmojiAdapter(
             }
             return
         }
-        revision++
         dismissMenus()
         bound.forEach(::clearBinding)
         val previousSize = values.size
         values = entries.toList()
         favorites = starred.toSet()
         allowPersonal = allowed
-        // Every existing holder must receive the new revision, even for unchanged
+        // Every existing holder must receive a fresh binding, even for unchanged
         // entries. Explicit ranges retain layout positions without a global reset.
         val shared = minOf(previousSize, values.size)
         if (shared > 0) notifyItemRangeChanged(0, shared)
@@ -102,9 +101,10 @@ internal class EmojiAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        retireBinding(holder)
         bound += holder
         val entry = values[position]
-        val boundRevision = revision
+        val binding = holder.bindingRevision
         val view = holder.text
         view.bindExpression(entry)
         view.isEnabled = !searchPending
@@ -115,19 +115,25 @@ internal class EmojiAdapter(
         view.isActivated = entry.value in favorites
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0,
             if (entry.value in favorites) R.drawable.ic_expression_star_small else 0, 0)
-        fun current() = !searchPending && boundRevision == revision &&
+        fun current() = !searchPending && holder.bindingRevision == binding &&
             values.getOrNull(holder.bindingAdapterPosition) == entry
-        view.setOnClickListener { if (current() && reviewInteraction() && current()) onSelected(entry) }
+        fun review() = current() && reviewInteraction() && current()
+        view.setOnClickListener { if (review()) onSelected(entry) }
         view.setOnLongClickListener {
-            if (current() && (allowPersonal || EmojiCatalog.variants(entry).size > 1)) showMenu(view, entry)
+            if (current() && (allowPersonal || EmojiCatalog.variants(entry).size > 1)) showMenu(holder, entry, ::review)
             true
         }
         ViewCompat.replaceAccessibilityAction(view, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
             view.context.getString(R.string.expression_actions)) { _, _ ->
             if (current() && (allowPersonal || EmojiCatalog.variants(entry).size > 1)) {
-                showMenu(view, entry); true
+                showMenu(holder, entry, ::review); true
             } else false
         }
+    }
+
+    override fun onViewDetachedFromWindow(holder: Holder) {
+        if (menuAnchor === holder) dismissMenus()
+        super.onViewDetachedFromWindow(holder)
     }
 
     override fun onViewRecycled(holder: Holder) {
@@ -136,7 +142,14 @@ internal class EmojiAdapter(
         super.onViewRecycled(holder)
     }
 
+    private fun retireBinding(holder: Holder) {
+        // The host can rebind the same entry at the same position while reviewing a tap.
+        holder.bindingRevision++
+        if (menuAnchor === holder) dismissMenus()
+    }
+
     private fun clearBinding(holder: Holder) {
+        retireBinding(holder)
         holder.text.bindExpression(null)
         holder.text.isEnabled = false
         holder.text.isActivated = false
@@ -147,9 +160,11 @@ internal class EmojiAdapter(
         ViewCompat.removeAccessibilityAction(holder.text, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK.id)
     }
 
-    private fun showMenu(view: TextView, entry: EmojiEntry) {
+    private fun showMenu(holder: Holder, entry: EmojiEntry, review: () -> Boolean) {
         dismissMenus()
-        if (!reviewInteraction() || !view.isAttachedToWindow) return
+        val view = holder.text
+        if (!review() || !view.isAttachedToWindow) return
+        menuAnchor = holder
         val request = interactionRevision
         val selected = entry.value in favorites
         popup = PopupMenu(view.context, view).apply {
@@ -159,23 +174,38 @@ internal class EmojiAdapter(
             }
             if (EmojiCatalog.variants(entry).size > 1) menu.add(0, 3, 2, R.string.expression_variants)
             setOnMenuItemClickListener { item ->
-                if (request == interactionRevision && reviewInteraction()) when (item.itemId) {
+                if (request == interactionRevision && review()) when (item.itemId) {
                     1 -> if (allowPersonal) onFavorite(entry, !selected)
                     2 -> if (allowPersonal) entry.customId?.let(onEdit)
-                    3 -> showVariants(view, entry, request)
+                    3 -> showVariants(holder, entry, request, review)
                 }
                 true
             }
-            show()
+            setOnDismissListener {
+                if (popup === it) {
+                    popup = null
+                    if (variantPopup == null) menuAnchor = null
+                }
+            }
         }
+        popup?.show()
     }
 
-    private fun showVariants(view: TextView, entry: EmojiEntry, request: Long) {
+    private fun showVariants(holder: Holder, entry: EmojiEntry, request: Long, review: () -> Boolean) {
         variantPopup?.dismiss()
-        variantPopup = EmojiVariantPopup(view, EmojiCatalog.variants(entry)) { variant ->
-            if (request == interactionRevision && reviewInteraction()) onSelected(variant)
-        }.also { it.show() }
+        menuAnchor = holder
+        variantPopup = EmojiVariantPopup(holder.text, EmojiCatalog.variants(entry), onDismiss = {
+            if (variantPopup === it) {
+                variantPopup = null
+                if (popup == null) menuAnchor = null
+            }
+        }) { variant ->
+            if (request == interactionRevision && review()) onSelected(variant)
+        }
+        variantPopup?.show()
     }
 
-    class Holder(val text: ExpressionCellView) : RecyclerView.ViewHolder(text)
+    class Holder(val text: ExpressionCellView) : RecyclerView.ViewHolder(text) {
+        var bindingRevision = 0L
+    }
 }

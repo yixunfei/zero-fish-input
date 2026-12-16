@@ -162,6 +162,24 @@ class ExpressionPanelTest {
         assertFalse(selected)
     }
 
+    @Test fun samePositionRebindDuringPrivacyReviewCannotSubmitTheOldTap() = onMain {
+        val panel = EmojiPanelView(context(false, 320))
+        var selections = 0
+        panel.onEmojiSelected = { selections++ }
+        measure(panel, 320, 260)
+        val grid = visible(panel).filterIsInstance<RecyclerView>().single()
+        val holder = checkNotNull(grid.findViewHolderForAdapterPosition(0))
+        val other = checkNotNull(grid.findViewHolderForAdapterPosition(1))
+        @Suppress("UNCHECKED_CAST")
+        val adapter = grid.adapter as RecyclerView.Adapter<RecyclerView.ViewHolder>
+        panel.onUserInteraction = { adapter.onBindViewHolder(holder, 0) }
+        assertTrue(holder.itemView.performClick())
+        assertEquals(0, selections)
+        panel.onUserInteraction = { adapter.onBindViewHolder(other, 1) }
+        assertTrue(holder.itemView.performClick())
+        assertEquals(1, selections)
+    }
+
     @Test fun recyclingACellWithinTheSameListRetiresThePreviousPress() = onMain {
         val panel = EmojiPanelView(context(false, 320))
         var selections = 0

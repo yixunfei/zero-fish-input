@@ -1000,8 +1000,11 @@ kaomoji subtags and presentation models. It performs no file I/O. The new
 `ZeroInputService` gates personal reads and selections with the current editor,
 privacy generation and library revision. UI-only interactions reevaluate privacy.
 Retired adapter bindings clear their text. Rebinding an expression or variant
-cell cancels its previous press, even at the same list position. Leaving the
-panel cancels posted clicks throughout the view hierarchy and dismisses menus.
+cell cancels its previous press, even at the same list position. Each grid
+holder tracks its own binding through the host's privacy refresh. Rebinding
+or detaching the menu's anchor closes its actions and variants. Rebinding a
+neighbor leaves the active cell alone. Leaving the panel cancels posted clicks
+throughout the view hierarchy and dismisses menus.
 The panel checks the interaction revision across the host's privacy refresh
 for taps, category swipes, search controls, management and menu actions.
 Resetting the session retires the action even if the next grid looks identical.

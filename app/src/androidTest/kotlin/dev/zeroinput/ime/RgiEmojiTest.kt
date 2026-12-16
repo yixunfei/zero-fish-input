@@ -251,6 +251,86 @@ class RgiEmojiTest {
         assertEquals(toned.value, selected)
     }
 
+    @Test fun rebindDuringLongPressCannotOpenTheOldMenu() = withPanel { panel ->
+        val base = requireNotNull(EmojiCatalog.find("👍"))
+        onMain { click(panel, UiR.string.expression_search) }
+        search(panel, base.value)
+        await { cell(panel, base)?.text?.isEmpty() == true }
+        var reviews = 0
+        onMain {
+            panel.onUserInteraction = { reviews++; rebindCell(panel, base) }
+            assertTrue(requireNotNull(cell(panel, base)).performLongClick())
+            assertEquals(1, reviews)
+            panel.onUserInteraction = {}
+        }
+        instrumentation.waitForIdleSync()
+        val variants = panel.context.getString(UiR.string.expression_variants)
+        assertNull(findAccessible(variants))
+        onMain { assertTrue(requireNotNull(cell(panel, base)).performLongClick()) }
+        awaitAccessible { clickableAccessible(variants) != null }
+    }
+
+    @Test fun reusingTheAnchorClosesItsVariantsAndLeavesTheFreshCellUsable() = withPanel { panel ->
+        val base = requireNotNull(EmojiCatalog.find("👍"))
+        var commits = 0
+        onMain { panel.onEmojiSelected = { commits++ }; click(panel, UiR.string.expression_search) }
+        search(panel, base.value)
+        await { cell(panel, base)?.text?.isEmpty() == true }
+        onMain { assertTrue(requireNotNull(cell(panel, base)).performLongClick()) }
+        val variants = panel.context.getString(UiR.string.expression_variants)
+        awaitAccessible { clickableAccessible(variants) != null }
+        assertTrue(requireNotNull(clickableAccessible(variants)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        val close = panel.context.getString(UiR.string.expression_close_variants)
+        awaitAccessible { findAccessible(close) != null }
+        onMain { rebindCell(panel, base) }
+        awaitAccessible { findAccessible(close) == null && findAccessible(label(panel, base)) != null }
+        onMain {
+            assertEquals(0, commits)
+            assertTrue(requireNotNull(cell(panel, base)).performClick())
+            assertEquals(1, commits)
+        }
+    }
+
+    @Test fun favoriteNeedsTheOriginalCellThroughTheLastPrivacyReview() = withPanel { panel ->
+        val base = requireNotNull(EmojiCatalog.find("👍"))
+        var favorites = 0
+        var reviews = 0
+        onMain {
+            panel.renderPersonal(true, PersonalExpressionsUi(), emptyList())
+            panel.onFavoriteRequested = { _, _ -> favorites++ }
+            click(panel, UiR.string.expression_search)
+        }
+        search(panel, base.value)
+        await { cell(panel, base)?.text?.isEmpty() == true }
+        val favorite = panel.context.getString(UiR.string.expression_favorite)
+        for (replace in listOf(true, false)) {
+            onMain {
+                panel.onUserInteraction = {}
+                assertTrue(requireNotNull(cell(panel, base)).performAccessibilityAction(
+                    AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+                panel.onUserInteraction = {
+                    reviews++
+                    if (replace) rebindCell(panel, base)
+                }
+            }
+            awaitAccessible { clickableAccessible(favorite) != null }
+            assertTrue(requireNotNull(clickableAccessible(favorite)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            awaitAccessible { findAccessible(favorite) == null && findAccessible(label(panel, base)) != null }
+            onMain {
+                assertEquals(if (replace) 1 else 2, reviews)
+                assertEquals(if (replace) 0 else 1, favorites)
+            }
+        }
+    }
+
+    private fun rebindCell(panel: EmojiPanelView, entry: EmojiEntry) {
+        val grid = descendants(panel).filterIsInstance<RecyclerView>().single()
+        val holder = grid.getChildViewHolder(requireNotNull(cell(panel, entry)))
+        @Suppress("UNCHECKED_CAST")
+        val adapter = grid.adapter as RecyclerView.Adapter<RecyclerView.ViewHolder>
+        adapter.onBindViewHolder(holder, holder.bindingAdapterPosition)
+    }
+
     @Test fun sessionResetDuringLongPressCannotReopenTheVariantsMenu() = withPanel { panel ->
         val entry = requireNotNull(EmojiCatalog.find("👍"))
         var interactions = 0

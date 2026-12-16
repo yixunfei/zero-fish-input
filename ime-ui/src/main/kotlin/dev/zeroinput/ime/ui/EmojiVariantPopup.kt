@@ -16,6 +16,7 @@ import com.google.android.material.color.MaterialColors
 internal class EmojiVariantPopup(
     private val anchor: View,
     private val entries: List<EmojiEntry>,
+    onDismiss: (EmojiVariantPopup) -> Unit,
     private val selected: (EmojiEntry) -> Unit,
 ) {
     private val context = anchor.context
@@ -32,6 +33,7 @@ internal class EmojiVariantPopup(
     }
 
     init {
+        popup.setOnDismissListener { onDismiss(this) }
         popup.contentView = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             isSaveEnabled = false

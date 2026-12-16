@@ -740,7 +740,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   pointer's cancelled lift as a cancellation. They leave the original event
   intact so other pointers can finish normally. A category swipe cannot
   resume after a window focus loss or a pending-input cancellation.
-  Recycled expression cells reject earlier presses. Switching panels cancels
+  Recycled expression cells reject earlier presses. A privacy callback may
+  rebind the same expression at the same position. Taps, favorites, edits
+  and variant choices recheck the originating binding when the callback
+  returns. A detached or rebound anchor loses its open menus. Switching panels cancels
   pending clicks and invalidates menu callbacks even if the same panel opens
   again before Android delivers a click.
 - External cursor changes end the visible preedit without reading surrounding
