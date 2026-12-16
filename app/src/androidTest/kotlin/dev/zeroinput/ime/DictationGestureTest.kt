@@ -122,6 +122,93 @@ class DictationGestureTest {
         }
     }
 
+    @Test fun focusLossAfterReleaseCancelsLoadingAndAllowsANewHold() = withKeyboard {
+        releaseForRecognition(loading = true)
+        main {
+            panel.dispatchWindowFocusChanged(false)
+            panel.dispatchWindowFocusChanged(true)
+            panel.cancelPendingInputEvents()
+            assertEquals(listOf(true, false), endings)
+        }
+        hold()
+        main { up(); assertEquals(listOf(true, false, true), endings) }
+    }
+
+    @Test fun systemCancellationAfterReleaseStopsTranscriptionOnce() = withKeyboard {
+        releaseForRecognition(loading = false)
+        main {
+            panel.cancelPendingInputEvents()
+            panel.cancelPendingInputEvents()
+            assertEquals(listOf(true, false), endings)
+            assertTrue(keys.isEmpty())
+        }
+    }
+
+    @Test fun replacingTheKeyboardDuringTranscriptionRevokesTheOldRequest() = withKeyboard {
+        releaseForRecognition(loading = false)
+        main {
+            panel.release()
+            assertEquals(listOf(true, false), endings)
+        }
+    }
+
+    @Test fun detachingTheKeyboardDiscardsAReleasedHold() = withKeyboard {
+        releaseForRecognition(loading = true)
+        main {
+            (panel.parent as android.view.ViewGroup).removeView(panel)
+            assertEquals(listOf(true, false), endings)
+        }
+    }
+
+    @Test fun oldCancelTapCannotStopANewRequestInTheSameHeader() = withKeyboard {
+        releaseForRecognition(loading = true)
+        instrumentation.waitForIdleSync()
+        val stop = main {
+            panel.descendants.filterIsInstance<android.widget.Button>().single {
+                it.isShown && it.text == panel.context.getString(android.R.string.cancel)
+            }
+        }
+        main {
+            val time = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(time, time, action, stop.width / 2f, stop.height / 2f, 0)
+                try { assertTrue(stop.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            panel.renderDictationProgress(null)
+            panel.renderDictationProgress(null, transcribing = true)
+        }
+        instrumentation.waitForIdleSync()
+        main {
+            assertEquals(listOf(true), endings)
+            assertTrue(stop.performClick())
+            assertEquals(listOf(true, false), endings)
+        }
+    }
+
+    @Test fun cancelledPendingHoldCannotStartOrSubmitAfterTheTimeout() = withKeyboard {
+        main { down(); panel.cancelPendingInputEvents() }
+        waitForHold()
+        main {
+            up()
+            assertEquals(0, starts)
+            assertTrue(endings.isEmpty() && keys.isEmpty())
+        }
+    }
+
+    @Test fun disablingDictationDuringLoadingCannotReviveTheRequestWhenEnabledAgain() = withKeyboard {
+        releaseForRecognition(loading = true)
+        main {
+            panel.renderDictationAvailability(false)
+            panel.renderDictationAvailability(true)
+            panel.dispatchWindowFocusChanged(false)
+            panel.dispatchWindowFocusChanged(true)
+            assertEquals(listOf(true, false), endings)
+            down()
+            up()
+            assertEquals(listOf(KeyboardAction.Space), keys)
+        }
+    }
+
     private inner class Gesture(val panel: ZeroInputView) {
         val key = panel.descendants.single { it.isShown && it.contentDescription == panel.context.getString(UiR.string.dictation_hold) }
         val space = Rect().also { key.getDrawingRect(it); panel.offsetDescendantRectToMyCoords(key, it) }
@@ -159,6 +246,18 @@ class DictationGestureTest {
             val before = main { down(); starts }
             waitForHold()
             main { assertEquals(before + 1, starts) }
+        }
+
+        fun releaseForRecognition(loading: Boolean) {
+            hold()
+            main {
+                panel.onDictationRelease = { released ->
+                    endings += released
+                    panel.renderDictationProgress(null, transcribing = released && !loading, loading = released && loading)
+                }
+                up()
+                assertEquals(listOf(true), endings)
+            }
         }
 
         fun waitForHold() {

@@ -105,6 +105,11 @@ can precede the end of model loading, so the worker requests another IME
 check before decoding. Only the same released hold can proceed. While
 the worker waits for the model and this check, cancellation can still
 clear the captured PCM. The final commit has its own session check.
+The hold is bound to the keyboard view that received the press. After
+release, loss of window focus, system cancellation of pending input,
+detachment, replacement or disabling dictation cancels the pending result.
+Returning to the same editor or showing another keyboard cannot revive it.
+Queued cancel taps expire with their request.
 
 An unresolved editor commit blocks the microphone gesture and transcript
 delivery. The recognizer receives no typed prefix or editor text. Only the

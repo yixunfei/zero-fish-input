@@ -304,7 +304,8 @@ class ZeroInputView @JvmOverloads constructor(
         onCancel = { onDictationRelease(false) }
     }
     private var dictationEnabled = false
-    val dictationSurfaceAvailable: Boolean get() = mode == PanelMode.KEYBOARD && keyboard.isShown && keyboard.spaceDictation != null
+    val dictationSurfaceAvailable: Boolean get() =
+        !released && mode == PanelMode.KEYBOARD && keyboard.isShown && keyboard.spaceDictation != null
     private val secondaryTools = mutableListOf<View>()
     private val toolsButton = toolbarButton("☰", context.getString(R.string.keyboard_tools), ::showTools)
     private val stegoButton = toolbarButton(context.getString(R.string.stego_short), context.getString(R.string.stego_open)) {
@@ -382,6 +383,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     private fun cancelWindowInput() {
+        dictationStatus.cancelPendingResult()
         onCancelHardwareKeys()
         // A selected word can still have queued letters after its row has disappeared.
         onGlideInterrupted()
@@ -710,6 +712,7 @@ class ZeroInputView @JvmOverloads constructor(
 
     /** Retire both public bindings and callbacks before replacing the themed view. */
     fun release() {
+        dictationStatus.cancelPendingResult()
         onTextStegoRequested = {}
         onTextStegoVisibilityChanged = {}
         stegoSnapshot = EngineSnapshot.Empty
@@ -966,7 +969,10 @@ class ZeroInputView @JvmOverloads constructor(
     private fun updateSpaceDictation() {
         val visible = dictationEnabled && mode == PanelMode.KEYBOARD && !sensitive && !commitRecovery.hasPendingEdit
         keyboard.spaceDictation = if (visible) dictationTouch else null
-        if (!visible) renderDictationProgress(null)
+        if (!visible) {
+            dictationStatus.cancelPendingResult()
+            renderDictationProgress(null)
+        }
     }
 
     fun renderAiImportedContent(available: Boolean, names: List<String>) {

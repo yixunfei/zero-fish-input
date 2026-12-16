@@ -17,6 +17,7 @@ internal class DictationTouch(val begin: () -> Unit, val end: (Boolean) -> Unit)
 /** Occupies the existing toolbar, keeping the held key stationary. */
 internal class DictationStatus(context: Context) : LinearLayout(context) {
     var onCancel: () -> Unit = {}
+    private var awaitingResult = false
     private val accent = MaterialColors.getColor(this, MaterialR.attr.colorPrimary, 0xff256057.toInt())
     private val ink = MaterialColors.getColor(this, MaterialR.attr.colorOnSurface, 0xff202020.toInt())
     private val progress = ProgressBar(context)
@@ -38,7 +39,7 @@ internal class DictationStatus(context: Context) : LinearLayout(context) {
         gravity = Gravity.CENTER
         minimumWidth = dp(56)
         isFocusable = true
-        setOnClickListener { onCancel() }
+        setOnClickListener { cancelPendingResult() }
     }
 
     init {
@@ -54,7 +55,23 @@ internal class DictationStatus(context: Context) : LinearLayout(context) {
         addView(stop, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     }
 
+    // Space owns cancellation until release. The status bar owns it through loading and decoding.
+    fun cancelPendingResult() {
+        if (!awaitingResult) return
+        retireCancelButton()
+        onCancel()
+    }
+
+    private fun retireCancelButton() {
+        awaitingResult = false
+        stop.cancelPendingInputEvents()
+        stop.isPressed = false
+    }
+
     fun render(seconds: Int?, transcribing: Boolean, preparing: Boolean, loading: Boolean) {
+        val pending = transcribing || loading
+        if (awaitingResult && !pending) retireCancelButton()
+        awaitingResult = pending
         val message = when {
             preparing -> context.getString(R.string.dictation_preparing)
             seconds != null -> context.getString(R.string.dictation_elapsed_description, seconds)
@@ -65,7 +82,7 @@ internal class DictationStatus(context: Context) : LinearLayout(context) {
         label.text = message
         mic.isVisible = seconds != null
         progress.isVisible = seconds == null
-        stop.isVisible = transcribing || loading
+        stop.isVisible = pending
         visibility = VISIBLE
     }
 

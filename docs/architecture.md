@@ -1441,6 +1441,13 @@ binds the graph output to a bounded native buffer for one recognition call.
 Decoding reads that buffer directly, avoiding a full score copy into the IME
 heap. IME rendering and editor binding checks stay on the main thread.
 
+The space key handles interruption during a hold. After release, the status
+bar keeps cancellation available through model loading and transcription.
+Losing window focus, cancelling pending input or retiring the keyboard revokes
+that request. A transition from loading to transcription preserves the same
+cancel button gesture. Finishing the request clears held and posted clicks
+before the button can serve another request.
+
 After the IME revalidates the released hold, `InputSessionController` joins
 the unfinished input and the transcript without adding a separator. It uses
 the raw spelling unless the user has already selected a segment, in which case

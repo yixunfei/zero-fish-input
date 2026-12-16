@@ -1118,9 +1118,11 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun bindLocalPanelActions(view: ZeroInputView) {
-        view.onDictationPress = ::beginLocalDictation
+        view.onDictationPress = { if (inputView === view) beginLocalDictation(view) }
         view.onDictationRelease = { released ->
-            if (dictationDelegate.isInitialized()) { if (released) dictation.release() else dictation.cancel() }
+            if (inputView === view && dictationDelegate.isInitialized()) {
+                if (released) dictation.release() else dictation.cancel()
+            }
         }
         view.renderPrivateDraftSetting(graph.settings.privateDraftEnabled)
         bindTextStego(view)
@@ -2147,11 +2149,11 @@ class ZeroInputService : InputMethodService() {
         view.renderDictationAvailability(allowed)
     }
 
-    private fun beginLocalDictation() {
+    private fun beginLocalDictation(view: ZeroInputView) {
         val session = activeSession ?: return
         if (session.controller.state.commitFailure != null) return
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return
-        if (!localDictationAllowed() || inputView?.dictationSurfaceAvailable != true || !isDeviceUnlocked() ||
+        if (!localDictationAllowed() || !view.dictationSurfaceAvailable || !isDeviceUnlocked() ||
             !isSessionActive(session, connection)) return
         registerInteraction()
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -2159,8 +2161,8 @@ class ZeroInputService : InputMethodService() {
             return
         }
         val interaction = interactionSequence
-        fun current() = interactionSequence == interaction && isSessionActive(session, connection) && isDeviceUnlocked() &&
-            session.controller.state.commitFailure == null && localDictationAllowed() && inputView?.dictationSurfaceAvailable == true &&
+        fun current() = inputView === view && interactionSequence == interaction && isSessionActive(session, connection) &&
+            isDeviceUnlocked() && session.controller.state.commitFailure == null && localDictationAllowed() && view.dictationSurfaceAvailable &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         dictation.begin(::current) { text ->
             if (!current()) return@begin false
