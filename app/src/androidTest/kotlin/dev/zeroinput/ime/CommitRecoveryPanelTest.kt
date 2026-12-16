@@ -31,6 +31,32 @@ import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class CommitRecoveryPanelTest {
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledRecoveryCannotRetryOrDiscardARejectedEdit() = withEditor { panel, controller, editor ->
+        editor.result = CommitTextResult.REJECTED
+        Device.onMain { submitHello(controller) }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        for (id in listOf(UiR.string.commit_discard, UiR.string.commit_retry)) {
+            Device.onMain {
+                val button = checkNotNull(label(panel, id))
+                touch(button, SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN)
+                button.dispatchCancelledLift()
+            }
+            instrumentation.waitForIdleSync()
+            Device.onMain {
+                assertEquals(1, editor.attempts)
+                assertEquals(CommitTextResult.REJECTED, controller.state.commitFailure)
+            }
+        }
+        Device.onMain {
+            editor.result = CommitTextResult.ACCEPTED
+            assertTrue(checkNotNull(label(panel, UiR.string.commit_retry)).performClick())
+            assertEquals(2, editor.attempts)
+            assertNull(controller.state.commitFailure)
+        }
+    }
+
     @Test fun heldRetryCannotSubmitAReplacementEditorsPendingCommit() = withEditor { panel, controller, editor ->
         editor.result = CommitTextResult.REJECTED
         Device.onMain { submitHello(controller) }
@@ -260,7 +286,9 @@ class CommitRecoveryPanelTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val graph = (context.applicationContext as ZeroInputApplication).graph
+        val mode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val fixture = instrumentation.startActivitySync(Intent(context, KeyboardPreviewFixtureActivity::class.java)
+            .putExtra("night", mode == Configuration.UI_MODE_NIGHT_YES)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
         val panel = fixture.keyboard
         val editor = ControlledEditor(panel)
@@ -268,6 +296,7 @@ class CommitRecoveryPanelTest {
             graph.personalization, onStateChanged = panel::renderSession)
         try {
             Device.onMain {
+                assertEquals(mode, panel.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
                 panel.onCommitRecoveryRequested = controller::recoverPendingCommit
                 startEditor(controller, InputType.TYPE_CLASS_TEXT)
             }

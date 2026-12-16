@@ -3,7 +3,6 @@ package dev.zeroinput.ime.ui
 import android.content.Context
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
 import dev.zeroinput.ai.api.*
 
@@ -104,7 +103,7 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
     }
 
     private fun label(value: String) = TextView(context).apply { text = value; textSize = 15f; isSaveEnabled = false }
-    private fun button(value: Int, action: () -> Unit) = MaterialButton(context).apply {
+    private fun button(value: Int, action: () -> Unit) = PanelButton(context).apply {
         setText(value); isAllCaps = false; letterSpacing = 0f; minHeight = dp(48); setOnClickListener { action() }
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

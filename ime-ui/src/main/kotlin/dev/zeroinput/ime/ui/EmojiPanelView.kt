@@ -386,7 +386,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         button.setBackgroundColor(if (selected) selectedBackgroundColor else Color.TRANSPARENT)
     }
 
-    private fun tab(label: String, description: String, compact: Boolean, action: () -> Unit) = MaterialButton(context).apply {
+    private fun tab(label: String, description: String, compact: Boolean, action: () -> Unit) = PanelButton(context).apply {
         text = label
         contentDescription = description
         tooltipText = description
@@ -408,7 +408,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         setOnClickListener { if (adapter.reviewInteraction()) action() }
     }
 
-    private fun icon(drawable: Int, label: Int, action: () -> Unit) = AppCompatImageButton(context).apply {
+    private fun icon(drawable: Int, label: Int, action: () -> Unit) = PanelImageButton(context).apply {
         ensureColors()
         setImageResource(drawable)
         contentDescription = context.getString(label)

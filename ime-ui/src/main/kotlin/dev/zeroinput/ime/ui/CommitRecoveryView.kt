@@ -4,7 +4,6 @@ import android.content.Context
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ime.core.CommitRecoveryAction
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputSessionState
@@ -53,13 +52,6 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         updateLabels()
     }
 
-    override fun onCancelPendingInputEvents() {
-        super.onCancelPendingInputEvents()
-        // Android removes posted clicks, but a held button can still click on UP.
-        retry.isPressed = false
-        dismiss.isPressed = false
-    }
-
     fun setInline(inline: Boolean) {
         this.inline = inline
         orientation = if (inline) HORIZONTAL else VERTICAL
@@ -92,7 +84,7 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         dismiss.contentDescription = if (compact && rejected) context.getString(dismissLabel) else null
     }
 
-    private fun actionButton(action: CommitRecoveryAction) = MaterialButton(context).apply {
+    private fun actionButton(action: CommitRecoveryAction) = PanelButton(context).apply {
         isAllCaps = false
         includeFontPadding = false
         letterSpacing = 0f

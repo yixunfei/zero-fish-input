@@ -6,7 +6,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 
 /** A labelled, focus-free draft surface. Only the host owns the actual input. */
@@ -20,7 +19,7 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
     private var caretOffset = 0
     private val selectedBackground by lazy { fieldBackground(true) }
     private val idleBackground by lazy { fieldBackground(false) }
-    val title = MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+    val title = PanelButton(context, com.google.android.material.R.attr.borderlessButtonStyle).apply {
         setText(label); isAllCaps = false; minWidth = 0; minimumWidth = 0
         textSize = 14f; letterSpacing = 0f
         typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
@@ -32,7 +31,7 @@ internal class StegoFieldView(context: Context, label: Int, hint: Int) : LinearL
         setText(R.string.stego_editing); textSize = 12f; isSaveEnabled = false
         setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
     }
-    private val expand = MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+    private val expand = PanelButton(context, com.google.android.material.R.attr.borderlessButtonStyle).apply {
         minWidth = 0; minimumWidth = 0; isAllCaps = false; textSize = 12f
         letterSpacing = 0f; styleWorkPanelCommand(); setPadding(0, 0, 0, 0)
         filterTouchesWhenObscured = true; visibility = GONE

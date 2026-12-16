@@ -167,6 +167,9 @@ A delayed batch matching a cancelled key cannot restart that key in
 the original editor.
 Switching fields in the steganography panel also cancels held keys and pending
 keyboard touches so they cannot type into the public text field.
+When Android cancels a finger lift, the affected panel button ignores it.
+This includes private draft preview and submission, paste confirmation,
+and the choice to retry or discard a rejected edit.
 
 Offline input additions retain the same boundary: glide uses only bounded current
 touches and public word lists, handwriting uses verified public stroke/OCR models,

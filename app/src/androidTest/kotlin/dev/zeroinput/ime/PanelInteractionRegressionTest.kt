@@ -1,10 +1,13 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +16,8 @@ import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.engine.api.PageDirection
 import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.privacy.PrivacyReason
+import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardLayoutHost
 import dev.zeroinput.ime.ui.KeyboardPlacement
@@ -26,6 +31,140 @@ import dev.zeroinput.ime.ui.R as UiR
 @RunWith(AndroidJUnit4::class)
 class PanelInteractionRegressionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledPasteConfirmationCannotRequestInsertion() = withAttachedPanel { panel ->
+        var confirmations = 0
+        onMain {
+            panel.onPasteConfirmed = { confirmations++ }
+            panel.renderSecureClipboard(true, emptyList())
+            panel.renderPasteConfirmation(true)
+        }
+        instrumentation.waitForIdleSync()
+        val confirm = onMain { visibleButton(panel, UiR.string.secure_clipboard_confirm_paste) }
+        verifyCancelledPress(listOf(confirm)) { confirmations }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledSendCannotSubmitAnAiDraft() = withAttachedPanel { panel ->
+        var sends = 0
+        onMain {
+            val editor = InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE))
+            panel.onAiSubmit = { _, _, _ -> sends++ }
+            panel.renderSession(editor)
+            click(panel, UiR.string.ai_open)
+            panel.renderAiDraft("public fixture", editor)
+        }
+        instrumentation.waitForIdleSync()
+        val send = onMain { visibleButton(panel, UiR.string.ai_submit) }
+        verifyCancelledPress(listOf(send)) { sends }
+    }
+
+    private fun visibleButton(panel: ZeroInputView, id: Int) = descendants(panel).filterIsInstance<TextView>()
+        .single { it.isShown && it.isClickable && it.text.toString() == panel.context.getString(id) }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledPrivateActionsCannotRevealOrSubmitTheDraft() = withAttachedPanel { panel ->
+        var commands = 0
+        onMain {
+            panel.onPrivateDraftPreview = { commands++ }
+            panel.onPrivateDraftFinished = { commands++ }
+            panel.openPrivateDraft()
+            panel.renderPrivateDraft("••", true, InputSessionState(), busy = false, showFull = false)
+        }
+        instrumentation.waitForIdleSync()
+        val controls = onMain {
+            listOf(UiR.string.private_draft_preview, UiR.string.private_draft_save_close,
+                UiR.string.private_draft_save_submit, UiR.string.private_draft_submit_only).map { visibleButton(panel, it) }
+        }
+        verifyCancelledPress(controls) { commands }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledHandwritingButtonsDoNotEditTheField() = withAttachedPanel { panel ->
+        var edits = 0
+        onMain {
+            click(panel, UiR.string.keyboard_tools)
+            click(panel, UiR.string.handwriting_open)
+            panel.onKeyboardAction = { edits++ }
+        }
+        instrumentation.waitForIdleSync()
+        val controls = onMain {
+            listOf(UiR.string.handwriting_delete, UiR.string.handwriting_enter, UiR.string.handwriting_space)
+                .map { find(panel, it) }
+        }
+        verifyCancelledPress(controls) { edits }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancellingOneFingerLeavesTheOtherButtonPressed() = withAttachedPanel { panel ->
+        var previews = 0
+        var hides = 0
+        onMain {
+            panel.onPrivateDraftPreview = { previews++ }
+            panel.onHideKeyboardRequested = { hides++ }
+            panel.openPrivateDraft()
+            panel.renderPrivateDraft("••", true, InputSessionState(), busy = false, showFull = false)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val hide = find(panel, UiR.string.keyboard_hide)
+            val preview = visibleButton(panel, UiR.string.private_draft_preview)
+            val fingers = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i } }
+            val points = arrayOf(hide, preview).map { button ->
+                val bounds = Rect(0, 0, button.width, button.height)
+                panel.offsetDescendantRectToMyCoords(button, bounds)
+                MotionEvent.PointerCoords().apply { x = bounds.exactCenterX(); y = bounds.exactCenterY() }
+            }.toTypedArray()
+            val time = SystemClock.uptimeMillis()
+            fun send(action: Int, count: Int, flags: Int = 0) {
+                val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, count, fingers, points,
+                    0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, flags)
+                try { assertTrue(panel.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+            send(MotionEvent.ACTION_DOWN, 1)
+            send(MotionEvent.ACTION_POINTER_DOWN or second, 2)
+            assertTrue(preview.isPressed)
+            send(MotionEvent.ACTION_POINTER_UP or second, 2, MotionEvent.FLAG_CANCELED)
+            send(MotionEvent.ACTION_UP, 1)
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, previews)
+            assertEquals(1, hides)
+        }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledToolbarPressCannotHideTheKeyboard() = withAttachedPanel { panel ->
+        var hides = 0
+        val hide = onMain {
+            panel.onHideKeyboardRequested = { hides++ }
+            find(panel, UiR.string.keyboard_hide)
+        }
+        verifyCancelledPress(listOf(hide)) { hides }
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private fun verifyCancelledPress(controls: List<View>, count: () -> Int) {
+        for (cancel in listOf(true, false)) {
+            onMain {
+                for (control in controls) {
+                    assertTrue(control.isShown && control.isEnabled && control.width > 0 && control.height > 0)
+                    val time = SystemClock.uptimeMillis()
+                    fun send(action: Int) {
+                        val event = MotionEvent.obtain(time, time, action, control.width / 2f, control.height / 2f, 0)
+                        try { assertTrue(control.dispatchTouchEvent(event)) } finally { event.recycle() }
+                    }
+                    send(MotionEvent.ACTION_DOWN)
+                    if (cancel) control.dispatchCancelledLift() else send(MotionEvent.ACTION_UP)
+                }
+            }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals(if (cancel) 0 else controls.size, count()) }
+        }
+    }
 
     @Test fun internalLanguageSurvivesExternalRendersAndClosingSearchRestoresTheEditorLanguage() = onMain {
         val context = android.view.ContextThemeWrapper(instrumentation.targetContext, R.style.Theme_ZeroInput_InputMethod)
@@ -130,9 +269,15 @@ class PanelInteractionRegressionTest {
     }
 
     private fun withAttachedPanel(action: (ZeroInputView) -> Unit) {
+        val mode = instrumentation.targetContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
+            .putExtra("night", mode == Configuration.UI_MODE_NIGHT_YES)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
-        try { instrumentation.waitForIdleSync(); action(activity.keyboard) }
+        try {
+            instrumentation.waitForIdleSync()
+            assertEquals(mode, activity.keyboard.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            action(activity.keyboard)
+        }
         finally { onMain { activity.keyboard.release(); activity.finish() } }
     }
 

@@ -53,7 +53,7 @@ class StegoAlgorithmView(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun button(action: () -> Unit) = MaterialButton(context, null,
+    private fun button(action: () -> Unit) = PanelButton(context,
         com.google.android.material.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false; minWidth = 0; minimumWidth = 0
         textSize = 13f; letterSpacing = 0f; insetTop = 0; insetBottom = 0

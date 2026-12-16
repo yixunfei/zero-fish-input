@@ -95,12 +95,7 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
 
     private fun weighted() = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
 
-    private fun button(label: Int, action: () -> Unit) = object : MaterialButton(context) {
-        override fun onCancelPendingInputEvents() {
-            super.onCancelPendingInputEvents()
-            isPressed = false
-        }
-    }.apply {
+    private fun button(label: Int, action: () -> Unit) = PanelButton(context).apply {
         text = context.getString(label)
         contentDescription = text
         textSize = 13f

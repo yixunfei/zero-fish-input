@@ -165,7 +165,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     }
 
     private fun addCommand(label: Int, action: () -> Unit): MaterialButton =
-        MaterialButton(context).apply {
+        PanelButton(context).apply {
             setText(label)
             minHeight = dp(48)
             isAllCaps = false
@@ -186,7 +186,7 @@ class SecureClipboardPanelView @JvmOverloads constructor(
     }
 
     private fun addItem(item: SecureClipboardItemUi) {
-        list.addView(MaterialButton(context).apply {
+        list.addView(PanelButton(context).apply {
             text = context.getString(R.string.secure_clipboard_item, item.displayName)
             contentDescription = context.getString(R.string.secure_clipboard_item_description, item.displayName)
             setIconResource(R.drawable.ic_lock)

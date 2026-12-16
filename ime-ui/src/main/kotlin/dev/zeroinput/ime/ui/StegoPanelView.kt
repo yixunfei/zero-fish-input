@@ -104,7 +104,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
     private val keyPresets = LinearLayout(context).apply {
         isBaselineAligned = false
         listOf(256, 512, 1024, 4096).forEach { bits ->
-            addView(MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            addView(PanelButton(context, com.google.android.material.R.attr.borderlessButtonStyle).apply {
                 text = context.getString(R.string.stego_number, bits); isAllCaps = false; minWidth = 0; minimumWidth = 0
                 textSize = 13f; letterSpacing = 0f; insetTop = 0; insetBottom = 0
                 setPadding(0, 0, 0, 0); filterTouchesWhenObscured = true
@@ -356,7 +356,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
             actions.forEach { (action, label) ->
                 val style = if (action == StegoAction.CONFIRM || action == StegoAction.INSERT)
                     com.google.android.material.R.attr.materialButtonStyle else com.google.android.material.R.attr.borderlessButtonStyle
-                val button = MaterialButton(context, null, style).apply {
+                val button = PanelButton(context, style).apply {
                     setText(label)
                     isAllCaps = false
                     textSize = 13f; letterSpacing = 0f

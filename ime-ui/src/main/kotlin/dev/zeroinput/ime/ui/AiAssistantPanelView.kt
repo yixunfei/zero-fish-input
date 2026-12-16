@@ -396,7 +396,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         addView(LinearLayout(context).apply { orientation = HORIZONTAL; views.forEach { addView(it) } })
     }
     private fun label(size: Float) = TextView(context).apply { textSize = size; isSaveEnabled = false; setPadding(0, dp(6), 0, dp(6)) }
-    private fun button(label: Int, action: () -> Unit) = MaterialButton(context).apply {
+    private fun button(label: Int, action: () -> Unit) = PanelButton(context).apply {
         setText(label); isAllCaps = false; minHeight = dp(48); isSaveEnabled = false; setOnClickListener { action() }
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

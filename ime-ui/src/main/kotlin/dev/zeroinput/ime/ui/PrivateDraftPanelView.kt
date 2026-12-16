@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import com.google.android.material.button.MaterialButton
 
 enum class PrivateDraftAction { SAVE_AND_CLOSE, SAVE_AND_SUBMIT, SUBMIT_ONLY }
 
@@ -106,7 +105,7 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
     }
 
     private fun command(label: Int, action: () -> Unit) =
-        MaterialButton(context, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+        PanelButton(context, com.google.android.material.R.attr.borderlessButtonStyle).apply {
             setText(label)
             isAllCaps = false
             minWidth = 0

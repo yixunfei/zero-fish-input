@@ -7,7 +7,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.PopupWindow
-import androidx.appcompat.widget.AppCompatImageButton
 import androidx.core.content.withStyledAttributes
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -36,7 +35,7 @@ internal class EmojiVariantPopup(
         popup.contentView = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             isSaveEnabled = false
-            addView(AppCompatImageButton(context).apply {
+            addView(PanelImageButton(context).apply {
                 setImageResource(R.drawable.ic_expression_close)
                 imageTintList = android.content.res.ColorStateList.valueOf(MaterialColors.getColor(anchor,
                     com.google.android.material.R.attr.colorOnSurface))

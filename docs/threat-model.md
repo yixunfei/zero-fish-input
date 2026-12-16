@@ -707,6 +707,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 - Panel Back navigation and expression category gestures use the existing
   interaction callback, revoking pending authenticated actions. Predictive Back
   callbacks unregister on root navigation, view release and window detach.
+  Shared panel buttons discard a system-cancelled lift before Android can
+  queue a click. Such a lift cannot reveal or submit a private draft, confirm
+  a paste, retry or discard a rejected edit, or send a handwriting command.
   Horizontal drags cancel candidate/expression clicks and reject cancelled or
   multi-pointer streams; empty private-expression states do not expose data.
   Candidate presses check batched movement as well as the release position.

@@ -469,6 +469,12 @@ use the same view operation through the IME service. The keyboard root retains
 the platform dismissal behavior. UI-only navigation still invokes the existing
 interaction invalidation boundary.
 
+Panel text and icon buttons handle cancelled lifts after Android splits the
+touch stream by target. Only a flagged UP becomes a native CANCEL. A MOVE
+sent to a sibling with the same flag leaves its press intact. Cancelling
+pending input clears the pressed state as well as queued clicks. Accessibility
+actions still use the standard button click path.
+
 Horizontal gesture ownership remains with expression surfaces. Expanded candidates
 use RecyclerView's native vertical dragging and fling. Two rows before an edge,
 one posted page request extends the core window. Bounded list diffs append/remove

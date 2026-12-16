@@ -13,7 +13,6 @@ import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
-import com.google.android.material.button.MaterialButton
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.ChineseScript
@@ -1709,7 +1708,7 @@ class ZeroInputView @JvmOverloads constructor(
         dp(NATURAL_VIEWPORT_HEIGHT_DP),
     )
 
-    private fun toolbarButton(label: String, description: String, action: () -> Unit) = MaterialButton(context).apply {
+    private fun toolbarButton(label: String, description: String, action: () -> Unit) = PanelButton(context).apply {
         text = label
         contentDescription = description
         textSize = if (label.length > 1) 15f else 20f

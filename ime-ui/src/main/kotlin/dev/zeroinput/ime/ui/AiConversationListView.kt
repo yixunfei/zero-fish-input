@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.core.view.isNotEmpty
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ai.api.AiConversationSummary
 
 internal class AiConversationListView(context: Context) : LinearLayout(context) {
@@ -71,7 +70,7 @@ internal class AiConversationListView(context: Context) : LinearLayout(context) 
         }
     }
 
-    private fun button(label: String, action: () -> Unit) = MaterialButton(context).apply {
+    private fun button(label: String, action: () -> Unit) = PanelButton(context).apply {
         text = label; isAllCaps = false; isSaveEnabled = false
         minHeight = (48 * resources.displayMetrics.density).toInt()
         setOnClickListener { action() }

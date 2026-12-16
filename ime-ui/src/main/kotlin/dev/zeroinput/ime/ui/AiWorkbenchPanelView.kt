@@ -850,8 +850,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private fun button(label: Int, primary: Boolean = false, action: () -> Unit) =
         buttonText(context.getString(label), primary, action)
 
-    private fun buttonText(label: String, primary: Boolean = false, action: () -> Unit) = MaterialButton(
-        context, null, if (primary) com.google.android.material.R.attr.materialButtonStyle
+    private fun buttonText(label: String, primary: Boolean = false, action: () -> Unit) = PanelButton(
+        context, if (primary) com.google.android.material.R.attr.materialButtonStyle
         else com.google.android.material.R.attr.borderlessButtonStyle,
     ).apply {
         text = label
