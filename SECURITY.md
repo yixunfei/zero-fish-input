@@ -168,8 +168,10 @@ Offline input additions retain the same boundary: glide uses only bounded curren
 touches and public word lists, handwriting uses verified public stroke/OCR models,
 and complete Emoji data/artwork is bundled. No input trace or handwriting is
 stored, learned or transmitted. Worker results and code replay are revoked on
-session, interaction, privacy and data-clear transitions; background revocation
-does not manipulate UI. Floating/one-hand keyboard uses only the IME window,
+session, interaction, privacy and data-clear transitions. Losing keyboard focus,
+system cancellation and view detachment also stop pending glide input, including
+letters queued after a choice. Background revocation does not manipulate UI.
+Floating/one-hand keyboard uses only the IME window,
 with touches limited to its visible surface, and adds no overlay permission.
 Public emoji variants do not grant access to personal favorites/history. Explicit
 Backspace reads at most 64 cursor-local UTF-16 units to delete complete sequences,

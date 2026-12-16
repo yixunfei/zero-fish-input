@@ -300,6 +300,9 @@ Only the currently queued callback can deliver a result, once. Each stroke owns
 its cancel button and scroll position from recognition through explicit choice.
 Restarting the editor, changing the composition or switching to a different
 or unavailable glide layout retires the row and any pending button clicks.
+Loss of window focus, Android input cancellation and view detachment also
+cancel decoding and queued code replay. The replay can outlive its row after
+a tap, so the view signals interruption even when no choices are visible.
 Chinese readings append through normal conversion; English choices finish a word.
 Public lookup never queries editor context or personal data. See [ADR 0017](adr/0017-glide-placement-and-rgi-emoji.md).
 

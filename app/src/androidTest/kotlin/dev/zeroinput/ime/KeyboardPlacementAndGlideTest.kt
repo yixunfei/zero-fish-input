@@ -301,6 +301,8 @@ class KeyboardPlacementAndGlideTest {
                     old.performClick()
                 }
                 checkRetired { startEditor(EditorInputOptions(), restarting = true) }
+                checkRetired { cancelPendingInputEvents() }
+                checkRetired { dispatchWindowFocusChanged(false); dispatchWindowFocusChanged(true) }
                 checkRetired { configureGlide(false) }
                 checkRetired { renderSession(state.copy(language = InputLanguage.ENGLISH)) }
                 checkRetired { renderActiveDoublePinyin(DoublePinyinScheme.MICROSOFT) }

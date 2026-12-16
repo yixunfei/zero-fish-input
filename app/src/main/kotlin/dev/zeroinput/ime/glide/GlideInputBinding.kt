@@ -35,6 +35,7 @@ internal class GlideInputBinding(
         invalidate()
         view = target
         target.onGlideStarted = { if (view === target) beforeAction() }
+        target.onGlideInterrupted = { if (view === target) invalidate() }
         target.onGlideRequested = decode@{ request, letterCase ->
             if (view !== target) return@decode
             val binding = coordinator.beginInteraction(beforeAction) ?: return@decode

@@ -25,7 +25,62 @@ class GlideEndToEndTest {
 
     @Test fun denseGlidesStillDecodeAndCommitAfterThePointLimit() = verifyLayouts(dense = true)
 
-    private fun verifyLayouts(dense: Boolean) {
+    @Test fun pendingInputCancellationStopsAChosenWord() = checkCancelledChoice { it.cancelPendingInputEvents() }
+
+    @Test fun losingAndRegainingFocusCannotResumeAChosenWord() = checkCancelledChoice {
+        it.dispatchWindowFocusChanged(false)
+        it.dispatchWindowFocusChanged(true)
+    }
+
+    private fun checkCancelledChoice(cancel: (ZeroInputView) -> Unit) =
+        withLayouts(listOf(GlideLayout.ENGLISH_QWERTY)) { activity, _ ->
+            fun glide() {
+                onMain { views(checkNotNull(panel())).filterIsInstance<KeyboardPanel>().single().traceGlide("hello") }
+                await { visibleText().any { it.text.toString() == "hello" } }
+            }
+            fun choose() = assertTrue(visibleText().first { it.text.toString() == "hello" }.performClick())
+            glide()
+            onMain {
+                choose()
+                // The choice has posted the first slice, but no letter has been sent yet.
+                cancel(checkNotNull(panel()))
+            }
+            instrumentation.waitForIdleSync()
+            onMain { assertTrue("A cancelled glide reached the editor", activity.editor.text.isEmpty()) }
+            glide()
+            onMain { choose() }
+            await { activity.editor.text.toString() == "hello " }
+        }
+
+    private fun verifyLayouts(dense: Boolean) = withLayouts(GlideLayout.entries) { activity, layout ->
+        val code = when (layout) {
+            GlideLayout.ENGLISH_QWERTY -> "hello"
+            GlideLayout.PINYIN_QWERTY -> "nihao"
+            GlideLayout.PINYIN_NINE_KEY -> "64426"
+            else -> "nihk"
+        }
+        onMain {
+            val keyboard = views(requireNotNull(panel())).filterIsInstance<KeyboardPanel>().single()
+            if (dense) keyboard.traceGlide(code, stepsPerKey = 128, interval = 4L)
+            else keyboard.traceGlide(code)
+        }
+        await {
+            visibleText().any { it.text.toString() == "hello" || it.text.toString().contains("ni hao") }
+        }
+        onMain { visibleText().first { it.text.toString() == "hello" || it.text.toString().contains("ni hao") }.performClick() }
+        if (layout == GlideLayout.ENGLISH_QWERTY) await { activity.editor.text.toString() == "hello " }
+        else {
+            await { visibleText().any { it.text.toString() == "你好" } }
+            onMain { visibleText().first { it.text.toString() == "你好" }.performClick() }
+            await { activity.editor.text.toString() == "你好" }
+        }
+        onMain {
+            activity.editor.setText("")
+            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(activity.editor)
+        }
+    }
+
+    private fun withLayouts(layouts: List<GlideLayout>, verify: (InputFixtureActivity, GlideLayout) -> Unit) {
         val originalMethod = shell("settings get secure default_input_method").trim()
         val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
         val originalOptions = settings.chineseInputOptions
@@ -38,7 +93,7 @@ class GlideEndToEndTest {
             shell("ime enable $method"); shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
-            for (layout in GlideLayout.entries) {
+            for (layout in layouts) {
                 await { panel() != null }
                 onMain {
                     settings.chineseInputOptions = originalOptions.copy(
@@ -53,31 +108,7 @@ class GlideEndToEndTest {
                 }
                 await { panel()?.availableGlideLayout == layout &&
                     (layout == GlideLayout.ENGLISH_QWERTY || panel()?.renderedEngineStatus == InputEngineStatus.READY) }
-                val code = when (layout) {
-                    GlideLayout.ENGLISH_QWERTY -> "hello"
-                    GlideLayout.PINYIN_QWERTY -> "nihao"
-                    GlideLayout.PINYIN_NINE_KEY -> "64426"
-                    else -> "nihk"
-                }
-                onMain {
-                    val keyboard = views(requireNotNull(panel())).filterIsInstance<KeyboardPanel>().single()
-                    if (dense) keyboard.traceGlide(code, stepsPerKey = 128, interval = 4L)
-                    else keyboard.traceGlide(code)
-                }
-                await {
-                    visibleText().any { it.text.toString() == "hello" || it.text.toString().contains("ni hao") }
-                }
-                onMain { visibleText().first { it.text.toString() == "hello" || it.text.toString().contains("ni hao") }.performClick() }
-                if (layout == GlideLayout.ENGLISH_QWERTY) await { activity.editor.text.toString() == "hello " }
-                else {
-                    await { visibleText().any { it.text.toString() == "你好" } }
-                    onMain { visibleText().first { it.text.toString() == "你好" }.performClick() }
-                    await { activity.editor.text.toString() == "你好" }
-                }
-                onMain {
-                    activity.editor.setText("")
-                    activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(activity.editor)
-                }
+                verify(activity, layout)
             }
         } finally {
             onMain {

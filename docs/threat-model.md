@@ -1090,6 +1090,10 @@ each replay slice and final English commit recheck the same session/layout and
 actual connection. New touches, panels, settings, privacy, cursor, service/view
 and data-clear boundaries invalidate prior choices. Sensitive, unknown and
 nontext editors reject the path; no-predictions English editors reject it too.
+An accepted tap queues letters that may still be pending after the choices
+disappear. Losing window focus, cancelling pending input or detaching the
+keyboard revokes remaining letters and the final English space. Regaining
+focus cannot resume the old stroke.
 
 Floating/single-hand geometry contains no text or application identity. The IME
 touchable region is restricted to the visible surface so an empty full-screen

@@ -80,6 +80,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onCommitRecoveryRequested: (InputSessionState, CommitRecoveryAction) -> Unit = { _, _ -> }
     var onToolsNavigation: () -> Unit = { onUserInteraction() }
     var onGlideStarted: () -> Unit = {}
+    var onGlideInterrupted: () -> Unit = {}
     var onGlideRequested: (GlideRequest, GlideLetterCase) -> Unit = { _, _ -> }
     var onGlideCandidateSelected: (GlideCandidate) -> Unit = {}
     private var glideEnabled = true
@@ -367,19 +368,25 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        if (!hasWindowFocus) onCancelHardwareKeys()
+        if (!hasWindowFocus) cancelWindowInput()
         super.onWindowFocusChanged(hasWindowFocus)
     }
 
     override fun onCancelPendingInputEvents() {
         super.onCancelPendingInputEvents()
+        cancelWindowInput()
+    }
+
+    private fun cancelWindowInput() {
         onCancelHardwareKeys()
+        // A selected word can still have queued letters after its row has disappeared.
+        onGlideInterrupted()
+        clearGlideCandidates()
     }
 
     override fun onDetachedFromWindow() {
-        onCancelHardwareKeys()
+        cancelWindowInput()
         keyboard.cancelPendingGestures()
-        clearGlideCandidates()
         commitFailureNotice.clear()
         backNavigation.clear()
         super.onDetachedFromWindow()
@@ -741,6 +748,7 @@ class ZeroInputView @JvmOverloads constructor(
         commitRecovery.visibility = GONE
         onToolsNavigation = {}
         onGlideStarted = {}
+        onGlideInterrupted = {}
         onGlideRequested = { _, _ -> }
         onGlideCandidateSelected = {}
         clearGlideCandidates()
