@@ -1041,6 +1041,11 @@ prepared in-memory mirror under the same personalization gate as the strip
 itself; it cannot enumerate the personal store, inject a private word into the
 strip, or perform disk, keystore or decryption work on the input thread. A cold
 lookup preserves editorial order until the prepared snapshot is ready.
+Revocation during a lookup discards the old frequencies even if the next
+session has already prepared the same lookup object. Cached candidate rows
+copied during revocation are discarded too. A queued or rejected clear
+withholds the prior dictionary filters and marks Chinese candidates
+unverified until the worker can establish the current edits again.
 Content-free readiness notifications refresh only the active composition or
 still-visible association round after session and privacy checks; hidden rounds
 cannot reappear. Composing candidates consult the same prepared mirror in

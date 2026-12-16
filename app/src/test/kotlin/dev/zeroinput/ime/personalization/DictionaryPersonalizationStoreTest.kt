@@ -9,6 +9,37 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28])
 class DictionaryPersonalizationStoreTest {
+    @Test fun queuedOrRejectedClearWithdrawsPreparedDictionaryFiltersUntilDeletionCompletes() {
+        val edits = DictionaryEditRepository(MemoryStore())
+        edits.save(DictionaryEdit("ice_fixture", DictionaryWord("你好", "ni hao", 1), null))
+        val delegate = DictionaryPersonalizationStore(UserLexiconRepository(MemoryStore(), NoExport), edits,
+            { setOf("ice_fixture") }, { ChineseInputOptions() })
+        val worker = QueuedPersonalizationStoreTest.TestExecutorService()
+        QueuedPersonalizationStore(delegate, { delegate.prepare() }, worker).use { store ->
+            fun page() = store.suggestionPage("ni", InputLanguage.CHINESE, 0, 8)
+            store.warmFrequencyLookup()
+            worker.runNext()
+            assertTrue(page().suppressedDictionaryEntries.isNotEmpty())
+            worker.runNext()
+            worker.rejectSubmissions = true
+            assertThrows(java.util.concurrent.RejectedExecutionException::class.java) { store.clear() }
+            for (retry in listOf(false, true)) {
+                if (retry) {
+                    worker.rejectSubmissions = false
+                    store.clear()
+                }
+                val blocked = page()
+                assertTrue(blocked.editsUnproven)
+                assertTrue(blocked.suppressedDictionaryEntries.isEmpty())
+                assertTrue(blocked.suppressedDictionaryTexts.isEmpty())
+            }
+            worker.runNext()
+            val cleared = page()
+            assertFalse(cleared.editsUnproven)
+            assertFalse(cleared.dictionaryEditsApplied)
+        }
+    }
+
     @Test fun privacyRevocationAtTheFinalWriteGuardLeavesNoLearningAndTheNextSessionCanLearn() {
         val disk = MemoryStore()
         lateinit var queue: QueuedPersonalizationStore
@@ -52,11 +83,7 @@ class DictionaryPersonalizationStoreTest {
         val disk = MemoryStore()
         val edits = DictionaryEditRepository(disk)
         edits.save(DictionaryEdit("ice_fixture", DictionaryWord("你好", "ni hao", 1), null))
-        val lexicon = UserLexiconRepository(MemoryStore(), object : EncryptedExportCipher {
-            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray = error("No export")
-            override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray = error("No import")
-            override fun hasKey() = false
-        })
+        val lexicon = UserLexiconRepository(MemoryStore(), NoExport)
         val delegate = DictionaryPersonalizationStore(lexicon, edits, { setOf("ice_fixture") }, { ChineseInputOptions() })
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
         val release = java.util.concurrent.CountDownLatch(1)
@@ -228,6 +255,12 @@ class DictionaryPersonalizationStoreTest {
         assertEquals("公开甲", store.suggestionPage("nihao", InputLanguage.CHINESE, 1, 1).items.single().text)
         store.recordUse(first.items.single().id, true)
         assertEquals(90, edits.read().entries.mapNotNull { it.replacement?.weight }.max())
+    }
+
+    private object NoExport : EncryptedExportCipher {
+        override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray = error("No export")
+        override fun decrypt(payload: ByteArray, associatedData: ByteArray): ByteArray = error("No import")
+        override fun hasKey() = false
     }
 
     private class MemoryStore : EncryptedStore {

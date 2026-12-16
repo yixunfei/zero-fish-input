@@ -43,8 +43,10 @@ internal class DictionaryPersonalizationStore(
     }
 
     /** No storage access or scans on the input thread. Unknown edits fail closed. */
-    fun pendingPage(revision: Long): PersonalSuggestionPage = filtering?.copy(revision = revision)
-        ?: PersonalSuggestionPage(ready = false, revision = revision, dictionaryEditsApplied = true, editsUnproven = true)
+    fun pendingPage(revision: Long, usePreparedFilters: Boolean): PersonalSuggestionPage {
+        if (usePreparedFilters) filtering?.let { return it.copy(revision = revision) }
+        return PersonalSuggestionPage(ready = false, revision = revision, dictionaryEditsApplied = true, editsUnproven = true)
+    }
 
     override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int): PersonalSuggestionPage {
         require(limit in 0..50 && offset in 0..20000)

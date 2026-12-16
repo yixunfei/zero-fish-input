@@ -17,6 +17,74 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 class QueuedPersonalizationStoreTest {
+    @Test fun revocationDuringAnExactLookupDiscardsTheResultEvenAfterImmediateWarmup() {
+        for (operation in listOf("privacy", "dictionary", "clear", "close")) {
+            val executor = TestExecutorService()
+            lateinit var store: QueuedPersonalizationStore
+            var revoke = true
+            // Reusing the same lookup object rules out an identity-only check.
+            val lookup = PersonalFrequencyLookup { words, _ ->
+                val result = mapOf(words.single() to if (revoke) 7 else 1)
+                if (revoke) {
+                    revoke = false
+                    when (operation) {
+                        "privacy" -> store.invalidatePendingWrites()
+                        "dictionary" -> store.invalidatePreparedData()
+                        "clear" -> store.clear()
+                        "close" -> store.close()
+                    }
+                    if (operation != "close") {
+                        store.warmFrequencyLookup()
+                        executor.runNext()
+                    }
+                }
+                result
+            }
+            val delegate = object : FrequencyFakeStore() {
+                override fun frequencyLookupSnapshot() = lookup
+            }
+            store = QueuedPersonalizationStore(delegate, {}, executor)
+            store.use {
+                store.warmFrequencyLookup()
+                executor.runNext()
+                fun read() = store.frequenciesFor(listOf("hello"), InputLanguage.ENGLISH)
+                assertTrue(operation, read().isEmpty())
+                assertFalse(revoke)
+                if (operation == "close") assertTrue(read().isEmpty())
+                else assertEquals(mapOf("hello" to 1), read())
+                assertEquals(0, delegate.directFrequencyReads)
+            }
+        }
+    }
+
+    @Test fun revocationWhileSlicingACachedPageCannotReturnOldPersonalRows() {
+        val executor = TestExecutorService()
+        lateinit var store: QueuedPersonalizationStore
+        val delegate = object : FrequencyFakeStore() {
+            override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) =
+                object : AbstractList<PersonalSuggestion>() {
+                    override val size = 2
+                    override fun get(index: Int): PersonalSuggestion {
+                        store.invalidatePreparedData()
+                        return PersonalSuggestion("fixture", "hello", 1)
+                    }
+                }
+        }
+        store = QueuedPersonalizationStore(delegate, {}, executor)
+        store.use {
+            store.warmFrequencyLookup()
+            executor.runNext()
+            fun page() = store.suggestionPage("hel", InputLanguage.ENGLISH, 0, 1)
+            val pending = page()
+            executor.runNext()
+            val revoked = page()
+            assertTrue(revoked.items.isEmpty())
+            assertFalse(revoked.hasMore)
+            assertTrue(revoked.revision > pending.revision)
+            assertFalse(store.canSelectSuggestion(pending.revision))
+        }
+    }
+
     @Test fun cancellationOfACurrentWriteStillPropagates() {
         val executor = TestExecutorService()
         val cancelled = java.util.concurrent.CancellationException()

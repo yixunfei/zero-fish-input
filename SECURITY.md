@@ -121,7 +121,10 @@ existing encrypted usage across input codes without enumerating private words,
 changing the stored format or adding input-thread I/O. The existing editor
 privacy gate applies before both prefix suggestions and frequency reads.
 Committed phrase management changes invalidate prepared candidates, frequencies
-and pending learning even if the settings page has already closed. The change
+and pending learning even if the settings page has already closed. The keyboard
+also discards results from a revoked lookup still in progress. Requesting
+deletion withdraws the old dictionary filters even if the worker cannot
+accept the request. A failed deletion still requires an explicit retry. The change
 notification carries no phrase data. Delayed candidate refreshes and dictionary
 resets check the original session token even when Android reuses the editor connection.
 The phrase and expression lists cancel pending taps before reusing a row.

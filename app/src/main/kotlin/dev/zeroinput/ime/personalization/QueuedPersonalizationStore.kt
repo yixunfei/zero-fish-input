@@ -79,33 +79,42 @@ internal class QueuedPersonalizationStore(
         schedulePreload()
         // Unavailable/cleared data must erase the display immediately. Only a
         // cache miss within the same ready revision may preserve a visible page.
-        if (!ready) return if (delegate is DictionaryPersonalizationStore && language == InputLanguage.CHINESE)
-            unavailablePage(viewRevision.get(), language) else PersonalSuggestionPage(revision = viewRevision.get())
+        if (!ready || clearBlocked) return unavailablePage(language)
 
         val key = QueryKey(normalized, language, offset)
         val (cached, revision) = synchronized(stateLock) { suggestionCache[key] to viewRevision.get() }
-        if (cached != null) return cached.copy(items = cached.items.take(limit),
-            hasMore = cached.hasMore || cached.items.size > limit, revision = revision)
+        if (cached != null) {
+            val page = cached.copy(items = cached.items.take(limit),
+                hasMore = cached.hasMore || cached.items.size > limit, revision = revision)
+            // Management can revoke the page while we copy rows outside the lock.
+            return if (canSelectSuggestion(revision)) page else unavailablePage(language)
+        }
 
         // A cache miss is deliberately non-blocking. The delegate may still
         // touch encrypted storage or sort a large dictionary, so never call
         // it from the IME key path.
         scheduleSuggestionQuery(key, dataRevision.get())
-        return unavailablePage(revision, language)
+        return unavailablePage(language, revision)
     }
 
     override fun canSelectSuggestion(revision: Long): Boolean =
         !closed.get() && !clearBlocked && ready && revision >= minimumSelectableRevision
 
-    private fun unavailablePage(revision: Long, language: InputLanguage): PersonalSuggestionPage =
-        if (language == InputLanguage.CHINESE && delegate is DictionaryPersonalizationStore) delegate.pendingPage(revision)
-        else PersonalSuggestionPage(ready = false, revision = revision)
+    private fun unavailablePage(language: InputLanguage, queryRevision: Long? = null): PersonalSuggestionPage {
+        val pending = queryRevision?.takeIf(::canSelectSuggestion)
+        val current = pending ?: viewRevision.get()
+        return if (language == InputLanguage.CHINESE && delegate is DictionaryPersonalizationStore)
+            delegate.pendingPage(current, usePreparedFilters = pending != null)
+        else PersonalSuggestionPage(ready = pending == null, revision = current)
+    }
 
     /**
      * Answers from the prepared frequency snapshot only. A cold snapshot
      * returns no frequencies for this call, preserving editorial order.
      */
     override fun frequenciesFor(words: List<String>, language: InputLanguage): Map<String, Int> {
+        val operationGeneration = generation.get()
+        val revision = frequencyRevision.get()
         if (closed.get() || clearBlocked) return emptyMap()
         val wanted = words.asSequence().map(String::trim).filter(String::isNotEmpty)
             .distinct().take(PersonalFrequencyStore.MAX_LOOKUP).toList()
@@ -113,9 +122,12 @@ internal class QueuedPersonalizationStore(
         schedulePreload()
         if (!ready) return emptyMap()
         val snapshot = frequencyLookup ?: return emptyMap()
-        return recoverable { snapshot.frequenciesFor(wanted, language) }
+        val result = recoverable { snapshot.frequenciesFor(wanted, language) }
             .getOrDefault(emptyMap())
             .filter { (word, frequency) -> word in wanted && frequency > 0 }
+        // A newly prepared mirror may already be ready, even with the same lookup object.
+        return if (isGenerationCurrent(operationGeneration) && ready && frequencyRevision.get() == revision)
+            result else emptyMap()
     }
 
     /**
@@ -284,6 +296,7 @@ internal class QueuedPersonalizationStore(
         val clearAttempt = clearRevision.incrementAndGet()
         ready = false
         clearBlocked = true
+        (delegate as? DictionaryPersonalizationStore)?.invalidate()
         // Hide the old in-memory view immediately.  The encrypted delegate is
         // cleared on the worker, but callers must not continue seeing stale
         // personal candidates during that interval.
