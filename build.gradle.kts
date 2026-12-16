@@ -1,3 +1,9 @@
+import java.io.FileNotFoundException
+import java.nio.file.Files
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
@@ -617,30 +623,81 @@ tasks.register("testPrivacyBoundary") {
         }
         check(pageAccessViolation("app/src/debug/kotlin/Reader.kt", "rootInActiveWindow") != null)
         testManifestAndBackupBoundaries(rootProject.projectDir)
+        testPrivacySourceScan(temporaryDir, project.privacyScanWorkers())
     }
 }
 
+private fun Project.privacyScanWorkers() =
+    minOf(4, gradle.startParameter.maxWorkerCount, Runtime.getRuntime().availableProcessors())
+
 fun Project.scanPrivacySources(violations: MutableList<String>) {
     val sourceRoots = (listOf(file("src"), file("buildSrc/src")) + subprojects.map { it.file("src") }).distinct()
+    val extensions = setOf("kt", "java", "xml", "cpp", "h", "hpp", "cc", "c", "cxx", "json", "yaml", "yml", "txt")
+    val sources = sourceRoots.asSequence().filter(File::exists).flatMap { it.walkTopDown() }
+        .filter { it.isFile && it.extension.lowercase() in extensions }
+    violations += scanPrivacyFiles(rootProject.projectDir, sources, privacyScanWorkers())
+}
 
-    sourceRoots.filter(File::exists).forEach { root ->
-        root.walkTopDown()
-            .filter { it.isFile && it.extension.lowercase() in setOf("kt", "java", "xml", "cpp", "h", "hpp", "cc", "c", "cxx", "json", "yaml", "yml", "txt") }
-            .forEach { file ->
-                val text = file.readText()
-                val path = file.relativeTo(rootProject.projectDir).invariantSeparatorsPath
-                systemClipboardViolation(path, text)?.let { violations += "$path: $it" }
-                val transport = if (file.extension.lowercase() in setOf("json", "yaml", "yml", "txt"))
-                    dataTransportViolation(text) else networkViolation(path, text)
-                transport?.let { violations += "$path: $it" }
-                transportConstraintViolation(path, text)?.let { violations += "$path: $it" }
-                if (file.extension.lowercase() in setOf("cpp", "h", "hpp", "cc", "c", "cxx")) {
-                    nativeTransportViolation(text)?.let { violations += "$path: $it" }
-                }
-                pageAccessViolation(path, text)?.let { violations += "$path: $it" }
-                assistantAccessViolation(path, text)?.let { violations += "$path: $it" }
-                virtualScreenViolation(path, text)?.let { violations += "$path: $it" }
-            }
+private fun privacySourceViolations(root: File, file: File): List<String> = buildList {
+    val text = file.readText()
+    val path = file.relativeTo(root).invariantSeparatorsPath
+    val extension = file.extension.lowercase()
+    systemClipboardViolation(path, text)?.let { add("$path: $it") }
+    val transport = if (extension in setOf("json", "yaml", "yml", "txt"))
+        dataTransportViolation(text) else networkViolation(path, text)
+    transport?.let { add("$path: $it") }
+    transportConstraintViolation(path, text)?.let { add("$path: $it") }
+    if (extension in setOf("cpp", "h", "hpp", "cc", "c", "cxx")) {
+        nativeTransportViolation(text)?.let { add("$path: $it") }
+    }
+    pageAccessViolation(path, text)?.let { add("$path: $it") }
+    assistantAccessViolation(path, text)?.let { add("$path: $it") }
+    virtualScreenViolation(path, text)?.let { add("$path: $it") }
+}
+
+private fun scanPrivacyFiles(root: File, sources: Sequence<File>, workers: Int): List<String> = buildList {
+    if (workers == 1) {
+        sources.forEach { addAll(privacySourceViolations(root, it)) }
+        return@buildList
+    }
+    val pool = Executors.newFixedThreadPool(workers)
+    try {
+        // Bound pending work and collect each batch in traversal order, including read failures.
+        sources.chunked(64).forEach { batch ->
+            val results = pool.invokeAll(batch.map { file -> Callable { privacySourceViolations(root, file) } })
+            results.forEach { addAll(it.get()) }
+        }
+    } finally {
+        pool.shutdownNow()
+    }
+}
+
+private fun testPrivacySourceScan(parent: File, workers: Int) {
+    val root = Files.createTempDirectory(parent.toPath(), "scan").toFile()
+    val first = root.resolve("First.kt")
+    val clean = root.resolve("Clean.kt")
+    val asset = root.resolve("Asset.txt")
+    try {
+        val code = "manager.primaryClip\njava.net.URL"
+        val data = "android.permission.INTERNET"
+        first.writeText(code)
+        clean.writeText("class Clean")
+        asset.writeText(data)
+        val sources = sequenceOf(first, asset) + List(64) { clean } + first
+        val codeFindings = listOf(
+            "First.kt: ${checkNotNull(systemClipboardViolation(first.name, code))}",
+            "First.kt: ${checkNotNull(networkViolation(first.name, code))}",
+        )
+        val expected = codeFindings + "Asset.txt: ${checkNotNull(dataTransportViolation(data))}" + codeFindings
+        for (count in setOf(1, workers)) {
+            check(scanPrivacyFiles(root, sources, count) == expected)
+            val failure = runCatching {
+                scanPrivacyFiles(root, sequenceOf(clean, root.resolve("Missing.kt")), count)
+            }.exceptionOrNull()
+            check(failure is FileNotFoundException || failure is ExecutionException && failure.cause is FileNotFoundException)
+        }
+    } finally {
+        listOf(first, clean, asset, root).forEach { Files.deleteIfExists(it.toPath()) }
     }
 }
 
