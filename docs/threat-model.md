@@ -715,6 +715,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   revokes queued paging and grid prefetch. It reaches the AI draft row even
   when the keyboard hosts that row outside the workbench. A new accessibility
   scroll can request the same page without reusing a cancelled callback.
+  Candidate lists, expression cells and category swipes treat a split
+  pointer's cancelled lift as a cancellation. They leave the original event
+  intact so other pointers can finish normally. A category swipe cannot
+  resume after a window focus loss or a pending-input cancellation.
   Recycled expression cells reject earlier presses. Switching panels cancels
   pending clicks and invalidates menu callbacks even if the same panel opens
   again before Android delivers a click.

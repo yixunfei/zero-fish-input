@@ -45,6 +45,10 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.isCancelledRelease) {
+            cancelPaging()
+            return event.dispatchAsCancel { super.dispatchTouchEvent(it) }
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) beginBrowse()
         val consumed = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) {
@@ -69,6 +73,10 @@ internal class CandidateScrollView(context: Context) : HorizontalScrollView(cont
 
     override fun onCancelPendingInputEvents() {
         super.onCancelPendingInputEvents()
+        cancelPaging()
+    }
+
+    private fun cancelPaging() {
         resetPaging()
         // A trailing UP or layout must not requeue the cancelled request.
         cancelled = true

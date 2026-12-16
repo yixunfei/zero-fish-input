@@ -33,6 +33,11 @@ internal class HorizontalSwipeFrameLayout @JvmOverloads constructor(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.isCancelledRelease) {
+            val owned = dragging
+            cancelSwipe()
+            return owned || event.dispatchAsCancel { super.dispatchTouchEvent(it) }
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             cancelSwipe()
             abandoned = false
@@ -41,7 +46,7 @@ internal class HorizontalSwipeFrameLayout @JvmOverloads constructor(
             nextAllowed = canSwipe(PageDirection.NEXT)
             previousAllowed = canSwipe(PageDirection.PREVIOUS)
         }
-        if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) abandoned = true
+        if (event.pointerCount > 1) abandoned = true
         val primary = primaryDelta(event)
         val secondary = secondaryDelta(event)
         val direction = if (primary < 0) PageDirection.NEXT else PageDirection.PREVIOUS
@@ -50,11 +55,7 @@ internal class HorizontalSwipeFrameLayout @JvmOverloads constructor(
             val allowed = if (direction == PageDirection.NEXT) nextAllowed else previousAllowed
             if (allowed && abs(primary) >= distance && abs(primary) > abs(secondary) * 1.5f) {
                 dragging = true
-                MotionEvent.obtain(event).also { cancel ->
-                    cancel.action = MotionEvent.ACTION_CANCEL
-                    super.dispatchTouchEvent(cancel)
-                    cancel.recycle()
-                }
+                event.dispatchAsCancel { super.dispatchTouchEvent(it) }
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
         }
@@ -64,7 +65,7 @@ internal class HorizontalSwipeFrameLayout @JvmOverloads constructor(
             val invoke = !abandoned && allowed && abs(primary) >= distance && abs(primary) > abs(secondary) * 1.5f
             cancelSwipe()
             if (invoke && canSwipe(direction)) onSwipe(direction)
-        } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) cancelSwipe()
+        }
         return true
     }
 
@@ -73,6 +74,16 @@ internal class HorizontalSwipeFrameLayout @JvmOverloads constructor(
         dragging = false
         nextAllowed = false
         previousAllowed = false
+    }
+
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        cancelSwipe()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelSwipe()
+        super.onWindowFocusChanged(hasWindowFocus)
     }
 
     private fun primaryDelta(event: MotionEvent): Float = if (axis == SwipeAxis.HORIZONTAL) {

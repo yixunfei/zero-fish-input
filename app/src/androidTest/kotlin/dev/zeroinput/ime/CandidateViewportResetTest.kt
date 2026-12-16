@@ -34,6 +34,50 @@ class CandidateViewportResetTest {
 
     @Test fun cancellingTheGridDropsItsQueuedPageButAllowsAFreshRequest() = checkCancelledPage(true)
 
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledStripReleaseDropsEdgePaging() = checkInterruptedScroll(expanded = false)
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledGridReleaseDropsEdgePaging() = checkInterruptedScroll(expanded = true)
+
+    @androidx.annotation.RequiresApi(33)
+    private fun checkInterruptedScroll(expanded: Boolean) = withPanel { panel ->
+        val requests = mutableListOf<PageDirection>()
+        val before = state("ni")
+        onMain {
+            panel.onCandidatePageChanged = { requests += it }
+            panel.renderSession(before.copy(snapshot = before.snapshot.copy(hasNextPage = true)))
+            if (expanded) panel.setCandidatesExpanded(true)
+        }
+        instrumentation.waitForIdleSync()
+        for (flagged in listOf(true, false)) {
+            onMain {
+                val viewport = if (expanded) grid(panel) else strip(panel)
+                val now = SystemClock.uptimeMillis()
+                fun send(action: Int) {
+                    val event = MotionEvent.obtain(now, now, action, viewport.width / 2f, viewport.height / 2f, 0)
+                    try { viewport.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                requests.clear()
+                send(MotionEvent.ACTION_DOWN)
+                // Reach the edge and cancel before the posted page request runs.
+                if (expanded) viewport.scrollBy(0, 100_000) else viewport.scrollBy(100_000, 0)
+                if (flagged) viewport.dispatchCancelledLift() else send(MotionEvent.ACTION_CANCEL)
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertTrue("Cancelled paging reached the controller", requests.isEmpty())
+                val viewport = if (expanded) grid(panel) else strip(panel)
+                assertTrue(viewport.performAccessibilityAction(AccessibilityActionCompat.ACTION_SCROLL_FORWARD.id, null))
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertEquals(listOf(PageDirection.NEXT), requests)
+                if (expanded) grid(panel).scrollBy(0, -100_000) else strip(panel).scrollTo(0, 0)
+            }
+        }
+    }
+
     private fun checkCancelledPage(expanded: Boolean) = withPanel { panel ->
         val requests = mutableListOf<PageDirection>()
         val before = state("ni")

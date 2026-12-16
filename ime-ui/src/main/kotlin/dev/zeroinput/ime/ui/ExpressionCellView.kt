@@ -84,8 +84,9 @@ internal class ExpressionCellView @JvmOverloads constructor(context: Context, at
             removeCallbacks(clearGesture)
             gestureRevision = bindingRevision
             gesturePending = true
-        } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        } else if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.isCancelledRelease) {
             gesturePending = false
+            return event.dispatchAsCancel { super.dispatchTouchEvent(it) }
         }
         val handled = super.dispatchTouchEvent(event)
         // View can post its click from ACTION_UP. Keep the revision until

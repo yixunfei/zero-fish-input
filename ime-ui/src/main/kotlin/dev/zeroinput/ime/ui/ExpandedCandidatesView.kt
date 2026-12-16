@@ -53,6 +53,10 @@ internal class ExpandedCandidatesView(context: Context) : LinearLayout(context) 
     private val prefetch = Runnable { prefetch(browseDirection) }
     private val scroll = object : RecyclerView(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.isCancelledRelease) {
+                cancelPaging()
+                return event.dispatchAsCancel { super.dispatchTouchEvent(it) }
+            }
             if (event.actionMasked == MotionEvent.ACTION_DOWN) beginBrowse()
             val touchRevision = revision
             val consumed = super.dispatchTouchEvent(event)

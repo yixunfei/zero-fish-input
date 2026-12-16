@@ -184,6 +184,62 @@ class ExpressionPanelTest {
         assertEquals(1, selections)
     }
 
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun cancelledLiftCannotSelectAnExpression() = withEmojiKeyboard { keyboard ->
+        var selections = 0
+        onMain {
+            keyboard.onEmojiSelected = { selections++ }
+            val panel = visible(keyboard).filterIsInstance<EmojiPanelView>().single()
+            val cell = checkNotNull(firstCell(panel))
+            touch(cell, SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN)
+            cell.dispatchCancelledLift()
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            assertEquals(0, selections)
+            tapFirstEmoji(keyboard)
+        }
+        instrumentation.waitForIdleSync()
+        onMain { assertEquals(1, selections) }
+    }
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun interruptedSwipeCannotSwitchEmojiCategories() = withEmojiKeyboard { keyboard ->
+        onMain {
+            val panel = visible(keyboard).filterIsInstance<EmojiPanelView>().single()
+            val grid = visible(panel).filterIsInstance<RecyclerView>().single()
+            val browser = grid.parent as ViewGroup
+            fun selected() = visible(panel).filter { it.isSelected }.map { it.contentDescription }
+            val initial = selected()
+            fun swipe(end: String) {
+                val time = SystemClock.uptimeMillis()
+                val y = browser.height / 2f
+                val x = browser.width * 0.2f
+                fun send(action: Int, position: Float) {
+                    val event = MotionEvent.obtain(time, time, action, position, y, 0)
+                    try { browser.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                send(MotionEvent.ACTION_DOWN, browser.width - x)
+                send(MotionEvent.ACTION_MOVE, x)
+                when (end) {
+                    "flag" -> { browser.dispatchCancelledLift(x, y); return }
+                    "cancel" -> browser.cancelPendingInputEvents()
+                    "focus" -> {
+                        browser.dispatchWindowFocusChanged(false)
+                        browser.dispatchWindowFocusChanged(true)
+                    }
+                }
+                send(MotionEvent.ACTION_UP, x)
+            }
+            for (reason in listOf("flag", "cancel", "focus")) {
+                swipe(reason)
+                assertEquals(reason, initial, selected())
+            }
+            swipe("complete")
+            assertNotEquals(initial, selected())
+        }
+    }
+
     @Test fun switchingPanelsCancelsPostedEmojiClickEvenWhenImmediatelyReopened() = withEmojiKeyboard { keyboard ->
         var selections = 0
         onMain {

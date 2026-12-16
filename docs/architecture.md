@@ -500,7 +500,11 @@ The horizontal strip yields page loading to the expanded viewport, preventing
 competing edge requests. The editor and AI draft strips each use a separate
 `CandidateScrollView` to own queued page requests. Cancelling gestures
 removes queued requests and stops scrolling in the strips, reading column
-and expanded grid. Resetting a viewport must leave the first tap available
+and expanded grid. Both candidate viewports treat a system-cancelled lift
+as a cancellation before native scrolling can start a fling or queue another
+page. Expression cells and category swipes also discard that lift. A pending
+category swipe ends on focus loss or cancellation of pending input.
+Resetting a viewport must leave the first tap available
 for selection. A fresh touch, accessibility scroll or new snapshot can resume paging.
 `CandidateItemView` updates the label, accessibility description, tooltip and
 highlight independently. Rebinding a different candidate or position cancels

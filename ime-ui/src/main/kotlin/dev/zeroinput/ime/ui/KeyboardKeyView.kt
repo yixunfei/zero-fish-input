@@ -14,6 +14,16 @@ internal val MotionEvent.isCancelledRelease: Boolean
     get() = actionMasked == MotionEvent.ACTION_UP && android.os.Build.VERSION.SDK_INT >= 33 &&
         flags and MotionEvent.FLAG_CANCELED != 0
 
+/** End the native press or scroll without mutating the event shared with other pointers. */
+internal inline fun MotionEvent.dispatchAsCancel(dispatch: (MotionEvent) -> Boolean): Boolean {
+    if (actionMasked == MotionEvent.ACTION_CANCEL) return dispatch(this)
+    val cancel = MotionEvent.obtainNoHistory(this)
+    return try {
+        cancel.action = MotionEvent.ACTION_CANCEL
+        dispatch(cancel)
+    } finally { cancel.recycle() }
+}
+
 internal fun View.stayedOnKey(event: MotionEvent, slop: Int = 0): Boolean {
     fun inside(x: Float, y: Float) = x >= -slop && y >= -slop && x < width + slop && y < height + slop
 
