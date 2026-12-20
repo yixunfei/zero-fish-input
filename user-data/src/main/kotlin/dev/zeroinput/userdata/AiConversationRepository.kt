@@ -51,7 +51,7 @@ class AiConversationRepository(private val store: EncryptedStore) {
             .sortedByDescending { it.updatedAtEpochMillis }
         check(values.size <= AiLimits.MAX_CONVERSATIONS) { "AI conversation storage is full" }
         checkCurrent(current)
-        persist(values)
+        persist(values, current)
     }
 
     fun clear() = synchronized(lock) {
@@ -68,7 +68,7 @@ class AiConversationRepository(private val store: EncryptedStore) {
         val values = list()
         val renamed = values.firstOrNull { it.id == id }?.copy(title = normalized) ?: return null
         checkCurrent(current)
-        persist(values.map { if (it.id == id) renamed else it })
+        persist(values.map { if (it.id == id) renamed else it }, current)
         renamed
     }
 
@@ -77,7 +77,7 @@ class AiConversationRepository(private val store: EncryptedStore) {
         val values = list()
         if (values.none { it.id == id }) return
         checkCurrent(current)
-        persist(values.filterNot { it.id == id })
+        persist(values.filterNot { it.id == id }, current)
     }
 
     private fun checkCurrent(current: () -> Boolean) {
@@ -184,7 +184,7 @@ class AiConversationRepository(private val store: EncryptedStore) {
         return messages
     }
 
-    private fun persist(values: List<AiConversation>) {
+    private fun persist(values: List<AiConversation>, current: () -> Boolean) {
         require(values.size <= AiLimits.MAX_CONVERSATIONS)
         values.forEach { conversation ->
             require(conversation.messages.size <= AiLimits.MAX_HISTORY_MESSAGES)
@@ -212,7 +212,8 @@ class AiConversationRepository(private val store: EncryptedStore) {
         val bytes = root.toString().toByteArray(StandardCharsets.UTF_8)
         try {
             require(bytes.size <= MAX_STORE_BYTES) { "AI conversation storage is full" }
-            store.write(bytes)
+            checkCurrent(current)
+            store.writeGuarded(bytes) { checkCurrent(current) }
         } finally { bytes.fill(0) }
     }
 }

@@ -121,7 +121,7 @@ class ExpressionManagerTest {
             repository.clear()
             activity = launch()
             val firstActivity = activity
-            await { roots().any { it.contentDescription?.toString() == firstActivity.getString(R.string.expression_add_custom) } }
+            await { roots().any { it.isEnabled && it.contentDescription?.toString() == firstActivity.getString(R.string.expression_add_custom) } }
             onMain {
                 roots().first { it.contentDescription?.toString() == firstActivity.getString(R.string.expression_add_custom) }.performClick()
             }
@@ -209,7 +209,7 @@ class ExpressionManagerTest {
         var activity: ExpressionManagerActivity? = null
         try {
             activity = launch()
-            await { roots().any { it.contentDescription?.toString() == activity.getString(R.string.expression_add_custom) } }
+            await { roots().any { it.isEnabled && it.contentDescription?.toString() == activity.getString(R.string.expression_add_custom) } }
             onMain {
                 assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
                 roots().first { it.contentDescription?.toString() == activity.getString(R.string.expression_add_custom) }.performClick()

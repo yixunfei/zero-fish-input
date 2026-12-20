@@ -16,6 +16,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EncryptedFileStoreTest {
+    @Test fun cancellationAfterStagingPreservesTheOriginalEncryptedFile() {
+        val alias = "public-test-${UUID.randomUUID()}"
+        val store = EncryptedFileStore(InstrumentationRegistry.getInstrumentation().targetContext, "$alias.bin", alias)
+        try {
+            store.write(byteArrayOf(1))
+            val next = byteArrayOf(2)
+            assertThrows(java.util.concurrent.CancellationException::class.java) {
+                store.writeGuarded(next) { throw java.util.concurrent.CancellationException() }
+            }
+            assertTrue(next.all { it == 0.toByte() })
+            assertTrue(byteArrayOf(1).contentEquals(store.read()))
+        } finally { store.delete(deleteKey = true) }
+    }
+
+    @Test fun malformedEnvelopeIsReportedAsIoFailureWithoutProducingPlaintext() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val alias = "public-test-${UUID.randomUUID()}"
+        val name = "$alias.bin"
+        val file = File(context.noBackupFilesDir, "encrypted/$name")
+        val store = EncryptedFileStore(context, name, alias)
+        try {
+            file.parentFile?.mkdirs()
+            file.writeBytes(byteArrayOf(0, 0, 0, 1))
+            val error = assertThrows(IOException::class.java) { store.read() }
+            assertEquals("Encrypted data has an invalid format", error.message)
+            assertTrue(store.hasCommittedData())
+        } finally { store.delete(deleteKey = true) }
+        assertEquals(null, store.read())
+    }
+
     @Test fun oversizedCommittedFileFailsBeforeKeystoreAccessAndCanBePurged() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val alias = "public-test-${UUID.randomUUID()}"

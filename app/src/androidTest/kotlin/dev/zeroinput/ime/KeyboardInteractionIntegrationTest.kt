@@ -589,6 +589,99 @@ class KeyboardInteractionIntegrationTest {
         }
     }
 
+    @Test fun symbolPageHyphenReachesAnOtherwiseHiddenPackCandidate() = withEditor { activity ->
+        val graph = (activity.application as ZeroInputApplication).graph
+        val dictionary = (1..8).joinToString("") { "a$it\t前$it\n" } + "a-b\t丁\n"
+        val archive = languagePackArchive("symbol-" + java.util.UUID.randomUUID(), "Symbol fixture", dictionary.toByteArray())
+        val pack = archive.inputStream().use(graph.languagePacks::install)
+        fun candidate() = views(checkNotNull(panelOrNull())).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text.toString() == "丁" }
+        try {
+            graph.refreshLanguagePacks()
+            onMain { graph.settings.selectLanguage(InputLanguage.CHINESE, pack.key) }
+            await { (find(UiR.string.key_language) as? TextView)?.text == activity.getString(UiR.string.language_short_pack) }
+            graph.engineExecutor.submit {}.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            instrumentation.waitForIdleSync()
+            onMain { key("a").performClick() }
+            await { activity.editor.text.toString() == "a" && candidate() == null }
+            tap(UiR.string.key_symbols)
+            onMain { key("-").performClick() }
+            await { activity.editor.text.toString() == "a-" }
+            tap(UiR.string.key_letters)
+            onMain { key("b").performClick() }
+            await { activity.editor.text.toString() == "a-b" && candidate() != null }
+            onMain { checkNotNull(candidate()).performClick() }
+            await { activity.editor.text.toString() == "丁" }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+        }
+    }
+
+    @Test fun exactPackWordCanBeTappedOrConfirmedWithSpaceBeforeLongerCompletions() = withEditor { activity ->
+        val graph = (activity.application as ZeroInputApplication).graph
+        val rows = "aa\tstart\na\tshort\n" + (1..7).joinToString("") { "aa\tmore$it\n" }
+        val archive = languagePackArchive("exact-" + java.util.UUID.randomUUID(), "Exact fixture", rows.toByteArray())
+        val pack = archive.inputStream().use(graph.languagePacks::install)
+        fun shortWord() = views(checkNotNull(panelOrNull())).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text.toString() == "short" }
+        try {
+            graph.refreshLanguagePacks()
+            onMain { graph.settings.selectLanguage(InputLanguage.CHINESE, pack.key) }
+            await { (find(UiR.string.key_language) as? TextView)?.text == activity.getString(UiR.string.language_short_pack) }
+            graph.engineExecutor.submit {}.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            instrumentation.waitForIdleSync()
+            onMain { key("a").performClick() }
+            await { shortWord() != null }
+            onMain { checkNotNull(shortWord()).performClick() }
+            await { activity.editor.text.toString() == "short" }
+            onMain { key("a").performClick() }
+            await { activity.editor.text.toString() == "shorta" && shortWord() != null }
+            onMain { checkNotNull(panelOrNull()).onKeyboardAction(KeyboardAction.Space) }
+            await { activity.editor.text.toString() == "shortshort " }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+        }
+    }
+
+    @Test fun mixedPackKeepsLeadingDigitsLiteralAndAcceptsDigitsInsideCodes() = withEditor { activity ->
+        val graph = (activity.application as ZeroInputApplication).graph
+        val version = "digit-" + java.util.UUID.randomUUID()
+        fun install(rows: String) = languagePackArchive(version, "Digit fixture", rows.toByteArray())
+            .inputStream().use(graph.languagePacks::install)
+        val pack = install("9\t跳过\n9b\t跳过\n-b\t跳过\n_b\t跳过\na9b\t丁\n")
+        fun candidate(word: String) = views(checkNotNull(panelOrNull())).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text.toString() == word }
+        fun digit(page: Int) {
+            tap(UiR.string.key_symbols)
+            tap(page)
+            onMain { key("9").performClick() }
+            tap(UiR.string.key_letters)
+        }
+        try {
+            assertThrows(IllegalArgumentException::class.java) { install("9\t丁\n") }
+            graph.refreshLanguagePacks()
+            onMain { graph.settings.selectLanguage(InputLanguage.CHINESE, pack.key) }
+            await { (find(UiR.string.key_language) as? TextView)?.text == activity.getString(UiR.string.language_short_pack) }
+            graph.engineExecutor.submit {}.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            instrumentation.waitForIdleSync()
+            digit(UiR.string.key_numbers)
+            digit(UiR.string.key_more_symbols)
+            await { activity.editor.text.toString() == "99" && candidate("跳过") == null &&
+                BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+            onMain { key("a").performClick() }
+            digit(UiR.string.key_numbers)
+            onMain { key("b").performClick() }
+            await { activity.editor.text.toString() == "99a9b" && candidate("丁") != null }
+            onMain { checkNotNull(candidate("丁")).performClick() }
+            await { activity.editor.text.toString() == "99丁" }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+        }
+    }
+
     @Test fun clearingCompositionLoadsAReplacedPackBeforeTheNextWord() =
         checkDeferredPackReplacement(moveCursor = false)
 

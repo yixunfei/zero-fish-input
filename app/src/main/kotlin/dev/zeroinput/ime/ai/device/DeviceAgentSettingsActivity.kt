@@ -25,6 +25,7 @@ import dev.zeroinput.ai.api.DeviceActionCategory
 import dev.zeroinput.ai.api.DeviceCapabilityScope
 import dev.zeroinput.ai.api.DeviceStage6Capability
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 
 /** Explicit disclosure and policy controls for the operation-capable service. */
@@ -448,7 +449,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
                 }
                 dialog.dismiss()
                 render()
-                if (openSystemSettings) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                if (openSystemSettings) openSystemPage(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             }
         }
         dialog.setOnDismissListener {
@@ -516,20 +517,20 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
                 !isFinishing && !isDestroyed },
             granted = { ContextCompat.checkSelfPermission(this, request.permission) == android.content.pm.PackageManager.PERMISSION_GRANTED },
             alreadyGranted = { status.setText(R.string.ai_device_agent_stage6_permission_granted) },
-            request = { runtimePermissionRequest.launch(request.permission) })
+            request = { launchSystemPage { runtimePermissionRequest.launch(request.permission) } })
     }
 
     private fun openSystemWriteSettings() {
         if (!stage6Ready(DeviceStage6Capability.SYSTEM_SETTINGS)) return
         val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName".toUri())
-        runCatching { startActivity(intent) }
+        launchSystemPage { startActivity(intent) }
     }
 
     private fun stage6Ready(capability: DeviceStage6Capability): Boolean =
         graph.aiConfigurationSnapshot()?.enabled == true && graph.deviceAgentPolicySnapshot().permitsStage6(capability)
 
     private fun openSystemPage(action: String) {
-        runCatching { startActivity(Intent(action)) }
+        launchSystemPage { startActivity(Intent(action)) }
     }
 
     private data class Stage6RuntimePermission(

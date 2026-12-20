@@ -53,7 +53,6 @@ internal class AiSseReader {
 
     private fun parse(data: String): Chunk? = try {
         val root = AiJsonResponse.objectValue(data)
-        require(!root.has("error"))
         val choices = root.getJSONArray("choices")
         if (choices.length() == 0) null else {
             require(choices.length() == 1)

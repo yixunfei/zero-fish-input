@@ -6,6 +6,20 @@ import java.io.ByteArrayInputStream
 import java.io.File
 
 class PublicDictionaryParserTest {
+    @Test fun percentagesTruncateOnlyAfterExactDecimalScaling() {
+        fun weight(value: String): Long {
+            val rows = mutableListOf<PublicDictionaryEntry>()
+            RimeTextDictionaryParser().parse("---\nname: fixture\n...\n词\tci\t$value\n".byteInputStream(), rows::add)
+            return rows.single().weight
+        }
+        for ((raw, expected) in mapOf("0.29%" to 29L, "1.15%" to 115L, "2.30%" to 230L, "100%" to 10000L,
+            "0%" to 0L, "0.299%" to 29L, "21474836.47%" to Int.MAX_VALUE.toLong(), "1.99" to 1L)) {
+            assertEquals(expected, weight(raw))
+        }
+        for (invalid in listOf("-1%", "21474836.48%", "1e999999999%", "1e-999999999%", "0".repeat(128) + "%"))
+            assertThrows(IllegalArgumentException::class.java) { weight(invalid) }
+    }
+
     @Test fun cellRecordTruncationUsesTheExistingBoundedFormatFailure() {
         val bytes = java.nio.ByteBuffer.allocate(0x2628 + 14).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
             putInt(0x1540)

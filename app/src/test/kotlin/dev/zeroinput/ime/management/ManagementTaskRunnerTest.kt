@@ -94,6 +94,20 @@ class ManagementTaskRunnerTest {
         } finally { Thread.interrupted() }
     }
 
+    @Test fun fatalWorkerErrorStillQueuesBusyStateCleanupBeforeEscaping() {
+        val f = Fixture()
+        f.runner.execute<Int>({ throw AssertionError("Public worker fixture") }) { f.values += it }
+        f.worker.drain()
+
+        assertTrue(f.busy)
+        assertEquals(1, f.ui.size)
+        f.deliver()
+
+        assertFalse(f.busy)
+        assertTrue(f.values.isEmpty())
+        assertTrue(f.failures.single() is AssertionError)
+    }
+
     private class Fixture {
         val worker = Queue()
         val ui = ArrayDeque<() -> Unit>()

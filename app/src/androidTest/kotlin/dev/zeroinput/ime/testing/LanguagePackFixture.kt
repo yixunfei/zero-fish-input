@@ -5,8 +5,10 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal fun languagePackArchive(version: String, displayName: String, value: String): ByteArray {
-    val dictionary = "nihao\t$value\n".toByteArray()
+internal fun languagePackArchive(version: String, displayName: String, value: String): ByteArray =
+    languagePackArchive(version, displayName, "nihao\t$value\n".toByteArray())
+
+internal fun languagePackArchive(version: String, displayName: String, dictionary: ByteArray): ByteArray {
     val digest = MessageDigest.getInstance("SHA-256").digest(dictionary).joinToString("") { "%02x".format(it) }
     val manifest = """{"formatVersion":1,"id":"product-ux-fixture","displayName":"$displayName",
         "languageTag":"zh","version":"$version","engineId":"fixture",

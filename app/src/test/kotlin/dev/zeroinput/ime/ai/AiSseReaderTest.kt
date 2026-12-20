@@ -11,6 +11,17 @@ class AiSseReaderTest {
     private val stop = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
     private val done = "data: [DONE]\n\n"
 
+    @Test fun missingAndNullErrorAreEquivalentButRealErrorsFail() {
+        val input = chunk("OK") + stop + done
+        assertEquals("OK", read(input))
+        assertEquals("OK", read(input.replace("{\"choices\"", "{\"error\":null,\"choices\"")))
+        for (value in listOf("\"bad\"", "{}")) {
+            assertThrows(AiProviderError.Response::class.java) {
+                read(input.replace("{\"choices\"", "{\"error\":$value,\"choices\""))
+            }
+        }
+    }
+
     @Test fun doneWithoutNormalFinishAndContentAfterStopAreRejected() {
         for (wire in listOf(chunk("partial") + done, done, chunk("first") + stop + chunk("late") + done)) {
             assertThrows(AiProviderError.Response::class.java) { read(wire) }

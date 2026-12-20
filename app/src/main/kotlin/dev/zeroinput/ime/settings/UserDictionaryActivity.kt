@@ -25,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
@@ -47,7 +48,7 @@ class UserDictionaryActivity : AppCompatActivity() {
     private var pageGeneration = 0L
     private var revocationObserver: AutoCloseable? = null
     private lateinit var status: ManagementStatusView
-    private var loadingList = false
+    private var loadingRevision: Long? = null
     private val tasks by lazy { ManagementTaskRunner(worker, { runOnUiThread(it) },
         { active && !isFinishing && !isDestroyed }, ::setBusy, { if (!retireClearedPage()) showFailure(it) }) }
     private lateinit var searchField: EditText
@@ -291,12 +292,16 @@ class UserDictionaryActivity : AppCompatActivity() {
 
     private fun launchExport() {
         transfer.exportGeneration = pageGeneration
-        exporter.launch("zeroinput-phrases.zlex")
+        launchSystemPage(onFailure = { transfer.exportGeneration = null }) {
+            exporter.launch("zeroinput-phrases.zlex")
+        }
     }
 
     private fun confirmImport() = confirmTransfer(UserDictionaryTransferDialogs::import) {
         transfer.importGeneration = pageGeneration
-        importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-lexicon"))
+        launchSystemPage(onFailure = { transfer.importGeneration = null }) {
+            importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-lexicon"))
+        }
     }
 
     private fun confirmTransfer(
@@ -379,7 +384,6 @@ class UserDictionaryActivity : AppCompatActivity() {
         val prefix = searchField.text.toString()
         val revision = searchRevision
         val offset = pageOffset
-        loadingList = true
         adapter.submit(emptyList())
         status.loading()
         runOperation({ graph.userLexicon.searchPage(prefix, offset = offset, limit = SEARCH_LIMIT) }, listRead = true) {
@@ -400,7 +404,7 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private fun <T> runOperation(operation: (() -> Boolean) -> T, listRead: Boolean = false, onSuccess: (T) -> Unit) {
-        loadingList = listRead
+        loadingRevision = searchRevision.takeIf { listRead }
         tasks.execute(operation) {
             if (retireClearedPage()) return@execute
             onSuccess(it)
@@ -425,6 +429,12 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private fun showFailure(error: Throwable) {
+        val loadingList = loadingRevision != null
+        if (loadingList && loadingRevision != searchRevision) {
+            // The debounce may already have fired while the old read held the worker.
+            if (searchPending) refresh()
+            return
+        }
         transfer.writing = false
         searchPending = false
         if (error is UncertainBackupWrite) {

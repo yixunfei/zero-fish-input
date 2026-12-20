@@ -2,7 +2,6 @@ package dev.zeroinput.ime.clipboardguard
 
 import android.Manifest
 import android.content.Intent
-import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
@@ -109,10 +109,10 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
             .setPositiveButton(if (granted) R.string.clipboard_guard_overlay_enable else R.string.clipboard_guard_overlay_continue) { _, _ ->
                 applyOptions(next)
                 if (!granted) {
-                    try {
-                        overlayPermission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
-                    } catch (_: ActivityNotFoundException) {
+                    launchSystemPage(showError = {
                         Toast.makeText(this, R.string.clipboard_guard_overlay_unavailable, Toast.LENGTH_LONG).show()
+                    }) {
+                        overlayPermission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
                     }
                 }
             }
@@ -147,10 +147,12 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
 
     private fun requestNotificationPermission() {
         if (!graph.clipboardGuardPreferences.options.notificationReminder) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        launchSystemPage {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
     }
 
     private fun render() {

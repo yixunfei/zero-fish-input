@@ -142,6 +142,42 @@ class KeyboardReportedBugsTest {
         }
     }
 
+    @Test fun rejectedShapeDeliveryCannotRestoreAnAlreadyFinishedTaskHandle() = withActivity { activity ->
+        val owner = android.os.HandlerThread("public-shape-owner").apply { start() }
+        val handler = Handler(owner.looper)
+        owner.quit()
+        owner.join(5_000)
+        val panel = ZeroInputView(activity)
+        activity.setContentView(panel)
+        val lookup = ShapeLookup(activity.assets, handler) { _, _, _ -> error("Must not commit") }
+        val workerField = ShapeLookup::class.java.getDeclaredField("worker").apply { isAccessible = true }
+        val originalWorker = workerField.get(lookup) as java.util.concurrent.ExecutorService
+        // Execute before execute() returns to exercise the handle publication boundary deterministically.
+        val immediateWorker = object : java.util.concurrent.AbstractExecutorService() {
+            override fun execute(command: Runnable) = command.run()
+            override fun shutdown() = Unit
+            override fun shutdownNow() = mutableListOf<Runnable>()
+            override fun isShutdown() = false
+            override fun isTerminated() = false
+            override fun awaitTermination(timeout: Long, unit: java.util.concurrent.TimeUnit) = true
+        }
+        workerField.set(lookup, immediateWorker)
+        try {
+            panel.onShapeVisibilityChanged = { visible -> if (visible) lookup.open(panel) {} else lookup.hide() }
+            key(panel, UiR.string.shape_open).performClick()
+            lookup.type(KeyboardAction.Text("q"))
+
+            val taskField = ShapeLookup::class.java.getDeclaredField("task").apply { isAccessible = true }
+            val task = taskField.get(lookup) as java.util.concurrent.atomic.AtomicReference<*>
+            assertNull(task.get())
+            assertTrue(panel.isShapeLookupOpen)
+        } finally {
+            panel.release()
+            lookup.close()
+            originalWorker.shutdownNow()
+        }
+    }
+
     @Test fun privateCopyMovesFromPrimaryToolbarToMoreTools() = withActivity { activity ->
         val panel = ZeroInputView(activity)
         activity.setContentView(panel)

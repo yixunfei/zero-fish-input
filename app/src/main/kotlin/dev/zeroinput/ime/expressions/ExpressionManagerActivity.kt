@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.ConcatAdapter
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
@@ -159,7 +160,9 @@ open class ExpressionManagerActivity : AppCompatActivity() {
                     1 -> edit(null)
                     MENU_IMPORT -> if (importGeneration == null && pendingImport == null) {
                         importGeneration = repository.generation()
-                        importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-expressions"))
+                        launchSystemPage(onFailure = { importGeneration = null }) {
+                            importer.launch(arrayOf("application/octet-stream", "application/x-zeroinput-expressions"))
+                        }
                     }
                     MENU_EXPORT -> confirmExport()
                 }
@@ -302,7 +305,10 @@ open class ExpressionManagerActivity : AppCompatActivity() {
                 }
                 exportRequested = true
                 exportGeneration = deletion
-                exporter.launch("zeroinput-expressions.zexp")
+                launchSystemPage(onFailure = {
+                    exportRequested = false
+                    exportGeneration = null
+                }) { exporter.launch("zeroinput-expressions.zexp") }
             }
             .show()
             .also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }

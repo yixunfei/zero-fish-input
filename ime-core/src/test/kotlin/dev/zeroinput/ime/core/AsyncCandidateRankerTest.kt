@@ -249,9 +249,105 @@ class AsyncCandidateRankerTest {
         worker.run()
     }
 
+    @Test fun failedScorerClosesOnceAndRapidReenableCreatesAFreshScorer() {
+        for (failure in listOf(IllegalStateException(), LinkageError())) {
+            val worker = ManualExecutor()
+            val broken = Scorer().apply { during = { throw failure } }
+            val healthy = Scorer()
+            var created = 0
+            val completed = mutableListOf<Long>()
+            val ranker = AsyncCandidateRanker({ if (created++ == 0) broken else healthy }, { it.run(); true },
+                { revision, _ -> completed += revision }, { worker }, { 0L })
+            ranker.setEnabled(true)
+            repeat(2) { ranker.request(it.toLong(), "学习".toCharArray(), words()); worker.run() }
+            assertEquals(1, broken.closes)
+            assertEquals(1, created)
+            ranker.setEnabled(false)
+            ranker.setEnabled(true)
+            ranker.request(3, "学习".toCharArray(), words())
+            worker.run()
+            assertEquals(listOf(3L), completed)
+            ranker.close()
+            worker.run()
+            assertEquals(1, broken.closes)
+            assertEquals(1, healthy.closes)
+        }
+    }
+
+    @Test fun cancellationDuringScoringDoesNotDiscardTheNewRequest() {
+        val worker = ManualExecutor()
+        val scorer = Scorer()
+        val completed = mutableListOf<Long>()
+        val ranker = AsyncCandidateRanker({ scorer }, { it.run(); true },
+            { revision, _ -> completed += revision }, { worker }, { 0L })
+        ranker.setEnabled(true)
+        scorer.during = {
+            scorer.during = {}
+            ranker.request(2, "学习".toCharArray(), words())
+            throw java.util.concurrent.CancellationException()
+        }
+        ranker.request(1, "学习".toCharArray(), words())
+        worker.run()
+        assertEquals(listOf(2L), completed)
+        ranker.close()
+        worker.run()
+        assertEquals(1, scorer.closes)
+    }
+
+    @Test fun cancellationDuringReleaseRetainsOnlyTheLatestRequest() = releaseRace()
+
+    @Test fun interruptionReschedulesNewWorkAndRestoresTheWorkerInterrupt() = releaseRace(interrupt = true)
+
+    @Test fun disablingDuringReleaseDisposesThePendingRequest() = releaseRace(stop = true)
+
+    @Test fun closingDuringReleaseDisposesThePendingRequest() = releaseRace(close = true)
+
+    private fun releaseRace(interrupt: Boolean = false, stop: Boolean = false, close: Boolean = false) {
+        val worker = ManualExecutor()
+        val old = Scorer()
+        val next = Scorer()
+        val completed = mutableListOf<Long>()
+        var created = 0
+        val ranker = AsyncCandidateRanker({ if (created++ == 0) old else next }, { it.run(); true },
+            { revision, _ -> completed += revision }, { worker }, { 0L })
+        val contexts = List(3) { "学习".toCharArray() }
+        val candidates = List(3) { words() }
+        ranker.setEnabled(true)
+        old.during = {
+            if (interrupt) throw InterruptedException()
+            throw java.util.concurrent.CancellationException()
+        }
+        old.onRelease = {
+            assertTrue(contexts.first().all { it == '\u0000' })
+            ranker.request(2, contexts[1], candidates[1])
+            ranker.request(3, contexts[2], candidates[2])
+            if (stop) ranker.setEnabled(false)
+            if (close) ranker.close()
+        }
+        ranker.request(1, contexts[0], candidates[0])
+        try {
+            worker.tasks.removeFirst().run()
+            assertEquals(interrupt, Thread.currentThread().isInterrupted)
+        } finally { Thread.interrupted() }
+        worker.run()
+        assertEquals(if (stop || close) emptyList() else listOf(3L), completed)
+        assertTrue((contexts + candidates.flatMap { it.toList() }).all { buffer -> buffer.all { it == '\u0000' } })
+        if (!close) {
+            ranker.setEnabled(true)
+            ranker.request(4, "学习".toCharArray(), words())
+            worker.run()
+            assertEquals(4L, completed.last())
+        }
+        ranker.close()
+        worker.run()
+        assertEquals(1, old.closes)
+        assertEquals(if (close) 0 else 1, next.closes)
+    }
+
     private fun words() = arrayOf("芝士".toCharArray(), "知识".toCharArray())
     private class Scorer : CandidateScorer {
         var closes = 0
+        var onRelease: () -> Unit = {}
         var borrowed: CharArray? = null
         var during: () -> Unit = {}
         override fun score(context: CharArray, words: Array<CharArray>, cancelled: () -> Boolean): FloatArray {
@@ -259,7 +355,7 @@ class AsyncCandidateRankerTest {
             during()
             return floatArrayOf(-4f, -1f)
         }
-        override fun close() { closes++ }
+        override fun close() { closes++; onRelease() }
     }
     private class ManualExecutor : AbstractExecutorService() {
         val tasks = ArrayDeque<Runnable>()

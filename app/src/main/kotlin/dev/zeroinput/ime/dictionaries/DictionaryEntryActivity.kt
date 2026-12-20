@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.appbar.MaterialToolbar
@@ -87,6 +88,13 @@ class DictionaryEntryActivity : AppCompatActivity() {
             maxLines = 3
             setHorizontallyScrolling(false)
             imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            doAfterTextChanged {
+                offset = 0
+                if (busy && !mutating) {
+                    cancel()
+                    status.clear()
+                }
+            }
             setOnEditorActionListener { _, action, _ ->
                 if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
                     offset = 0
@@ -136,8 +144,14 @@ class DictionaryEntryActivity : AppCompatActivity() {
                     setOnClickListener { edit(row) }
                 })
             }
-            if (start > 0) rows.addView(button(R.string.dictionary_previous) { offset = (start - DictionaryEntrySearch.PAGE_SIZE).coerceAtLeast(0); refresh() })
-            if (page.hasMore) rows.addView(button(R.string.dictionary_next) { offset = start + DictionaryEntrySearch.PAGE_SIZE; refresh() })
+            fun moveTo(next: Int) {
+                offset = if (query.text.toString().trim() == text && changesOnly == onlyChanges) next else 0
+                refresh()
+            }
+            if (start > 0) rows.addView(button(R.string.dictionary_previous) {
+                moveTo((start - DictionaryEntrySearch.PAGE_SIZE).coerceAtLeast(0))
+            })
+            if (page.hasMore) rows.addView(button(R.string.dictionary_next) { moveTo(start + DictionaryEntrySearch.PAGE_SIZE) })
             rows.addView(TextView(this).apply { setText(R.string.dictionary_edit_notice) })
             status.show(if (page.entries.isEmpty()) getString(R.string.dictionary_no_entries)
                 else getString(R.string.dictionary_result_count, start + 1, start + page.entries.size))

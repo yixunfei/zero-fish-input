@@ -290,16 +290,28 @@ internal class LocalDraftInput(
         if (!dev.zeroinput.ime.core.ChinesePreeditCode.accepts(value)) return appendImported(value)
         if (value.length > maxChars - text.length) return false
         val revision = ++editRevision
-        val accepted = runCatching {
+        var accepted = true
+        try {
             for (key in value) {
                 input.handle(InputCommand.Text(key.toString()))
-                if (revision != editRevision || lengthLimitReached) return false
+                if (revision != editRevision || lengthLimitReached) {
+                    accepted = false
+                    break
+                }
             }
-            emit(input.state)
-            revision == editRevision
-        }.getOrDefault(false)
-        if (revision == editRevision) resumePreparation()
-        return accepted && revision == editRevision
+        } catch (_: Exception) {
+            accepted = false
+        } finally {
+            if (revision == editRevision) {
+                try {
+                    emit(input.state)
+                } catch (_: Exception) {
+                    accepted = false
+                }
+                finally { if (revision == editRevision) resumePreparation() }
+            }
+        }
+        return accepted && revision == editRevision && !lengthLimitReached
     }
 
     /** Committed text only; the unfinished code is a separate pre-edit. */

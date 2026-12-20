@@ -85,6 +85,7 @@ class UserDictionaryPickerStateTest {
     private fun withLexicon(
         encrypt: () -> ByteArray = { error("Unexpected export") },
         failDelete: Boolean = false,
+        readingMatches: (String, String) -> Boolean = { _, _ -> false },
         test: (UserLexiconRepository) -> Unit,
     ) {
         val application = org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication
@@ -103,9 +104,73 @@ class UserDictionaryPickerStateTest {
         }, object : dev.zeroinput.userdata.EncryptedExportCipher {
             override fun encrypt(plaintext: ByteArray, associatedData: ByteArray) = encrypt()
             override fun decrypt(payload: ByteArray, associatedData: ByteArray) = error("Unexpected import")
-        })
+        }, readingMatches)
         slot.set(graph, repository)
         try { test(repository) } finally { slot.set(graph, old) }
+    }
+
+    @Test fun delayedSearchStillRunsAfterAnOlderQueryFails() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        withLexicon(readingMatches = { _, query ->
+            if (query == "old") {
+                started.countDown()
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                error("Fixture read failed")
+            }
+            false
+        }) { repository ->
+            repository.addPhrase("new", "新", dev.zeroinput.engine.api.InputLanguage.CHINESE)
+            val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+            try {
+                val activity = page.get()
+                val worker = UserDictionaryActivity::class.java.getDeclaredField("worker").apply { isAccessible = true }
+                    .get(activity) as java.util.concurrent.ExecutorService
+                val main = shadowOf(android.os.Looper.getMainLooper())
+                fun settle() { worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS); main.idle() }
+                settle()
+                val search = searchField(activity.window.decorView)
+                search.setText("old")
+                search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)
+                assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                search.setText("new")
+                main.idleFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+                release.countDown()
+                repeat(2) { settle() }
+                val status = activity.findViewById<android.widget.TextView>(R.id.management_status_message)
+                assertEquals(activity.getString(R.string.user_dictionary_page_range, 1, 1), status.text.toString())
+            } finally { release.countDown(); page.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun failedExportLaunchReleasesTheRequestBeforeRetry() {
+        val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+        val activity = page.get()
+        try {
+            val type = UserDictionaryActivity::class.java
+            val field = type.getDeclaredField("exporter").apply { isAccessible = true }
+            val real = field.get(activity)
+            val launch = type.getDeclaredMethod("launchExport").apply { isAccessible = true }
+            val transfer = androidx.lifecycle.ViewModelProvider(activity)[UserDictionaryActivity.TransferState::class.java]
+            for (failure in listOf(android.content.ActivityNotFoundException(), SecurityException())) {
+                field.set(activity, object : ActivityResultLauncher<String>() {
+                    override fun getContract() = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+                    override fun launch(input: String, options: androidx.core.app.ActivityOptionsCompat?) = throw failure
+                    override fun unregister() = Unit
+                })
+                launch.invoke(activity)
+                assertNull(transfer.exportGeneration)
+                assertFalse(transfer.writing)
+                assertNull(shadowOf(activity).nextStartedActivityForResult)
+            }
+            field.set(activity, real)
+            launch.invoke(activity)
+            val request = shadowOf(activity).nextStartedActivityForResult
+            assertNotNull(transfer.exportGeneration)
+            activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_CANCELED, null)
+            assertNull(transfer.exportGeneration)
+            assertFalse(transfer.writing)
+        } finally { page.pause().stop().destroy() }
     }
 
     @Test fun aCompletedSearchCannotPublishItsRowsAfterClear() = checkSearchAfterClear(failDelete = false)

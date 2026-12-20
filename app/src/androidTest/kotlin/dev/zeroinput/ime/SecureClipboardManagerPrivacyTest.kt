@@ -25,7 +25,7 @@ class SecureClipboardManagerPrivacyTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val graph get() = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
 
-    @Test fun privateFieldsDisableCaptureAndClearOnDismiss() = withActivity { activity ->
+    @Test fun privateFieldsDisableCaptureAndClearOnDismiss() = withUnlockedActivity { activity, _ ->
         lateinit var fields: List<EditText>
         onMain {
             val screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
@@ -53,6 +53,40 @@ class SecureClipboardManagerPrivacyTest {
                 assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS, screen.importantForContentCapture)
             }
         }
+    }
+
+    @Test fun disablingAndReenablingRetiresAnInitialAuthenticationAlreadyQueuedForDelivery() {
+        val request = AtomicReference<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.component?.className != SecureClipboardUnlockActivity::class.java.name) return null
+                request.set(intent.getStringExtra(SecureClipboardUnlockActivity.EXTRA_REQUEST_ID))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            withActivity(startEnabled = true) { activity ->
+                await { request.get() != null }
+                val first = checkNotNull(request.getAndSet(null))
+                lateinit var screen: SecureClipboardManagerView
+                onMain {
+                    screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
+                    AuthenticationBroker.complete(first, AuthenticationGrant.afterSuccessfulSystemAuthentication())
+                    graph.settings.secureClipboardEnabled = false
+                    graph.settings.secureClipboardEnabled = true
+                }
+                awaitOnMain { views(screen).filterIsInstance<android.widget.TextView>().any {
+                    it.isShown && it.text == activity.getString(R.string.secure_clipboard_locked)
+                } }
+                onMain { screen.onReloadRequested() }
+                await { request.get() != null }
+                val second = checkNotNull(request.getAndSet(null))
+                assertNotEquals(first, second)
+                onMain { AuthenticationBroker.complete(second, null) }
+                awaitOnMain { activity.isFinishing }
+            }
+        } finally { instrumentation.removeMonitor(monitor) }
     }
 
     @Test fun rejectedMetadataReadOffersReloadOnlyThroughFreshAuthentication() = withActivity { activity ->
@@ -89,11 +123,11 @@ class SecureClipboardManagerPrivacyTest {
         } finally { instrumentation.removeMonitor(monitor) }
     }
 
-    @Test fun deleteConfirmationProtectsItsLabelAndClosesWithThePage() = withActivity { activity ->
+    @Test fun deleteConfirmationProtectsItsLabelAndClosesWithThePage() = withUnlockedActivity { activity, entry ->
         lateinit var dialogRoot: View
         onMain {
             val screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
-            screen.onDeleteRequested(dev.zeroinput.userdata.SecureClipboardMetadata("fixture", "public label", 3, 0))
+            screen.onDeleteRequested(entry)
             dialogRoot = WindowInspector.getGlobalWindowViews().single { it.findViewById<View>(android.R.id.button1) != null }
             assertTrue((dialogRoot.layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
             assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, dialogRoot.importantForAutofill)
@@ -143,10 +177,14 @@ class SecureClipboardManagerPrivacyTest {
                             it.findViewById<View>(android.R.id.button1) != null
                         }
                         dialog.findViewById<View>(android.R.id.button1).performClick()
-                        instrumentation.callActivityOnStop(activity)
                     }
+                    // AlertDialog posts its click. Simulate leaving for authentication only after it launches.
                     await { requestId.get() != null }
-                    onMain { AuthenticationBroker.complete(checkNotNull(requestId.getAndSet(null)), null) }
+                    onMain {
+                        instrumentation.callActivityOnStop(activity)
+                        assertFalse(views(screen).filterIsInstance<android.widget.TextView>().any { it.text == entry.label })
+                        AuthenticationBroker.complete(checkNotNull(requestId.getAndSet(null)), null)
+                    }
                     awaitOnMain { activity.isFinishing }
                     onMain {
                         assertFalse(views(screen).filterIsInstance<android.widget.TextView>().any { it.text == entry.label })
@@ -154,6 +192,52 @@ class SecureClipboardManagerPrivacyTest {
                 } finally { instrumentation.removeMonitor(monitor) }
             }
         } finally {
+            graph.secureClipboard.remove(entry.id, AuthenticationGrant.afterSuccessfulSystemAuthentication())
+        }
+    }
+
+    @Test fun disablingTheVaultRemovesOpenConfirmationAndRows() = withUnlockedActivity { activity, entry ->
+        lateinit var dialogRoot: View
+        onMain {
+            val screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
+            screen.onDeleteRequested(entry)
+            dialogRoot = WindowInspector.getGlobalWindowViews().single { it.findViewById<View>(android.R.id.button1) != null }
+            graph.settings.secureClipboardEnabled = false
+        }
+        awaitOnMain {
+            val text = views(activity.window.decorView).filterIsInstance<android.widget.TextView>()
+            !dialogRoot.isAttachedToWindow && text.none { it.text == entry.label } &&
+                text.any { it.text == activity.getString(R.string.secure_clipboard_disabled) }
+        }
+    }
+
+    private fun withUnlockedActivity(
+        test: (SecureClipboardManagerActivity, dev.zeroinput.userdata.SecureClipboardMetadata) -> Unit,
+    ) {
+        val entry = graph.secureClipboard.add("public label", "public fixture",
+            AuthenticationGrant.afterSuccessfulSystemAuthentication())
+        val requestId = AtomicReference<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.component?.className != SecureClipboardUnlockActivity::class.java.name) return null
+                requestId.set(intent.getStringExtra(SecureClipboardUnlockActivity.EXTRA_REQUEST_ID))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            withActivity { activity ->
+                onMain {
+                    views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single().onEnableRequested()
+                }
+                dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport.click(activity.getString(R.string.clipboard_guide_continue))
+                await { requestId.get() != null }
+                onMain { AuthenticationBroker.complete(checkNotNull(requestId.get()), AuthenticationGrant.afterSuccessfulSystemAuthentication()) }
+                awaitOnMain { views(activity.window.decorView).filterIsInstance<android.widget.TextView>().any { it.text == entry.label } }
+                test(activity, entry)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
             graph.secureClipboard.remove(entry.id, AuthenticationGrant.afterSuccessfulSystemAuthentication())
         }
     }
@@ -177,9 +261,9 @@ class SecureClipboardManagerPrivacyTest {
         assertTrue("Authentication request did not start", condition())
     }
 
-    private fun withActivity(test: (SecureClipboardManagerActivity) -> Unit) {
+    private fun withActivity(startEnabled: Boolean = false, test: (SecureClipboardManagerActivity) -> Unit) {
         val enabled = graph.settings.secureClipboardEnabled
-        onMain { graph.settings.secureClipboardEnabled = false }
+        onMain { graph.settings.secureClipboardEnabled = startEnabled }
         var activity: SecureClipboardManagerActivity? = null
         try {
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, SecureClipboardManagerActivity::class.java)

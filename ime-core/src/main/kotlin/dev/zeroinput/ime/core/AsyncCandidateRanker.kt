@@ -2,6 +2,7 @@ package dev.zeroinput.ime.core
 
 import dev.zeroinput.engine.api.CandidateScorer
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -52,7 +53,10 @@ class AsyncCandidateRanker(
         if (closed || enabled == value) return@synchronized
         enabled = value
         cancelLocked()
-        if (!value && executor != null) scheduleLocked()
+        if (!value) {
+            scorerGeneration.incrementAndGet()
+            if (executor != null) scheduleLocked()
+        }
     }
 
     fun cancel() = synchronized(lock) { cancelLocked() }
@@ -87,7 +91,7 @@ class AsyncCandidateRanker(
             // rejects anything. Release owned input and allow a later retry.
             draining = false
             cancelLocked()
-            if (failure is java.util.concurrent.CancellationException || failure !is RuntimeException) throw failure
+            if (failure is CancellationException || failure !is RuntimeException) throw failure
         }
     }
 
@@ -95,16 +99,24 @@ class AsyncCandidateRanker(
         try {
             drainRequests()
         } catch (error: Throwable) {
+            val cancelled = error is CancellationException || error is InterruptedException
             try {
                 releaseScorer()
+            } catch (_: CancellationException) {
+                // The scorer is already detached.
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             } finally {
-                failed = true
+                failed = !cancelled
                 synchronized(lock) {
-                    cancelLocked()
                     draining = false
+                    // Requests arriving during close belong to a later generation.
+                    if (!cancelled) cancelLocked()
+                    else if (pending != null) scheduleLocked()
                 }
             }
-            throw error
+            if (error is InterruptedException) Thread.currentThread().interrupt()
+            if (!cancelled) throw error
         }
     }
 
@@ -136,7 +148,7 @@ class AsyncCandidateRanker(
     private fun releaseScorer() {
         val previous = scorer
         scorer = null
-        recoverable { previous?.close() }
+        recoverableEngine { previous?.close() }
     }
 
     private fun score(request: Request) {
@@ -151,10 +163,10 @@ class AsyncCandidateRanker(
                 val winner = ModelRankingPolicy.winner(scores) ?: return
                 offer(Result(request.generation, request.revision, winner, request.deadline))
             } finally { scores.fill(0f) }
-        } catch (cancelled: java.util.concurrent.CancellationException) {
-            throw cancelled
+        } catch (cancelled: CancellationException) {
+            // A cancelled request does not invalidate the model or a newer queued request.
+            if (generation.get() == request.generation) throw cancelled
         } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
             throw interrupted
         } catch (_: Exception) {
             failed = true
@@ -162,7 +174,8 @@ class AsyncCandidateRanker(
             failed = true
         } catch (_: OutOfMemoryError) {
             failed = true
-            releaseScorer()
+        } finally {
+            if (failed) releaseScorer()
         }
     }
 

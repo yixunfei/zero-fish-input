@@ -47,14 +47,28 @@ class RimeTextDictionaryParser : PublicDictionaryParser {
             require(fields.size <= columns.size)
             fun field(name: String) = columns.indexOf(name).takeIf { it >= 0 }?.let(fields::getOrNull).orEmpty()
             val weightText = field("weight")
-            val weight = if (weightText.isEmpty()) 1L else {
-                val number = weightText.removeSuffix("%").toDoubleOrNull() ?: error("Invalid dictionary weight")
-                require(number.isFinite() && number >= 0 && number <= Int.MAX_VALUE)
-                if (weightText.endsWith('%')) (number * 100).toLong() else number.toLong()
+            val weight = when {
+                weightText.isEmpty() -> 1L
+                weightText.endsWith('%') -> percentageWeight(weightText.dropLast(1))
+                else -> {
+                    val number = weightText.toDoubleOrNull() ?: error("Invalid dictionary weight")
+                    require(number.isFinite() && number >= 0 && number <= Int.MAX_VALUE)
+                    number.toLong()
+                }
             }
             emit(PublicDictionaryEntry(field("text"), PublicPinyin.normalize(field("code")), weight))
         }
         require(count > 0) { "Empty dictionary" }
+    }
+
+    private fun percentageWeight(text: String): Long {
+        require(text.length in 1..64) { "Invalid percentage weight" }
+        val percent = text.toBigDecimalOrNull() ?: throw IllegalArgumentException("Invalid percentage weight")
+        require(percent.scale() in -64..64 && percent.signum() >= 0)
+        // Drop sub-unit precision only after exact scaling, never round up.
+        val scaled = percent.movePointRight(2)
+        require(scaled <= Int.MAX_VALUE.toBigDecimal())
+        return scaled.toLong()
     }
 
     private fun boundedLine(reader: java.io.Reader): String? {

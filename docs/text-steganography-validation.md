@@ -15,7 +15,7 @@ width changes and earlier-layer moves are direct. Optional modes/KDF/transport
 settings remain under More options. Private temporary input masks every committed
 character, including short drafts, until explicit reveal.
 
-The [code self-audit](audits/2026-11-19-stego-usability.md) was completed before
+The [code self-audit](audit-archive/2026-11-19-stego-usability.md) was completed before
 platform acceptance. It added per-workspace callback generations and updated all
 old visible-suffix regression expectations. The crypto format, authenticated save,
 private-vault storage and service binding/security checks are unchanged.
@@ -164,7 +164,7 @@ wiped.
 
 ## Refactor review follow-up (2026-11-18)
 
-The subsequent [second self-check](audits/2026-11-18-refactor-fixes.md#second-self-check-2026-11-18)
+The subsequent [second self-check](audit-archive/2026-11-18-refactor-fixes.md#second-self-check-2026-11-18)
 adds engine lifecycle and handoff-token fixes. The artifact hashes and 35 device
 passes in this section precede those additional changes. This pass could not boot
 the isolated API 37 AVD: both attempts failed WHPX partition initialization with
@@ -173,7 +173,7 @@ Current build identities and host validation are recorded in the disposition.
 
 This addendum records the current fixes; the original implementation evidence and
 ARM64 delivery farther below describe an earlier source state. Baseline backup:
-`2c86668`. See the [per-finding disposition](audits/2026-11-18-refactor-fixes.md).
+`2c86668`. See the [per-finding disposition](audit-archive/2026-11-18-refactor-fixes.md).
 
 The task-started isolated ZeroInput_Clipboard_P1 AVD (API 37, x86_64, original
 320x640 dp) passes all 22 steganography tests without skips. Coverage includes
@@ -440,7 +440,7 @@ envelope or vault format; canonical old 32-byte credentials continue to work.
 Text/credential/cipher controls share a scroll area with fixed primary execution.
 Explicit reveal expands long credentials; compact controls retain 48 dp targets.
 
-The [self-review](audits/2026-11-19-stego-paste-keys-layout.md) preceded final
+The [self-review](audit-archive/2026-11-19-stego-paste-keys-layout.md) preceded final
 acceptance. It fixed stale source actions, source-deadline failure recovery,
 detached-cover association and first-return IME lifecycle cancellation. A real
 editor/authentication round trip verifies the returned value survives the first
@@ -480,7 +480,7 @@ uncommitted changes are preserved.
 
 ## Security/UX audit follow-up (2026-11-19)
 
-See the [item-by-item audit resolution](audits/2026-11-19-stego-security-ux-resolution.md)
+See the [item-by-item audit resolution](audit-archive/2026-11-19-stego-security-ux-resolution.md)
 for the classified findings, corrected behavior, current build/device evidence and
 remaining platform gaps. Earlier package paths/hashes above do not identify the
 audit-fixed build. No new ARM64 distribution or Release publication is made by

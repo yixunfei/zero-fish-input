@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="system_page_unavailable">Couldn’t open the system screen. Check your device settings and try again.</string>
     <string name="clear_secure_clipboard">Clear secure clipboard</string>
     <string name="clear_secure_clipboard_message">Permanently delete every item in the ZeroInput secure clipboard. This cannot be undone and does not clear the system clipboard. Turning off the secure clipboard only disables the feature; it keeps your items.</string>
     <string name="secure_clipboard_cleared">Secure clipboard cleared</string>

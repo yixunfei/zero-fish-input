@@ -1,5 +1,8 @@
 package dev.zeroinput.languagepack
 
+import dev.zeroinput.engine.api.EditorContext
+import dev.zeroinput.engine.api.EngineKey
+import dev.zeroinput.engine.api.InputLanguage
 import java.nio.file.Files
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -112,6 +115,52 @@ class LanguagePackJsonBoundaryTest {
                 directory,
             )
             assertFalse(LanguagePackEngineFactory(pack).isAvailable())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun duplicateFromEarlierFileDoesNotConsumeTheLastJsonSlot() {
+        val directory = Files.createTempDirectory("pack-cross-file-limit").toFile()
+        try {
+            val text = File(directory, "first.txt").apply {
+                bufferedWriter().use { writer ->
+                    repeat(49_999) { writer.appendLine("a\tv$it") }
+                }
+            }
+            val json = File(directory, "last.json").apply { writeText("""[["a","v0"],["zz","target"]]""") }
+            factory(directory, listOf(text, json)).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                "zz".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                assertEquals("target", engine.selectCandidate(0).committedText)
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun nestedJsonKeepsDistinctPairsInManifestOrderUntilThePackLimit() {
+        val directory = Files.createTempDirectory("pack-nested-limit").toFile()
+        try {
+            val base = File(directory, "base.yaml").apply {
+                bufferedWriter().use { writer ->
+                    repeat(49_996) { writer.appendLine("a\tv$it") }
+                }
+            }
+            val first = File(directory, "first.json").apply { writeText("""{"zz":"first"}""") }
+            val last = File(directory, "last.json")
+            val rows = """[{"zz":["first","second","second","third"]},["other","first"],["late","extra"]]"""
+            last.writeText(rows)
+            val files = listOf(base, first, last)
+            factory(directory, files).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                fun candidates(code: String): List<String> {
+                    engine.reset()
+                    code.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    return engine.snapshot.candidates.map { it.text }
+                }
+                assertEquals(listOf("first", "second", "third"), candidates("zz"))
+                assertEquals(listOf("first"), candidates("other"))
+                assertEquals(emptyList<String>(), candidates("late"))
+            }
+            last.writeText("$rows {}")
+            assertFalse(factory(directory, files).isAvailable())
         } finally { directory.deleteRecursively() }
     }
 

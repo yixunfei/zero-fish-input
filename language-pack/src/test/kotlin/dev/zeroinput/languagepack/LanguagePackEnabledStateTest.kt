@@ -5,6 +5,7 @@ import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class LanguagePackEnabledStateTest {
@@ -49,6 +50,24 @@ class LanguagePackEnabledStateTest {
         val state = LanguagePackEnabledState(file) { setOf("first@1") }
         assertTrue(state.read().isEmpty())
         assertTrue(state.invalid)
+    }
+
+    @Test fun `removal repairs a corrupt regular state file with fail closed defaults`() = withFile { file ->
+        file.writeText("{broken")
+        val keys = setOf("first@1", "second@1")
+        val state = LanguagePackEnabledState(file) { keys }
+
+        assertEquals(mapOf("first@1" to false, "second@1" to false), state.readForRemoval())
+        assertFalse(state.invalid)
+        assertEquals(mapOf("first@1" to false, "second@1" to false), LanguagePackEnabledState(file) { keys }.read())
+    }
+
+    @Test fun `removal does not replace a state path that is a directory`() = withFile { file ->
+        val state = LanguagePackEnabledState(file) { setOf("pack@1") }
+        assertTrue(file.mkdir())
+
+        assertThrows(IllegalStateException::class.java) { state.readForRemoval() }
+        assertTrue(file.isDirectory)
     }
 
     private fun withFile(test: (File) -> Unit) {

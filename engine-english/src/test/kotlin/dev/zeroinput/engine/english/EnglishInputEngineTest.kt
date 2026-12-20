@@ -10,6 +10,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnglishInputEngineTest {
+    @Test fun punctuationIsCommittedButOnlyTheTypedSpellingIsLearnable() {
+        EnglishInputEngine(listOf("hello")).use { engine ->
+            engine.start(context)
+            for (word in listOf("hello", "I'm", "can't", "Dr", "")) {
+                for (suffix in listOf(".", ",", " ", "…")) {
+                    word.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    val update = engine.handle(if (suffix == " ") EngineKey.Space else EngineKey.Character(suffix))
+                    assertEquals(word + suffix, update.committedText)
+                    assertEquals(word, update.learningText)
+                    assertFalse(update.snapshot.isComposing)
+                }
+            }
+        }
+    }
+
     @Test fun compositionClassificationMatchesEnglishEditing() {
         EnglishInputEngine(listOf("hello")).use { engine ->
             for (ch in "aZ'2é中-_") {

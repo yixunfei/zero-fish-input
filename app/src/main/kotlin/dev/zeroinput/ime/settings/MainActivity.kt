@@ -16,6 +16,7 @@ import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.Lifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ZeroInputService
 import dev.zeroinput.ime.auth.AuthenticationBroker
@@ -209,10 +210,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindScreen() {
         screen.onEnableRequested = {
-            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            launchSystemPage { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         }
         screen.onSwitchRequested = {
-            getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+            launchSystemPage { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
         }
         screen.onLearningChanged = { graph.settings.learningEnabled = it; render() }
         screen.onLearnFromCommittedTextChanged = { graph.settings.learnFromCommittedText = it; render() }
@@ -257,7 +258,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, SecureClipboardManagerActivity::class.java))
         }
         screen.onLanguagePackRequested = {
-            languagePackPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+            launchSystemPage { languagePackPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
         }
     }
 

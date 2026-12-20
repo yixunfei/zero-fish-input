@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.launchSystemPage
 
 /** A permission response can only close this screen. The keyboard requires a new hold. */
 class DictationPermissionActivity : AppCompatActivity() {
@@ -23,7 +24,7 @@ class DictationPermissionActivity : AppCompatActivity() {
         } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             show(R.string.local_dictation_hold_again)
         } else if (savedInstanceState == null) {
-            permission.launch(Manifest.permission.RECORD_AUDIO)
+            launchSystemPage(onFailure = { finish() }) { permission.launch(Manifest.permission.RECORD_AUDIO) }
         }
     }
 

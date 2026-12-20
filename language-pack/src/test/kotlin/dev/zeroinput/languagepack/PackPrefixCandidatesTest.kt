@@ -14,6 +14,25 @@ class PackPrefixCandidatesTest {
         assertTrue(index.find("none").isEmpty())
     }
 
+    @Test fun exactCodePrecedesAFullGroupOfLongerCompletions() {
+        val longer = listOf("start") + (1..7).map { "more$it" }
+        val index = PackPrefixCandidates(listOf("aa" to "start", "a" to "short") +
+            longer.drop(1).map { "aa" to it })
+        assertEquals(listOf("short") + longer.take(7), index.find("a"))
+        assertEquals(longer, index.find("aa"))
+    }
+
+    @Test fun exactValuesKeepTheirOrderAndLeaveRoomForUniqueCompletions() {
+        val entries = listOf("nz" to "shared", "na" to "alpha", "n" to "exact",
+            "nz" to "later", "n" to "shared", "n" to "exact", "nb" to "last")
+        val index = PackPrefixCandidates(entries)
+        assertEquals(listOf("exact", "shared", "later", "alpha", "last"), index.find("n"))
+        assertEquals(listOf("shared", "later"), index.find("nz"))
+        assertTrue(index.find("").isEmpty())
+        val full = PackPrefixCandidates(entries + (1..9).map { "n" to "extra$it" })
+        assertEquals(listOf("exact", "shared") + (1..6).map { "extra$it" }, full.find("n"))
+    }
+
     @Test fun `maximum length shortcuts retain completions beyond short prefix budgets`() {
         val stem = "x".repeat(58)
         val entries = (0 until 50_000).map { stem + it.toString().padStart(6, '0') to "value-$it" }

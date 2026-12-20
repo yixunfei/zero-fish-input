@@ -82,8 +82,8 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
     }
 
     private fun commitWithSuffix(suffix: String): EngineUpdate {
-        val committed = snapshot.rawInput + suffix
-        return EngineUpdate(reset(), committedText = committed)
+        val word = snapshot.rawInput
+        return EngineUpdate(reset(), committedText = word + suffix, learningText = word)
     }
 
     private fun edit(typed: String): EngineUpdate {

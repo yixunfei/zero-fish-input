@@ -18,6 +18,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class KeyboardClipboardCopyTest {
+    @Test fun rejectedSaveResultDeliveryClearsThePendingDraft() = withCopy { fixture ->
+        fixture.reviewAndAuthenticate()
+        fixture.completeAuthentication()
+        fixture.copy.bindReturnedEditor(2, source)
+        fixture.rejectPosts = true
+        fixture.copy.act(2, source)
+        fixture.worker.submit {}.get(5, TimeUnit.SECONDS)
+
+        assertEquals(ClipboardImportRequest.Phase.CLOSED, fixture.draft.phase)
+        assertFalse(fixture.copy.awaitingReturn)
+        assertFalse(fixture.copy.isAuthenticating)
+        // The save itself completed. Only its UI result callback was rejected.
+        assertEquals(1, fixture.vault.count())
+    }
+
+    @Test fun rejectedDeadlineDeliveryClosesTheOfferedDraft() = withCopy { fixture ->
+        fixture.rejectDelayedPosts = true
+        fixture.copy.offer(fixture.draft, fixture.vault.captureGeneration(), source, 1, enabled = true)
+
+        assertEquals(ClipboardImportRequest.Phase.CLOSED, fixture.draft.phase)
+        assertFalse(fixture.copy.awaitingReturn)
+        assertNull(fixture.ui)
+    }
+
     @Test fun brokerWindowDoesNotCancelOrReceiveSaveConfirmation() = withCopy { fixture ->
         fixture.reviewAndAuthenticate()
         fixture.copy.leaveEditor()
@@ -77,13 +101,18 @@ class KeyboardClipboardCopyTest {
     private class Fixture {
         val vault = SecureClipboardVault(MemoryStore(), MemoryStore())
         val worker = Executors.newSingleThreadExecutor()
+        val handler = Handler(Looper.getMainLooper())
         val draft = ClipboardImportRequest("public fixture".toCharArray())
         var ui: ClipboardCopyUi? = null
         private var authenticate: ((AuthenticationGrant?) -> Unit)? = null
-        val copy = KeyboardClipboardCopy(Handler(Looper.getMainLooper()), worker, vault, "dev.zeroinput.ime",
+        var rejectPosts = false
+        var rejectDelayedPosts = false
+        val copy = KeyboardClipboardCopy(handler, worker, vault, "dev.zeroinput.ime",
             authenticate = { authenticate = it; AutoCloseable {} }, render = { ui = it },
             onAuthenticated = {}, onAuthenticationFailed = { fail() },
-            onSaved = { _, _ -> fail("A revoked draft cannot save") })
+            onSaved = { _, _ -> fail("A revoked draft cannot save") },
+            postMain = { runnable -> !rejectPosts && handler.post(runnable) },
+            postDelayedMain = { runnable, delay -> !rejectDelayedPosts && handler.postDelayed(runnable, delay) })
 
         fun reviewAndAuthenticate() {
             copy.offer(draft, vault.captureGeneration(), source, 1, enabled = true)

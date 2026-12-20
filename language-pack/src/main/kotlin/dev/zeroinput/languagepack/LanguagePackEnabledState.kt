@@ -37,6 +37,13 @@ internal class LanguagePackEnabledState(
         }
     }
 
+    fun readForRemoval(): MutableMap<String, Boolean> {
+        val state = read()
+        check(!file.exists() || file.isFile) { "Language pack state is not a regular file" }
+        if (invalid) write(state)
+        return read()
+    }
+
     fun write(state: Map<String, Boolean>) {
         val recovered = state.toMutableMap()
         if (invalid) installedKeys().forEach { recovered.putIfAbsent(it, false) }

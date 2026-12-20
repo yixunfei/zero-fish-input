@@ -32,6 +32,7 @@ import dev.zeroinput.ai.api.AiRequestHandle
 import dev.zeroinput.ai.api.DeviceActionCategory
 import dev.zeroinput.ai.api.DeviceStage6Capability
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ai.LocalWorkbenchField
 import java.lang.ref.WeakReference
@@ -640,7 +641,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             attachmentStatus.setText(R.string.ai_device_agent_activity_file_disabled)
             return
         }
-        attachmentPicker.launch(ALLOWED_TYPES)
+        launchSystemPage { attachmentPicker.launch(ALLOWED_TYPES) }
     }
 
     private fun clearSelectedAttachment() {

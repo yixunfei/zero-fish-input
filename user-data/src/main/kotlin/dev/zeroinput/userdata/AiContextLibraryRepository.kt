@@ -24,8 +24,10 @@ class AiContextLibraryRepository(private val store: EncryptedStore) {
         check(previous.revision == expectedRevision && expectedRevision < Long.MAX_VALUE) { "Context edit expired" }
         val next = AiContextLibrary(expectedRevision + 1, value.personas, value.memories)
         val bytes = AiContextLibraryFormat.encode(next)
-        try { checkCurrent(current); store.write(bytes) } finally { bytes.fill(0) }
-        checkCurrent(current)
+        try {
+            checkCurrent(current)
+            store.writeGuarded(bytes) { checkCurrent(current) }
+        } finally { bytes.fill(0) }
         next
     }
 

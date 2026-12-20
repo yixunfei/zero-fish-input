@@ -167,7 +167,12 @@ class ForegroundClipboardFlowTest {
                     click(R.string.delete)
                     assertEquals(2, graph.secureClipboard.count())
                     enterPublicPin()
-                    Device.await { graph.secureClipboard.summaries().map { it.id } == listOf(keep.id) }
+                    // A concurrent summary read is deliberately cancelled by the removal generation.
+                    Device.await { Device.findText(context.getString(R.string.management_reload))?.isEnabled == true }
+                    assertEquals(listOf(keep.id), graph.secureClipboard.summaries().map { it.id })
+                    assertTrue(Device.findText(keep.label) == null && Device.findText(remove.label) == null)
+                    click(R.string.management_reload)
+                    enterPublicPin()
                     Device.await { Device.findText(keep.label) != null && Device.findText(remove.label) == null }
                 } finally { Device.onMain { page.finish() } }
             } finally { graph.secureClipboard.remove(remove.id, grant()) }

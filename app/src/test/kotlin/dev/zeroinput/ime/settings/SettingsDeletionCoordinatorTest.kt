@@ -75,6 +75,24 @@ class SettingsDeletionCoordinatorTest {
         coordinator.close()
     }
 
+    @Test fun errorPropagatesAfterRecordingFailureAndAllowsRetry() {
+        val worker = ManualWorker()
+        val failure = AssertionError()
+        var attempts = 0
+        val results = mutableListOf<Boolean>()
+        val controller = SettingsDeletionCoordinator({ it() }, { _, done ->
+            if (attempts++ == 0) throw failure
+            done(true)
+        }, worker)
+        controller.submit(SettingsDeletion.PERSONALIZATION)
+        assertSame(failure, assertThrows(AssertionError::class.java) { worker.runAll() })
+        controller.observe { results += it.success }
+        controller.submit(SettingsDeletion.PERSONALIZATION)
+        worker.runAll()
+        assertEquals(listOf(false, true), results)
+        controller.close()
+    }
+
     private fun ArrayDeque<() -> Unit>.drain() { while (isNotEmpty()) removeFirst().invoke() }
 
     private class ManualWorker : AbstractExecutorService() {

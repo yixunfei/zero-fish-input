@@ -1,6 +1,5 @@
 package dev.zeroinput.ime.dictionaries
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -18,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
@@ -237,10 +237,8 @@ class DictionaryManagerActivity : AppCompatActivity() {
 
     private fun visitSource(source: DictionarySource) {
         val uri = DictionaryDownloadTransport.validate(source.website).toASCIIString().toUri()
-        try {
+        launchSystemPage(showError = { status.show(getString(R.string.public_dictionary_browser_unavailable)) }) {
             startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
-        } catch (_: ActivityNotFoundException) {
-            status.show(getString(R.string.public_dictionary_browser_unavailable))
         }
     }
 

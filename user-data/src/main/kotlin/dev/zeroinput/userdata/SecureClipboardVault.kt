@@ -32,6 +32,20 @@ class SecureClipboardVault private constructor(
 
     private val lock = Any()
     private val generation = AtomicLong()
+    private val deletionListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** Content-free notification. Listeners only schedule invalidation, never read the vault. */
+    fun observeDeletion(listener: () -> Unit): AutoCloseable {
+        deletionListeners += listener
+        return AutoCloseable { deletionListeners -= listener }
+    }
+
+    private fun advanceGeneration(expected: Long? = null) {
+        if (expected == null) generation.incrementAndGet()
+        else if (!generation.compareAndSet(expected, expected + 1)) throw CancellationException("Clipboard operation cancelled")
+        deletionListeners.forEach { listener -> runCatching(listener) }
+    }
+
     /** The cached index contains only opaque entry IDs and timestamps. */
     private var indexCache: List<StoredSummary>? = null
     private var deletionPending = false
@@ -200,7 +214,7 @@ class SecureClipboardVault private constructor(
             checkOperationActive(expected) { true }
             require(grant.consume()) { "Authentication expired or was already used" }
             if (draftSummaries().any { it.id == id }) {
-                if (!generation.compareAndSet(expected, expected + 1)) throw CancellationException("Clipboard operation cancelled")
+                advanceGeneration(expected)
                 checkNotNull(draftEntries).remove(id)
                 return@synchronized true
             }
@@ -209,7 +223,7 @@ class SecureClipboardVault private constructor(
             checkOperationActive(expected) { true }
             val removed = entries.removeAll { it.id == id }
             if (removed) {
-                if (!generation.compareAndSet(expected, expected + 1)) throw CancellationException("Clipboard operation cancelled")
+                advanceGeneration(expected)
                 commit(previous, entries, expected + 1) { true }
             }
             removed
@@ -223,7 +237,7 @@ class SecureClipboardVault private constructor(
 
     /** Explicit user-confirmed deletion only; never reads plaintext or consumes a read grant. */
     fun purge() {
-        generation.incrementAndGet()
+        advanceGeneration()
         synchronized(lock) {
             deletionPending = true
             indexCache = emptyList()

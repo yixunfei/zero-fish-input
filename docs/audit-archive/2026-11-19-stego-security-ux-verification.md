@@ -121,7 +121,7 @@ API 37 隔离模拟器最终版 **24 项通过、0 跳过/失败**：`LocalDraft
 
 最终运行未使用 `SkipChecks`，脚本退出 0。全量 `test`、`privacyCheck`、`:app:lintDebug` 检查阶段 `BUILD SUCCESSFUL in 1m 22s`，真实 Rime ARM64 打包阶段 `BUILD SUCCESSFUL in 31s`。完整 Debug/Release 单测 XML 报告共 2288 项：**2284 通过、4 项可选 provider 跳过、0 失败/错误**，包括 up-to-date/from-cache 的套件，不声称每项本次重新执行。Lint 为 `No issues found.`；APK 内容、签名、ABI、包名及权限检查通过。此前失败运行只作诊断证据，不计为通过。
 
-产物： [ARM64 Debug 测试 APK](../../app/build/outputs/test-apk/20261119-213202/zero-fish-input-0.7.7-debug-arm64-v8a.apk)，包名 `dev.zeroinput.ime.debug`，96,418,147 字节（96.418 MB），SHA-256：
+产物： ARM64 Debug 测试 APK（历史本地记录），包名 `dev.zeroinput.ime.debug`，96,418,147 字节（96.418 MB），SHA-256：
 
 ```text
 06e7de44b13ea15085e3e401d75c7d98c610c2115cebb14dd27f644695e9a2e3

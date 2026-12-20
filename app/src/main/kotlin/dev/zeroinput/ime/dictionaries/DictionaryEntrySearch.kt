@@ -49,7 +49,12 @@ internal class DictionaryEntrySearch(
             checkCancelled()
             if (!changesOnly) readOriginal(id) { input ->
                 RimeTextDictionaryParser().parse(input) { entry ->
-                    val word = DictionaryWord(entry.text, entry.reading, entry.weight.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    // Public originals may contain format characters disallowed in private edits.
+                    val word = try {
+                        DictionaryWord(entry.text, entry.reading, entry.weight.toInt())
+                    } catch (_: IllegalArgumentException) {
+                        return@parse
+                    }
                     val row = DictionaryEdit(id, word, word)
                     if (row.key !in changedKeys) add(row, local = false)
                 }

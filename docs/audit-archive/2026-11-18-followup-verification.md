@@ -1,6 +1,6 @@
 # Audit follow-up verification (2026-11-18)
 
-Reviewed the 20 findings in the current [audit](2026-11-17-code-audit.md), whose
+Reviewed the 20 findings in the current [audit](../audits/2026-11-17-code-audit.md), whose
 contents were rewritten before the first follow-up. The first-run record below
 is historical; the user later requested another verification and an update to the
 original audit. The final re-verification is recorded at the end of this file.
@@ -174,7 +174,7 @@ line counts. The affected production controller remains below 1,500 lines.
 
 The user explicitly requested rechecking the updated audit and fixing confirmed
 remaining issues before updating that original document. The current authoritative
-result is in [the updated audit, section 9](2026-11-17-code-audit.md#9-最终再核验2026-11-18):
+result is in [the updated audit, section 9](../audits/2026-11-17-code-audit.md#9-最终再核验2026-11-18):
 17 confirmed findings fixed, three withdrawn, no confirmed pending repair among
 these 20 findings. M-7/L-2 each include one withdrawn subfinding. The first-run
 partial JSON-parser note and unchanged-audit hash above are historical.

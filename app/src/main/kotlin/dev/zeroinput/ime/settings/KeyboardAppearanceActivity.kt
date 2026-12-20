@@ -19,6 +19,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.switchmaterial.SwitchMaterial
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ui.KeyboardAppearance
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -212,8 +213,9 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
     }
 
     private fun chooseImage() {
-        try { picker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }
-        catch (_: android.content.ActivityNotFoundException) { message(UiR.string.appearance_image_failed) }
+        launchSystemPage(showError = { message(UiR.string.appearance_image_failed) }) {
+            picker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
+        }
     }
 
     private fun confirmReset(all: Boolean) {

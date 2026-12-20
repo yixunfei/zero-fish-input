@@ -22,6 +22,7 @@ import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ai.api.AiAttachment
 import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
@@ -29,6 +30,7 @@ import java.util.concurrent.RejectedExecutionException
 /** Untrusted imports are reviewed here; only the keyboard can submit or insert them. */
 class AiComposeActivity : AppCompatActivity() {
     private val graph by lazy { (application as ZeroInputApplication).graph }
+    private var picking = false
     private var readSignal: CancellationSignal? = null
     private val handler = Handler(Looper.getMainLooper())
     private val attachments = mutableListOf<AiAttachment>()
@@ -44,14 +46,18 @@ class AiComposeActivity : AppCompatActivity() {
     private val expire = Runnable { finish() }
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null || isFinishing || isDestroyed) return@registerForActivityResult
-        val token = generation
+        if (!picking || isFinishing || isDestroyed) return@registerForActivityResult
+        picking = false
+        if (uri == null || !dataCurrent()) {
+            setAttachmentBusy(false)
+            return@registerForActivityResult
+        }
+        status.text = ""
+        val token = ++generation
         val owner = WeakReference(this)
         val resolver = applicationContext.contentResolver
         val main = handler
         val signal = CancellationSignal().also { readSignal = it }
-        add.isEnabled = false
-        confirm.isEnabled = false
         try {
             graph.aiDocumentExecutor.execute {
                 val value = runCatching { AiAttachmentReader.read(resolver, uri, signal) }.getOrNull()
@@ -63,25 +69,44 @@ class AiComposeActivity : AppCompatActivity() {
                 }
             }
         } catch (_: RejectedExecutionException) {
+            readSignal = null
+            signal.cancel()
             status.setText(R.string.ai_attachment_failed)
-            add.isEnabled = true
-            confirm.isEnabled = true
+            setAttachmentBusy(false)
         }
     }
 
     private fun deliverAttachment(value: AiAttachment?, token: Long) {
-        readSignal = null
         if (token != generation || isFinishing || isDestroyed || !dataCurrent()) {
             value?.bytes?.fill(0)
         } else {
+            readSignal = null
             if (value == null || attachments.size >= AiLimits.MAX_ATTACHMENTS ||
                 attachments.sumOf { it.bytes.size } + value.bytes.size > AiLimits.MAX_ATTACHMENT_BYTES) {
                 value?.bytes?.fill(0)
                 status.setText(R.string.ai_attachment_failed)
-            } else { attachments += value; renderAttachments() }
-            add.isEnabled = true
-            confirm.isEnabled = true
+            } else {
+                status.text = ""
+                attachments += value
+                renderAttachments()
+            }
+            setAttachmentBusy(false)
         }
+    }
+
+    private fun chooseAttachment() {
+        if (picking || readSignal != null || isFinishing || !dataCurrent()) return
+        picking = true
+        setAttachmentBusy(true)
+        launchSystemPage(onFailure = {
+            picking = false
+            setAttachmentBusy(false)
+        }) { picker.launch(ALLOWED_TYPES) }
+    }
+
+    private fun setAttachmentBusy(busy: Boolean) {
+        add.isEnabled = !busy
+        confirm.isEnabled = !busy
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,7 +150,7 @@ class AiComposeActivity : AppCompatActivity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
         content.addView(prompt)
-        add = button(R.string.ai_add_attachment) { picker.launch(ALLOWED_TYPES) }
+        add = button(R.string.ai_add_attachment, ::chooseAttachment)
         content.addView(add)
         attachmentRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(attachmentRows)

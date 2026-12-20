@@ -122,11 +122,73 @@ class LanguagePackImportTest {
         assertTrue(installer.listInstalled() == listOf(installed))
     }
 
-    private fun archive(value: String): ByteArray {
-        val data = "ni\t$value\n".toByteArray()
+    @Test fun singleUnreachableCodeCannotActivateOrReplaceAnInstalledPack() {
+        val installer = LanguagePackInstaller(storageContext())
+        for (tag in listOf("zh", "en")) {
+            for (code in listOf("9", "9b", "-b", "_b", "'b")) {
+                val invalid = archive("丁", code, tag)
+                assertThrows(IllegalArgumentException::class.java) { invalid.inputStream().use(installer::install) }
+                assertTrue(installer.listInstalled().isEmpty())
+                val original = archive("甲", "a9b", tag).inputStream().use(installer::install)
+                assertThrows(IllegalArgumentException::class.java) { invalid.inputStream().use(installer::install) }
+                assertEquals(listOf(original), installer.installedSnapshot())
+                assertEquals(listOf(original), installer.listInstalled())
+                assertTrue(installer.remove(original))
+            }
+        }
+    }
+
+    @Test fun invalidCodesCannotReplaceAPackBySwappingColumnsOrUsingUnicodeDigits() {
+        val installer = LanguagePackInstaller(storageContext())
+        for (tag in listOf("zh", "en")) {
+            val original = archive("old", "ni", tag).inputStream().use(installer::install)
+            for (code in listOf("9.b", "+b", "9".repeat(65), "a９b", "a١b", "a१b")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    archive("word", code, tag).inputStream().use(installer::install)
+                }
+                assertEquals(listOf(original), installer.installedSnapshot())
+                assertEquals(listOf(original), installer.listInstalled())
+            }
+            assertTrue(installer.remove(original))
+        }
+    }
+
+    @Test fun anExistingPackWithOnlyUnreachableCodesCannotBeEnabledAgain() {
+        for (code in listOf("9", "9.b", "a９b", "a١b")) verifyUnavailablePack(code)
+    }
+
+    private fun verifyUnavailablePack(code: String) {
+        val context = storageContext()
+        val installer = LanguagePackInstaller(context)
+        val pack = archive("甲").inputStream().use(installer::install)
+        // Model a previously accepted installation with intact file sizes and hashes.
+        java.util.zip.ZipInputStream(archive("word", code).inputStream()).use { zip ->
+            for (name in listOf("manifest.json", "dictionary.txt")) {
+                assertEquals(name, zip.nextEntry.name)
+                pack.directory.resolve(name).writeBytes(zip.readBytes())
+            }
+        }
+        val restarted = LanguagePackInstaller(context)
+        LanguagePackRegistry(restarted).use { registry ->
+            val existing = registry.refresh().single()
+            assertTrue(existing.enabled)
+            assertFalse(registry.contains(existing.key))
+            assertTrue(registry.available().isEmpty())
+            assertTrue(restarted.setEnabled(existing, false))
+        }
+        val disabled = restarted.listInstalled().single()
+        assertFalse(disabled.enabled)
+        assertFalse(restarted.setEnabled(disabled, true))
+        assertFalse(restarted.setEnabled(disabled.manifest.id, disabled.manifest.version, true))
+        assertTrue(restarted.enabled().isEmpty())
+        assertTrue(restarted.remove(disabled))
+    }
+
+    private fun archive(value: String, code: String = "ni", tag: String = "zh"): ByteArray {
+        val data = "$code\t$value\n".toByteArray()
         val hash = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
         val document = """
-            {"formatVersion":1,"id":"fixture","version":"1","languageTag":"zh","engineId":"fixture",
+            {"formatVersion":1,"id":"fixture","version":"1","languageTag":"$tag","engineId":"fixture",
              "displayName":"Fixture","files":[{"path":"dictionary.txt","size":${data.size},"sha256":"$hash"}]}
         """.trimIndent()
         val bytes = ByteArrayOutputStream()

@@ -28,6 +28,15 @@ class AiProtocolPlatformTest {
         }
     }
 
+    @Test fun malformedAnthropicIndexCannotCompleteOnAndroid() {
+        for (bad in listOf("0.5", "\"0\"", "4294967296")) {
+            Fixture(AiProtocol.ANTHROPIC_MESSAGES, true).use { f ->
+                f.exchange.response = f.exchange.response.replaceFirst("\"index\":0", "\"index\":$bad")
+                assertTrue(f.generate() is AiStreamEvent.Failed)
+            }
+        }
+    }
+
     @Test fun responsesCompletionCanRepeatTheFullBoundedOutput() {
         Fixture(AiProtocol.RESPONSES, true).use { f ->
             val output = "x".repeat(AiLimits.MAX_OUTPUT_CHARS)

@@ -12,6 +12,16 @@ import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.zip.ZipFile
 
+internal fun deleteLanguagePackStagingDirectory(
+    directory: File,
+    deleteRecursively: (File) -> Boolean = File::deleteRecursively,
+) {
+    if (!directory.exists()) return
+    if (!deleteRecursively(directory) || directory.exists()) {
+        throw IOException("Unable to clean language pack staging data")
+    }
+}
+
 class LanguagePackInstaller(
     private val context: Context,
 ) {
@@ -98,7 +108,7 @@ class LanguagePackInstaller(
     private fun recoverInterruptedInstallations(): Set<String> = buildSet {
         stagingRoot.listFiles().orEmpty().filter {
             it.name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}--?[0-9]+"))
-        }.forEach { it.deleteRecursively() }
+        }.forEach(::deleteLanguagePackStagingDirectory)
         installedParents().forEach { parent ->
             val pendingCleanup = LanguagePackRemoval.recover(parent, { staged ->
                 File(staged, MANIFEST_PATH).inputStream().use {
@@ -127,6 +137,10 @@ class LanguagePackInstaller(
             val state = readEnabledState()
             val installed = readInstalled(directory, state) ?: return@synchronized false
             if (expected != null && installed.manifest != expected) return@synchronized false
+            // A previously installed dictionary may no longer contain a usable code.
+            if (enabled && !LanguagePackEngineFactory(installed.copy(enabled = true)).isAvailable()) {
+                return@synchronized false
+            }
             state[key(id, version)] = enabled
             writeEnabledState(state)
             val saved = readEnabledState()
@@ -200,6 +214,7 @@ class LanguagePackInstaller(
         val blocked = recoverInterruptedInstallations()
         checkImportActive()
         var staging: File? = null
+        var failure: Throwable? = null
         try {
             val staged = ZipFile(archive).use { zip ->
                 val manifestJson = readManifest(zip)
@@ -226,8 +241,17 @@ class LanguagePackInstaller(
             staging = null
             installedCache = next
             return installed
+        } catch (error: Throwable) {
+            failure = error
+            throw error
         } finally {
-            staging?.deleteRecursively()
+            try {
+                staging?.let(::deleteLanguagePackStagingDirectory)
+            } catch (cleanup: Throwable) {
+                val original = failure
+                if (original == null) throw cleanup
+                original.addSuppressed(cleanup)
+            }
         }
     }
 
@@ -360,7 +384,7 @@ class LanguagePackInstaller(
 
     private fun readEnabledState(): MutableMap<String, Boolean> = enabledState.read()
 
-    private fun removalState() = readEnabledState().also { check(!enabledState.invalid && (!stateFile.exists() || stateFile.isFile)) }
+    private fun removalState(): MutableMap<String, Boolean> = enabledState.readForRemoval()
 
     private fun writeEnabledState(state: Map<String, Boolean>) = enabledState.write(state)
 

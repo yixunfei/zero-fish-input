@@ -1,6 +1,5 @@
 package dev.zeroinput.ime.settings
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -8,6 +7,7 @@ import androidx.core.net.toUri
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.BuildConfig
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 
 internal fun showAboutDialog(context: Context) {
     val links = listOf(
@@ -25,10 +25,10 @@ internal fun showAboutDialog(context: Context) {
             MaterialAlertDialogBuilder(context).setTitle(R.string.trust_links)
                 .setItems(labels) { _, index ->
                     val uri = "https://github.com/yixunfei/zero-fish-input/${links[index].second}".toUri()
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
-                    } catch (_: ActivityNotFoundException) {
+                    context.launchSystemPage(showError = {
                         Toast.makeText(context, R.string.trust_no_browser, Toast.LENGTH_SHORT).show()
+                    }) {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
                     }
                 }.show()
         }.show()

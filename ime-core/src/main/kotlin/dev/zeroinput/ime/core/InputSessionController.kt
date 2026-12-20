@@ -14,6 +14,7 @@ import dev.zeroinput.engine.api.NextWordPredictor
 import dev.zeroinput.engine.api.PersonalFrequencyStore
 import dev.zeroinput.engine.api.PersonalizationStore
 import dev.zeroinput.engine.api.ReadingSelectionEngine
+import dev.zeroinput.engine.api.SymbolCodeEngine
 import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.CompositionEditingEngine
 import dev.zeroinput.engine.api.CompositionCursorEngine
@@ -179,8 +180,8 @@ class InputSessionController(
         }
         try {
             when (command) {
-                is InputCommand.Text -> handleKey(activeEngine, EngineKey.Character(command.value))
-                is InputCommand.LiteralText -> commitLiteral(activeEngine, command.value)
+                is InputCommand.Text -> handleText(activeEngine, command.value, literal = false)
+                is InputCommand.LiteralText -> handleText(activeEngine, command.value, literal = true)
                 is InputCommand.PairedText -> commitPaired(activeEngine, command.opening, command.closing)
                 InputCommand.Backspace -> handleKey(activeEngine, EngineKey.Backspace)
                 InputCommand.Space -> handleSpace(activeEngine)
@@ -406,7 +407,10 @@ class InputSessionController(
         if (language == InputLanguage.CHINESE && snapshot.isComposing && snapshot.candidates.isNotEmpty() &&
             (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight() ||
                 routes.getOrNull(highlight) is CandidateRoute.Kaomoji)) {
-            selectCandidate(activeEngine, highlight, learn = implicitLearningAllowed())
+            val accepted = selectCandidate(activeEngine, highlight, learn = implicitLearningAllowed())
+            if (accepted && snapshot.spaceAddsSeparator && !state.snapshot.isComposing) {
+                commitLiteral(activeEngine, " ")
+            }
         } else {
             // English Space finishes the spelling, even when browsing a later page.
             handleKey(activeEngine, EngineKey.Space)
@@ -417,7 +421,7 @@ class InputSessionController(
         if (candidateWindow.isBrowsing || personalPaging.isBrowsing) return true
         val route = routes.getOrNull(state.snapshot.highlightedIndex)
         if (route is CandidateRoute.Personal) return true
-        if (language != InputLanguage.CHINESE || languagePackKey != null) return false
+        if (language != InputLanguage.CHINESE) return false
         return route is CandidateRoute.Engine &&
             !route.reference.matches(rawEngineSnapshot.candidates.getOrNull(rawEngineSnapshot.highlightedIndex))
     }
@@ -737,6 +741,17 @@ class InputSessionController(
         publish(EngineSnapshot.Empty)
     }
 
+    private fun handleText(activeEngine: InputEngine, value: String, literal: Boolean) {
+        // The keyboard emits an apostrophe as a delimiter while composing. The selected
+        // pack may still be loading, so only the actual engine can override that route.
+        val asCode = if (activeEngine is SymbolCodeEngine && state.snapshot.isComposing &&
+            value.length == 1 && (literal || value == "'")) {
+            engineOperation { activeEngine.continuesCodeWithSymbol(value[0]) }
+        } else !literal
+        if (asCode) handleKey(activeEngine, EngineKey.Character(value))
+        else commitLiteral(activeEngine, value)
+    }
+
     private fun handleKey(
         activeEngine: InputEngine,
         key: EngineKey,
@@ -748,7 +763,8 @@ class InputSessionController(
             state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() && hasReroutedHighlight()
         if ((state.modelRanked || personalPaging.editsApplied || personalPaging.editsPending || reroutedChinese) &&
             key is EngineKey.Character &&
-            key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } } == true) {
+            (key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } }
+                ?: (key.text.isNotEmpty() && reroutedChinese))) {
             if (state.snapshot.candidates.isNotEmpty()) {
                 if (!selectCandidate(activeEngine, state.snapshot.highlightedIndex, learn = allowLearning, beforeSymbol = true)) return
             } else if (!flushUnconsumedComposition(activeEngine, state.snapshot)) return
@@ -812,7 +828,7 @@ class InputSessionController(
             // would make the pre-edit (for example, "ni") permanent and then
             // append the selected candidate (for example, "你").
             val learn = if (allowLearning && canPersonalizeCandidates() && update.learnable) {
-                val value = update.committedText.trimEnd(' ')
+                val value = update.learningText ?: update.committedText.trimEnd(' ')
                 if (value.isEmpty()) null else learnOnConfirmation {
                     personalization.prepareLearning(update.learningInput.ifBlank { reading.ifBlank { value } }, value, language)
                 }

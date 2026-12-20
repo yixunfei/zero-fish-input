@@ -9,6 +9,7 @@ import dev.zeroinput.security.AuthenticationGrant
 import dev.zeroinput.userdata.SecureClipboardVault
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
 
 /** IME-owned selection snapshot. Only the system authentication detour may unbind it. */
 internal class KeyboardClipboardCopy(
@@ -21,13 +22,14 @@ internal class KeyboardClipboardCopy(
     private val onAuthenticated: () -> Unit,
     private val onAuthenticationFailed: () -> Unit,
     private val onSaved: (success: Boolean, enable: Boolean) -> Unit,
+    private val postMain: (Runnable) -> Boolean = main::post,
+    private val postDelayedMain: (Runnable, Long) -> Boolean = main::postDelayed,
 ) {
-    private var pending: Copy? = null
+    private val pending = AtomicReference<Copy?>()
     private var authentication: AutoCloseable? = null
-    private val expire = Runnable { cancel() }
-    val awaitingReturn: Boolean get() = pending?.let { it.session == null } == true
-    val isAuthenticating: Boolean get() = pending?.draft?.phase == Phase.AUTHENTICATING
-    val reviewEnablesVault: Boolean get() = pending?.let { it.enable && it.draft.phase == Phase.REVIEW } == true
+    val awaitingReturn: Boolean get() = pending.get()?.let { it.session == null } == true
+    val isAuthenticating: Boolean get() = pending.get()?.draft?.phase == Phase.AUTHENTICATING
+    val reviewEnablesVault: Boolean get() = pending.get()?.let { it.enable && it.draft.phase == Phase.REVIEW } == true
 
     fun offer(draft: ClipboardImportRequest, generation: Long, source: PasteEditorIdentity, session: Long, enabled: Boolean) {
         cancel()
@@ -35,8 +37,9 @@ internal class KeyboardClipboardCopy(
             draft.close()
             return
         }
-        pending = Copy(draft, generation, source, session, enable = !enabled)
-            .also { setDeadline(it, SystemClock.elapsedRealtime() + 120_000L) }
+        val copy = Copy(draft, generation, source, session, enable = !enabled)
+        pending.set(copy)
+        if (!setDeadline(copy, SystemClock.elapsedRealtime() + 120_000L)) return
         render(ClipboardCopyUi.Review(draft.length, !enabled))
     }
 
@@ -76,20 +79,13 @@ internal class KeyboardClipboardCopy(
     }
 
     fun cancel() {
-        val copy = pending ?: return
-        pending = null
-        copy.draft.close()
-        copy.grant = null
-        authentication?.close()
-        authentication = null
-        main.removeCallbacks(expire)
-        render(null)
+        pending.getAndSet(null)?.let { dispose(it, renderEmpty = true) }
     }
 
     private fun requestAuthentication(copy: Copy) {
         if (!copy.draft.beginAuthentication()) return
         copy.session = null
-        setDeadline(copy, SystemClock.elapsedRealtime() + 30_000L)
+        if (!setDeadline(copy, SystemClock.elapsedRealtime() + 30_000L)) return
         render(ClipboardCopyUi.Authenticating)
         authentication = authenticate { grant ->
             if (current() !== copy) return@authenticate
@@ -100,8 +96,7 @@ internal class KeyboardClipboardCopy(
                 return@authenticate
             }
             copy.grant = grant
-            setDeadline(copy, grant.deadlineMillis)
-            onAuthenticated()
+            if (setDeadline(copy, grant.deadlineMillis)) onAuthenticated()
         }
     }
 
@@ -123,7 +118,7 @@ internal class KeyboardClipboardCopy(
                 } finally {
                     chars.fill('\u0000')
                 }
-                main.post { completeSave(copy, success) }
+                if (!postMain { completeSave(copy, success) }) discardUndeliveredSave(copy)
             }
         } catch (_: RejectedExecutionException) {
             completeSave(copy, false)
@@ -131,24 +126,44 @@ internal class KeyboardClipboardCopy(
     }
 
     private fun completeSave(copy: Copy, success: Boolean) {
-        if (pending !== copy) return
-        cancel()
+        if (!pending.compareAndSet(copy, null)) return
+        dispose(copy, renderEmpty = true)
         onSaved(success, success && copy.enable)
     }
 
+    private fun discardUndeliveredSave(copy: Copy) {
+        pending.compareAndSet(copy, null)
+        copy.draft.close()
+        copy.grant = null
+        copy.expiry?.let(main::removeCallbacks)
+    }
+
+    private fun dispose(copy: Copy, renderEmpty: Boolean) {
+        copy.draft.close()
+        copy.grant = null
+        copy.expiry?.let(main::removeCallbacks)
+        authentication?.close()
+        authentication = null
+        if (renderEmpty) render(null)
+    }
+
     private fun current(): Copy? {
-        val copy = pending ?: return null
+        val copy = pending.get() ?: return null
         if (SystemClock.elapsedRealtime() >= copy.deadline || copy.generation != vault.captureGeneration()) {
-            cancel()
+            if (pending.compareAndSet(copy, null)) dispose(copy, renderEmpty = true)
             return null
         }
         return copy
     }
 
-    private fun setDeadline(copy: Copy, deadline: Long) {
+    private fun setDeadline(copy: Copy, deadline: Long): Boolean {
         copy.deadline = deadline
-        main.removeCallbacks(expire)
-        main.postDelayed(expire, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        copy.expiry?.let(main::removeCallbacks)
+        val expiry = Runnable { if (pending.compareAndSet(copy, null)) dispose(copy, renderEmpty = true) }
+        copy.expiry = expiry
+        val accepted = postDelayedMain(expiry, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        if (!accepted && pending.compareAndSet(copy, null)) dispose(copy, renderEmpty = true)
+        return accepted
     }
 
     private class Copy(
@@ -158,8 +173,9 @@ internal class KeyboardClipboardCopy(
         var session: Long?,
         val enable: Boolean,
     ) {
-        var grant: AuthenticationGrant? = null
+        @Volatile var grant: AuthenticationGrant? = null
         @Volatile var deadline = 0L
+        @Volatile var expiry: Runnable? = null
     }
 
     private companion object {

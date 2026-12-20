@@ -26,6 +26,31 @@ class DictionaryEntryInteractionTest {
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
     private val id = "management_interaction_fixture"
 
+    @Test fun changingTheQueryBeforePagingStartsAtTheFirstMatch() {
+        check(graph.publicDictionaries.list().none { it.id == id })
+        val source = "---\nname: fixture\n...\n👩‍💻\tma\t1\n" + (1..50).joinToString("") { "word$it\tci\t1\n" }
+        graph.publicDictionaries.install(id, "Fixture", "ICE", "fixture", source.byteInputStream(), RimeTextDictionaryParser())
+        val activity = instrumentation.startActivitySync(Intent(context, DictionaryEntryActivity::class.java)
+            .putExtra(DictionaryEntryActivity.EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryEntryActivity
+        try {
+            clickLabel(R.string.dictionary_next)
+            waitFor { visibleText("word49") }
+            clickLabel(R.string.dictionary_previous)
+            waitFor { visibleText(context.getString(R.string.dictionary_next)) }
+            fill(R.string.dictionary_search_hint, "word49")
+            clickLabel(R.string.dictionary_next)
+            waitFor { visibleText("word49") && !visibleText(context.getString(R.string.dictionary_previous)) }
+            clickLabel(R.string.dictionary_changes_only)
+            waitFor { visibleText(context.getString(R.string.dictionary_no_entries)) }
+            clickLabel(R.string.dictionary_changes_only)
+            waitFor { visibleText("word49") }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+            graph.publicDictionaries.remove(id)
+        }
+    }
+
     @Test fun addEditDeleteAndUndoArePersistedThroughTheEntryPage() {
         check(graph.publicDictionaries.list().none { it.id == id })
         check(graph.dictionaryEdits.read().entries.none { it.dictionaryId == id })

@@ -6,8 +6,9 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ShapeChoice
 import dev.zeroinput.ime.ui.ZeroInputView
-import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
 
 internal class ShapeLookup(
     assets: AssetManager,
@@ -19,8 +20,8 @@ internal class ShapeLookup(
         assets.open("shape/han-shapes.tsv").bufferedReader().use(::HanShapeIndex)
     }
     private var view: ZeroInputView? = null
-    private var task: Future<*>? = null
-    private var generation = 0L
+    private val task = AtomicReference<FutureTask<Unit>?>()
+    @Volatile private var generation = 0L
     private var query = ""
     private var seed: String? = null
     private var choices = RADICALS
@@ -99,19 +100,26 @@ internal class ShapeLookup(
         val revision = generation
         choices = emptyList()
         render(loading = true)
-        try {
-            task = worker.submit {
-                val result = runCatching { search(index).map { ShapeChoice(it.character, it.pinyin, it.meaning) } }
-                main.post {
-                    if (generation != revision || view == null) return@post
-                    task = null
-                    result.fold(
-                        onSuccess = { choices = it; render() },
-                        onFailure = { loadFailed(fallback) },
-                    )
-                }
+        lateinit var request: FutureTask<Unit>
+        request = FutureTask {
+            val result = runCatching { search(index).map { ShapeChoice(it.character, it.pinyin, it.meaning) } }
+            val delivered = main.post {
+                if (generation != revision || view == null) return@post
+                task.compareAndSet(request, null)
+                result.fold(
+                    onSuccess = { choices = it; render() },
+                    onFailure = { loadFailed(fallback) },
+                )
             }
+            // Publish the handle before execution, then detach only this request
+            // if the owner Looper rejects delivery. Never touch view state here.
+            if (!delivered) task.compareAndSet(request, null)
+        }
+        task.set(request)
+        try {
+            worker.execute(request)
         } catch (_: RejectedExecutionException) {
+            task.compareAndSet(request, null)
             loadFailed(fallback)
         }
     }
@@ -128,8 +136,7 @@ internal class ShapeLookup(
 
     private fun cancel() {
         generation++
-        task?.cancel(false)
-        task = null
+        task.getAndSet(null)?.cancel(false)
         BoundedExecutors.purge(worker)
     }
 

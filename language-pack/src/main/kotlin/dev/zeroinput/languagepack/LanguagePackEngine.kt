@@ -10,6 +10,7 @@ import dev.zeroinput.engine.api.InputEngine
 import dev.zeroinput.engine.api.InputEngineFactory
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.api.PageDirection
+import dev.zeroinput.engine.api.SymbolCodeEngine
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -41,7 +42,7 @@ class LanguagePackEngineFactory(
 private class LanguagePackInputEngine(
     override val descriptor: EngineDescriptor,
     private val dictionary: PackPrefixCandidates,
-) : InputEngine {
+) : InputEngine, SymbolCodeEngine {
     private var input = ""
     private var currentSnapshot = EngineSnapshot.Empty
     private var candidatesAllowed = true
@@ -86,6 +87,10 @@ private class LanguagePackInputEngine(
 
     override fun acceptsCompositionCharacter(character: Char): Boolean = PackDictionaryEntry.isShortcutCharacter(character)
 
+    override fun continuesCodeWithSymbol(character: Char): Boolean =
+        candidatesAllowed && input.isNotEmpty() && PackDictionaryEntry.isShortcutSymbol(character) &&
+            dictionary.hasPrefix(input.lowercase() + character)
+
     private fun handleCharacter(text: String): EngineUpdate {
         if (text.length != 1 || !acceptsCompositionCharacter(text[0])) return commitBest(text)
         if (input.length >= MAX_INPUT) return EngineUpdate(currentSnapshot, consumed = false)
@@ -113,7 +118,7 @@ private class LanguagePackInputEngine(
         val value = if (english) input else currentSnapshot.candidates.firstOrNull()?.text ?: input
         input = ""
         currentSnapshot = EngineSnapshot.Empty
-        return EngineUpdate(currentSnapshot, committedText = value + suffix)
+        return EngineUpdate(currentSnapshot, committedText = value + suffix, learningText = value)
     }
 
     private fun createSnapshot(): EngineSnapshot {
@@ -125,7 +130,7 @@ private class LanguagePackInputEngine(
                 if (!english || value != input) add(Candidate("pack:$index:$value", value))
             }
         }
-        return EngineSnapshot(input, input, candidates)
+        return EngineSnapshot(input, input, candidates, spaceAddsSeparator = true)
     }
 
     private companion object {
@@ -172,7 +177,7 @@ private object LanguagePackDictionaryLoader {
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             java.io.InputStreamReader(java.security.DigestInputStream(bounded, digest), decoder).buffered().use { reader ->
                 when (file.extension.lowercase()) {
-                    "json" -> result.addAll(LanguagePackDictionaryJson.read(reader, MAX_ENTRIES - result.size))
+                    "json" -> result.addAll(LanguagePackDictionaryJson.read(reader, MAX_ENTRIES, result))
                     "txt", "yaml" -> readLines(reader, result, yaml = file.extension.equals("yaml", ignoreCase = true))
                     else -> error("Unsupported dictionary format")
                 }
@@ -229,25 +234,22 @@ private object LanguagePackDictionaryLoader {
 
     private fun parseLine(raw: String, output: MutableSet<PackDictionaryEntry>, yaml: Boolean) {
         if (!isBoundedLine(raw)) return
-        val line = raw.trim().removePrefix("\uFEFF")
-        if (line.isEmpty() || line.startsWith("#") || line == "---" || line == "...") return
-        val fields = line.split('\t').map(String::trim)
+        // Preserve empty columns so a frequency cannot move into the candidate slot.
+        val fields = raw.split('\t', limit = 3)
+        val first = fields[0].trim().removePrefix("\uFEFF").trimStart()
+        if (first.isEmpty() || first.startsWith("#") || first == "---" || first == "...") return
         if (fields.size >= 2) {
-            val first = fields[0]
-            val second = fields[1]
-            if (first.isEmpty() || second.isEmpty()) return
-            if (yaml && SYLLABLE_SEQUENCE.matches(second) && first.codePoints().anyMatch {
-                    Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
-                }) {
+            val second = fields[1].trim()
+            if (second.isEmpty()) return
+            if (yaml && SYLLABLE_SEQUENCE.matches(second) && PackDictionaryEntry.containsHan(first)) {
                 add(second.replace(" ", ""), first, output)
             } else addPair(first, second, output)
             return
         }
+        val line = first
         val words = line.split(WHITESPACE).filter(String::isNotEmpty)
         if (words.size >= 2) {
-            val first = words[0]
-            val second = words[1]
-            addPair(first, second, output)
+            addPair(words[0], words[1], output)
             return
         }
         val separator = line.indexOf('=').takeIf { it > 0 } ?: line.indexOf(':').takeIf { it > 0 }

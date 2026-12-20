@@ -435,6 +435,18 @@ AI 面板快捷切换仅能选择当前 Provider 已保存的模型，并清空�
 会话重命名沿用加密格式；上下文逐条选择独立于历史存储，超限不静默截断，过期操作不能恢复已删除数据。
 
 
+## 2026-12-20 audit follow-up
+
+Deleting an entry or clearing the secure clipboard locks the old management
+list. Viewing the remaining labels requires fresh authentication. Disabling
+the vault hides the labels and keeps the encrypted data. It also invalidates
+an outstanding first authentication, including a success queued for delivery.
+Reenabling the vault requires a fresh request. AI conversation,
+context, connection and Skill writes recheck their caller's authorization
+immediately before publishing the staged file. A cancellation after that check
+can still leave a completed write. There is no automatic retry.
+See the [v0.8.1 regression checks](docs/releases/v0.8.1-validation.md).
+
 ## 2026-10-08 review hardening
 
 The independent **Clear secure clipboard** command permanently deletes all private
@@ -447,6 +459,14 @@ after 30 seconds, with worker-side deadline checks as well as timer cleanup.
 
 Language packs reject special ZIP entry types, including symlinks, and reject a
 whole dictionary when any declared payload fails bounded UTF-8/hash validation.
+A usable code starts with an ASCII letter after normalization and permits
+only ASCII digits in subsequent positions. The reader determines column
+order before validation. A failed check discards the row without reversing
+the fields. JSON codes and candidates must be strings. Tab-delimited rows
+must have two nonempty leading fields. The 50,000-entry limit counts distinct
+code and candidate pairs across all files. Validation continues beyond that
+limit. Installation and re-enabling require at least one usable entry.
+Failed imports leave the previous pack in place.
 ZIP64 and multi-disk archives are unsupported. AI context reference rows use short
 previews unless the user explicitly opens full preview; leaving the pane or resetting
 the panel removes that full display. Focus checks release their temporary root node.
@@ -850,7 +870,7 @@ the existing OkHttp dependency, with no proxy, cookies, cache, redirects or
 retries and no new endpoint authorization. Privacy checks include native sources,
 data assets and Gradle logic, plus constraints inside approved adapters. Static
 matching remains a defense in depth and cannot prove the absence of obfuscation.
-See [follow-up verification](docs/audits/2026-11-18-followup-verification.md).
+See [follow-up verification](docs/audit-archive/2026-11-18-followup-verification.md).
 
 The second review reproduced full-tree JSON dictionary memory exhaustion under
 a 128 MiB JVM heap. Dictionary parsing now folds strict streaming events into

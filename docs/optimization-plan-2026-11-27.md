@@ -30,9 +30,9 @@
 | 输入效率 | 普通退格存在同步 `getTextBeforeCursor` 调用，以判断字素边界；个人词库已二分定位并仅保留当前分页所需的高排名项，宽前缀仍扫描命中区间。候选条已复用按钮，但候选变化时会遍历按钮池。 | 分别测慢宿主 IPC、2 万条公开测试词组的短前缀、长页退回短页的布局开销。按火焰图选首个优化点。 |
 | AI 与设备任务 | 现有工具任务已支持模型、用户选定文档、MCP、Brave 和逐次审批。前台任务最长 5 分钟，最多 20 轮模型请求；可选后台任务最长 120 秒，其每秒检查通知可用性属于已批准的撤权机制。独立设备代理已有目标应用选择、启动、前台窗口绑定和固定动作。 | 可复用目录、审批、状态与执行结果。缺口是可编辑、可试跑的本地程序，以及确定步骤在本机连续执行的能力。后台任务的安全检查须独立计量。 |
 
-源码与既有验证见 [AppGraph](../app/src/main/kotlin/dev/zeroinput/ime/AppGraph.kt)、[AI 配置存储](../app/src/main/kotlin/dev/zeroinput/ime/ai/AiConfigurationStorage.kt)、[键盘视图](../ime-ui/src/main/kotlin/dev/zeroinput/ime/ui/ZeroInputView.kt)、[线程池](../app/src/main/kotlin/dev/zeroinput/ime/concurrency/BoundedExecutors.kt)、[设备事件适配器](../app/src/main/kotlin/dev/zeroinput/ime/ai/device/DeviceAgentAccessibilityService.kt)、[11 月 26 日审计回访](audits/2026-11-26-code-audit-follow-up.md)及 [Mini 排序约束](model-integration.md)。
+源码与既有验证见 [AppGraph](../app/src/main/kotlin/dev/zeroinput/ime/AppGraph.kt)、[AI 配置存储](../app/src/main/kotlin/dev/zeroinput/ime/ai/AiConfigurationStorage.kt)、[键盘视图](../ime-ui/src/main/kotlin/dev/zeroinput/ime/ui/ZeroInputView.kt)、[线程池](../app/src/main/kotlin/dev/zeroinput/ime/concurrency/BoundedExecutors.kt)、[设备事件适配器](../app/src/main/kotlin/dev/zeroinput/ime/ai/device/DeviceAgentAccessibilityService.kt)、[11 月 26 日审计回访](audit-archive/2026-11-26-code-audit-follow-up.md)及 [Mini 排序约束](model-integration.md)。
 
-P0 同机原生拼音单键 P95 为 6.472 ms，固定 8 候选的测量与布局 P95 为 0.440 ms；真实键盘至下一帧回调 P95 为 37.951 ms。三项计时覆盖不同路径；后续定位时分别复测。实体 ARM 的首键、PSS、功耗及 OEM 行为仍待采样。[输入延迟测试](../app/src/androidTest/kotlin/dev/zeroinput/ime/InputLatencyTest.kt) · [回归记录](audits/2026-11-26-code-audit-follow-up.md)
+P0 同机原生拼音单键 P95 为 6.472 ms，固定 8 候选的测量与布局 P95 为 0.440 ms；真实键盘至下一帧回调 P95 为 37.951 ms。三项计时覆盖不同路径；后续定位时分别复测。实体 ARM 的首键、PSS、功耗及 OEM 行为仍待采样。[输入延迟测试](../app/src/androidTest/kotlin/dev/zeroinput/ime/InputLatencyTest.kt) · [回归记录](audit-archive/2026-11-26-code-audit-follow-up.md)
 
 ## 二、包体与安装后空间
 

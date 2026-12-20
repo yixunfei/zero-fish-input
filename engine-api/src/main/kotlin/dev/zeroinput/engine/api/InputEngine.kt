@@ -42,6 +42,11 @@ interface CandidateTextNormalizer {
     fun normalizeCandidateText(text: String): String
 }
 
+/** Optional routing for symbols that may also be part of a dictionary code. */
+interface SymbolCodeEngine {
+    fun continuesCodeWithSymbol(character: Char): Boolean
+}
+
 /** Narrows an ambiguous spelling using a choice from the current snapshot. */
 interface ReadingSelectionEngine {
     fun selectReading(index: Int): EngineUpdate

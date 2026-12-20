@@ -46,6 +46,8 @@ class EncryptedFileStore(
             null
         } catch (_: GeneralSecurityException) {
             throw IOException("Encrypted data could not be authenticated or decrypted")
+        } catch (error: IllegalArgumentException) {
+            throw IOException("Encrypted data has an invalid format", error)
         }
     }
 

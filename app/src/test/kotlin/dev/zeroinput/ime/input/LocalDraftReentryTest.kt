@@ -2,8 +2,13 @@ package dev.zeroinput.ime.input
 
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.EngineWarmupCoordinator
+import dev.zeroinput.ime.EngineWarmupRequest
 import dev.zeroinput.ime.core.InputCommand
+import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.ui.KeyboardAction
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -111,6 +116,56 @@ class LocalDraftReentryTest {
             input.handle(KeyboardAction.Text("x"))
             onRender = input::refreshDisplay
             assertEquals("x", input.submittedText())
+        }
+    }
+
+    @Test fun rejectedPreeditAtTheByteLimitStillRetiresLostPreparation() {
+        val app = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        var state = InputSessionState()
+        var warnings = 0
+        val executor = Executors.newSingleThreadExecutor()
+        val coordinator = EngineWarmupCoordinator(executor, { null }, {})
+        val input = LocalDraftInput({ app.graph }, { false }, {}, { _, _, next -> state = next },
+            maxChars = 16, maxUtf8Bytes = 3, onLengthLimit = { warnings++ })
+        try {
+            input.start(InputLanguage.ENGLISH)
+            assertTrue(input.replaceCommittedText("汉"))
+            val request = EngineWarmupRequest(1, InputLanguage.ENGLISH, null, null, state.privacy)
+            val ticket = checkNotNull(coordinator.request(request))
+            executor.submit {}.get(5, TimeUnit.SECONDS)
+            // Simulate a completed worker whose owner callback could not be delivered.
+            val warmup = LocalDraftInput::class.java.getDeclaredField("warmup").apply { isAccessible = true }
+            (warmup.get(input) as EngineWarmupCoordinator).close()
+            warmup.set(input, coordinator)
+            val pending = LocalDraftInput::class.java.getDeclaredField("pendingWarmup").apply { isAccessible = true }
+            pending.set(input, ticket to request)
+
+            assertFalse(input.appendPreedit("2"))
+
+            assertEquals(1, warnings)
+            assertEquals("汉", input.committedText())
+            assertEquals(LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT, input.submissionBlockReason)
+            assertNull("A rejected preedit must still process lost preparation", pending.get(input))
+        } finally {
+            input.close()
+            coordinator.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test fun fatalPreeditFailureEscapesAfterTheDraftHasRenderedItsState() {
+        val app = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        val failure = AssertionError("Public preedit failure")
+        var failed = false
+        var renderedAfterFailure = false
+        LocalDraftInput({ app.graph }, { false }, {}, { _, _, _ ->
+            if (failed) renderedAfterFailure = true
+        }, maxChars = 16, maxUtf8Bytes = 3, onLengthLimit = { failed = true; throw failure }).use { input ->
+            input.start(InputLanguage.ENGLISH)
+            assertTrue(input.replaceCommittedText("汉"))
+            assertSame(failure, assertThrows(AssertionError::class.java) { input.appendPreedit("2") })
+            assertTrue(renderedAfterFailure)
+            assertEquals("汉", input.committedText())
         }
     }
 

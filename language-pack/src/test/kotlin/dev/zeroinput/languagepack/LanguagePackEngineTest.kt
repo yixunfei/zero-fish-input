@@ -3,6 +3,7 @@ package dev.zeroinput.languagepack
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.EngineKey
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.engine.api.SymbolCodeEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -60,6 +61,32 @@ class LanguagePackEngineTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun exactMatchLeadsChineseConfirmationAndFollowsEnglishLiteralEvenWithRoomLeft() {
+        val directory = Files.createTempDirectory("pack-exact").toFile()
+        try {
+            val file = File(directory, "test.txt").apply { writeText("aa\tstart\na\tshort\n") }
+            for (language in InputLanguage.entries) {
+                val chinese = language == InputLanguage.CHINESE
+                val tag = if (chinese) "zh" else "en"
+                val manifest = LanguagePackManifest(1, "test", "Test", tag, "1", "test",
+                    listOf(LanguagePackFile(file.name, sha256(file), file.length())))
+                LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).create().use { engine ->
+                    engine.start(EditorContext(language, false, false, null))
+                    val a = EngineKey.Character("a")
+                    val expected = if (chinese) listOf("short", "start") else listOf("a", "short", "start")
+                    engine.handle(a)
+                    engine.handle(a)
+                    assertEquals(expected, engine.handle(EngineKey.Backspace).snapshot.candidates.map { it.text })
+                    assertEquals("short", engine.selectCandidate(expected.indexOf("short")).committedText)
+                    engine.handle(a)
+                    assertEquals(if (chinese) "short " else "a ", engine.handle(EngineKey.Space).committedText)
+                    engine.handle(a)
+                    assertEquals(if (chinese) "short." else "a.", engine.handle(EngineKey.Character(".")).committedText)
+                }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun multiSyllableRimeRowsUseTheirReadingAsTheShortcut() {
         val directory = Files.createTempDirectory("pack-syllables").toFile()
         try {
@@ -92,6 +119,35 @@ class LanguagePackEngineTest {
             engine.handle(EngineKey.Character("n"))
 
             assertEquals((0 until 8).map { "value-$it" }, engine.snapshot.candidates.map { it.text })
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun untypeableRowsDoNotTakePrefixSlotsOrHideAValidLongerCode() {
+        val directory = Files.createTempDirectory("pack-prefix").toFile()
+        try {
+            val dictionary = File(directory, "dictionary.txt").apply {
+                writeText("a.b\t丙\na９b\t错\na١b\t误\n" + (1..8).joinToString("") { "a$it\t前$it\n" } + "a-b\t丁\n")
+            }
+            val manifest = LanguagePackManifest(1, "prefix", "Prefix", "zh", "1", "prefix",
+                listOf(LanguagePackFile(dictionary.name, sha256(dictionary), dictionary.length())))
+            LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, true, null))
+                engine.handle(EngineKey.Character("a"))
+                assertEquals((1..8).map { "前$it" }, engine.snapshot.candidates.map { it.text })
+                val codes = engine as SymbolCodeEngine
+                assertTrue(codes.continuesCodeWithSymbol('-'))
+                assertTrue(codes.continuesCodeWithSymbol('8'))
+                for (digit in listOf('９', '١', '१')) {
+                    assertFalse(engine.acceptsCompositionCharacter(digit))
+                    assertFalse(codes.continuesCodeWithSymbol(digit))
+                }
+                assertFalse(codes.continuesCodeWithSymbol('_'))
+                assertFalse(codes.continuesCodeWithSymbol('.'))
+                engine.handle(EngineKey.Character("-"))
+                engine.handle(EngineKey.Character("b"))
+                assertEquals("丁", engine.selectCandidate(0).committedText)
+                assertFalse(codes.continuesCodeWithSymbol('-'))
+            }
         } finally { directory.deleteRecursively() }
     }
 
@@ -289,6 +345,34 @@ class LanguagePackEngineTest {
                 assertFalse(LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory)).isAvailable())
             } finally { directory.deleteRecursively() }
         }
+    }
+
+    @Test fun tabSeparatedRowsKeepEmptyColumnsBeforeWhitespaceAndFrequencyHandling() {
+        val directory = Files.createTempDirectory("pack-columns").toFile()
+        try {
+            for (ext in listOf("txt", "yaml")) {
+                val file = File(directory, "dictionary.$ext")
+                fun factory(rows: String): LanguagePackEngineFactory {
+                    val header = if (ext == "yaml") "---\nname: fixture\n...\n" else ""
+                    file.writeText(header + rows)
+                    val manifest = LanguagePackManifest(1, "test", "Fixture", "zh", "1", "fixture",
+                        listOf(LanguagePackFile(file.name, sha256(file), file.length())))
+                    return LanguagePackEngineFactory(InstalledLanguagePack(manifest, directory))
+                }
+                val bad = listOf("\tguo\t100", " \tguo\t101", "\t\tguo\t102", "\uFEFF \tguo\t103",
+                    "guo\t\t104", "guo\t  \t105", "guo shifted\t", "guo=shifted\t ")
+                    .joinToString("\r\n", postfix = "\r\n")
+                assertFalse(factory(bad).isAvailable())
+                factory(bad + "\uFEFF 国 \t guo \t100\n  ni  你\nhao=好\nma:吗\n").create().use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    for ((code, text) in mapOf("guo" to "国", "ni" to "你", "hao" to "好", "ma" to "吗")) {
+                        engine.reset()
+                        code.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                        assertEquals(listOf(text), engine.snapshot.candidates.map { it.text })
+                    }
+                }
+            }
+        } finally { directory.deleteRecursively() }
     }
 
     private fun sha256(file: File): String = MessageDigest.getInstance("SHA-256")

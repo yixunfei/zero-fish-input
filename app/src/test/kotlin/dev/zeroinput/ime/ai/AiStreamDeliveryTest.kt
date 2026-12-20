@@ -61,4 +61,50 @@ class AiStreamDeliveryTest {
         tasks.single()()
         assertTrue(events.isEmpty())
     }
+
+    @Test fun callbackFailureClosesDeliveryAndDoesNotContinueWithTerminalEvents() {
+        val tasks = mutableListOf<() -> Unit>()
+        val events = mutableListOf<AiStreamEvent>()
+        val delivery = AiStreamDelivery({ tasks.add(it); true }, { event ->
+            events.add(event)
+            if (event is AiStreamEvent.Delta) throw IllegalStateException("Public callback fixture")
+        })
+        delivery.offer(AiStreamEvent.Delta("sample"))
+        delivery.offer(AiStreamEvent.Completed("done"))
+
+        tasks.single()()
+
+        assertEquals(1, events.size)
+        assertTrue(events.single() is AiStreamEvent.Delta)
+        delivery.offer(AiStreamEvent.Completed("late"))
+        assertEquals(1, events.size)
+        assertEquals(1, tasks.size)
+    }
+
+    @Test fun synchronousCloseStopsTheRestOfTheDrainedBatch() {
+        val tasks = mutableListOf<() -> Unit>()
+        val events = mutableListOf<AiStreamEvent>()
+        lateinit var delivery: AiStreamDelivery
+        delivery = AiStreamDelivery({ tasks.add(it); true }, { event ->
+            events.add(event)
+            delivery.close()
+        })
+        delivery.offer(AiStreamEvent.Delta("sample"))
+        delivery.offer(AiStreamEvent.Completed("done"))
+
+        tasks.single()()
+
+        assertEquals(1, events.size)
+        assertTrue(events.single() is AiStreamEvent.Delta)
+    }
+
+    @Test fun fatalPostFailureClosesDeliveryAndPropagates() {
+        val failure = AssertionError("Public posting fixture")
+        val delivery = AiStreamDelivery({ throw failure }, {})
+
+        assertSame(failure, assertThrows(AssertionError::class.java) {
+            delivery.offer(AiStreamEvent.Delta("sample"))
+        })
+        delivery.offer(AiStreamEvent.Completed("late"))
+    }
 }

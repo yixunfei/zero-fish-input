@@ -102,7 +102,11 @@ their originating session token, including the empty snapshot sent on close.
 Rejected engine commits are owned by one bounded, session-local PendingEngineCommit.
 It retains the immutable EngineUpdate and the prior visible composition while the
 already-advanced engine is frozen. Candidate/Space/Enter explicitly retry the same
-result without re-running selection; Backspace cancels the entire pending composition.
+result without re-running selection. Backspace cancels the entire pending composition.
+An explicit retry repeats exactly the rejected update. If that update included
+a suffix, the retry includes it too. When selection precedes a separate space
+or symbol, rejection of the word stops the key. A retry of the word never
+synthesizes the unsent suffix. Unknown outcomes remain ineligible for replay.
 Every retry retains the original preedit snapshot. The recovery header can show
 text for a failed edit even when the editor had no composing span. Dismissal
 and cursor movement use the original snapshot to decide whether to touch that
@@ -834,6 +838,12 @@ format or private-history query is introduced. See
 
 ## Private text collection
 
+The secure clipboard manager binds the list, edits and assembly selection
+to the vault generation used to load the metadata. A content-free deletion
+notification schedules a main-thread check. Settings changes and queued
+results independently check the binding. Deleting one entry also retires the
+list and requires a new authenticated load.
+
 `app/clipboard/ClipboardImportActivity` is an exported, input-only adapter for
 Android text processing and text sharing. `ClipboardImportIntent` validates
 untrusted payloads and removes formatting; `ClipboardImportRequest` owns one
@@ -904,7 +914,10 @@ delayed Handler delivery cannot extend authentication eligibility.
 On API 26–29 with a configured device credential and no available strong
 biometric, the broker's authentication Activity launches the system credential
 screen for a result. The vault manager waits for initial window focus before
-requesting authentication. Recreating the authentication Activity or delivering
+requesting authentication. A listener for the vault setting retires the pending
+request on a change, including before the first metadata read. The manager
+consumes its own first-enable callback before switching the setting on.
+Recreating the authentication Activity or delivering
 a second Intent cancels the pending result.
 Private management dialogs separately
 protect their windows and discard editable drafts on dismissal.
@@ -1182,12 +1195,52 @@ span, and commitText replaces it.
 
 ## Engine compatibility
 
+`EngineSnapshot.spaceAddsSeparator` tells the controller whether confirming
+a reranked Chinese choice with Space also inserts a separator. Candidate
+identity remains tied to the original engine snapshot. For a symbol key, the
+controller asks the active engine whether the current code can continue.
+Only a `SymbolCodeEngine` can override the normal key route. A fallback
+engine retains its own apostrophe handling during pack discovery. The pack engine
+uses a binary search over the prepared index for a hyphen, underscore, ASCII
+digit or apostrophe. Matching is independent of the eight visible candidates.
+After selection the same key follows normal symbol handling.
+
+Only the letter keys start a pack composition. All three dictionary readers
+share the same entry check. A trimmed, lowercased code must start with `a` to
+`z` before it can consume the entry budget or reach the prefix index. The
+entry validator and the engine use the same set of continuation symbols.
+Only ASCII digits can extend a code. Candidate text retains its original digits.
+
+For two-column rows and JSON string mappings, Han text in the first field
+identifies a value-first entry, including mixed words such as `A股`. Otherwise
+the first field supplies the code. The reader validates the chosen direction
+once. YAML syllable joining uses the same Han check. Tab-delimited rows
+retain empty fields when split. The first two fields must each contain text
+after trimming. Later fields such as frequency cannot fill an empty column.
+
+JSON records, pairs and candidate lists accept only strings as text. A
+non-string in a pair keeps its position and invalidates the row. Nested
+records still contribute entries through the streaming reader. A container
+never supplies its serialized form as text. Explicit JSON records keep
+their declared roles. Both staged installation and re-enabling require a
+nonempty index on the worker. Registry refresh also excludes unavailable
+engines.
+
+Language packs and the built-in English engine set `EngineUpdate.learningText`
+to the word before adding a suffix. A
+separator on its own has an empty learning value. Existing editor acceptance,
+privacy and learning preferences still apply.
+
 The optional `model-scoring` module depends only on `engine-api` and the pinned
 offline ONNX Runtime. `app` composes it through `CandidateScorer`; Rime/JNI never
 owns the model. `ime-core/ModelRankingPolicy` and controller revisions preserve
 candidate identity and routing. The app coordinator owns successful-commit context
 and UI/privacy lifecycle; `AsyncCandidateRanker` owns one lazy worker, one pending
-request and a coalesced content-free delivery. A personal-data refresh or
+request and a coalesced content-free delivery. If scoring is cancelled or
+interrupted, cleanup releases the old scorer on the worker and checks for
+newer pending work under the queue lock. Interruption is restored on worker
+exit. Disabling or closing still discards queued input.
+A personal-data refresh or
 a declined first page request with unchanged candidates rechecks the current
 model winner by identity and rebuilds native selection routes. Fresh personal
 priority, dictionary edits, successful paging, privacy
@@ -1562,6 +1615,12 @@ atomic pointer update and leases pin files while native sessions are open.
 
 ## Dictionary management
 
+Public sources can contain rows outside the private edit format. The entry
+browser skips those rows before counting matches. A page offset belongs to
+the query and filter that produced its buttons. A different query starts at
+the first match. Percentage weights convert in decimal units, truncating
+any remainder smaller than one hundredth of a percentage point.
+
 ADR [0023](adr/0023-dictionary-management.md) extends public dictionaries with
 per-table selection, fixed-source replacement and encrypted local overrides.
 `BuiltInDictionaryStore` supplies a locked public snapshot to `RimeAssetInstaller`;
@@ -1636,9 +1695,13 @@ native candidates while Space preserves any fixed segments and the remaining inp
 A missing runtime engine exposes failure and allows explicit preparation retry
 within the session.
 
-Language-pack factories share a linear-space prefix candidate index rather than
-allocating a bucket for every shortcut prefix on each session. Public resource
-verification retains at most 64 process-local entries after full hashing. Cache
+Language-pack factories share a linear-space prefix index. A lookup takes the
+exact shortcut's values in dictionary order, then queries the range of longer
+shortcuts for completions. These retain their group order and fill the remaining
+slots up to eight distinct dictionary values. English retains the typed spelling
+before these suggestions. Lookup uses the existing bounded subtree summaries.
+
+Public resource verification retains at most 64 process-local entries after full hashing. Cache
 hits require identical device/inode, size, mtime and ctime and the same pinned
 digest; unsupported identity metadata falls back to full hashing. No trusted
 metadata ticket is persisted, and cold acquisitions retain full verification on
@@ -2100,8 +2163,12 @@ JSON dictionaries now fold strict parser events into bounded rows instead of
 building a whole document String and org.json tree. Manifests reuse the same
 syntax reader before their small document parse. Depth is capped at 16, retained
 scalar text at 4096 characters, keys per object at 50,000 and simultaneously retained keys
-at 100,000. Parsing and hashing continue beyond the 50,000 output-row budget;
-invalid trailing data or a checksum failure rejects the entire dictionary.
+at 100,000. All files share a budget of 50,000 distinct pairs of normalized
+code and candidate text, in manifest order. The JSON reader checks each row
+against the entries from earlier files before limiting nested lists. It
+merges new rows in encounter order after parsing the document. Parsing and
+hashing continue past the limit. Invalid trailing data or a checksum failure
+rejects the entire dictionary.
 Dictionary values beyond the retained-text limit are skipped with full syntax
 validation; object keys and manifest tokens still fail at the limit.
 Registry refresh callers remain the existing initialization/settings workers.

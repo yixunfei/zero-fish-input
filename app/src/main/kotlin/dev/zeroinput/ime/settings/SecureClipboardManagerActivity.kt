@@ -32,6 +32,9 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     )
     private lateinit var screen: SecureClipboardManagerView
     private var metadata: List<SecureClipboardMetadata> = emptyList()
+    private var listGeneration: Long? = null
+    private var deletionObserver: AutoCloseable? = null
+    private var settingsObserver: AutoCloseable? = null
     private val enableGuide = dev.zeroinput.ime.clipboard.ClipboardEnableGuide()
     private var initialOpenPending = true
     private var authenticationInProgress = false
@@ -66,6 +69,17 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
         }
         setContentView(screen)
         bindScreen()
+        deletionObserver = graph.secureClipboard.observeDeletion {
+            draftHandler.post { checkList() }
+        }
+        settingsObserver = graph.settings.observeSecureClipboardEnabled {
+            if (!isFinishing && !isDestroyed) {
+                // Each transition retires the request, even before the first list exists.
+                // Our own authenticated enable runs after the request has been consumed.
+                if (authenticationInProgress || listGeneration != null) revokeList()
+                else if (!initialOpenPending && !busy) renderLocked()
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -92,6 +106,9 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        deletionObserver?.close()
+        settingsObserver?.close()
+        listGeneration = null
         draftHandler.removeCallbacks(expireAddition)
         privateDialog?.dismiss()
         authenticationGeneration++
@@ -118,11 +135,38 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
         screen.onReloadRequested = ::openVault
     }
 
+    private fun checkList(): Long? {
+        val expected = listGeneration ?: return null
+        if (isFinishing || isDestroyed) return null
+        if (graph.settings.secureClipboardEnabled && expected == graph.secureClipboard.captureGeneration()) return expected
+        revokeList()
+        return null
+    }
+
+    private fun revokeList() {
+        listGeneration = null
+        authenticationGeneration++
+        authenticationRequest?.close()
+        authenticationRequest = null
+        authenticationInProgress = false
+        pendingAddition?.let(::releaseAddition)
+        privateDialog?.dismiss()
+        privateDialog = null
+        metadata = emptyList()
+        setBusy(false)
+        renderLocked()
+    }
+
+    private fun renderLocked() {
+        if (graph.settings.secureClipboardEnabled) screen.renderFailure(R.string.secure_clipboard_locked)
+        else screen.renderDisabled()
+    }
+
     private fun chooseFragments() {
-        if (busy || metadata.isEmpty() || !hasWindowFocus() || !graph.settings.secureClipboardEnabled) return
+        if (busy || metadata.isEmpty() || !hasWindowFocus()) return
+        val generation = checkList() ?: return
         val entries = metadata
         val chosen = LinkedHashSet<String>()
-        val generation = graph.secureClipboard.captureGeneration()
         val time = java.text.DateFormat.getDateTimeInstance()
         val names = entries.mapIndexed { index, item ->
             val ordinal = getString(R.string.secure_clipboard_ordinal, index + 1)
@@ -143,10 +187,7 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.assembly_title) { _, _ ->
-                if (!graph.settings.secureClipboardEnabled) {
-                    metadata = emptyList()
-                    screen.renderDisabled()
-                } else if (chosen.isNotEmpty() && graph.secureClipboard.captureGeneration() == generation) {
+                if (chosen.isNotEmpty() && checkList() == generation) {
                     startActivity(dev.zeroinput.ime.clipboard.ClipboardAssemblyActivity.intent(this, chosen.toList(), generation))
                 }
             }.create()
@@ -169,14 +210,14 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     private fun enableAndOpen() {
-        authenticate { grant ->
+        authenticate { grant, expected ->
             graph.settings.secureClipboardEnabled = true
-            loadMetadata(grant)
+            loadMetadata(grant, expected)
         }
     }
 
-    private fun loadMetadata(grant: AuthenticationGrant) {
-        val generation = graph.secureClipboard.captureGeneration()
+    private fun loadMetadata(grant: AuthenticationGrant, generation: Long) {
+        listGeneration = generation
         runVaultOperation(
             operation = { graph.secureClipboard.metadata(grant, generation) },
             listRead = true,
@@ -189,6 +230,7 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
 
     private fun showAddDialog() {
         if (busy) return
+        val generation = checkList() ?: return
         val label = secureField(R.string.secure_item_label, MAX_LABEL_LENGTH, multiline = false, concealed = false)
         val value = secureField(R.string.secure_item_value, MAX_VALUE_LENGTH, multiline = true, concealed = true)
         val form = LinearLayout(this).apply {
@@ -218,6 +260,7 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).apply {
                 filterTouchesWhenObscured = true
                 setOnClickListener {
+                    if (checkList() != generation) return@setOnClickListener
                     val editable = value.editText?.text
                     val secret = CharArray(editable?.length ?: 0)
                     editable?.getChars(0, editable.length, secret, 0)
@@ -227,14 +270,13 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
                         return@setOnClickListener
                     }
                     val itemLabel = label.editText?.text?.toString().orEmpty()
-                    val generation = graph.secureClipboard.captureGeneration()
                     val draft = PendingClipboardAddition(secret)
                     pendingAddition?.close()
                     pendingAddition = draft
                     draftHandler.removeCallbacks(expireAddition)
                     draftHandler.postDelayed(expireAddition, PendingClipboardAddition.TIMEOUT_MILLIS)
                     dialog.dismiss()
-                    authenticate(onCancelled = { releaseAddition(draft) }) { grant ->
+                    authenticate(onCancelled = { releaseAddition(draft) }) { grant, _ ->
                         addItem(itemLabel, draft, grant, generation)
                     }
                 }
@@ -275,7 +317,11 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
         val vault = graph.secureClipboard
         runVaultOperation(
             operation = {
-                try { draft.consume { vault.add(label, it, grant, generation, draft::isActive) } }
+                try {
+                    draft.consume { chars ->
+                        vault.add(label, chars, grant, generation) { draft.isActive() && graph.settings.secureClipboardEnabled }
+                    }
+                }
                 finally { draftHandler.post { releaseAddition(draft) } }
             },
             onRejected = { releaseAddition(draft) },
@@ -295,13 +341,14 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(item: SecureClipboardMetadata) {
-        if (busy) return
+        if (busy || item !in metadata) return
+        val generation = checkList() ?: return
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_secure_item)
             .setMessage(item.label)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
-                authenticate { grant -> deleteItem(item, grant) }
+                if (checkList() == generation) authenticate { grant, _ -> deleteItem(item, grant, generation) }
             }
             .create()
         protectDialog(dialog)
@@ -321,33 +368,53 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
         }
     }
 
-    private fun deleteItem(item: SecureClipboardMetadata, grant: AuthenticationGrant) {
-        val generation = graph.secureClipboard.captureGeneration()
-        runVaultOperation(
-            operation = { graph.secureClipboard.remove(item.id, grant, generation) },
-            onSuccess = { removed ->
-                if (removed) metadata = metadata.filterNot { it.id == item.id }
-                screen.renderEntries(metadata)
-            },
-        )
+    private fun deleteItem(item: SecureClipboardMetadata, grant: AuthenticationGrant, generation: Long) {
+        // An accepted removal advances the vault generation before I/O can finish.
+        // Retire the list now, but still report a storage failure to this request's owner.
+        revokeList()
+        setBusy(true)
+        val ticket = authenticationGeneration
+        fun completed(success: Boolean) {
+            if (isFinishing || isDestroyed || ticket != authenticationGeneration) return
+            setBusy(false)
+            if (!graph.settings.secureClipboardEnabled) screen.renderDisabled()
+            else if (!success) showOperationFailure(listRead = false)
+        }
+        val vault = graph.secureClipboard
+        val settings = graph.settings
+        try {
+            worker.execute {
+                val removed = runCatching {
+                    settings.secureClipboardEnabled && vault.remove(item.id, grant, generation)
+                }.getOrDefault(false)
+                runOnUiThread { completed(removed) }
+            }
+        } catch (_: RejectedExecutionException) {
+            completed(false)
+        }
     }
 
     private fun authenticate(
         onCancelled: () -> Unit = {},
-        onGranted: (AuthenticationGrant) -> Unit,
+        onGranted: (AuthenticationGrant, Long) -> Unit,
     ) {
         if (busy) { onCancelled(); return }
         setBusy(true)
         authenticationInProgress = true
         val generation = ++authenticationGeneration
+        val expected = listGeneration ?: graph.secureClipboard.captureGeneration()
+        val wasEnabled = graph.settings.secureClipboardEnabled
         authenticationRequest?.close()
         authenticationRequest = AuthenticationBroker.requestCancellable(this) authCallback@{ grant ->
             if (generation != authenticationGeneration) { onCancelled(); return@authCallback }
             authenticationRequest = null
             authenticationInProgress = false
             if (isFinishing || isDestroyed) { onCancelled(); return@authCallback }
-            if (grant != null) {
-                onGranted(grant)
+            if (expected != graph.secureClipboard.captureGeneration() || wasEnabled != graph.settings.secureClipboardEnabled) {
+                onCancelled()
+                revokeList()
+            } else if (grant != null) {
+                onGranted(grant, expected)
             } else {
                 onCancelled()
                 // Additional authentication does not extend the previous list
@@ -361,11 +428,13 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     private fun <T> runVaultOperation(operation: () -> T, onRejected: () -> Unit = {}, listRead: Boolean = false, onSuccess: (T) -> Unit) {
+        val expected = checkList() ?: run { onRejected(); return }
+        val ticket = authenticationGeneration
         try {
             worker.execute {
                 val result = runCatching(operation)
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (isFinishing || isDestroyed || ticket != authenticationGeneration || checkList() != expected) return@runOnUiThread
                     setBusy(false)
                     result.onSuccess(onSuccess).onFailure { showOperationFailure(listRead) }
                 }
@@ -383,6 +452,7 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     private fun showOperationFailure(listRead: Boolean) {
+        listGeneration = null
         metadata = emptyList()
         val message = if (listRead) R.string.secure_clipboard_load_failed else R.string.secure_clipboard_operation_failed
         screen.renderFailure(message)

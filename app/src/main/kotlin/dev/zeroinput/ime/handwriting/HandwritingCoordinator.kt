@@ -66,6 +66,7 @@ internal class HandwritingCoordinator(
     private val createRecognizer: () -> HandwritingRecognizer,
     private val deliver: (HandwritingResult) -> Unit,
     private val resourceRevision: () -> Long = { 0L },
+    private val postMain: (Runnable) -> Boolean = handler::post,
 ) : AutoCloseable {
     private val worker = BoundedExecutors.singleThread("zeroinput-handwriting", queueCapacity = 1)
     private val generation = AtomicLong()
@@ -137,15 +138,18 @@ internal class HandwritingCoordinator(
     private fun recognize(strokes: List<FloatArray>, ticket: Long, resourceTicket: Long) {
         val cancelled = { !isCurrent(ticket) || resourceRevision() != resourceTicket ||
             Thread.currentThread().isInterrupted }
+        var fatal: Error? = null
         val outcome = if (cancelled()) HandwritingResult.Retry else {
-            val result = runCatching {
+            val result = try {
                 if (preparedResourceRevision != resourceTicket) {
                     recognizer?.close()
                     recognizer = null
                     preparedResourceRevision = resourceTicket
                 }
                 val engine = recognizer ?: createRecognizer().also { recognizer = it }
-                engine.recognize(strokes, cancelled)
+                Result.success(engine.recognize(strokes, cancelled))
+            } catch (error: Throwable) {
+                Result.failure(error)
             }
             result.fold({ HandwritingResult.Candidates(it) }, { error ->
                 runCatching { recognizer?.close() }
@@ -155,13 +159,17 @@ internal class HandwritingCoordinator(
                     is InterruptedException -> { Thread.currentThread().interrupt(); return }
                     is CancellationException -> HandwritingResult.Retry
                     is Exception, is LinkageError -> HandwritingResult.Retry
-                    else -> throw error
+                    else -> {
+                        if (error is Error) fatal = error
+                        HandwritingResult.Retry
+                    }
                 }
             })
         }
         postResult(ticket) {
             deliver(if (resourceRevision() == resourceTicket) outcome else HandwritingResult.Retry)
         }
+        fatal?.let { throw it }
     }
 
     private fun isCurrent(ticket: Long): Boolean = !closed && generation.get() == ticket
@@ -176,7 +184,7 @@ internal class HandwritingCoordinator(
             if (!isCurrent(ticket)) return
             delivery?.let(handler::removeCallbacks)
             delivery = callback
-            if (!handler.post(callback)) delivery = null
+            if (!postMain(callback)) delivery = null
         }
     }
 

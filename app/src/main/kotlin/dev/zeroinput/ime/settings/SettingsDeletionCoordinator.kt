@@ -32,7 +32,12 @@ internal class SettingsDeletionCoordinator(
                 catch (error: InterruptedException) {
                     Thread.currentThread().interrupt()
                     finish(kind, operation, false)
-                } catch (_: Exception) { finish(kind, operation, false) }
+                } catch (_: Exception) {
+                    finish(kind, operation, false)
+                } catch (error: Error) {
+                    finish(kind, operation, false)
+                    throw error
+                }
             }
         } catch (_: RejectedExecutionException) { finish(kind, operation, false) }
     }

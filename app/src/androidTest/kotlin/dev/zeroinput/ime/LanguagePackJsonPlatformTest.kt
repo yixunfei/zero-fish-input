@@ -245,6 +245,40 @@ class LanguagePackJsonPlatformTest {
         assertTrue(installer.listInstalled().none { it.enabled })
     }
 
+    @Test fun removingWithCorruptStateAfterRestartKeepsOtherPacksDisabled() = withInstaller { installer ->
+        val original = install(installer, manifest())
+        val other = install(installer, manifest().replace("\"id\":\"fixture\"", "\"id\":\"second\""))
+        val root = requireNotNull(original.directory.parentFile?.parentFile?.parentFile)
+        File(root, "enabled.json").writeText("{ invalid public fixture")
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = object : ContextWrapper(target) {
+            override fun getNoBackupFilesDir(): File = requireNotNull(root.parentFile)
+        }
+        val restarted = LanguagePackInstaller(context)
+        assertTrue(restarted.listInstalled().none { it.enabled })
+
+        assertTrue(restarted.remove(original))
+
+        val remaining = restarted.refreshInstalled().single()
+        assertEquals(other.key, remaining.key)
+        assertFalse(remaining.enabled)
+        assertFalse(original.directory.exists())
+    }
+
+    @Test fun removalRefusesAnEnableStateDirectoryWithoutRemovingThePack() = withInstaller { installer ->
+        val original = install(installer, manifest())
+        val root = requireNotNull(original.directory.parentFile?.parentFile?.parentFile)
+        val state = File(root, "enabled.json")
+        check(!state.exists() || state.delete())
+        check(state.mkdir())
+
+        assertFalse(installer.remove(original))
+
+        assertTrue(state.isDirectory)
+        assertTrue(original.directory.isDirectory)
+        assertEquals(original.key, installer.refreshInstalled().single().key)
+    }
+
     @Test fun symlinkMarkedPayloadIsRejectedBeforeReplacingAnInstalledPack() = withInstaller { installer ->
         val original = install(installer, manifest())
         val bytes = archive(manifest())
@@ -356,7 +390,7 @@ class LanguagePackJsonPlatformTest {
         val original = install(installer, manifest())
         val file = File(original.directory, "stream.json")
         for (document in listOf("""{"hao":"好"} {}""", """{"hao":"好","\u0068ao":"坏"}""",
-            """{"hao":"\u１２３４"}""", "{\"${"a".repeat(4097)}\":\"好\"}",
+            """{"hao":"\uD800"}""", """{"\uDC00":"好"}""", """{"hao":"\u１２３４"}""", "{\"${"a".repeat(4097)}\":\"好\"}",
             "{\"hao\":\"${"a".repeat(5000)}\\q\"}")) {
             file.writeText(document)
             val sha256 = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
@@ -512,30 +546,266 @@ class LanguagePackJsonPlatformTest {
         }
     }
 
+    @Test fun unusableShortcutsAndBrokenEscapesCannotReplaceAnInstalledPack() = withInstaller { installer ->
+        val original = install(installer, manifest())
+        for (candidate in listOf("""{"a":"\uD800"}""", """{"shortcut":"a.b","value":"丙"}""")) {
+            val bytes = candidate.toByteArray(Charsets.UTF_8)
+            val path = "dictionary.json"
+            val document = manifest(bytes).replace(DICTIONARY_PATH, path)
+            assertThrows(IllegalArgumentException::class.java) {
+                archive(document, bytes, path).inputStream().use(installer::install)
+            }
+            assertEquals(listOf(original), installer.listInstalled())
+            assertArrayEquals(DICTIONARY, File(original.directory, DICTIONARY_PATH).readBytes())
+        }
+        val valid = """{"shortcut":"a-b","value":"\uD840\uDC00"}""".toByteArray()
+        val path = "dictionary.json"
+        val updated = archive(manifest(valid).replace(DICTIONARY_PATH, path), valid, path)
+            .inputStream().use(installer::install)
+        assertTrue(LanguagePackEngineFactory(updated).isAvailable())
+    }
+
+    @Test fun nonStartingCodesCannotReplaceAUsablePackInAnyDictionaryFormat() = withInstaller { installer ->
+        val original = install(installer, manifest())
+        for (code in listOf("9", "9b", "-b", "_b", "'b")) {
+            for ((path, text) in listOf(
+                DICTIONARY_PATH to "$code\t丁\n",
+                "dictionary.yaml" to "---\nname: fixture\n...\n丁\t$code\t1\n",
+                "dictionary.json" to """{"shortcut":"$code","value":"丁"}""",
+            )) {
+                val bytes = text.toByteArray()
+                val document = manifest(bytes).replace(DICTIONARY_PATH, path)
+                assertThrows(IllegalArgumentException::class.java) {
+                    archive(document, bytes, path).inputStream().use(installer::install)
+                }
+                assertEquals(listOf(original), installer.installedSnapshot())
+                assertArrayEquals(DICTIONARY, File(original.directory, DICTIONARY_PATH).readBytes())
+            }
+        }
+        LanguagePackRegistry(installer).use { registry ->
+            assertEquals(listOf(original), registry.refresh())
+            assertTrue(registry.contains(original.key))
+        }
+    }
+
+    @Test fun malformedPairsAndUnicodeDigitsCannotOverwriteTheRegisteredEngine() = withInstaller { installer ->
+        val original = install(installer, manifest())
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            val revision = registry.revision(original.key)
+            for (code in listOf("9.b", "+b", "9".repeat(65), "a９b", "a١b")) {
+                for ((path, text) in listOf(
+                    DICTIONARY_PATH to "$code\tword\n",
+                    "dictionary.yaml" to "---\nname: fixture\n...\n$code\tword\n",
+                    "dictionary.json" to """[["$code","word"]]""",
+                    "dictionary.json" to """{"$code":"word"}""",
+                    "dictionary.json" to """{"$code":["word"]}""",
+                    "dictionary.json" to """{"shortcut":"$code","value":"word"}""",
+                )) {
+                    val bytes = text.toByteArray()
+                    val document = manifest(bytes).replace(DICTIONARY_PATH, path)
+                    assertThrows(IllegalArgumentException::class.java) {
+                        archive(document, bytes, path).inputStream().use(installer::install)
+                    }
+                    assertEquals(listOf(original), installer.installedSnapshot())
+                    assertArrayEquals(DICTIONARY, File(original.directory, DICTIONARY_PATH).readBytes())
+                }
+            }
+            assertEquals(listOf(original), registry.refresh())
+            assertEquals(revision, registry.revision(original.key))
+            checkNotNull(registry.create(original.key)).use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                "word".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                assertTrue(engine.snapshot.candidates.isEmpty())
+                engine.reset()
+                "ni".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                assertEquals("你", engine.selectCandidate(0).committedText)
+            }
+        }
+    }
+
+    @Test fun mixedDictionariesKeepHanValuesAndAsciiDigitsAfterReactivation() = withInstaller { installer ->
+        for ((path, rows) in listOf(
+            DICTIONARY_PATH to "9.b\tword\na９b\t错误\n国\tguo\nA股\tagu\na9b\t第９章\n",
+            "dictionary.yaml" to "---\n...\n9.b\tword\na١b\t错误\n国\tguo\nA股\ta gu\t1\na9b\t第９章\n",
+            "dictionary.json" to """[["9.b","word"],{"a９b":"错误"},["国","guo"],{"A股":"agu"},{"a9b":"第９章"}]""",
+        )) {
+            val bytes = rows.toByteArray()
+            val document = manifest(bytes).replace(DICTIONARY_PATH, path)
+            val pack = archive(document, bytes, path).inputStream().use(installer::install)
+            assertTrue(installer.setEnabled(pack, false))
+            assertTrue(installer.setEnabled(pack, true))
+            LanguagePackEngineFactory(installer.enabled().single()).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                fun candidates(code: String): List<String> {
+                    engine.reset()
+                    code.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    return engine.snapshot.candidates.map { it.text }
+                }
+                assertTrue(candidates("word").isEmpty())
+                assertEquals(listOf("国"), candidates("guo"))
+                assertEquals(listOf("A股"), candidates("agu"))
+                assertEquals(listOf("第９章"), candidates("a9b"))
+                assertFalse("错误" in candidates("a"))
+            }
+        }
+    }
+
+    @Test fun nonTextJsonFieldsCannotReplaceAUsablePack() = withInstaller { installer ->
+        val rows = listOf(
+            """[[null,"word"]]""", """[["ab",null]]""", """{"ab":[null]}""",
+            """[["word",{"bad":"no"}]]""", """[[["国","9.b"],"word"]]""",
+            """{"shortcut":"ab","value":{"bad":"no"}}""", """{"ab":[["bad"]]}""",
+            """{"ab":[true,100]}""", """{"shortcut":false,"value":"word"}""",
+        )
+        verifyRejectedRows(installer, rows.map { "dictionary.json" to it })
+    }
+
+    @Test fun missingColumnsCannotTurnFrequencyIntoACandidate() = withInstaller { installer ->
+        val rows = listOf("\tguo\t100", " \tguo\t100", "guo\t\t100", "guo\t  \t100", "guo shifted\t")
+        verifyRejectedRows(installer, rows.flatMap {
+            listOf(DICTIONARY_PATH to "$it\n", "dictionary.yaml" to "---\n...\n$it\n")
+        })
+    }
+
+    private fun verifyRejectedRows(installer: LanguagePackInstaller, rows: List<Pair<String, String>>) {
+        for ((path, text) in rows) {
+            assertThrows(IllegalArgumentException::class.java) { installRows(installer, path, text) }
+            assertTrue(installer.listInstalled().isEmpty())
+        }
+        val original = install(installer, manifest())
+        for ((path, text) in rows) {
+            assertThrows(IllegalArgumentException::class.java) { installRows(installer, path, text) }
+            assertEquals(listOf(original), installer.installedSnapshot())
+            assertArrayEquals(DICTIONARY, File(original.directory, DICTIONARY_PATH).readBytes())
+        }
+        assertTrue(installer.setEnabled(original, false))
+        assertTrue(installer.setEnabled(original, true))
+        LanguagePackRegistry(installer).use { registry ->
+            assertEquals(listOf(original), registry.refresh())
+            checkNotNull(registry.create(original.key)).use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                "ni".forEach { engine.handle(EngineKey.Character(it.toString())) }
+                assertEquals("你", engine.selectCandidate(0).committedText)
+            }
+        }
+    }
+
+    @Test fun mixedRowsKeepQuotedTextNestedRecordsAndAlignedColumnsAfterReactivation() = withInstaller { installer ->
+        for ((path, rows) in listOf(
+            DICTIONARY_PATH to "\tguo\t100\n国\tguo\t100\n",
+            "dictionary.yaml" to "---\n...\n \tguo\t100\nguo\t\t100\n国\tguo\t100\n",
+            "dictionary.json" to """[[null,"bad"],["ab",null],["null","word"],{"ab":[null,"null","100"]},
+                {"wrapped":[{"shortcut":"guo","value":"国"}]},["guo",{"bad":"no"}]]""",
+        )) {
+            val pack = installRows(installer, path, rows)
+            assertTrue(installer.setEnabled(pack, false))
+            assertTrue(installer.setEnabled(pack, true))
+            LanguagePackEngineFactory(installer.enabled().single()).create().use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                fun candidates(code: String): List<String> {
+                    engine.reset()
+                    code.forEach { engine.handle(EngineKey.Character(it.toString())) }
+                    return engine.snapshot.candidates.map { it.text }
+                }
+                assertEquals(listOf("国"), candidates("guo"))
+                assertEquals("国", engine.selectCandidate(0).committedText)
+                if (path == "dictionary.json") {
+                    assertEquals(listOf("word"), candidates("null"))
+                    assertEquals(listOf("null", "100"), candidates("ab"))
+                    assertTrue(candidates("bad").isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test fun duplicateFromTheFirstDictionaryLeavesRoomForTheLastNewWord() = withInstaller { installer ->
+        val base = buildString { repeat(49_999) { append("a\tv$it\n") } }.toByteArray()
+        for ((path, rows) in listOf(
+            "last.json" to """[["a","v0"],["zz","target"]]""",
+            "last.json" to """[["zz","target"]]""",
+            "last.txt" to "a\tv0\nzz\ttarget\n",
+        )) {
+            val files = listOf(DICTIONARY_PATH to base, path to rows.toByteArray())
+            val pack = archive(manifest(files), files).inputStream().use(installer::install)
+            LanguagePackRegistry(installer).use { registry ->
+                registry.refresh()
+                checkNotNull(registry.create(pack.key)).use { engine ->
+                    engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                    repeat(2) { engine.handle(EngineKey.Character("z")) }
+                    assertEquals(listOf("target"), engine.snapshot.candidates.map { it.text })
+                    assertEquals("target", engine.selectCandidate(0).committedText)
+                }
+            }
+        }
+    }
+
+    @Test fun reactivatedPackKeepsTheExactWordAndAllEightLongerChoices() = withInstaller { installer ->
+        val files = listOf(
+            DICTIONARY_PATH to "aa\tstart\na\tshort\n".toByteArray(),
+            "more.json" to """{"aa":["more1","more2","more3","more4","more5","more6","more7"]}""".toByteArray(),
+        )
+        val pack = archive(manifest(files), files).inputStream().use(installer::install)
+        assertTrue(installer.setEnabled(pack, false))
+        assertTrue(installer.setEnabled(pack, true))
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            checkNotNull(registry.create(pack.key)).use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+                val longer = listOf("start") + (1..7).map { "more$it" }
+                val a = EngineKey.Character("a")
+                assertEquals(listOf("short") + longer.take(7),
+                    engine.handle(a).snapshot.candidates.map { it.text })
+                assertEquals("short", engine.selectCandidate(0).committedText)
+                longer.forEachIndexed { index, text ->
+                    engine.handle(a)
+                    assertEquals(longer, engine.handle(a).snapshot.candidates.map { it.text })
+                    assertEquals(text, engine.selectCandidate(index).committedText)
+                }
+            }
+        }
+    }
+
+    private fun installRows(installer: LanguagePackInstaller, path: String, rows: String): InstalledLanguagePack {
+        val bytes = rows.toByteArray()
+        val document = manifest(bytes).replace(DICTIONARY_PATH, path)
+        return archive(document, bytes, path).inputStream().use(installer::install)
+    }
+
     private fun install(installer: LanguagePackInstaller, document: String) =
         archive(document).inputStream().use(installer::install)
 
-    private fun archive(document: String, dictionary: ByteArray = DICTIONARY): ByteArray {
+    private fun archive(document: String, dictionary: ByteArray = DICTIONARY, path: String = DICTIONARY_PATH) =
+        archive(document, listOf(path to dictionary))
+
+    private fun archive(document: String, files: List<Pair<String, ByteArray>>): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(document.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
-            zip.putNextEntry(ZipEntry(DICTIONARY_PATH))
-            zip.write(dictionary)
-            zip.closeEntry()
+            for ((path, dictionary) in files) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(dictionary)
+                zip.closeEntry()
+            }
         }
         return bytes.toByteArray()
     }
 
-    private fun manifest(dictionary: ByteArray = DICTIONARY): String {
-        val sha256 = MessageDigest.getInstance("SHA-256").digest(dictionary)
-            .joinToString("") { "%02x".format(it) }
+    private fun manifest(dictionary: ByteArray = DICTIONARY) = manifest(listOf(DICTIONARY_PATH to dictionary))
+
+    private fun manifest(files: List<Pair<String, ByteArray>>): String {
+        val declarations = files.joinToString(",") { (path, dictionary) ->
+            val sha256 = MessageDigest.getInstance("SHA-256").digest(dictionary)
+                .joinToString("") { "%02x".format(it) }
+            """{"path":"$path","sha256":"$sha256","size":${dictionary.size}}"""
+        }
         return """
             {
               "formatVersion":1,"id":"fixture","displayName":"Fixture","languageTag":"zh",
               "version":"1","engineId":"fixture",
-              "files":[{"path":"$DICTIONARY_PATH","sha256":"$sha256","size":${dictionary.size}}]
+              "files":[$declarations]
             }
         """.trimIndent()
     }

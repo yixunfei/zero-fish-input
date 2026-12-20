@@ -23,12 +23,19 @@ internal class PackPrefixCandidates(entries: List<Pair<String, String>>) {
         for (node in leafCount - 1 downTo 1) tree[node] = merge(tree[node * 2], tree[node * 2 + 1])
     }
 
+    fun hasPrefix(prefix: String): Boolean =
+        shortcuts.getOrNull(boundary { it < prefix })?.startsWith(prefix) == true
+
     fun find(prefix: String): List<String> {
         if (prefix.isEmpty()) return emptyList()
         val first = boundary { it < prefix }
-        val end = boundary(first) { it.startsWith(prefix) }
-        var left = first + leafCount
-        var right = end + leafCount
+        // An exact code sorts before its extensions. Reserve its values before merging
+        // the longer groups, whose original rank could otherwise fill all eight slots.
+        val exact = if (shortcuts.getOrNull(first) == prefix) tree[leafCount + first] else emptyList()
+        if (exact.size == LIMIT) return exact.map(RankedValue::text)
+        val start = if (exact.isEmpty()) first else first + 1
+        var left = start + leafCount
+        var right = boundary(start) { it.startsWith(prefix) } + leafCount
         var result = emptyList<RankedValue>()
         while (left < right) {
             if (left % 2 == 1) result = merge(result, tree[left++])
@@ -36,7 +43,13 @@ internal class PackPrefixCandidates(entries: List<Pair<String, String>>) {
             left /= 2
             right /= 2
         }
-        return result.map(RankedValue::text)
+        if (exact.isEmpty()) return result.map(RankedValue::text)
+        val candidates = exact.mapTo(ArrayList<String>(LIMIT), RankedValue::text)
+        for (completion in result) {
+            if (completion.text !in candidates) candidates += completion.text
+            if (candidates.size == LIMIT) break
+        }
+        return candidates
     }
 
     private fun boundary(start: Int = 0, before: (String) -> Boolean): Int {
@@ -49,8 +62,7 @@ internal class PackPrefixCandidates(entries: List<Pair<String, String>>) {
         return low
     }
 
-    // Each subtree retains its first eight unique values in original dictionary order.
-    // Merging summaries therefore preserves the old prefix buckets without creating them.
+    // Each subtree retains its first eight distinct values in grouped dictionary order.
     private fun merge(left: List<RankedValue>, right: List<RankedValue>): List<RankedValue> {
         val result = ArrayList<RankedValue>(LIMIT)
         var first = 0

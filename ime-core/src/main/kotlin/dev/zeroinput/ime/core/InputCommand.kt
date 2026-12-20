@@ -6,7 +6,7 @@ import dev.zeroinput.engine.api.CompositionSelection
 sealed interface InputCommand {
     data class Text(val value: String) : InputCommand
 
-    /** Commits the current composition before inserting a literal symbol-page value. */
+    /** A symbol key is literal unless the active engine matches a continuation of its current code. */
     data class LiteralText(val value: String) : InputCommand
 
     /** Inserts an opening/closing pair and places the cursor between them when supported. */

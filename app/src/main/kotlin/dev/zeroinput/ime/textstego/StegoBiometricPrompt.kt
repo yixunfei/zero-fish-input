@@ -12,29 +12,42 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.security.message.LocalMessageKey
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Mac
 
 /** The host closes the prompt with its workspace. The callback can consume only the original MAC. */
 internal class StegoBiometricPrompt(context: Context, private val main: Handler,
-                                    private var complete: ((Mac?) -> Unit)?) : AutoCloseable {
+                                    private val worker: Executor = StegoSourceWorker.executor,
+                                    private val beginKey: (Boolean) -> Mac? = LocalMessageKey::begin,
+                                    complete: ((Mac?) -> Unit)?) : AutoCloseable {
     private val app = context.applicationContext
     private val signal = CancellationSignal()
+    private val complete = AtomicReference(complete)
 
     fun start(encrypt: Boolean, current: () -> Boolean) {
         try {
-            StegoSourceWorker.executor.execute {
-                val mac = try { if (signal.isCanceled) null else LocalMessageKey.begin(encrypt) }
+            worker.execute {
+                var fatal: Error? = null
+                val mac = try { if (signal.isCanceled) null else beginKey(encrypt) }
+                    catch (error: Error) { fatal = error; null }
                     catch (_: Exception) { null }
-                main.post {
+                val posted = main.post {
                     if (signal.isCanceled || !current()) { close(); return@post }
                     try {
                         when {
-                            mac == null -> finish(null)
+                            fatal != null || mac == null -> finish(null)
                             Build.VERSION.SDK_INT >= 28 -> prompt(mac)
                             else -> fingerprint(mac)
                         }
-                    } catch (_: RuntimeException) { finish(null) }
+                    } catch (error: Throwable) {
+                        finish(null)
+                        if (error !is Exception) throw error
+                    }
                 }
+                // The completion owner is bound to the main Looper. If it has quit,
+                // cancel the one-use authentication instead of calling UI state off-thread.
+                if (!posted) close()
+                fatal?.let { throw it }
             }
         } catch (_: RejectedExecutionException) { finish(null) }
     }
@@ -65,10 +78,9 @@ internal class StegoBiometricPrompt(context: Context, private val main: Handler,
     }
 
     private fun finish(mac: Mac?) {
-        val callback = complete ?: return
-        complete = null
+        val callback = complete.getAndSet(null) ?: return
         callback(mac)
     }
 
-    override fun close() { complete = null; signal.cancel() }
+    override fun close() { complete.set(null); signal.cancel() }
 }

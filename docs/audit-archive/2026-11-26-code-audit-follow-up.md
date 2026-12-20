@@ -46,7 +46,7 @@ API 37 隔离模拟器两轮去重后 107 项通过，4 项按条件跳过。跳
 已更新为仓库现在对外报告的 I/O 失败，最终测试包通过全部 45 项复验。
 ARM 真机、完整 Release 构建和真实服务调用仍待验证。
 
-[构建日志](../../.tmp-evidence/audit-fixes-2026-11-27-build.log) ·
-[最终测试包日志](../../.tmp-evidence/audit-fixes-2026-11-27-test-apk.log) ·
-[首轮仪器测试](../../.tmp-evidence/audit-fixes-2026-11-27-instrumentation.log) ·
-[最终仪器测试](../../.tmp-evidence/audit-fixes-2026-11-27-final-instrumentation.log)
+构建日志（历史本地记录） ·
+最终测试包日志（历史本地记录） ·
+首轮仪器测试（历史本地记录） ·
+最终仪器测试（历史本地记录）

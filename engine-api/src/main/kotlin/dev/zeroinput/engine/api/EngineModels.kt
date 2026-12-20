@@ -54,6 +54,8 @@ data class EngineSnapshot(
     val canUndoSelection: Boolean = false,
     val canSelectSyllable: Boolean = false,
     val selection: CompositionSelection? = null,
+    /** Space also inserts a literal separator after confirming this composition. */
+    val spaceAddsSeparator: Boolean = false,
 ) {
     val isComposing: Boolean
         get() = rawInput.isNotEmpty() || composition.isNotEmpty()
@@ -71,6 +73,8 @@ data class EngineUpdate(
     val learnable: Boolean = true,
     /** Engine-validated code used for learning; a corrected typo must not become a shortcut. */
     val learningInput: String = "",
+    /** Word before an engine-appended suffix. Empty means the commit was only a separator. */
+    val learningText: String? = null,
 )
 
 sealed interface EngineKey {

@@ -2,7 +2,7 @@
 
 ## Result and scope
 
-Repaired the 13 retained findings in [the reviewed audit](2026-11-17-code-audit.md)
+Repaired the 13 retained findings in [the reviewed audit](../audits/2026-11-17-code-audit.md)
 and re-reviewed the affected implementation, callers, failure paths, tests,
 configuration and final APK contents. Baseline: `main` at `26a6cec`, with this
 uncommitted working-tree patch. The original untracked audit is preserved.

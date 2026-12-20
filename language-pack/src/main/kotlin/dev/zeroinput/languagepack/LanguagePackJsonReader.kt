@@ -89,15 +89,19 @@ internal class LanguagePackJsonReader(private val source: Reader, private val vi
     private fun string(skipOversized: Boolean = false): String? {
         require(consume('"')) { "JSON string must start with a quote" }
         var output: StringBuilder? = StringBuilder()
+        var needsLowSurrogate = false
         while (next >= 0) {
             val character = next.toChar()
             advance()
-            when {
-                character == '"' -> return output?.toString()
-                character < ' ' -> throw IllegalArgumentException("Invalid language pack JSON string")
-                character == '\\' -> { val escaped = escape(); output?.append(escaped) }
-                else -> output?.append(character)
+            if (character == '"') {
+                require(!needsLowSurrogate) { "Incomplete Unicode pair" }
+                return output?.toString()
             }
+            require(character >= ' ') { "Invalid language pack JSON string" }
+            val decoded = if (character == '\\') escape() else character
+            require(decoded.isLowSurrogate() == needsLowSurrogate) { "Invalid Unicode pair" }
+            needsLowSurrogate = decoded.isHighSurrogate()
+            output?.append(decoded)
             if (output != null && output.length > MAX_TOKEN_CHARS) {
                 require(skipOversized) { "Language pack JSON token is too long" }
                 output = null // Still validate the complete string and escape syntax without retaining it.

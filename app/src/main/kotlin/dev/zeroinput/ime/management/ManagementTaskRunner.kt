@@ -27,20 +27,28 @@ internal class ManagementTaskRunner(
         try {
             pending = worker.submit task@{
                 if (!current()) return@task
+                var fatal: Error? = null
                 val result = try {
                     Result.success(work { current() && !Thread.currentThread().isInterrupted })
                 } catch (error: InterruptedException) {
                     Thread.currentThread().interrupt()
                     Result.failure(error)
+                } catch (error: Error) {
+                    fatal = error
+                    Result.failure(error)
                 } catch (error: Exception) {
                     Result.failure(error)
                 }
-                post {
-                    if (current() && !closed && isActive()) {
-                        pending = null
-                        onBusy(false)
-                        result.fold(complete, onFailure)
+                try {
+                    post {
+                        if (current() && !closed && isActive()) {
+                            pending = null
+                            onBusy(false)
+                            result.fold(complete, onFailure)
+                        }
                     }
+                } finally {
+                    fatal?.let { throw it }
                 }
             }
         } catch (error: RejectedExecutionException) {

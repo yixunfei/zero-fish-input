@@ -25,6 +25,13 @@ Privacy changes and deletion can revoke learning while the repository is encrypt
 
 Language pack enablement reads strictly bounded UTF-8 JSON. A damaged state file, including a directory in its place, permits only previously verified flags. The parser keeps exact decimal values for manifest integer checks on supported Android versions. Pack names reject supplementary Unicode formatting controls. Document approval views escape those controls in provider-supplied names and search terms.
 
+Explicit removal can repair a corrupt regular enablement file atomically. It
+preserves verified in-process flags and records disabled flags for other installed
+packs before removal, so recovery cannot enable an unverified pack. A directory
+at the state-file path remains an error and is never replaced by this recovery.
+Staging cleanup failures abort the current operation visibly and are retried by
+later recovery without activating unverified data or hiding the original failure.
+
 A replacement dictionary can reuse a pack ID and version. The registry assigns a new in-memory revision when the verified manifest or file hashes change, or when a disabled pack returns. The editor checks that revision before accepting a prepared engine and closes stale results. An existing composition can finish with the previous engine.
 
 Cancelling preparation can race the worker's final offer. The delivery queue
@@ -54,6 +61,25 @@ Connection storage has its own key and is included in AI deletion. No input,
 clipboard, device grant, local root or arbitrary page-fetch capability is exposed.
 
 ## Foreground vault import and assembly
+
+A visible vault manager can outlive a clear in another window. The manager
+revokes authenticated rows, private dialogs and pending additions when the
+vault is disabled or its deletion generation advances. Reads and dependent
+actions retain the original generation. The main-thread callback checks it
+before rendering even when the deletion notification is still queued.
+An initial grant may already be queued while the user disables and then
+reenables the vault. Each change to that setting invalidates the pending
+request and its callback generation before any metadata has to exist.
+Reenabling never restores the previous grant. The authenticated first-enable
+flow consumes its callback before enabling the vault. Unrelated preferences
+do not grant access or interfere with this check. After removal the user
+must authenticate again to see remaining labels.
+
+A system picker, permission dialog or settings screen may be unavailable or
+denied by device policy. A failed launch reports the error and retires any
+pending request. Failure never grants file access, starts dictation or
+enables a background notification task. Retrying follows the original
+disclosure, eligibility and confirmation checks.
 
 The foreground import page acquires one item per focused click. Frozen text bypasses external share, AI and stego routing. Auth detours clear visible views, hold only bounded in-process data and expire by elapsed time. Each vault operation validates the deletion generation under its lock. An observed clipboard change revokes cleanup. Equal timestamps cannot identify ownership and replacement can race the last check. Uncertain saves and cleanup attempts are never replayed. See [ADR 0046](adr/0046-foreground-vault-import.md).
 
@@ -556,8 +582,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   reinterpreted as a line dictionary or activated alongside otherwise valid rows.
   Dictionary JSON folds events into bounded rows without a full document tree.
   Tokens have at most 4096 characters; each object has at most 50,000 distinct
-  keys and at most 100,000 keys remain live across nested objects. The 50,000-row
-  output budget never suppresses syntax, UTF-8, duplicate-key or hash validation.
+  keys and at most 100,000 keys remain live across nested objects. The pack
+  counts up to 50,000 distinct code and value pairs across all files. Repeated
+  entries cannot crowd out new rows in a later JSON file. Syntax, UTF-8,
+  duplicate-key and hash validation continue after the limit.
 - Optional ranking worker-construction failures wipe pending owned inputs and
   reset scheduling state, allowing later retry without retaining model context.
 - Settings mutations report content-free failures for storage errors and rejected
@@ -565,6 +593,29 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   produce a success notification or expose a parser exception to the user.
 
 ## Encrypted storage failure boundaries
+
+- Conversation saves, renames and deletions and the context, connection and
+  Skill libraries recheck task and deletion state at the encrypted store's
+  final precommit callback. Cancellation before that check discards the staged
+  version. The check and filesystem publication are separate operations.
+  Revocation after the check can suppress UI delivery while the write succeeds.
+  A new session reads the committed revision. No expired request is replayed.
+- A failure to open a system document picker retires its waiting state. A
+  rejected launch cannot authorize a later import or export. An uncertain
+  provider write continues to require manual verification.
+- Language-pack JSON rejects unpaired UTF-16 surrogates after unescaping,
+  including in keys and discarded oversized values. Only complete, typeable
+  shortcuts count toward availability. A leading digit or symbol cannot start
+  composition. Non-ASCII digits cannot extend it. These rows consume no
+  entry slots. A malformed or overlong code cannot trigger a column swap
+  and promote an English value to a usable shortcut. Only a first field
+  containing Han text identifies a value-first pair. JSON fields use quoted
+  strings for codes and candidates. Nulls, other primitives and containers
+  cannot supply text. Missing columns in a tab-delimited row invalidate it
+  before a frequency can become a candidate. A pack with no usable rows
+  cannot replace a working pack, be enabled again or register an engine.
+  Unsupported public dictionary rows stay outside the local edit model.
+  Invalid private data still fails closed.
 
 - First creation and deletion of Android Keystore aliases are serialized within
   the app process. An existing alias with no usable AES key is a storage failure.
@@ -592,7 +643,9 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 
 - Ciphertext reads require the existing dedicated Keystore key. Missing keys,
   invalid envelopes, wrong AAD and failed GCM authentication cannot produce
-  plaintext or silently create a replacement key. Envelope format 1 is unchanged.
+  plaintext or silently create a replacement key. Malformed envelope headers are
+  surfaced as storage I/O failures so repository parsers cannot treat them as
+  empty data. Envelope format 1 is unchanged.
 - One-use authorization is consumed atomically, including failed expiry checks.
   Callers cannot extend the 30-second maximum. This remains an application-layer
   gate; Keystore keys are not newly bound to biometric/credential authentication.
@@ -1780,6 +1833,11 @@ remove other synthesized phrases containing that word.
 See [ADR 0023](adr/0023-dictionary-management.md) and the negative/platform tests.
 
 ## Explicit AI protocols (2026-10-14)
+
+Anthropic stream block numbers must be integer JSON values in sequence.
+Strings, fractional values and oversized numbers cannot select a block via
+coercion. Chat streams share the ordinary JSON error check. An absent or
+null error permits further validation, and a non-null error aborts the stream.
 
 Protocol confusion can send a correct credential to the wrong same-origin route
 or misreport catalog failure as model failure. Explicit protocol selection and

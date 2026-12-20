@@ -44,8 +44,12 @@ class AiConnectionRepository(private val store: EncryptedStore) {
         val bytes = JSONObject().put("format", 1).put("revision", next.revision).put("connections", JSONArray(next.connections.map {
             JSONObject().put("id", it.id).put("name", it.name).put("kind", it.kind.name).put("endpoint", it.endpoint).put("token", it.token)
         })).toString().toByteArray(Charsets.UTF_8)
-        try { require(bytes.size <= 131_072); checkCurrent(current); store.write(bytes) } finally { bytes.fill(0) }
-        checkCurrent(current); next
+        try {
+            require(bytes.size <= 131_072)
+            checkCurrent(current)
+            store.writeGuarded(bytes) { checkCurrent(current) }
+        } finally { bytes.fill(0) }
+        next
     }
     fun clear() = synchronized(lock) { deletionFailed = true; store.delete(deleteKey = true); deletionFailed = false }
     private fun checkCurrent(current: () -> Boolean) { check(!deletionFailed && current()) { "Connection operation expired" } }

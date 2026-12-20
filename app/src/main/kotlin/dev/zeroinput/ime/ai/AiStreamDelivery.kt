@@ -42,7 +42,14 @@ internal class AiStreamDelivery(
             if (posted) false else { posted = true; true }
         }
         if (schedule) {
-            val posted = runCatching { post(::drain) }.getOrDefault(false)
+            val posted = try {
+                post(::drain)
+            } catch (error: Error) {
+                close()
+                throw error
+            } catch (_: Exception) {
+                false
+            }
             if (!posted) close()
         }
     }
@@ -58,7 +65,16 @@ internal class AiStreamDelivery(
                 terminal?.let(::add)
             }.also { delta.setLength(0); thinking.setLength(0); terminal = null }
         }
-        events.forEach(deliver)
+        for (event in events) {
+            if (synchronized(lock) { closed }) return
+            try {
+                deliver(event)
+            } catch (error: Throwable) {
+                close()
+                if (error !is Exception) throw error
+                return
+            }
+        }
     }
 
     override fun close() = synchronized(lock) {

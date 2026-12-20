@@ -16,6 +16,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
@@ -53,6 +54,7 @@ class AiSkillsActivity : AppCompatActivity() {
         val valid = uri != null && pickerDeadline > 0 && SystemClock.elapsedRealtime() <= pickerDeadline &&
             graph.aiDataGeneration.isCurrent(pickerData) && !isFinishing
         pickerDeadline = 0
+        pickerData = -1L
         if (valid) { pendingUri = uri; if (started && hasWindowFocus()) consumeImport() }
     }
 
@@ -68,10 +70,13 @@ class AiSkillsActivity : AppCompatActivity() {
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
         create = button(R.string.ai_skill_create) { showEditor() }
         importButton = button(R.string.ai_skill_import) {
-            if (allowed() && !libraryBusy && !importing) {
+            if (allowed() && !libraryBusy && !importing && pickerDeadline == 0L) {
                 pickerDeadline = SystemClock.elapsedRealtime() + 120_000
                 pickerData = graph.aiDataGeneration.current()
-                picker.launch(arrayOf("text/plain", "text/markdown", "text/x-markdown"))
+                launchSystemPage(onFailure = {
+                    pickerDeadline = 0
+                    pickerData = -1L
+                }) { picker.launch(arrayOf("text/plain", "text/markdown", "text/x-markdown")) }
             }
         }
         body.addView(TextView(this).apply { setText(R.string.ai_skill_title); textSize = 24f })

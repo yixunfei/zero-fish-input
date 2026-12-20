@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.launchSystemPage
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -189,7 +190,12 @@ class AiToolTaskActivity : AppCompatActivity() {
                 if (visible()) {
                     if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                         notificationRequestData = graph.aiDataGeneration.current()
-                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        launchSystemPage(onFailure = {
+                            notificationRequestData = -1L
+                            notificationOptIn = false
+                            backgroundOptIn = false
+                            refresh()
+                        }) { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
                     } else { notificationOptIn = run.notifications.available(); if (!notificationOptIn) panel.error(); refresh() }
                 }
             }.create().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.show() }

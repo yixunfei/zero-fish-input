@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 
 class PageReferenceSettingsActivity : AppCompatActivity() {
@@ -48,7 +49,9 @@ class PageReferenceSettingsActivity : AppCompatActivity() {
         content.addView(status)
         content.addView(MaterialButton(this).apply {
             setText(R.string.ai_page_authorize)
-            setOnClickListener { explain { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+            setOnClickListener {
+                explain { launchSystemPage { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+            }
         })
         content.addView(MaterialButton(this).apply { setText(R.string.cancel); setOnClickListener { finish() } })
         setContentView(ScrollView(this).apply {

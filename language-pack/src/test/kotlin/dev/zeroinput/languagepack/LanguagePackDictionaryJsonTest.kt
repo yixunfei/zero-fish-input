@@ -67,5 +67,98 @@ class LanguagePackDictionaryJsonTest {
         assertThrows(IllegalArgumentException::class.java) { read("{$keys}") }
     }
 
+    @Test fun invalidSurrogatesFailEvenInKeysSkippedValuesAndAfterTheEntryLimit() {
+        for (bad in listOf("\\uD800", "\\uDC00", "\\uDC00\\uD800", "\\uD800a", "\\uD800\\uD800")) {
+            for (json in listOf("""{"$bad":"word"}""", """{"a":"$bad"}""",
+                """[{"a":"ok"},{"b":"${"a".repeat(5000)}$bad"}]""")) {
+                assertThrows(IllegalArgumentException::class.java) { read(json, limit = 1) }
+            }
+        }
+        assertEquals("𠀀👩‍💻", read("""{"a":"\uD840\uDC00👩‍💻"}""").single().value)
+        assertNull(PackDictionaryEntry.create("a", "\uD800"))
+    }
+
+    @Test fun onlyFullyTypeableShortcutsReachThePrefixIndex() {
+        assertTrue(read("""[{"shortcut":"a.b","value":"丙"}]""").isEmpty())
+        val valid = listOf("a-b", "a_b", "a'b", "a".repeat(64))
+        valid.forEach { assertNotNull(PackDictionaryEntry.create(it, "ok")) }
+        assertNull(PackDictionaryEntry.create("a".repeat(65), "ok"))
+    }
+
+    @Test fun nonStartingCodesAreSkippedBeforeTheEntryBudgetAndCannotReverseAnEnglishValue() {
+        for (invalid in listOf("9", "9b", "-b", "_b", "'b", "-", "_", "'", "９a", "éx")) {
+            val document = """[
+                {"shortcut":"$invalid","value":"丁"},
+                {"$invalid":["丁"]},
+                ["$invalid","word"],
+                [" $invalid ","word"],
+                {"A9b":"甲"}
+            ]"""
+            assertEquals(setOf(PackDictionaryEntry("a9b", "甲")), read(document, limit = 1))
+        }
+        assertEquals(setOf(PackDictionaryEntry("guo", "国")), read("""[["国","guo"]]"""))
+    }
+
+    @Test fun aBadFirstColumnDoesNotMakeAnEnglishValueTheShortcut() {
+        for (bad in listOf("9.b", "+b", "a.b", "9".repeat(65), "a".repeat(65), "9é", "😀")) {
+            val json = """[["$bad","word"],{"$bad":"word"},{"ok":"kept"}]"""
+            assertEquals(setOf(PackDictionaryEntry("ok", "kept")), read(json, limit = 1))
+        }
+    }
+
+    @Test fun hanTextIdentifiesReverseRowsEvenWhenMixedWithLettersNumbersOrSymbols() {
+        val rows = """[["国","guo"],{"A股":"AGU"},["第9章","di9zhang"],["𠀀!","ext"],
+            ["国","9.b"],["A股","a９b"],["ok","😀"],["abc","word"]]"""
+        assertEquals(setOf("guo" to "国", "agu" to "A股", "di9zhang" to "第9章", "ext" to "𠀀!",
+            "ok" to "😀", "abc" to "word"), read(rows).map { it.shortcut to it.value }.toSet())
+    }
+
+    @Test fun nonAsciiDigitsNeverUseTheEntryBudgetOrChangeValues() {
+        for (digit in listOf("９", "١", "१")) {
+            val bad = "a${digit}b"
+            val rows = """[{"shortcut":"$bad","value":"word"},{"$bad":["word"]},
+                ["$bad","word"],{"$bad":"word"},{"a9b":"$digit"}]"""
+            assertEquals(setOf(PackDictionaryEntry("a9b", digit)), read(rows, limit = 1))
+        }
+    }
+
+    @Test fun onlyStringsCanSupplyPairFieldsCandidateTextAndRecordFields() {
+        for (invalid in listOf("null", "true", "false", "100", """{"bad":"no"}""", """["国","9.b"]""")) {
+            for (json in listOf(
+                """[[$invalid,"word","extra"]]""",
+                """[["ab",$invalid,"extra"]]""",
+                """{"shortcut":$invalid,"value":"word","extra":"ignored"}""",
+                """{"shortcut":"ab","value":$invalid,"extra":"ignored"}""",
+            )) assertTrue(read(json).isEmpty())
+        }
+        assertTrue(read("""{"ab":[null,100,true,false,["bad"]]}""").isEmpty())
+    }
+
+    @Test fun skippedFieldsDoNotShiftPairsOrConsumeSlotsAndNestedEntriesSurvive() {
+        val rows = """[
+            [null,"word"], ["ab",{"bad":"no"}], ["ab",null,"shifted"],
+            {"ab":[null,["wrong"],false,100,"null","100","true"]},
+            ["null","word"], {"wrapper":[{"shortcut":"guo","value":"国"}]},
+            {"record":{"shortcut":"abc","value":"nested"}}
+        ]"""
+        assertEquals(setOf(PackDictionaryEntry("ab", "null")), read(rows, limit = 1))
+        assertEquals(setOf("ab" to "null", "ab" to "100", "ab" to "true", "null" to "word",
+            "guo" to "国", "abc" to "nested"), read(rows).map { it.shortcut to it.value }.toSet())
+    }
+
+    @Test fun earlierRowsAreExcludedBeforeLimitingEveryJsonShape() {
+        val previous = setOf(PackDictionaryEntry("guo", "国"))
+        for (rows in listOf(
+            """[["国"," GUO "],["guo","果"],["z","late"]]""",
+            """{"GUO":["国","果","late"]}""",
+            """{"group":[{"shortcut":"guo","value":"国"},{"shortcut":"guo","value":"果"}]}""",
+            """{"GUO":"国","guo":"果","z":"late"}""",
+        )) {
+            assertEquals(setOf(PackDictionaryEntry("guo", "果")),
+                LanguagePackDictionaryJson.read(rows.reader(), 2, previous))
+        }
+        assertEquals(setOf(PackDictionaryEntry("guo", "国")), previous)
+    }
+
     private fun read(json: String, limit: Int = 50_000) = LanguagePackDictionaryJson.read(json.reader(), limit)
 }

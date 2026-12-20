@@ -7,6 +7,7 @@ import dev.zeroinput.ai.api.AiRequestHandle
 import java.util.concurrent.CancellationException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** Authorization and editor callbacks stay on the IME main thread. */
 internal class LocalImeDictation(
@@ -17,7 +18,7 @@ internal class LocalImeDictation(
     private val openMicrophone: () -> DictationMicrophone? = { AndroidDictationMicrophone.open(context.applicationContext) },
 ) {
     private var nextToken = 0L
-    private var current: Recording? = null
+    private val current = AtomicReference<Recording?>()
 
     fun begin(active: () -> Boolean, commit: (String) -> Boolean) {
         cancel()
@@ -25,27 +26,35 @@ internal class LocalImeDictation(
         val token = ++nextToken
         val hold = DictationHold(SystemClock::elapsedRealtime)
         fun deliver(task: LocalModelExecutor.Task, result: Outcome) {
-            main.post {
-                complete(token, when (task.stopReason) {
+            val accepted = main.post {
+                val visible = when (task.stopReason) {
                     LocalModelExecutor.Task.Stop.LOW_MEMORY -> Outcome.Failed(State.LOW_MEMORY)
-                    null -> result
+                    null -> if (result is Outcome.Fatal) Outcome.Failed(State.UNAVAILABLE) else result
                     else -> Outcome.Failed(State.UNAVAILABLE)
-                })
+                }
+                complete(token, visible)
+            }
+            if (!accepted) discardUndelivered(token)
+            (result as? Outcome.Fatal)?.error?.let { throw it }
+        }
+        val submitted = synchronized(current) {
+            val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000, ::deliver) { task ->
+                recognize(token, hold, task)
+            }
+            if (handle == null) false else {
+                current.set(Recording(token, hold, handle, active, commit))
+                true
             }
         }
-        val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000, ::deliver) { task ->
-            recognize(token, hold, task)
-        }
-        if (handle == null) {
+        if (!submitted) {
             render(State.BUSY, 0)
             return
         }
-        current = Recording(token, hold, handle, active, commit)
         render(State.PREPARING, 0)
     }
 
     fun release() {
-        val recording = current ?: return
+        val recording = current.get() ?: return
         if (recording.started == null || !recording.active()) return cancel()
         if (recording.hold.stopped() != null) return
         recording.hold.release()
@@ -55,8 +64,7 @@ internal class LocalImeDictation(
     }
 
     fun cancel() {
-        val recording = current ?: return
-        current = null
+        val recording = current.getAndSet(null) ?: return
         main.removeCallbacks(timer)
         recording.hold.cancel()
         recording.handle.cancel()
@@ -86,6 +94,10 @@ internal class LocalImeDictation(
             Outcome.Failed(State.UNAVAILABLE)
         } catch (_: LinkageError) {
             Outcome.Failed(State.UNAVAILABLE)
+        } catch (error: Error) {
+            // Let the executor's terminal callback clear the UI state before preserving
+            // the process-level failure on its worker thread.
+            Outcome.Fatal(error)
         }
     }
 
@@ -93,7 +105,7 @@ internal class LocalImeDictation(
     private fun checkRecording(token: Long, task: LocalModelExecutor.Task, released: Boolean): Boolean {
         val expectedEnd = if (released) DictationHold.End.RELEASED else null
         val check = FutureTask {
-            val recording = current
+            val recording = current.get()
             if (recording?.token != token || recording.hold.stopped() != expectedEnd ||
                 task.cancelled || !recording.active()) return@FutureTask false
             if (released && recording.waitingForModel) render(State.TRANSCRIBING, 0)
@@ -113,13 +125,19 @@ internal class LocalImeDictation(
                 return@record false
             }
             warmup.start(lease.files, task)
-            main.post {
-                val recording = current?.takeIf { it.token == token } ?: return@post
+            val accepted = main.post {
+                val recording = current.get()?.takeIf { it.token == token } ?: return@post
                 if (task.cancelled) return@post cancel()
                 recording.loading = { warmup.loading }
                 recording.started = time
                 tick(token)
             }
+            if (!accepted) {
+                hold.cancel()
+                discardUndelivered(token)
+                return@record false
+            }
+            true
         }) { !task.cancelled }
         return when (capture) {
             DictationCaptureResult.Cancelled -> Outcome.Failed(State.IDLE)
@@ -145,27 +163,40 @@ internal class LocalImeDictation(
     }
 
     private fun complete(token: Long, outcome: Outcome) {
-        val recording = current?.takeIf { it.token == token } ?: return
-        current = null
+        val recording = current.get()?.takeIf { it.token == token } ?: return
+        if (!current.compareAndSet(recording, null)) return
         main.removeCallbacks(timer)
         if (!recording.active()) { render(State.IDLE, 0); return }
         when (outcome) {
             is Outcome.Failed -> render(outcome.state, 0)
+            is Outcome.Fatal -> render(State.UNAVAILABLE, 0)
             is Outcome.Transcript -> render(if (recording.commit(outcome.text)) State.IDLE else State.UNAVAILABLE, 0)
         }
     }
 
-    private val timer = Runnable { current?.let { tick(it.token) } }
+    private fun discardUndelivered(token: Long) {
+        // A fast failure can reach this worker path before begin publishes the handle.
+        val recording = synchronized(current) {
+            val found = current.get()?.takeIf { it.token == token } ?: return
+            if (!current.compareAndSet(found, null)) return
+            found
+        }
+        main.removeCallbacks(timer)
+        recording.hold.cancel()
+        recording.handle.cancel()
+    }
+
+    private val timer = Runnable { current.get()?.let { tick(it.token) } }
 
     private fun tick(token: Long) {
-        val recording = current?.takeIf { it.token == token } ?: return
+        val recording = current.get()?.takeIf { it.token == token } ?: return
         // The editor or permission can change without a corresponding touch or lifecycle event.
         if (!recording.active()) return cancel()
         if (recording.hold.stopped() != null) return
         val start = recording.started ?: return
         val seconds = ((SystemClock.elapsedRealtime() - start) / 1_000).toInt().coerceIn(0, 30)
         render(State.RECORDING, seconds)
-        main.postDelayed(timer, 1_000)
+        if (!main.postDelayed(timer, 1_000)) cancel()
     }
 
     private class Recording(val token: Long, val hold: DictationHold, val handle: AiRequestHandle,
@@ -177,6 +208,7 @@ internal class LocalImeDictation(
     private sealed interface Outcome {
         class Transcript(val text: String) : Outcome
         class Failed(val state: State) : Outcome
+        class Fatal(val error: Error) : Outcome
     }
 
     enum class State { IDLE, PREPARING, RECORDING, LOADING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE, LOW_MEMORY }

@@ -31,9 +31,14 @@ class SettingsRepository(context: Context) {
      * SharedPreferences instance to consumers.  The returned handle is
      * lifecycle-bound and safe to close more than once.
      */
-    fun addChangeListener(listener: () -> Unit): AutoCloseable {
-        val observer = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            recoverable(listener)
+    fun addChangeListener(listener: () -> Unit): AutoCloseable = observePreference(null, listener)
+
+    internal fun observeSecureClipboardEnabled(listener: () -> Unit): AutoCloseable =
+        observePreference(KEY_SECURE_CLIPBOARD, listener)
+
+    private fun observePreference(key: String?, listener: () -> Unit): AutoCloseable {
+        val observer = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (key == null || changed == null || changed == key) recoverable(listener)
         }
         preferences.registerOnSharedPreferenceChangeListener(observer)
         return object : AutoCloseable {

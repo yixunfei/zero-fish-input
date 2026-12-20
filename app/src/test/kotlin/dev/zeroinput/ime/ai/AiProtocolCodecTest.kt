@@ -117,6 +117,19 @@ class AiProtocolCodecTest {
         }
     }
 
+    @Test fun everyAnthropicBlockEventRequiresAnExactIntegerIndex() {
+        for (type in listOf("start", "delta", "stop")) {
+            val prefix = "\"content_block_$type\",\"index\":"
+            for (bad in listOf("\"0\"", "0.5", "4294967296", "-1", "false", "null")) {
+                val wrong = anthropicStream.replace(prefix + "0", prefix + bad)
+                assertThrows(AiProviderError.Response::class.java) { read(AiProtocol.ANTHROPIC_MESSAGES, wrong) }
+            }
+        }
+        val first = anthropicStream.substringAfter("\n\n").substringBefore("""data: {"type":"message_delta"""")
+        val twice = anthropicStream.replace(first, first + first.replace("\"index\":0", "\"index\":1"))
+        assertEquals("OKOK", read(AiProtocol.ANTHROPIC_MESSAGES, twice))
+    }
+
     @Test fun anthropicRequiresOrderedBlocksAndSuccessfulStopReason() {
         for (stream in listOf(anthropicStream.replace("end_turn", "max_tokens"),
             anthropicStream.replace("end_turn", "tool_use"), anthropicStream.replace("\"index\":0", "\"index\":1"),

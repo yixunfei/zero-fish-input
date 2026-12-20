@@ -221,7 +221,7 @@ needs a text label on narrow screens.
 
 ## Repository audit follow-up (2026-12-02)
 
-The current worktree fixes stale lexicon import approvals, blocked deletion waiters, language-pack state recovery and exact manifest validation, multi-syllable pack lookup, English warm-up, emoji catalog allocation, document approval labels, and dictionary packaging checks. Library lint and older-device fixture rendering were also repaired. See the [findings, validation commands and remaining device coverage](audits/2026-12-02-code-audit-follow-up.md).
+The current worktree fixes stale lexicon import approvals, blocked deletion waiters, language-pack state recovery and exact manifest validation, multi-syllable pack lookup, English warm-up, emoji catalog allocation, document approval labels, and dictionary packaging checks. Library lint and older-device fixture rendering were also repaired. See the [findings, validation commands and remaining device coverage](audit-archive/2026-12-02-code-audit-follow-up.md).
 
 Verification passed for 2,503 unit-test executions, 41 tooling tests, 168 platform-test executions, all eight Android modules' Debug lint, privacy checks and six full Debug/Release APKs across the three supported ABIs. Four live-provider test executions skipped without a temporary credential. Physical ARM and vendor-editor checks remain for hardware acceptance.
 
@@ -496,7 +496,7 @@ execution boundaries and their verification.
 
 ## Code audit follow-up (2026-11-27)
 
-The [November 26 audit follow-up](audits/2026-11-26-code-audit-follow-up.md)
+The [November 26 audit follow-up](audit-archive/2026-11-26-code-audit-follow-up.md)
 records the fixes to all nine confirmed defects and the mitigations for SAF
 Save As, personal-prefix queries, and encrypted file reads. The legacy vault
 format and public dictionary registry recovery still require storage decisions.
@@ -508,7 +508,7 @@ the full Release build remain unverified for this change.
 
 ## Code audit follow-up (2026-11-24)
 
-The [audit follow-up](audits/2026-11-24-code-audit-follow-up.md) records the disposition
+The [audit follow-up](audit-archive/2026-11-24-code-audit-follow-up.md) records the disposition
 of the 30 numbered findings and the verification command. It covers clipboard
 failure handling, panel commits, bounded AI parsing, dictionary recovery and
 capacity, and Android Keystore first-write concurrency. Per-entry encryption for
@@ -522,7 +522,7 @@ performance validation remain open.
 
 ## Comprehensive review follow-up (2026-11-23)
 
-The [review follow-up](audits/2026-11-23-comprehensive-code-review.md) records 19
+The [review follow-up](audit-archive/2026-11-23-comprehensive-code-review.md) records 19
 confirmed findings and their fixes across input, Rime, private data and AI.
 Foreground task recreation restores generic interruption feedback. Old task
 content, approvals and picker grants are revoked. Authenticated clipboard
@@ -1924,7 +1924,7 @@ The reviewed dictionary currently yields 13 complete verse pairs.
 
 ## File approvals and Android 10 verification (2026-11-20)
 
-The [local acceptance results](audits/2026-11-19-ai-feature-assessment.md#local-remaining)
+The [local acceptance results](audit-archive/2026-11-19-ai-feature-assessment.md#local-remaining)
 cover file identity, read/search scope, destination model and typed network
 failures in tool tasks. An API 29 keyboard crash was fixed in two views.
 The six tool/device protocol encodings, 26 API 29 platform tests and native
@@ -1936,7 +1936,7 @@ test resources.
 
 ## AI reliability follow-up (2026-11-20)
 
-The [follow-up review](audits/2026-11-19-ai-feature-assessment.md#phase-one-review)
+The [follow-up review](audit-archive/2026-11-19-ai-feature-assessment.md#phase-one-review)
 covers formatted answers and bounded section insertion, reasoning delimiters,
 on-demand section rows, queued-chat navigation and native-assistant launch
 failure. Debug units plus ai-api report 1,153 passes and two live-provider skips.
@@ -1947,7 +1947,7 @@ Next checks include live-provider compatibility and physical OEM editor behavior
 
 ## AI conversation reliability (2026-11-20)
 
-Phase one of the [AI assessment](audits/2026-11-19-ai-feature-assessment.md#phase-one)
+Phase one of the [AI assessment](audit-archive/2026-11-19-ai-feature-assessment.md#phase-one)
 is implemented. B01-B05 cover omitted context, foreground-only manual recovery,
 editor acceptance, literal reasoning tags and full bounded native-assistant answers.
 Debug unit tests plus ai-api report 1,146 passes and two opt-in skips. PrivacyCheck
@@ -1962,7 +1962,7 @@ issue was found. Changes are pushed through source commit
 `44815410e6a7ba365ac720303f25862088d934c6`. A separate clean checkout excludes
 unrelated expression-export and AI work. Exact-byte checkout attributes preserve
 upstream licenses and the pinned Rime configuration on Windows without weakening
-integrity checks. See the [review and delivery record](audits/2026-11-19-stego-security-ux-verification.md#7-代码复查提交与重新打包).
+integrity checks. See the [review and delivery record](audit-archive/2026-11-19-stego-security-ux-verification.md#7-代码复查提交与重新打包).
 
 The full package script ran without SkipChecks: 2,284 unit passes, four optional
 provider skips, no failures/errors (including up-to-date/from-cache reports),
@@ -1979,7 +1979,7 @@ and `.tmp-evidence/stego-reviewed-unit-results.json`.
 
 ## Stego audit verification follow-up (2026-11-19)
 
-The [second source verification](audits/2026-11-19-stego-security-ux-verification.md#6-二次回源复核与修正)
+The [second source verification](audit-archive/2026-11-19-stego-security-ux-verification.md#6-二次回源复核与修正)
 corrects the missed existing working-deadline test and treats the proposed IPC
 selection race as unproven. Pending candidate rejection still blocks incomplete
 submission until explicit cancellation. Stego now opts into first-backspace
@@ -2001,7 +2001,7 @@ Release or publication occurred.
 
 The user approved verifying and fixing the feedback while preserving draft
 revocation on navigation, external selection changes and recreation. The
-[item-by-item resolution](audits/2026-11-19-stego-security-ux-resolution.md)
+[item-by-item resolution](audit-archive/2026-11-19-stego-security-ux-resolution.md)
 distinguishes bugs, missing guidance, deliberate boundaries and inaccurate claims.
 Fixes cover independent working/authentication deadlines, exact UTF-8 input
 budgets, early source revocation, handoff acceptance/global-vault/deletion-generation
@@ -2021,7 +2021,7 @@ ARM64 distribution packages predate this change. No release or publication occur
 
 ## AI feature assessment (2026-11-19)
 
-The [AI assessment](audits/2026-11-19-ai-feature-assessment.md) records five
+The [AI assessment](audit-archive/2026-11-19-ai-feature-assessment.md) records five
 findings, capability gaps, compatibility risks and proposed priorities. Scoped
 AI tests report 389 passes and two opt-in provider skips; privacyCheck passes.
 Context, queue and output-splitting probes reproduce three logic paths. Editor
@@ -2047,7 +2047,7 @@ regression and isolated source/default-off checks pass 29 distinct platform
 cases plus five landscape/dark/large-font repeats. The full system rejection
 matrix conservatively skips on fixture-ownership metadata and is not a pass.
 Main merged-manifest boundaries and installed APK hashes match. See the
-[validation record](audits/2026-11-19-stego-defaults-paste.md).
+[validation record](audit-archive/2026-11-19-stego-defaults-paste.md).
 Next: physical ARM/OEM and older-Android acceptance. No Release/publication was
 performed; the 15:05 ARM package below predates this change.
 
@@ -2077,7 +2077,7 @@ Real-Rime x86_64 Debug/test builds, 606 scoped app/UI unit passes (two opt-in
 provider skips), privacy checks and zero-issue Debug Lint pass. API 37 passes 14
 distinct platform tests, plus eight repeated layout/caret executions across small
 dark/large-font and landscape/light configurations. See the
-[change and validation record](audits/2026-11-19-stego-panel-ui.md).
+[change and validation record](audit-archive/2026-11-19-stego-panel-ui.md).
 Next: physical ARM/OEM and older-API acceptance. No Release or publication was
 performed for this UI change; the audit work below remains preserved.
 
@@ -2109,8 +2109,8 @@ All three defects from the audit of `33ff309` are repaired: rejected engine comm
 retain a session-local pending result with explicit retry/cancel; expression export
 waits for foreground task availability; stego preedit and caret use one projection.
 The user approved the pending-commit recovery policy. See the original
-[report](audits/2026-11-19-current-code-audit.md) and
-[repair/validation record](audits/2026-11-19-current-code-audit-fixes.md).
+[report](audit-archive/2026-11-19-current-code-audit.md) and
+[repair/validation record](audit-archive/2026-11-19-current-code-audit-fixes.md).
 
 Current Debug/JVM results contain 1,177 passes and two opt-in live-provider skips,
 with cached/up-to-date tasks noted. Privacy, zero-issue Debug Lint, real-Rime x86_64
@@ -2154,7 +2154,7 @@ Earlier entries below are historical.
 The pre-fix workspace is committed as `0c1c433` and retained by the local
 `zn/backup-full-review-20261119` branch. The user's ten-item review was verified
 against the existing contracts and regression cases; see the
-[item-by-item result](audits/2026-11-19-full-code-review-fixes.md).
+[item-by-item result](audit-archive/2026-11-19-full-code-review-fixes.md).
 
 Missing device-agent categories now grant none, while explicit selections are
 preserved, as confirmed by the user. Personal-data refresh preserves a valid
@@ -2187,7 +2187,7 @@ Random master material supports 256/512/1024/4096 presets and byte-aligned custo
 material is not a higher cipher-strength claim. Text, credential and cipher
 controls share one page; primary actions stay fixed under the scroll area. Full
 reveal expands long credentials within that area. Compact 13 sp, zero-tracking
-buttons retain 48 dp targets. See the [self-review](audits/2026-11-19-stego-paste-keys-layout.md).
+buttons retain 48 dp targets. See the [self-review](audit-archive/2026-11-19-stego-paste-keys-layout.md).
 
 Final acceptance passes 36 stego platform tests, three system-paste/masking tests,
 and both two-test small-dark/large-font and landscape-light layout probes, with no
@@ -2213,7 +2213,7 @@ Six inline cipher checkboxes use selection order, valid widths and direct earlie
 moves; optional modes/KDF/transport settings are secondary. Private temporary
 input now masks every committed character until explicit reveal.
 
-The [self-audit](audits/2026-11-19-stego-usability.md) preceded platform acceptance;
+The [self-audit](audit-archive/2026-11-19-stego-usability.md) preceded platform acceptance;
 it added workspace-generation guards to reject callbacks from a closed/reopened
 workspace. The final API 37 x86_64 suite passes all 55 tests with no failures/skips,
 including real touch insertion, selection revocation, authenticated saves, short
@@ -2302,7 +2302,7 @@ preserves accepted commits without command replay; cancellation/interruption and
 other fatal errors still propagate. Token mismatch only rejects the old caller;
 matching-token expiry/deletion-generation failure still clears the owned draft.
 Six engine lifecycle and two handoff regressions cover the changes. Details and
-verification are in the [self-check disposition](audits/2026-11-18-refactor-fixes.md#second-self-check-2026-11-18).
+verification are in the [self-check disposition](audit-archive/2026-11-18-refactor-fixes.md#second-self-check-2026-11-18).
 Selected suites now report 1,145 passes, two opt-in live-AI skips and no failures.
 privacyCheck/testPrivacyBoundary, real-Rime x86_64 Debug/AndroidTest/unsigned
 Release builds and Debug/Release Lint (zero issues) pass. Updated artifact
@@ -2340,7 +2340,7 @@ Next: review the local changes and perform OEM/ARM64 and older-API acceptance.
 The current ARM64 package is recorded above; native-symbol fault injection
 remains unverified. The prior ARM64 delivery below predates these fixes.
 Commands, per-finding evidence and current artifact hashes:
-[refactor disposition](audits/2026-11-18-refactor-fixes.md) and
+[refactor disposition](audit-archive/2026-11-18-refactor-fixes.md) and
 [device addendum](text-steganography-validation.md#refactor-review-follow-up-2026-11-18).
 
 ## Text steganography implementation (2026-11-18; local validation complete)
@@ -2466,7 +2466,7 @@ verified before and after execution. JNI fault injection and public-fixture
 small-screen/theme/landscape checks passed. The isolated emulator was stopped.
 
 Details, commands, test groups and limits:
-[follow-up verification](audits/2026-11-18-followup-verification.md).
+[follow-up verification](audit-archive/2026-11-18-followup-verification.md).
 
 Next: physical ARM/OEM and Android 8 timing checks, live provider transport
 validation and device heap profiling when suitable environments are available.
@@ -2500,7 +2500,7 @@ remain unverified. The 80 MB ARM64 optimization target is still exceeded.
 
 Completed the 13 retained findings from the reviewed November 17 audit and
 re-reviewed the affected paths. Details, evidence, commands and residual limits:
-[repair verification](audits/2026-11-18-fix-verification.md).
+[repair verification](audit-archive/2026-11-18-fix-verification.md).
 
 - Full JVM tests: 87 pure JVM cases; Android Debug/Release each 997 passed,
   2 opt-in skips, no failures/errors. Privacy and Lint passed, no Lint issues.

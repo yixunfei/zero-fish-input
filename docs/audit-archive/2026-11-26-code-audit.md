@@ -103,7 +103,7 @@ P2 表示可中断主要功能、造成非预期写入或削弱发布门禁。P3
 
 ### ZI-2611-18 Android 构建已触发 Gradle 升级弃用警告
 
-本机 Gradle 8.14 构建成功。问题报告记录 Android application 插件关于 Groovy Boolean `is-` 属性的弃用，Gradle 9.0 起将忽略这类属性。Lint 模型任务还有空键属性查询的弃用，报告提示 Gradle 10.0 将报错。升级 Wrapper 或 AGP 时应联合验证构建、变体任务和隐私门禁，当前组合继续可用。 [Wrapper 版本](../../gradle/wrapper/gradle-wrapper.properties#L3) · [本机构建证据](../../.tmp-evidence/audit-2026-11-26-gradle.log) · [Gradle 问题报告](../../build/reports/problems/problems-report.html)
+本机 Gradle 8.14 构建成功。问题报告记录 Android application 插件关于 Groovy Boolean `is-` 属性的弃用，Gradle 9.0 起将忽略这类属性。Lint 模型任务还有空键属性查询的弃用，报告提示 Gradle 10.0 将报错。升级 Wrapper 或 AGP 时应联合验证构建、变体任务和隐私门禁，当前组合继续可用。 [Wrapper 版本](../../gradle/wrapper/gradle-wrapper.properties#L3) · 本机构建证据（历史本地记录） · Gradle 问题报告（历史本地记录）
 
 ## 审核覆盖
 
@@ -129,7 +129,7 @@ P2 表示可中断主要功能、造成非预期写入或削弱发布门禁。P3
 
 完整 x86_64 Debug APK 高于项目的 80 MB 体积目标。本轮核验的是 APK 内容与原生库集合。 [体积目标和测量记录](../apk-size-optimization.md)
 
-模拟器测试覆盖编辑器提交与失败、Rime 就绪与降级、语言包、公开词典、Keystore、剪贴板、手写、工作面板、AI 协议与文件工具、隐写。多数新增缺陷的触发条件由源码确认，尚无专门的回归用例。 [构建日志](../../.tmp-evidence/audit-2026-11-26-gradle.log) · [重跑日志](../../.tmp-evidence/audit-2026-11-26-unit-rerun.log) · [仪器测试日志](../../.tmp-evidence/audit-2026-11-26-instrumentation.log)
+模拟器测试覆盖编辑器提交与失败、Rime 就绪与降级、语言包、公开词典、Keystore、剪贴板、手写、工作面板、AI 协议与文件工具、隐写。多数新增缺陷的触发条件由源码确认，尚无专门的回归用例。 构建日志（历史本地记录） · 重跑日志（历史本地记录） · 仪器测试日志（历史本地记录）
 
 可从仓库根目录重跑构建和检查。日常命令会复用有效的 Gradle 任务结果，本轮另外强制重跑了测试任务。
 

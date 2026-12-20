@@ -44,8 +44,11 @@ class AiSkillRepository(private val store: EncryptedStore) {
             JSONObject().put("id", it.id).put("name", it.name).put("description", it.description)
                 .put("instructions", it.instructions).put("requiredTools", JSONArray(it.requiredTools))
         })).toString().toByteArray(Charsets.UTF_8)
-        try { require(bytes.size <= MAX_BYTES); checkCurrent(current); store.write(bytes) } finally { bytes.fill(0) }
-        checkCurrent(current)
+        try {
+            require(bytes.size <= MAX_BYTES)
+            checkCurrent(current)
+            store.writeGuarded(bytes) { checkCurrent(current) }
+        } finally { bytes.fill(0) }
         next
     }
 

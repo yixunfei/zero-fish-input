@@ -2,6 +2,14 @@ package dev.zeroinput.ime.ai
 
 /** One message, sequential bounded blocks, and an explicit successful terminal event. */
 internal class AnthropicStreamReader {
+    // JSONObject.getInt coerces strings, fractions and out-of-range values on some runtimes.
+    private fun matchesIndex(event: org.json.JSONObject, expected: Int): Boolean =
+        when (val index = event.opt("index")) {
+            is Int -> index == expected
+            is Long -> index == expected.toLong()
+            else -> false
+        }
+
     fun read(events: AiEventReader, emit: (String) -> Unit, thinking: (String) -> Unit = {}): String {
         val output = StringBuilder()
         val reasoning = StringBuilder()
@@ -20,7 +28,7 @@ internal class AnthropicStreamReader {
                     started = true
                 }
                 "content_block_start" -> {
-                    requireResponse(started && !finished && block == null && root.getInt("index") == index + 1)
+                    requireResponse(started && !finished && block == null && matchesIndex(root, index + 1))
                     index++
                     val content = root.getJSONObject("content_block")
                     block = content.getString("type")
@@ -34,7 +42,7 @@ internal class AnthropicStreamReader {
                     }
                 }
                 "content_block_delta" -> {
-                    requireResponse(block != null && !finished && root.getInt("index") == index)
+                    requireResponse(block != null && !finished && matchesIndex(root, index))
                     val delta = root.getJSONObject("delta")
                     if (block == "text") {
                         requireResponse(delta.getString("type") == "text_delta")
@@ -47,7 +55,7 @@ internal class AnthropicStreamReader {
                         delta.getString("type") == "signature_delta")
                 }
                 "content_block_stop" -> {
-                    requireResponse(block != null && root.getInt("index") == index)
+                    requireResponse(block != null && matchesIndex(root, index))
                     block = null
                 }
                 "message_delta" -> {

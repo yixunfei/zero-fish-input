@@ -13,6 +13,16 @@ class DictionaryEntrySearchTest {
     private val edits = DictionaryEditRepository(MemoryStore())
     private var originalReads = 0
 
+    @Test fun unsupportedPublicRowsDoNotHideOtherMatchesOrCountTowardsPages() {
+        val source = "---\nname: fixture\n...\n👩‍💻\tma\t1\n  \tci\t2\n" +
+            (1..41).joinToString("") { "word$it\tci\t1\n" }
+        val search = DictionaryEntrySearch({ _, consume -> source.byteInputStream().use(consume) }, edits)
+        assertEquals("word41", search.search(id, "", 40, false).entries.single().entry.original?.text)
+        assertEquals(1, search.search(id, "word41", 0, false).entries.size)
+        assertTrue(search.search(id, "👩", 0, false).entries.isEmpty())
+        assertThrows(IllegalArgumentException::class.java) { DictionaryWord("👩‍💻", "ma", 1) }
+    }
+
     @Test fun retainedEditsRemainSearchableWhenRedownloadRemovesTheirOriginals() {
         val removed = DictionaryWord("旧词", "jiu ci", 1)
         val replacement = DictionaryWord("修改词", "xiu gai ci", 30)
