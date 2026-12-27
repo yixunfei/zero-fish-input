@@ -107,7 +107,7 @@ class AiFileToolsPlatformTest {
     @Test fun selectedFileReadSearchAndRevocationUseOnlyTheBoundedFixture() = fixture { provider, resolver ->
         provider.file.writeText("Public first line\nPublic second line")
         val work = ArrayDeque<Runnable>(); val results = mutableListOf<AiToolResult>()
-        val executor = AiFileToolExecutor(resolver, mapOf("file1" to URI), Executor { work.add(it) })
+        val executor = AiFileToolExecutor(resolver, mapOf("file1" to URI), Executor { work.add(it) }, Executor { it.run() })
         executor.execute(AiToolCall("read", AiFileTools.READ, """{"file":"file1","offset":0,"length":6}"""), { true }, results::add)
         assertEquals(0, provider.opens); work.removeFirst().run()
         assertTrue(results.single().content.endsWith("Public"))
@@ -123,7 +123,7 @@ class AiFileToolsPlatformTest {
     @Test fun saveAsRequiresConfirmationAndRejectsNonemptyDestinationsWithoutTruncatingThem() = fixture { provider, resolver ->
         val work = ArrayDeque<Runnable>(); val results = mutableListOf<AiToolResult>()
         var selected: ((Uri?) -> Unit)? = null
-        val executor = AiSaveAsToolExecutor(resolver, Executor { work.add(it) }, { output, completed ->
+        val executor = AiSaveAsToolExecutor(resolver, Executor { work.add(it) }, Executor { it.run() }, { output, completed ->
             assertEquals("Public.txt", output.name); selected = completed; AutoCloseable {}
         })
         val call = AiToolCall("save", AiFileTools.SAVE, """{"name":"Public.txt","content":"Public output"}""")
@@ -140,7 +140,7 @@ class AiFileToolsPlatformTest {
         assertEquals(AiToolResultStatus.FAILED, results.last().status); assertEquals(2, provider.opens)
         assertEquals("Public output", provider.file.readText())
         provider.failOpen = true
-        val another = AiSaveAsToolExecutor(resolver, Executor { work.add(it) }, { _, completed ->
+        val another = AiSaveAsToolExecutor(resolver, Executor { work.add(it) }, Executor { it.run() }, { _, completed ->
             selected = completed; AutoCloseable {}
         })
         another.execute(call, { true }, results::add); selected!!(OTHER_URI); work.removeFirst().run()

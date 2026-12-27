@@ -62,6 +62,7 @@ internal class AiRemoteHttpsTransport(private val resolve: (String) -> List<Inet
                 // Also blocks response-driven follow-ups (for example 503 Retry-After: 0).
                 if (!attempted.compareAndSet(false, true)) throw java.io.IOException("Remote retry forbidden")
                 cancellation.dispatched.set(true)
+                cancellation.check()
                 chain.proceed(chain.request()).also { response ->
                     if (response.code !in setOf(200, 202)) {
                         response.close(); throw java.io.IOException("Remote request rejected")

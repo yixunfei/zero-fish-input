@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Single-use picker handoff. No private content or URI is stored in an Intent or saved state. */
 internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, private val worker: Executor,
+    private val cancellation: Executor,
     private val data: AiDataGeneration, private val main: Handler, private val visible: () -> Boolean,
     private val expired: () -> Unit) : AutoCloseable {
     private class Pending(val epoch: Long, val data: Long, val deadline: Long, val output: AiFileOutput?,
@@ -142,7 +143,7 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
     }
     override fun close() {
         epoch.incrementAndGet(); pending = null; external = false
-        main.removeCallbacks(timeout); signal?.cancel(); signal = null
+        main.removeCallbacks(timeout); signal?.cancelOn(cancellation); signal = null
         review?.dismiss(); review = null
     }
 }

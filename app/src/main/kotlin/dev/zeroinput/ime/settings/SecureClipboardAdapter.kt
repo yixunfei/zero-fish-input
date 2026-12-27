@@ -15,6 +15,17 @@ import dev.zeroinput.userdata.SecureClipboardMetadata
 import java.text.DateFormat
 import java.util.Date
 
+internal fun SecureClipboardMetadata.rowTitle(context: android.content.Context, position: Int): String =
+    label.ifBlank { context.getString(R.string.secure_clipboard_ordinal, position + 1) }
+
+internal fun SecureClipboardMetadata.rowDetails(context: android.content.Context): String {
+    val locale = context.resources.configuration.locales[0]
+    val updatedAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale)
+        .format(Date(updatedAtEpochMillis))
+    return valueLength?.let { context.getString(R.string.secure_item_details, it, updatedAt) }
+        ?: context.getString(R.string.secure_item_unavailable, updatedAt)
+}
+
 internal class SecureClipboardAdapter(
     private val onDelete: (SecureClipboardMetadata) -> Unit,
 ) : ListAdapter<SecureClipboardMetadata, SecureClipboardAdapter.Holder>(Difference) {
@@ -46,7 +57,6 @@ internal class SecureClipboardAdapter(
         texts.addView(details)
         val delete = AppCompatImageButton(parent.context).apply {
             setImageResource(R.drawable.ic_delete)
-            contentDescription = context.getString(R.string.delete_secure_item)
             setBackgroundResource(selectableBorderlessBackground(context))
             layoutParams = LinearLayout.LayoutParams((48 * density).toInt(), (48 * density).toInt())
             filterTouchesWhenObscured = true
@@ -58,13 +68,12 @@ internal class SecureClipboardAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = getItem(position)
-        holder.label.text = item.label
-        val locale = holder.itemView.resources.configuration.locales[0]
-        val updatedAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale)
-            .format(Date(item.updatedAtEpochMillis))
         val context = holder.itemView.context
-        holder.details.text = item.valueLength?.let { context.getString(R.string.secure_item_details, it, updatedAt) }
-            ?: context.getString(R.string.secure_item_unavailable, updatedAt)
+        holder.label.text = item.rowTitle(context, position)
+        holder.details.text = item.rowDetails(context)
+        holder.delete.contentDescription = if (item.label.isBlank()) {
+            context.getString(R.string.secure_item_delete_description, holder.label.text, holder.details.text)
+        } else context.getString(R.string.delete_secure_item)
         holder.delete.bindRowAction { onDelete(item) }
     }
 
@@ -86,6 +95,7 @@ internal class SecureClipboardAdapter(
         fun clearMetadata() {
             label.text = ""
             details.text = ""
+            delete.contentDescription = null
             delete.bindRowAction(null)
         }
     }

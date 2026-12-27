@@ -28,6 +28,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.DeviceAgentEvent
 import dev.zeroinput.ai.api.DeviceAgentLimits
+import dev.zeroinput.ai.api.DeviceAgentPolicy
 import dev.zeroinput.ai.api.AiRequestHandle
 import dev.zeroinput.ai.api.DeviceActionCategory
 import dev.zeroinput.ai.api.DeviceStage6Capability
@@ -44,12 +45,14 @@ import java.util.concurrent.RejectedExecutionException
  */
 class AiDeviceAgentActivity : AppCompatActivity() {
     private val graph get() = (application as ZeroInputApplication).graph
+    private val modelMedia get() = DeviceModelMedia.from(graph.aiConfigurationSnapshot()?.activeProvider())
     private lateinit var targetPackage: EditText
     private lateinit var task: EditText
     private lateinit var screenshots: MaterialSwitch
     private lateinit var attachmentButton: MaterialButton
     private lateinit var removeAttachmentButton: MaterialButton
     private lateinit var attachmentStatus: TextView
+    private lateinit var options: LinearLayout
     private lateinit var start: MaterialButton
     private lateinit var stop: MaterialButton
     private lateinit var status: TextView
@@ -76,44 +79,43 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     private var readSignal: CancellationSignal? = null
     private var dataGeneration = 0L
     private val pendingStarter = Runnable { tryStartPending() }
+    private var attachmentRejected = false
     private val attachmentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || isFinishing || isDestroyed) return@registerForActivityResult
-        if (!graph.deviceAgentPolicySnapshot().let { it.permitsStage6(DeviceStage6Capability.FILES) || it.permitsStage6(DeviceStage6Capability.MEDIA) }) {
-            attachmentStatus.setText(R.string.ai_device_agent_activity_file_disabled)
+        // Returning no URI keeps the previous choice. A replacement immediately retires it.
+        clearSelectedAttachment()
+        val policy = graph.deviceAgentPolicySnapshot()
+        val media = modelMedia
+        if (DeviceAttachmentTypes.allowed(policy, media).isEmpty()) {
+            rejectAttachment(if (policy.permitsStage6(DeviceStage6Capability.MEDIA)) R.string.ai_device_media_unavailable
+                else R.string.ai_device_agent_attachment_disabled)
+            return@registerForActivityResult
+        }
+        if (!DeviceAttachmentTypes.validTarget(uri.toString())) {
+            rejectAttachment(R.string.ai_device_agent_attachment_target_invalid)
             return@registerForActivityResult
         }
         val generation = dataGeneration
         val signal = CancellationSignal().also { readSignal = it }
         val resolver = applicationContext.contentResolver
         val dispatcher = mainHandler
-        attachmentButton.isEnabled = false
+        attachmentStatus.setText(R.string.ai_device_agent_attachment_checking)
         renderReadyState()
         val owner = WeakReference(this)
         try {
             graph.aiDocumentExecutor.execute {
-                val value = runCatching { Companion.inspectSelectedDocument(resolver, uri, signal) }.getOrNull()
-                if (!dispatcher.post {
+                val result = runCatching { Companion.inspectSelectedDocument(resolver, uri, signal, policy, media) }
+                dispatcher.post {
                     val activity = owner.get()
-                    if (activity == null || activity.dataGeneration != generation || activity.isFinishing || activity.isDestroyed) {
-                        Unit
-                    } else {
-                        activity.readSignal = null
-                        activity.selectedDocument = value
-                        activity.removeAttachmentButton.visibility = if (value == null) View.GONE else View.VISIBLE
-                        activity.attachmentStatus.setText(
-                            if (value == null) R.string.ai_attachment_failed
-                            else R.string.ai_device_agent_activity_file_selected,
-                        )
-                        activity.attachmentButton.isEnabled = true
-                        activity.renderReadyState()
+                    if (activity != null && activity.dataGeneration == generation && activity.readSignal === signal &&
+                        !activity.isFinishing && !activity.isDestroyed) {
+                        activity.acceptAttachment(result)
                     }
-                }) Unit
+                }
             }
         } catch (_: RejectedExecutionException) {
             readSignal = null
-            attachmentButton.isEnabled = true
-            attachmentStatus.setText(R.string.ai_attachment_failed)
-            renderReadyState()
+            rejectAttachment(R.string.ai_attachment_failed)
         }
     }
 
@@ -133,9 +135,14 @@ class AiDeviceAgentActivity : AppCompatActivity() {
                 listDialog?.dismiss()
                 capabilityDialog?.dismiss()
                 timeline.clear()
-                cancelSelectionRead()
-                if (!graph.deviceAgentPolicySnapshot().let { it.permitsStage6(DeviceStage6Capability.FILES) || it.permitsStage6(DeviceStage6Capability.MEDIA) }) clearSelectedAttachment()
-                renderReadyState()
+                if (readSignal != null) {
+                    rejectAttachment(R.string.ai_device_agent_attachment_interrupted)
+                } else if (selectedDocument != null && selectedAttachmentCapability(graph.deviceAgentPolicySnapshot()) == null) {
+                    rejectAttachment(deniedMessage(selectedDocument?.mimeType, modelMedia))
+                } else {
+                    cancelSelectionRead()
+                    renderReadyState()
+                }
             }
         }
         configurationObserver = graph.observeAiConfiguration {
@@ -225,7 +232,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     }
 
     private fun buildTaskControls(content: LinearLayout) {
-        val options = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        options = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         content.addView(button(R.string.ai_task_options) { options.isGone = !options.isGone })
         content.addView(options)
         screenshots = MaterialSwitch(this).apply {
@@ -236,7 +243,10 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         options.addView(screenshots)
         attachmentButton = button(R.string.ai_device_agent_activity_add_file) { chooseAttachment() }
         options.addView(attachmentButton)
-        removeAttachmentButton = button(R.string.ai_device_agent_activity_file_removed) { clearSelectedAttachment() }
+        removeAttachmentButton = button(R.string.ai_device_agent_activity_file_removed) {
+            clearSelectedAttachment()
+            renderReadyState()
+        }
         removeAttachmentButton.visibility = View.GONE
         options.addView(removeAttachmentButton)
         attachmentStatus = TextView(this).apply { textSize = 13f; isSaveEnabled = false }
@@ -258,7 +268,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         dock.addView(stop, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         content.addView(button(R.string.ai_capabilities) {
             capabilityDialog?.dismiss()
-            capabilityDialog = DeviceCapabilityOverview.show(this, graph.deviceAgentPolicySnapshot(), graph.deviceAgentBroker.connected)
+            capabilityDialog = DeviceCapabilityOverview.show(this, graph.deviceAgentPolicySnapshot(), graph.deviceAgentBroker.connected, modelMedia)
         })
         content.addView(button(R.string.ai_readiness_fix) {
             val config = graph.aiConfigurationSnapshot()
@@ -311,9 +321,11 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             return
         }
         val basePolicy = graph.deviceAgentPolicySnapshot()
-        if (selectedDocument != null && selectedAttachmentCapability()?.let { !basePolicy.permitsStage6(it) } == true) {
-            attachmentStatus.setText(R.string.ai_device_agent_activity_file_disabled)
-            clearSelectedAttachment()
+        if (attachmentRejected || readSignal != null) return
+        if (selectedDocument != null && selectedAttachmentCapability(basePolicy) == null)
+            return rejectAttachment(deniedMessage(selectedDocument?.mimeType, modelMedia))
+        if (screenshots.isChecked && !modelMedia.images) {
+            status.setText(R.string.ai_device_no_images)
             return
         }
         val targetDecision = DeviceAgentPolicyEvaluator().checkTarget(basePolicy, packageName)
@@ -402,7 +414,10 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             renderReadyState()
             return
         }
-        val attachmentCapability = selectedAttachmentCapability()
+        if (attachmentRejected || readSignal != null) return
+        val attachmentCapability = selectedAttachmentCapability(policy)
+        if (selectedDocument != null && attachmentCapability == null)
+            return rejectAttachment(deniedMessage(selectedDocument?.mimeType, modelMedia))
         val attachmentUri = selectedDocument?.uri
         val attachmentLabel = selectedDocument?.displayName
         val attachmentTarget = attachmentCapability?.let { capability -> attachmentUri?.let { capability to it } }
@@ -415,6 +430,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             // The selected URI is read only if the model requests its fixed Stage 6 tool;
             // this avoids sending the same document once as an attachment and again as a tool result.
             attachments = emptyList(),
+            selectedMime = selectedDocument?.mimeType,
             stage6Targets = attachmentTarget?.let { mapOf(it.first to it.second) }.orEmpty(),
             stage6TargetLabels = if (attachmentCapability != null && attachmentLabel != null) {
                 mapOf(attachmentCapability to attachmentLabel)
@@ -525,18 +541,27 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             !graph.deviceAgentBroker.unlocked() -> R.string.ai_assistant_privacy_blocked
             else -> R.string.ai_device_agent_activity_ready
         }
-        readiness.setText(if (pendingStart != null) R.string.ai_device_task_waiting else readyMessage)
-        start.isEnabled = !busy && readSignal == null && readyMessage == R.string.ai_device_agent_activity_ready
+        val media = DeviceModelMedia.from(config?.activeProvider())
+        readiness.text = buildList {
+            add(getString(if (pendingStart != null) R.string.ai_device_task_waiting else readyMessage))
+            if (readyMessage == R.string.ai_device_agent_activity_ready) {
+                if (!media.images && (policy.allowScreenshots || policy.permitsStage6(DeviceStage6Capability.CAMERA)))
+                    add(getString(R.string.ai_device_no_images))
+                if (!media.audio && policy.permitsStage6(DeviceStage6Capability.MICROPHONE))
+                    add(getString(R.string.ai_device_no_audio))
+            }
+        }.joinToString("\n")
+        start.isEnabled = !busy && !attachmentRejected && readSignal == null && readyMessage == R.string.ai_device_agent_activity_ready
         listWorkflow.isEnabled = start.isEnabled && DeviceActionCategory.POINTER in policy.allowedCategories
         stop.isEnabled = busy
         examples.isEnabled = !busy
         targetPackage.isEnabled = !busy
         task.isEnabled = !busy
         chooseApp.isEnabled = !busy && readSignal == null
-        if (!graph.settings.deviceAgentAllowScreenshots) screenshots.isChecked = false
-        screenshots.isEnabled = !busy && graph.settings.deviceAgentAllowScreenshots
+        if (!graph.settings.deviceAgentAllowScreenshots || !media.images) screenshots.isChecked = false
+        screenshots.isEnabled = !busy && graph.settings.deviceAgentAllowScreenshots && media.images
         attachmentButton.isEnabled = !busy && readSignal == null
-        removeAttachmentButton.isEnabled = !busy && selectedDocument != null
+        removeAttachmentButton.isEnabled = !busy && (selectedDocument != null || attachmentRejected)
         if (!running && status.text.isNullOrBlank()) {
             status.setText(if (graph.deviceAgentBroker.connected) {
                 R.string.ai_device_agent_activity_ready
@@ -549,7 +574,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         appDialog?.dismiss()
         listDialog?.dismiss()
         capabilityDialog?.dismiss()
-        cancelSelectionRead()
+        if (readSignal != null) rejectAttachment(R.string.ai_device_agent_attachment_interrupted)
+        else cancelSelectionRead()
         if (launchingTarget && pendingStart != null) leftForTarget = true
         if (!launchingTarget && pendingStart != null) {
             pendingStart = null
@@ -637,16 +663,45 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun chooseAttachment() {
-        if (!graph.deviceAgentPolicySnapshot().let { it.permitsStage6(DeviceStage6Capability.FILES) || it.permitsStage6(DeviceStage6Capability.MEDIA) }) {
-            attachmentStatus.setText(R.string.ai_device_agent_activity_file_disabled)
+        val policy = graph.deviceAgentPolicySnapshot()
+        val types = DeviceAttachmentTypes.allowed(policy, modelMedia)
+        if (types.isEmpty()) {
+            attachmentStatus.setText(if (policy.permitsStage6(DeviceStage6Capability.MEDIA)) R.string.ai_device_media_unavailable
+                else R.string.ai_device_agent_attachment_disabled)
             return
         }
-        launchSystemPage { attachmentPicker.launch(ALLOWED_TYPES) }
+        launchSystemPage { attachmentPicker.launch(types) }
+    }
+
+    private fun acceptAttachment(result: Result<SelectedDocument>) {
+        readSignal = null
+        val value = result.getOrElse {
+            return rejectAttachment(if (it is AttachmentDenied) it.reason else R.string.ai_attachment_failed)
+        }
+        if (DeviceAttachmentTypes.permitted(graph.deviceAgentPolicySnapshot(), value.mimeType, modelMedia) == null)
+            return rejectAttachment(deniedMessage(value.mimeType, modelMedia))
+        selectedDocument = value
+        attachmentRejected = false
+        removeAttachmentButton.setText(R.string.ai_device_agent_activity_file_removed)
+        removeAttachmentButton.visibility = View.VISIBLE
+        attachmentStatus.setText(R.string.ai_device_agent_activity_file_selected)
+        renderReadyState()
+    }
+
+    private fun rejectAttachment(message: Int = R.string.ai_device_agent_attachment_disabled) {
+        clearSelectedAttachment()
+        attachmentRejected = true
+        options.isGone = false
+        removeAttachmentButton.setText(R.string.ai_device_agent_attachment_skip)
+        removeAttachmentButton.visibility = View.VISIBLE
+        attachmentStatus.setText(message)
+        renderReadyState()
     }
 
     private fun clearSelectedAttachment() {
         cancelSelectionRead()
         selectedDocument = null
+        attachmentRejected = false
         if (::attachmentStatus.isInitialized) attachmentStatus.text = ""
         if (::removeAttachmentButton.isInitialized) removeAttachmentButton.visibility = View.GONE
     }
@@ -658,20 +713,27 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         runCatching { graph.aiCancellationExecutor.execute { signal.cancel() } }
     }
 
-    private fun selectedAttachmentCapability(): DeviceStage6Capability? = when {
-        selectedDocument == null -> null
-        selectedDocument?.mimeType?.let { mime ->
-            mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")
-        } == true -> DeviceStage6Capability.MEDIA
-        else -> DeviceStage6Capability.FILES
-    }
+    private fun selectedAttachmentCapability(policy: DeviceAgentPolicy): DeviceStage6Capability? =
+        selectedDocument?.let { DeviceAttachmentTypes.permitted(policy, it.mimeType, modelMedia) }
+
+    private class AttachmentDenied(val reason: Int) : IllegalArgumentException()
 
     companion object {
-        private fun inspectSelectedDocument(resolver: android.content.ContentResolver, uri: Uri, cancellation: CancellationSignal): SelectedDocument {
+        private fun deniedMessage(mime: String?, media: DeviceModelMedia) = when (DeviceAttachmentTypes.category(mime)) {
+            DeviceStage6Capability.FILES -> R.string.ai_device_agent_activity_file_disabled
+            DeviceStage6Capability.MEDIA -> if (mime != null && !media.supports(mime)) R.string.ai_device_media_unavailable
+                else R.string.ai_device_agent_media_disabled
+            else -> R.string.ai_attachment_failed
+        }
+
+        private fun inspectSelectedDocument(resolver: android.content.ContentResolver, uri: Uri,
+            cancellation: CancellationSignal, policy: DeviceAgentPolicy, media: DeviceModelMedia): SelectedDocument {
             require(uri.scheme == android.content.ContentResolver.SCHEME_CONTENT)
+            cancellation.throwIfCanceled()
             val mimeType = requireNotNull(resolver.getType(uri))
                 .lowercase().substringBefore(';')
-            require(mimeType in ALLOWED_MIME_TYPES)
+            cancellation.throwIfCanceled()
+            if (DeviceAttachmentTypes.permitted(policy, mimeType, media) == null) throw AttachmentDenied(deniedMessage(mimeType, media))
             val displayName = resolver.query(
                 uri,
                 arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
@@ -687,8 +749,6 @@ class AiDeviceAgentActivity : AppCompatActivity() {
 
         const val EXTRA_TARGET_PACKAGE = "dev.zeroinput.ime.ai.device.TARGET_PACKAGE"
         private val PACKAGE_PATTERN = Regex("[A-Za-z0-9_][A-Za-z0-9_.]{0,254}")
-        private val ALLOWED_TYPES = arrayOf("text/plain", "image/jpeg", "image/png", "image/webp", "audio/wav", "audio/x-wav", "audio/mpeg")
-        private val ALLOWED_MIME_TYPES = setOf("text/plain", "image/jpeg", "image/png", "image/webp", "audio/wav", "audio/x-wav", "audio/mpeg")
     }
 
     private data class SelectedDocument(val uri: String, val mimeType: String, val displayName: String)

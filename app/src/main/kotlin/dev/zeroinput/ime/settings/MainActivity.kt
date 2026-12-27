@@ -640,7 +640,8 @@ class MainActivity : AppCompatActivity() {
                         languageTag = pack.manifest.languageTag,
                         version = pack.manifest.version,
                         enabled = pack.enabled,
-                        selected = selectedPackKey == pack.key,
+                        selected = selectedPackKey == pack.key &&
+                            graph.languagePackRegistry.supports(pack.key, graph.settings.lastLanguage),
                         available = graph.languagePackRegistry.contains(pack.key),
                         onSelected = { selectLanguagePack(pack) },
                         onRemoveRequested = { confirmRemoveLanguagePack(pack) },

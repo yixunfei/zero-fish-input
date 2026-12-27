@@ -1,0 +1,10 @@
+<resources>
+    <string name="ai_save_first_short">Save first</string>
+    <string name="ai_saving_short">Saving</string>
+    <string name="ai_discard_short">Discard</string>
+    <string name="ai_confirm_delete_named">Confirm deletion of chat “%1$s”</string>
+    <string name="ai_rename_after_queue">Finish queued messages to rename</string>
+    <string name="ai_new_after_save">New chat after saving</string>
+    <string name="ai_waiting_to_start">Saving conversation, please wait</string>
+    <string name="ai_discard_and_start">Discard unsaved reply and start a new chat</string>
+</resources>

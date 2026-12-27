@@ -1,0 +1,17 @@
+<resources>
+    <string name="ai_device_agent_attachment_checking">Checking the selected attachment…</string>
+    <string name="ai_device_agent_attachment_interrupted">The attachment check was interrupted. Select it again or continue without an attachment.</string>
+    <string name="ai_device_agent_attachment_target_invalid">The attachment address is too long or invalid. Select another item or continue without an attachment.</string>
+    <string name="ai_device_agent_stage6_field_new_title">New title</string>
+    <string name="ai_device_agent_attachment_disabled">This attachment type is not enabled. Enable the file or media capability in device agent settings, then select it again.</string>
+    <string name="ai_device_agent_media_disabled">Consent to and enable the media capability in device agent settings first.</string>
+    <string name="ai_device_agent_attachment_skip">Continue without an attachment</string>
+    <string name="ai_device_agent_stage6_call">Place call</string>
+    <string name="ai_device_missing_read">Read permission needed</string>
+    <string name="ai_device_missing_write">Write permission needed</string>
+    <string name="ai_device_missing_both">Read and write permissions needed</string>
+    <string name="ai_device_media_unavailable">This model or protocol cannot use this attachment type. Choose another file or switch models.</string>
+    <string name="ai_device_no_images">This model cannot use images, screenshots or the camera.</string>
+    <string name="ai_device_no_audio">This model or protocol cannot use audio or the microphone.</string>
+    <string name="ai_device_model_unsupported">Unsupported by this model or protocol</string>
+</resources>

@@ -139,6 +139,55 @@ class DeviceAgentProtocolCodecTest {
     }
 
     @Test
+    fun chatResponseAcceptsExplicitNullOptionalFieldsIndividuallyAndCombined() {
+        val cases = listOf(
+            """{"error":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"你好","tool_calls":null}}]}""",
+            """{"error":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"你好","function_call":null}}]}""",
+            """{"error":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"你好","refusal":null}}]}""",
+            """{"error":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"你好"}}]}""",
+            """{"id":"x","object":"chat.completion","error":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"你好","tool_calls":null,"function_call":null,"refusal":null}}]}""",
+        )
+        for (raw in cases) {
+            val response = DeviceAgentProtocolCodec.decode(raw, AiProtocol.CHAT_COMPLETIONS)
+            assertTrue(response.completed)
+            assertEquals("你好", response.message)
+            assertTrue(response.calls.isEmpty())
+        }
+        assertThrows(AiProviderError.Response::class.java) {
+            DeviceAgentProtocolCodec.decode(
+                """{"error":{"message":"failed"},"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"你好"}}]}""",
+                AiProtocol.CHAT_COMPLETIONS,
+            )
+        }
+        assertThrows(AiProviderError.Response::class.java) {
+            DeviceAgentProtocolCodec.decode(
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"你好","tool_calls":"bad"}}]}""",
+                AiProtocol.CHAT_COMPLETIONS,
+            )
+        }
+    }
+
+    @Test
+    fun responsesReasoningWithoutEncryptedContentIsSkippedWithoutLosingToolCalls() {
+        for (reasoningItem in listOf(
+            """{"type":"reasoning","id":"r1"}""",
+            """{"type":"reasoning","id":"r1","encrypted_content":null}""",
+        )) {
+            val raw = """{"status":"completed","error":null,"output":[$reasoningItem,{"type":"function_call","call_id":"call-1","name":"click","arguments":"{\"element_ref\":\"0.0\"}"}]}"""
+            val response = DeviceAgentProtocolCodec.decode(raw, AiProtocol.RESPONSES)
+            assertFalse(response.completed)
+            assertEquals("call-1", response.calls.single().callId)
+            assertTrue(response.continuation.isEmpty())
+        }
+        val withEncrypted = DeviceAgentProtocolCodec.decode(
+            """{"status":"completed","output":[{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call-1","name":"click","arguments":"{\"element_ref\":\"0.0\"}"}]}""",
+            AiProtocol.RESPONSES,
+        )
+        assertEquals(1, withEncrypted.continuation.size)
+        assertEquals("opaque", withEncrypted.continuation.single().encryptedContent)
+    }
+
+    @Test
     fun responsesRequestIncludesObservationWhenNoMediaIsPresent() {
         val encoded = DeviceAgentProtocolCodec.encode(request, "fixture", AiProtocol.RESPONSES)
         assertTrue(encoded.contains("observation"))

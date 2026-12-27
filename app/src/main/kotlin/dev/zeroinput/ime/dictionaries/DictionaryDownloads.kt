@@ -20,7 +20,13 @@ internal class DictionaryDownloads(
     private val store: PublicDictionaryStore,
     private val bundled: BuiltInDictionaryStore,
 ) {
-    fun install(source: DictionarySource, item: CatalogItem, progress: (Long, Long) -> Unit) {
+    enum class InstallResult { INSTALLED, SOURCE_NOT_SAVED }
+
+    fun install(source: DictionarySource, item: CatalogItem, progress: (Long, Long) -> Unit): InstallResult {
+        require(item.address.length in 1..2048 && item.id.length in 1..160 && item.id.none(Char::isISOControl))
+        require(item.title.length in 1..160 && item.version.length <= 80)
+        require(item.title.none(Char::isISOControl) && item.version.none(Char::isISOControl))
+        DictionaryDownloadTransport.validate(item.address)
         val file = File.createTempFile("public-download-", ".tmp", context.cacheDir)
         try {
             transport.download(catalog.resolve(source, item), file, source.downloadLimit, progress = progress)
@@ -30,11 +36,19 @@ internal class DictionaryDownloads(
                 DictionarySource.WANXIANG, DictionarySource.ICE, DictionarySource.ZHWIKI -> RimeTextDictionaryParser()
             }
             val installed = file.inputStream().use { store.install(identity(source, item), item.title, source.name, item.version, it, parser) }
-            saveReceipt(source, item, installed.sha256)
+            // Publication in the store is the commit point. A missing receipt cannot undo it.
+            return try {
+                saveReceipt(source, item, installed.sha256)
+                InstallResult.INSTALLED
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                InstallResult.SOURCE_NOT_SAVED
+            }
         } finally { file.delete() }
     }
 
-    fun redownload(item: InstalledPublicDictionary, progress: (Long, Long) -> Unit) {
+    fun redownload(item: InstalledPublicDictionary, progress: (Long, Long) -> Unit): InstallResult {
         val source = DictionarySource.valueOf(item.source)
         val receipt = receipt(item.id)?.takeIf { it.optString("sha256") == item.sha256 }
         val selected = if (receipt != null) {
@@ -43,7 +57,7 @@ internal class DictionaryDownloads(
                 format = receipt.getString("format"), version = item.version)
         } else catalog.list(source).single { !it.category && identity(source, it) == item.id }
         require(identity(source, selected) == item.id)
-        install(source, selected, progress)
+        return install(source, selected, progress)
     }
 
     fun redownloadBuiltIn(table: String, progress: (Long, Long) -> Unit) {
@@ -70,19 +84,21 @@ internal class DictionaryDownloads(
     }
 
     private fun saveReceipt(source: DictionarySource, item: CatalogItem, sha256: String) {
-        require(item.address.length <= 2048 && item.id.length <= 160)
-        DictionaryDownloadTransport.validate(item.address)
         val file = receiptFile(identity(source, item))
         file.baseFile.parentFile?.mkdirs()
         val retained = store.list().map { "${it.id}.json" }.toSet()
         file.baseFile.parentFile?.listFiles().orEmpty().filter { it.name.endsWith(".json") && it.name !in retained }
             .forEach { it.delete() }
+        val metadata = JSONObject().put("source", source.name).put("id", item.id).put("address", item.address)
+            .put("format", item.format).put("sha256", sha256)
         val output = file.startWrite()
         try {
-            output.write(JSONObject().put("source", source.name).put("id", item.id).put("address", item.address)
-                .put("format", item.format).put("sha256", sha256).toString().toByteArray(Charsets.UTF_8))
+            output.write(metadata.toString().toByteArray(Charsets.UTF_8))
             file.finishWrite(output)
         } catch (error: Exception) { file.failWrite(output); throw error }
+        // AtomicFile may report a rename failure only via platform diagnostics.
+        val saved = checkNotNull(receipt(identity(source, item)))
+        check(metadata.keys().asSequence().all { saved.opt(it) == metadata.get(it) })
     }
 
     companion object {

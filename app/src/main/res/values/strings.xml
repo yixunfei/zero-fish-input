@@ -87,6 +87,7 @@
     <string name="navigate_up">返回</string>
     <string name="add_secure_item">新增安全片段</string>
     <string name="delete_secure_item">删除安全片段</string>
+    <string name="secure_item_delete_description">删除%1$s，%2$s</string>
     <string name="secure_item_label">标签（可选）</string>
     <string name="secure_item_value">私密内容</string>
     <string name="secure_item_required">请输入私密内容</string>
@@ -221,6 +222,7 @@
     <string name="expression_keywords">关键词</string>
     <string name="expression_group">分类</string>
     <string name="expression_invalid">内容无效，不能包含换行、控制字符或超长文字。</string>
+    <string name="expression_too_large">导入文件超过大小上限，请选择更小的备份。</string>
     <string name="expression_required">请输入名称</string>
     <string name="expression_builtin_duplicate">该颜文字已内置，可直接加入收藏。</string>
     <string name="expression_duplicate">已存在相同的颜文字</string>

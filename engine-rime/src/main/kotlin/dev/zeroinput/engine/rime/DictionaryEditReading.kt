@@ -7,6 +7,33 @@ import dev.zeroinput.engine.api.DoublePinyinScheme
 
 /** Worker-side spelling and script conversion for encrypted dictionary overlays. */
 object DictionaryEditReading {
+    enum class Match { NONE, PARTIAL, EXACT }
+
+    /** A whole code consumes each syllable in full without fuzzy or abbreviated substitutions. */
+    fun match(reading: String, prefix: String, options: ChineseInputOptions): Match {
+        if (!matches(reading, prefix, options)) return Match.NONE
+        val code = prefix.replace(" ", "").replace("'", "").lowercase()
+        if (options.keyboardLayout == ChineseKeyboardLayout.NINE_KEY) {
+            // Choosing a syllable replaces just that digit range with its letters.
+            val canonical = reading.replace(" ", "")
+            if (canonical.length == code.length && code.indices.all { index ->
+                val letter = canonical[index]
+                code[index] == letter || letter in 'a'..'z' && code[index] == NineKeyReadings.digitFor(letter)
+            }) return Match.EXACT
+        } else if (code == fullCode(reading, options)) return Match.EXACT
+        return Match.PARTIAL
+    }
+
+    /** Compact encoding of the complete, space-delimited dictionary reading in the active layout. */
+    fun fullCode(reading: String, options: ChineseInputOptions): String? {
+        val scheme = options.effectiveDoublePinyinScheme
+        if (scheme != DoublePinyinScheme.OFF) return buildString {
+            for (syllable in reading.split(' ')) append(DoublePinyin.encode(syllable, scheme) ?: return null)
+        }
+        val compact = reading.replace(" ", "")
+        return if (options.keyboardLayout == ChineseKeyboardLayout.NINE_KEY) digits(compact) else compact
+    }
+
     fun matches(reading: String, prefix: String, options: ChineseInputOptions): Boolean {
         if (reading.isEmpty()) return false
         val raw = prefix.replace(' ', '\'').trimStart('\'').lowercase()
@@ -42,10 +69,7 @@ object DictionaryEditReading {
         NativeRimeBridge.nativeConvertText(text, script == ChineseScript.SIMPLIFIED)
     } catch (_: IllegalStateException) { text } catch (_: UnsatisfiedLinkError) { text }
 
-    private fun digits(text: String): String = text.map { character ->
-        when (character) {
-            in 'a'..'c' -> '2'; in 'd'..'f' -> '3'; in 'g'..'i' -> '4'; in 'j'..'l' -> '5'
-            in 'm'..'o' -> '6'; in 'p'..'s' -> '7'; in 't'..'v' -> '8'; else -> '9'
-        }
-    }.joinToString("")
+    private fun digits(text: String): String = buildString(text.length) {
+        for (character in text) append(if (character in 'a'..'z') NineKeyReadings.digitFor(character) else character)
+    }
 }

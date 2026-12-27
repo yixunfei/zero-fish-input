@@ -40,4 +40,5 @@
     <string name="ai_rename_cancel">取消改名</string>
     <string name="ai_show_result">查看回答</string>
     <string name="ai_rename_invalid">请输入 1 到 128 字符的会话名称，不要换行。</string>
+    <string name="ai_page_incomplete_empty">未能完整读取页面，暂无可选文字。请缩小可见内容范围后重试。</string>
 </resources>

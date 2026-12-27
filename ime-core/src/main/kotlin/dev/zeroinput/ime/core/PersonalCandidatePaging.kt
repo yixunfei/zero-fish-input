@@ -22,6 +22,9 @@ internal class PersonalCandidatePaging {
         private set
     val isBrowsing: Boolean get() = offset > 0
 
+    fun filtersRevoked(store: PersonalizationStore): Boolean =
+        revision != null && store is PagedPersonalizationStore && !canSelect(store)
+
     fun canSelect(store: PersonalizationStore): Boolean {
         val displayed = revision ?: return false
         if (store !is PagedPersonalizationStore) return true
@@ -137,7 +140,7 @@ internal class PersonalCandidatePaging {
         val includesNative = pages.isEmpty() || pages.firstKey() == 0
         val visibleNative = if (!includesNative) emptyList() else native.candidates.filterNot {
             if (it.input.isBlank()) it.text in loaded.suppressedDictionaryTexts else
-                "${it.text}\t${it.input.replace(" ", "").replace("'", "")}" in loaded.suppressedDictionaryEntries ||
+                "${it.text}\t${it.input.replace('\'', ' ').trim()}" in loaded.suppressedDictionaryEntries ||
                     "${it.text}\t" in loaded.suppressedDictionaryEntries
         }
         // Rerank the initial personal page with the native window. A later
@@ -149,7 +152,9 @@ internal class PersonalCandidatePaging {
             // priority separately so optional model scoring cannot undo it.
             hasPersonalPriority = personal.any { it.score >= promotionThreshold } ||
                 frequencies.values.any { it >= promotionThreshold }
-            val ranked = PersonalCandidateRanking.merge(visibleNative, personal, input, promotionThreshold, frequencies)
+            val exact = first.items.filter { it.exactMatch ?: (it.input == input) }
+                .mapTo(HashSet()) { "personal:${it.id}" }
+            val ranked = PersonalCandidateRanking.merge(visibleNative, personal, input, promotionThreshold, frequencies, exact)
             ranked + pages.tailMap(0, false).values.flatMap(::rows)
         } else pages.values.flatMap(::rows)
         val nativeTexts = visibleNative.mapTo(HashSet(), Candidate::text)

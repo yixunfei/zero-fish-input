@@ -138,6 +138,32 @@ class SettingsProductUxTest {
         }
     }
 
+    @Test fun sameKeyLanguageChangeClearsOnlyThePackAndAllowsExplicitReselection() {
+        val previous = graph.settings.lastLanguage to graph.settings.lastLanguagePackKey
+        val version = "language-${java.util.UUID.randomUUID()}"
+        val first = install(version)
+        try {
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(InputLanguage.CHINESE, first.key)
+            val replacement = languagePackArchive(version, "English fixture", "hello\thello\n".toByteArray(), "en")
+                .inputStream().use(graph.languagePacks::install)
+            assertEquals(first.key, replacement.key)
+            graph.refreshLanguagePacks()
+            assertTrue(graph.languagePackRegistry.contains(first.key))
+            assertNull(graph.settings.lastLanguagePackKey)
+            assertEquals(InputLanguage.CHINESE, graph.settings.lastLanguage)
+            graph.refreshLanguagePacks()
+            assertNull(graph.settings.lastLanguagePackKey)
+            graph.settings.selectLanguage(InputLanguage.ENGLISH, replacement.key)
+            graph.refreshLanguagePacks()
+            assertEquals(replacement.key, graph.settings.lastLanguagePackKey)
+        } finally {
+            graph.languagePacks.removeByKey(first.key)
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(previous.first, previous.second)
+        }
+    }
+
     @Test fun cancelledDiscoveryKeepsTheSelectedPackAndSettingsListOnTheSameRevision() {
         val originalLanguage = graph.settings.lastLanguage
         val originalKey = graph.settings.lastLanguagePackKey

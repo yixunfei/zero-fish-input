@@ -9,6 +9,8 @@ import java.nio.charset.CodingErrorAction
 
 /** Parses a bounded data dictionary, never Rime schemas, custom tags or executable configuration. */
 class RimeTextDictionaryParser : PublicDictionaryParser {
+    companion object { const val MAX_ENTRIES = 5_000_000 }
+
     override fun parse(input: InputStream, emit: (PublicDictionaryEntry) -> Unit) {
         val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -41,7 +43,7 @@ class RimeTextDictionaryParser : PublicDictionaryParser {
         while (true) {
             val line = boundedLine(reader) ?: break
             if (line.isBlank() || line.startsWith('#')) continue
-            require(++count <= 5_000_000) { "Dictionary entry limit" }
+            require(++count <= MAX_ENTRIES) { "Dictionary entry limit" }
             if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
             val fields = line.split('\t')
             require(fields.size <= columns.size)

@@ -31,6 +31,66 @@ import java.security.MessageDigest
 class KeyboardSymbolCommitTest {
     @get:Rule val directory = TemporaryFolder()
 
+    @Test
+    @Config(shadows = [PackKey::class])
+    fun hardwareApostropheKeepsEnglishContractionsComposing() {
+        val editor = Editor()
+        val code = "don't"
+        InputSessionController(editor, { EnglishInputEngine(listOf(code)) }, editor, learnFromCommittedText = { true }).use { session ->
+            session.start(EditorInfo().apply { inputType = 1 }, InputLanguage.ENGLISH, PrivacyConfiguration())
+            val router = HardwareKeyRouter { key ->
+                session.handle(when (key) {
+                    is KeyboardAction.Text -> InputCommand.Text(key.value)
+                    is KeyboardAction.LiteralText -> InputCommand.LiteralText(key.value, key.mayExtendPinyin)
+                    else -> error("Unexpected key")
+                })
+            }
+            fun type(ch: Char) {
+                val event = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+                Shadow.extract<PackKey>(event).unicode = ch.code
+                assertTrue(router.down(event, true, false, false))
+                router.up(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+            }
+            code.forEach(::type)
+            assertTrue(session.state.snapshot.rawInput == code)
+            assertTrue(editor.commits.isEmpty())
+            assertTrue(editor.learned.isEmpty())
+            session.reset()
+            code.forEach { session.handle(InputCommand.Text(it.toString())) }
+            assertTrue(session.state.snapshot.rawInput == code)
+        }
+    }
+
+    @Test fun fallbackReselectionKeepsTheTypedCodeUntilTheSchemeIsReplaced() {
+        val graph = (org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication).graph
+        for ((scheme, code) in listOf(DoublePinyinScheme.MICROSOFT to "m;", DoublePinyinScheme.ZIRANMA to "my",
+            DoublePinyinScheme.OFF to "ming")) {
+            var options = ChineseInputOptions(doublePinyinScheme = scheme)
+            val editor = Editor()
+            val connection = object : EditorConnection by editor, ReconversionEditorConnection {
+                override fun reopenCommittedText(expectedText: String) = editor.commits.lastOrNull() == expectedText
+                override fun invalidateReconversion() = Unit
+            }
+            InputSessionController(connection, { graph.createDraftEngine(it, options) }, editor).use { session ->
+                session.start(EditorInfo().apply { inputType = 1 }, InputLanguage.CHINESE, PrivacyConfiguration())
+                code.forEach { session.handle(InputCommand.Text(it.toString())) }
+                session.handle(InputCommand.SelectCandidate(0))
+                assertTrue(session.state.canReconvert)
+                session.handle(InputCommand.ReconvertLast)
+                assertEquals(code, session.state.snapshot.rawInput)
+                session.handle(InputCommand.SelectCandidate(1))
+                assertEquals(listOf("明", "名"), editor.commits)
+                assertEquals(listOf("ming", "ming"), editor.shortcuts)
+                options = ChineseInputOptions(doublePinyinScheme = if (scheme == DoublePinyinScheme.OFF)
+                    DoublePinyinScheme.ZIRANMA else DoublePinyinScheme.OFF)
+                assertTrue(session.reloadEngineIfIdle())
+                assertFalse(session.state.canReconvert)
+                session.handle(InputCommand.ReconvertLast)
+                assertFalse(session.state.snapshot.isComposing)
+            }
+        }
+    }
+
     @Test fun symbolsContinueMatchingPackCodesBeyondTheFirstEightCandidates() {
         for (symbol in listOf("-", "_", "9", "'")) {
             withPanel(pack = dictionary("zh")) { panel, session, editor ->
@@ -106,6 +166,44 @@ class KeyboardSymbolCommitTest {
     class PackKey {
         var unicode = 0
         @Implementation fun getUnicodeChar() = unicode
+    }
+
+    @Test
+    @Config(shadows = [PackKey::class])
+    fun hardwareSymbolsExtendOnlyAnActivePinyinCodeAcceptedByTheCurrentScheme() {
+        val graph = (org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication).graph
+        for ((scheme, code) in listOf(DoublePinyinScheme.MICROSOFT to "m;", DoublePinyinScheme.OFF to "ni'hao")) {
+            val options = ChineseInputOptions(doublePinyinScheme = scheme)
+            val editor = Editor()
+            InputSessionController(editor, { graph.createDraftEngine(it, options) }, editor).use { session ->
+                session.start(EditorInfo().apply { inputType = 1 }, InputLanguage.CHINESE, PrivacyConfiguration())
+            val router = HardwareKeyRouter { key ->
+                session.handle(when (key) {
+                    is KeyboardAction.Text -> InputCommand.Text(key.value)
+                    is KeyboardAction.LiteralText -> InputCommand.LiteralText(key.value, key.mayExtendPinyin)
+                    else -> error("Unexpected key")
+                })
+            }
+            fun type(ch: Char) {
+                val event = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+                Shadow.extract<PackKey>(event).unicode = ch.code
+                assertTrue(router.down(event, true, false, false))
+                router.up(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+            }
+            code.forEach(::type)
+                assertEquals(code, session.state.snapshot.rawInput)
+                assertTrue(editor.commits.isEmpty())
+                val candidates = session.state.snapshot.candidates
+                session.reset()
+                code.forEach { session.handle(InputCommand.Text(it.toString())) }
+                assertEquals(candidates, session.state.snapshot.candidates)
+                if (scheme == DoublePinyinScheme.OFF) type(';') else session.handle(InputCommand.LiteralText(";"))
+                assertEquals(";", editor.commits.last())
+                type('\'')
+                assertFalse(session.state.snapshot.isComposing)
+                assertEquals("'", editor.commits.last())
+            }
+        }
     }
 
     @Test
@@ -198,7 +296,7 @@ class KeyboardSymbolCommitTest {
                 panel.onAction = { key ->
                     session.handle(when (key) {
                         is KeyboardAction.Text -> InputCommand.Text(key.value)
-                        is KeyboardAction.LiteralText -> InputCommand.LiteralText(key.value)
+                        is KeyboardAction.LiteralText -> InputCommand.LiteralText(key.value, key.mayExtendPinyin)
                         is KeyboardAction.PairedText -> InputCommand.PairedText(key.opening, key.closing)
                         else -> error("Unexpected key")
                     })
@@ -228,6 +326,7 @@ class KeyboardSymbolCommitTest {
         var accept = true
         val commits = mutableListOf<String>()
         val learned = mutableListOf<String>()
+        val shortcuts = mutableListOf<String>()
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() = Unit
         override fun commitText(text: String): Boolean { commits += text; return accept }
@@ -236,7 +335,10 @@ class KeyboardSymbolCommitTest {
         override fun sendEnterKey() = Unit
         override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
         override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) {
-            if (learningAllowed) learned += value
+            if (learningAllowed) {
+                learned += value
+                shortcuts += shortcut
+            }
         }
         override fun recordUse(id: String, learningAllowed: Boolean) = Unit
     }

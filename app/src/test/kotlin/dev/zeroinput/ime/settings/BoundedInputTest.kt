@@ -21,7 +21,7 @@ class BoundedInputTest {
     @Test
     fun rejectsInputAboveLimit() {
         val input = ByteArrayInputStream(ByteArray(32))
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(BoundedInputTooLargeException::class.java) {
             input.readBoundedBytesAndClose(3)
         }
         assertEquals(28, input.available())

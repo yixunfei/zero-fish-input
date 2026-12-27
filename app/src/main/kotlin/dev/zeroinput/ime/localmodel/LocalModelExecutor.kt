@@ -37,7 +37,13 @@ internal class LocalModelExecutor : AutoCloseable {
     fun watchMemory(task: Task, lowMemory: () -> Boolean): AutoCloseable {
         val voice = if (task.kind == Kind.DICTATION) task.beginSpeechWatch() else null
         val check = try {
-            memoryChecks.scheduleWithFixedDelay({ task.checkMemory(lowMemory) }, 1, 1, TimeUnit.SECONDS)
+            memoryChecks.scheduleWithFixedDelay({
+                try {
+                    task.checkMemory(lowMemory)
+                } catch (_: RuntimeException) {
+                    // A transient check failure must not cancel future periodic checks.
+                }
+            }, 1, 1, TimeUnit.SECONDS)
         } catch (error: RejectedExecutionException) {
             voice?.close()
             throw error

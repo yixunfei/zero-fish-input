@@ -207,10 +207,11 @@ internal class ClipboardGuardRuntime(
             try {
                 refresh()
             } finally {
-                val changedWhileRefreshing = !closed.get() && lease != revision.get()
-                refreshQueued.set(false)
                 refreshAttempts.set(0)
-                if (changedWhileRefreshing && refreshQueued.compareAndSet(false, true)) {
+                // A caller that still saw the old reservation has already advanced revision.
+                // Later callers can reserve the next refresh themselves.
+                refreshQueued.set(false)
+                if (!closed.get() && lease != revision.get() && refreshQueued.compareAndSet(false, true)) {
                     enqueueRefresh()
                 }
             }
@@ -381,7 +382,23 @@ internal class ClipboardGuardRuntime(
             // remove obsolete queued work to reserve a slot for mandatory cleanup.
             // Cleanup still follows the running task, including late registrations.
             BoundedExecutors.cancelQueued(worker)
-            worker.execute { try { detachPlatform() } finally { notifications.cancel() } }
+            val cleanup = Runnable {
+                try {
+                    detachPlatform()
+                } catch (_: RuntimeException) {
+                    // Closing is best effort. A platform unregister failure must
+                    // not prevent the executor from shutting down.
+                } finally {
+                    notifications.cancel()
+                }
+            }
+            try {
+                worker.execute(cleanup)
+            } catch (_: RejectedExecutionException) {
+                // A caller may have already shut down an injected worker. Run
+                // the platform cleanup directly so close() remains complete.
+                cleanup.run()
+            }
             worker.shutdown()
         }
     }

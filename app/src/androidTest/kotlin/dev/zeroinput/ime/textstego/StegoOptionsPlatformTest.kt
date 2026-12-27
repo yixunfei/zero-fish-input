@@ -20,6 +20,39 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class StegoOptionsPlatformTest {
+    @Test fun dismissingOrFailingToShowAVaultChoiceCancelsItButSelectingDoesNot() {
+        ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
+            var valid = true
+            var cancellations = 0
+            var selections = 0
+            lateinit var chooser: StegoOptionsDialog
+            fun open() = chooser.choose(R.string.stego_vault, listOf("Public entry"),
+                onAbandoned = { cancellations++ }) { selections++ }
+            scenario.onActivity {
+                // Like the vault picker, use an Activity window, not the preview's configuration context.
+                chooser = StegoOptionsDialog(it.window.decorView, { valid }).apply { attachToIme = false }
+                open()
+            }
+            Device.await { Device.findText("Public entry") != null }
+            Device.instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            Device.await { Device.findText("Public entry") == null }
+            Device.instrumentation.waitForIdleSync()
+            scenario.onActivity { assertEquals(1, cancellations) }
+            scenario.onActivity { open() }
+            Device.click("Public entry")
+            Device.instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(1, selections)
+                assertEquals(1, cancellations)
+                valid = false
+                open()
+                assertEquals(2, cancellations)
+                chooser.close()
+            }
+        }
+    }
+
     @Test fun inlineCheckboxesKeepSelectionOrderAndRevokedCallbacksCannotMutateOptions() {
         ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->

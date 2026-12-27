@@ -64,7 +64,9 @@ internal class FallbackPinyinEngine(
         if (consumedLength() >= input.length) {
             val text = segments.joinToString("") { it.text }
             val reading = segments.joinToString("") { it.reading }
-            return EngineUpdate(reset(), text, committedInput = reading)
+            // Double pinyin indexes physical codes. The canonical reading is for learning only.
+            val code = if (doublePinyinScheme == DoublePinyinScheme.OFF) reading else input.toString()
+            return EngineUpdate(reset(), text, committedInput = code, learningInput = reading)
         }
         syllableOnly = false
         return refresh()

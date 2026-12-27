@@ -112,13 +112,13 @@ class ZeroInputView @JvmOverloads constructor(
     var onAiReasoningModeChanged: (dev.zeroinput.ai.api.AiReasoningMode) -> Unit = {}
     var onAiConversationsRequested: () -> Unit = {}
     var onAiConversationSelected: (String) -> Unit = {}
-    var onAiConversationDeleted: (String) -> Unit = {}
+    var onAiConversationDeleted: (AiConversationSummary) -> Unit = {}
     var onAiNewConversation: () -> Unit = {}
     var onAiContextAction: (AiContextCommand) -> Unit = {}
     var onAiPageRequested: () -> Unit = {}
     var onAiPageSelected: (List<Int>) -> Unit = {}
     var onAiPageCancelled: () -> Unit = {}
-    var onAiConversationRename: (String, String) -> Unit = { _, _ -> }
+    var onAiConversationRename: (AiConversationSummary) -> Unit = {}
     var onAiRenameCancelled: () -> Unit = {}
     var onAiModelSelected: (String) -> Unit = {}
     var onAiModelModeSelected: (Boolean) -> Unit = {}
@@ -180,6 +180,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onHandwritingVisibilityChanged: (Boolean) -> Unit = {}
     var onHandwritingResourcesRequested: () -> Unit = {}
     val isHandwritingOpen: Boolean get() = mode == PanelMode.HANDWRITING
+    val hasHandwritingStrokes: Boolean get() = isHandwritingOpen && handwriting.hasStrokes
     val handwritingRevision: Long get() = handwriting.revision
     fun containsHandwritingCandidate(value: String): Boolean = isHandwritingOpen && handwriting.containsCandidate(value)
     fun renderHandwritingCandidates(values: List<String>) { if (isHandwritingOpen) handwriting.renderCandidates(values, completed = true) }
@@ -260,6 +261,7 @@ class ZeroInputView @JvmOverloads constructor(
         }
     }
     private var chineseLayout = ChineseKeyboardLayout.FULL
+    private var activeChinesePunctuation = true
     private var doublePinyinScheme = DoublePinyinScheme.OFF
     private var aiChineseOptions = ChineseInputOptions()
     private var aiLanguage = InputLanguage.CHINESE
@@ -478,11 +480,15 @@ class ZeroInputView @JvmOverloads constructor(
             if (sensitive) R.string.language_sensitive_protection else R.string.language_switch,
         )
         keyboard.setLanguage(currentLanguage, currentPack != null)
+        keyboard.setChinesePunctuation(!sensitive && activeChinesePunctuation && EngineCapability.PUNCTUATION_MODE in capabilities)
     }
 
-    private fun renderDraftLanguage(language: InputLanguage) {
+    private fun renderDraftLanguage(state: InputSessionState?) {
+        val language = state?.language ?: InputLanguage.ENGLISH
         val label = context.getString(KeyboardLanguage(language).labelResource)
         keyboard.setLanguage(language)
+        val enabled = if (mode == PanelMode.AI) aiChineseOptions.chinesePunctuation else activeChinesePunctuation
+        keyboard.setChinesePunctuation(enabled && EngineCapability.PUNCTUATION_MODE in state?.engineDescriptor?.capabilities.orEmpty())
         languageButton.text = label
         languageButton.contentDescription = context.getString(R.string.language_switch)
     }
@@ -660,8 +666,12 @@ class ZeroInputView @JvmOverloads constructor(
             com.google.android.material.R.attr.colorPrimary else com.google.android.material.R.attr.colorOnSurface, Color.BLACK))
     }
 
-    fun renderActiveLayout(layout: ChineseKeyboardLayout) {
+    fun renderActiveLayout(layout: ChineseKeyboardLayout, chinesePunctuation: Boolean = true) {
         chineseLayout = layout
+        if (activeChinesePunctuation != chinesePunctuation) {
+            activeChinesePunctuation = chinesePunctuation
+            if (mode == PanelMode.KEYBOARD || mode == PanelMode.CANDIDATES) renderEditorLanguage()
+        }
         updateKeyboardLayout()
     }
 
@@ -827,7 +837,7 @@ class ZeroInputView @JvmOverloads constructor(
         onAiPageRequested = {}
         onAiPageSelected = {}
         onAiPageCancelled = {}
-        onAiConversationRename = { _, _ -> }
+        onAiConversationRename = {}
         onAiRenameCancelled = {}
         onAiModelSelected = {}
         onAiModelModeSelected = {}
@@ -863,7 +873,7 @@ class ZeroInputView @JvmOverloads constructor(
         searchCaret?.let { emoji.renderCaret(it, composition.length) }
         candidateStrip.render(state.snapshot)
         keyboard.setComposing(state.snapshot.isComposing)
-        renderDraftLanguage(state.language)
+        renderDraftLanguage(state)
         if (searchCandidatesExpanded) {
             if (state.snapshot.candidates.isEmpty()) setSearchCandidatesExpanded(false)
             else expandedCandidates.render(state.snapshot)
@@ -907,7 +917,7 @@ class ZeroInputView @JvmOverloads constructor(
         commitFailureNotice.render(state)
         stegoSnapshot = state?.snapshot ?: EngineSnapshot.Empty
         candidateStrip.render(stegoSnapshot)
-        renderDraftLanguage(state?.language ?: InputLanguage.ENGLISH)
+        renderDraftLanguage(state)
         keyboard.setComposing(stegoSnapshot.isComposing)
         refreshHeader()
     }
@@ -927,7 +937,7 @@ class ZeroInputView @JvmOverloads constructor(
         privateSnapshot = if (busy) EngineSnapshot.Empty else state.snapshot
         privateDraft.render(text, hasInput, busy, showFull)
         candidateStrip.render(privateSnapshot)
-        renderDraftLanguage(state.language)
+        renderDraftLanguage(state)
         keyboard.setComposing(privateSnapshot.isComposing)
         refreshHeader()
     }
@@ -1034,7 +1044,7 @@ class ZeroInputView @JvmOverloads constructor(
             else expandedCandidates.render(state.snapshot)
         }
         keyboard.setComposing(state.snapshot.isComposing)
-        renderDraftLanguage(state.language)
+        renderDraftLanguage(state)
         updateKeyboardLayout()
         updatePanelLayout()
         refreshHeader()
@@ -1043,6 +1053,9 @@ class ZeroInputView @JvmOverloads constructor(
     fun renderAiConversations(values: List<AiConversationSummary>) { ai.renderConversations(values) }
 
     fun renderAiConversation(value: AiConversation?) { ai.renderConversation(value) }
+    fun renderAiSaveState(value: dev.zeroinput.ai.api.AiConversationSaveState) { ai.renderSaveState(value) }
+    fun startAiChatDraft() { ai.setEditing(true) }
+    fun discardAiConversationHistory() { ai.discardConversationHistory() }
 
     /** An old press cannot authorize a read of a new selection, even one of the same length. */
     fun cancelPendingSelectionCopy() {
@@ -1247,7 +1260,7 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onPageRequested = { onAiPageRequested() }
         ai.onPageSelected = { onAiPageSelected(it) }
         ai.onPageCancelled = { onAiPageCancelled() }
-        ai.onConversationRename = { id, title -> onAiConversationRename(id, title) }
+        ai.onConversationRename = { onAiConversationRename(it) }
         ai.onRenameCancelled = { onAiRenameCancelled() }
         ai.onModelSelected = { onAiModelSelected(it) }
         ai.onModelModeSelected = { onAiModelModeSelected(it) }
@@ -1274,6 +1287,7 @@ class ZeroInputView @JvmOverloads constructor(
     fun dispatchKeyboardAction(action: KeyboardAction) {
         if (released) return
         if (manualTools) { manualTools = false; refreshHeader() }
+        if (isHandwritingOpen && handwriting.dispatchEdit(action)) return
         if (isShapeLookupOpen) {
             onShapeAction(action)
         } else if (isPrivateDraftOpen || isTextStegoOpen) {

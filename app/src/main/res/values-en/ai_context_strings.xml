@@ -112,7 +112,7 @@
     <string name="ai_device_agent_stage6_create">Create</string>
     <string name="ai_device_agent_stage6_update">Update</string>
     <string name="ai_device_agent_stage6_delete">Delete</string>
-    <string name="ai_device_agent_stage6_send">Send</string>
+    <string name="ai_device_agent_stage6_send">Send SMS</string>
     <string name="ai_device_agent_stage6_capture">Capture</string>
     <string name="ai_device_agent_stage6_modify">Modify</string>
     <string name="ai_device_agent_stage6_field_package">Package</string>

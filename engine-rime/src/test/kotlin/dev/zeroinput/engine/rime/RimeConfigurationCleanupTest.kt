@@ -6,6 +6,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RimeConfigurationCleanupTest {
+    @Test fun incompleteSchemaWriteLeavesOnlyThePreviousSchema() {
+        val root = Files.createTempDirectory("rime-write").toFile()
+        try {
+            val schema = File(root, "zeroinput_pinyin_test.schema.yaml").apply { writeText("original") }
+            val installer = RimeConfigurationInstaller(RimeAssetInstaller.Directories(root, root), emptyList())
+            assertThrows(java.io.IOException::class.java) {
+                installer.installSchema(schema) { temporary ->
+                    temporary.writeText("partial")
+                    throw java.io.IOException()
+                }
+            }
+            assertEquals("original", schema.readText())
+            assertEquals(listOf(schema), root.listFiles()?.toList())
+            installer.installSchema(schema) { it.writeText("complete") }
+            assertEquals("complete", schema.readText())
+            assertEquals(listOf(schema), root.listFiles()?.toList())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun failedObsoleteCleanupDoesNotPreventOtherCleanupOrTouchTheSelectedSchema() {
         val root = Files.createTempDirectory("rime-cleanup").toFile()
         try {

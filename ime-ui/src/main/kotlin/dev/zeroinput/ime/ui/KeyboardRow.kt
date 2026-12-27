@@ -12,11 +12,15 @@ internal class KeyboardRow @JvmOverloads constructor(context: Context, attrs: At
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
-        val total = weights.sumOf(Float::toDouble).coerceAtLeast(1.0)
+        // A row is assembled with matching weights, but keeping measurement
+        // usable under a late addView or stale caller update avoids an index
+        // failure inside View.measure. Equal weights are the safe fallback.
+        val effectiveWeights = if (weights.size == childCount) weights else List(childCount) { 1f }
+        val total = effectiveWeights.sumOf(Float::toDouble).coerceAtLeast(1.0)
         var accumulated = 0.0
         var left = 0
         for (index in 0 until childCount) {
-            accumulated += weights[index]
+            accumulated += effectiveWeights[index]
             val right = if (index == childCount - 1) width else (width * accumulated / total).toInt()
             getChildAt(index).measure(MeasureSpec.makeMeasureSpec(right - left, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))

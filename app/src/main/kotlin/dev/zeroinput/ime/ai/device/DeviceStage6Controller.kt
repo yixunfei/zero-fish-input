@@ -106,6 +106,7 @@ internal interface DeviceStage6Platform {
 internal class DeviceStage6Controller(
     private val executor: Executor,
     private val platform: DeviceStage6Platform,
+    private val cancellationExecutor: Executor,
     private val policy: DeviceStage6PolicyEvaluator = DeviceStage6PolicyEvaluator(),
     private val unlocked: () -> Boolean,
     private val foregroundPackage: () -> String?,
@@ -155,7 +156,7 @@ internal class DeviceStage6Controller(
         maxAttachmentBytes: Int = AiLimits.MAX_ATTACHMENT_BYTES,
         deliver: (DeviceStage6Result) -> Unit,
     ): AiRequestHandle {
-        val cancellation = DeviceStage6Cancellation()
+        val cancellation = DeviceStage6Cancellation(cancellationExecutor)
         val rejection = synchronized(lock) {
             fun reject(status: DeviceStage6ResultStatus, message: String) = DeviceStage6Result(status, message)
             if (closed || grant.taskId != request.taskId || grant.generation != request.generation ||
@@ -205,11 +206,9 @@ internal class DeviceStage6Controller(
                     )
                 }.getOrElse { DeviceStage6Result(DeviceStage6ResultStatus.FAILED, "Data operation failed") }
                 val current = synchronized(lock) {
-                    val valid = !closed && generation == handleGeneration && request.generation == generation &&
-                        request.taskId in running
-                    running.remove(request.taskId)
-                    if (cancellations[request.taskId] === cancellation) cancellations.remove(request.taskId)
-                    valid
+                    if (cancellations[request.taskId] !== cancellation) return@synchronized false
+                    cancellations.remove(request.taskId)
+                    running.remove(request.taskId) && !closed && generation == handleGeneration && request.generation == generation
                 }
                 if (!cancellation.isCancelled && current) {
                     try {
@@ -222,12 +221,14 @@ internal class DeviceStage6Controller(
                 }
             }
         } catch (_: RejectedExecutionException) {
-            synchronized(lock) {
+            val current = synchronized(lock) {
+                if (cancellations[request.taskId] !== cancellation) return@synchronized false
                 running.remove(request.taskId)
-                if (cancellations[request.taskId] === cancellation) cancellations.remove(request.taskId)
+                cancellations.remove(request.taskId)
                 if (activeTaskId == request.taskId) activeTaskId = null
+                true
             }
-            deliver(DeviceStage6Result(DeviceStage6ResultStatus.UNAVAILABLE, "Data operation queue unavailable"))
+            if (current) deliver(DeviceStage6Result(DeviceStage6ResultStatus.UNAVAILABLE, "Data operation queue unavailable"))
         }
         return object : AiRequestHandle {
             override fun cancel() {

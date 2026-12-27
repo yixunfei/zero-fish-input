@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.settings
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 
 /** Closes the source before handing the caller a copy to wipe. */
@@ -16,7 +17,8 @@ internal fun InputStream.readBoundedBytesAndClose(maxBytes: Int, isCurrent: () -
                 val wanted = minOf(buffer.size.toLong(), maxBytes.toLong() - total + 1).toInt()
                 val count = input.read(buffer, 0, wanted)
                 if (count == -1) break
-                require(count in 1..wanted && count <= maxBytes - total) { "Invalid input length" }
+                require(count in 1..wanted) { "Invalid input length" }
+                if (count > maxBytes - total) throw BoundedInputTooLargeException(maxBytes)
                 output.write(buffer, 0, count)
                 total += count
             }
@@ -28,6 +30,9 @@ internal fun InputStream.readBoundedBytesAndClose(maxBytes: Int, isCurrent: () -
         output.clear()
     }
 }
+
+/** The source exceeded the caller's explicit byte budget. */
+internal class BoundedInputTooLargeException(val maxBytes: Int) : IOException()
 
 private class WipingByteArrayOutputStream(capacity: Int) : ByteArrayOutputStream(capacity) {
     fun clear() {

@@ -136,6 +136,22 @@ class ExpressionBrowserStateTest {
         assertEquals(listOf(custom), state.visible())
     }
 
+    @Test fun mixedFavoritesFollowSelectionOrderIncludingRefavoriting() {
+        val state = ExpressionBrowserState().apply { category = EmojiCategory.FAVORITES }
+        val first = custom()
+        val second = first.copy(value = "(second-fixture)")
+        val custom = listOf(first, second)
+        val order = linkedSetOf(second.value, "😀", first.value)
+        fun checkOrder() {
+            assertTrue(state.renderPersonal(true, PersonalExpressionsUi(custom, order), emptyList()))
+            assertEquals(order.toList(), state.visible().map { it.value })
+        }
+        checkOrder()
+        order.remove(second.value)
+        order.add(second.value)
+        checkOrder()
+    }
+
     @Test fun searchInputIsBoundedByCodePointsAndBackspaceKeepsSurrogatesIntact() {
         val state = ExpressionBrowserState()
         state.searchActive = true

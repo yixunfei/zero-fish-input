@@ -7,7 +7,7 @@ sealed interface InputCommand {
     data class Text(val value: String) : InputCommand
 
     /** A symbol key is literal unless the active engine matches a continuation of its current code. */
-    data class LiteralText(val value: String) : InputCommand
+    data class LiteralText(val value: String, val mayExtendPinyin: Boolean = false) : InputCommand
 
     /** Inserts an opening/closing pair and places the cursor between them when supported. */
     data class PairedText(val opening: String, val closing: String) : InputCommand

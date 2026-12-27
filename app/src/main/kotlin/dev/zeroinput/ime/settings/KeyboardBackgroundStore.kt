@@ -30,7 +30,7 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
     private val requests = CopyOnWriteArrayList<Request<*>>()
-    private var mutation: AutoCloseable? = null
+    private var mutation: Request<Boolean>? = null
 
     init { cleanupLater(settings.keyboardAppearance.imageRevision, generation.get()) }
 
@@ -54,17 +54,17 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
         }
     }
 
-    fun import(uri: Uri, completed: (Boolean) -> Unit): AutoCloseable {
-        mutation?.close()
+    fun import(uri: Uri, onSuperseded: () -> Unit = {}, completed: (Boolean) -> Unit): AutoCloseable {
+        mutation?.supersede()
         val token = generation.incrementAndGet()
         val id = UUID.randomUUID().toString()
         val request = submit(false, { success: Boolean ->
             if (success && generation.get() == token) {
-                settings.keyboardAppearance = settings.keyboardAppearance.copy(background = KeyboardBackground.IMAGE, imageRevision = id)
+                settings.editKeyboardAppearance { copy(background = KeyboardBackground.IMAGE, imageRevision = id) }
                 cleanupLater(id, token)
                 completed(true)
             } else { discardImage(id); completed(false) }
-        }, { _: Boolean -> discardImage(id) }) { signal ->
+        }, { _: Boolean -> discardImage(id) }, onSuperseded = onSuperseded) { signal ->
             val bytes = BackgroundImageCodec.read(resolver, uri, signal)
             try {
                 signal.throwIfCanceled()
@@ -80,14 +80,14 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
     }
 
     /** Revoke imports immediately; serial deletion prevents queued writes from restoring a removed image. */
-    fun remove(completed: (Boolean) -> Unit): AutoCloseable {
-        mutation?.close()
+    fun remove(onSuperseded: () -> Unit = {}, completed: (Boolean) -> Unit): AutoCloseable {
+        mutation?.supersede()
         generation.incrementAndGet()
         // The import is already closed. Stale previews must not occupy the deletion slot.
         requests.forEach { it.revokePreview() }
         BoundedExecutors.purge(worker)
-        settings.keyboardAppearance = settings.keyboardAppearance.copy(background = KeyboardBackground.SOLID, imageRevision = "")
-        return submit(false, completed, {}, durable = true) { _ ->
+        settings.editKeyboardAppearance { copy(background = KeyboardBackground.SOLID, imageRevision = "") }
+        return submit(false, completed, {}, durable = true, onSuperseded = onSuperseded) { _ ->
             try {
                 cleanup("")
             } finally {
@@ -125,8 +125,8 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
     }
 
     private fun <T> submit(fallback: T, completed: (T) -> Unit, discard: (T) -> Unit, durable: Boolean = false,
-                           work: (CancellationSignal) -> T): AutoCloseable {
-        val request = Request(completed, discard, durable, fallback)
+                           onSuperseded: (() -> Unit)? = null, work: (CancellationSignal) -> T): Request<T> {
+        val request = Request(completed, discard, durable, fallback, onSuperseded)
         requests += request
         main.postDelayed(request.timeout, 15_000)
         try {
@@ -142,10 +142,21 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
     }
 
     private inner class Request<T>(private var callback: ((T) -> Unit)?, private val discard: (T) -> Unit,
-                                    private val durable: Boolean, fallback: T) : AutoCloseable {
+                                    private val durable: Boolean, fallback: T,
+                                    private var onSuperseded: (() -> Unit)?) : AutoCloseable {
         val signal = CancellationSignal()
         var future: java.util.concurrent.Future<*>? = null
         val timeout = Runnable { finish(fallback) }
+        private var superseded = false
+
+        fun supersede() {
+            if (callback == null || superseded) return
+            superseded = true
+            cancelWork()
+            // Deliver on the next main turn. Owner destruction can still revoke this callback.
+            main.removeCallbacks(timeout)
+            main.post(timeout)
+        }
 
         fun revokePreview() {
             if (durable || future?.cancel(false) != true) return
@@ -156,15 +167,23 @@ internal class KeyboardBackgroundStore(context: Context, private val settings: S
 
         fun finish(value: T) {
             val action = callback
-            callback = null
+            val release = onSuperseded
             close()
-            if (action != null) action(value) else discard(value)
+            if (action == null || superseded) {
+                discard(value)
+                release?.invoke()
+            } else action(value)
         }
         override fun close() {
             callback = null
-            if (!durable) { future?.cancel(false); BoundedExecutors.purge(worker) }
+            onSuperseded = null
+            if (mutation === this) mutation = null
             main.removeCallbacks(timeout)
-            requests -= this
+            if (requests.remove(this) && !superseded) cancelWork()
+        }
+
+        private fun cancelWork() {
+            if (!durable) { future?.cancel(false); BoundedExecutors.purge(worker) }
             try { cancellationWorker.execute { signal.cancel() } } catch (_: RejectedExecutionException) { /* Store already closed. */ }
         }
     }

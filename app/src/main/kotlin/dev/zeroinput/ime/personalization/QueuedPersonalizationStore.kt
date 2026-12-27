@@ -309,8 +309,11 @@ internal class QueuedPersonalizationStore(
         synchronized(stateLock) {
             preloadGeneration = clearStamp
         }
-        val operation: () -> Unit = {
-            if (closed.get()) throw java.util.concurrent.CancellationException()
+        fun performClear(propagateFailure: Boolean) {
+            if (closed.get()) {
+                if (propagateFailure) throw CancellationException()
+                return
+            }
             // If clearing fails, keeping the store unavailable is safer
             // than exposing data that the user asked us to remove.
             val clearResult = recoverable {
@@ -342,7 +345,7 @@ internal class QueuedPersonalizationStore(
                     }
                     ready = false
                 }
-                .getOrThrow()
+            if (propagateFailure) clearResult.getOrThrow()
         }
         var runSynchronously = false
         val task = synchronized(submissionLock) {
@@ -353,11 +356,11 @@ internal class QueuedPersonalizationStore(
             cancelQueuedOptionalWork()
             try {
                 if (await) {
-                    val clearTask = AwaitableControlTask(operation)
+                    val clearTask = AwaitableControlTask { performClear(true) }
                     executor.execute(clearTask)
                     clearTask
                 } else {
-                    executor.execute(ControlTask(operation))
+                    executor.execute(ControlTask { performClear(false) })
                     null
                 }
             } catch (error: RejectedExecutionException) {
@@ -378,7 +381,7 @@ internal class QueuedPersonalizationStore(
             }
         }
         if (runSynchronously) {
-            operation()
+            performClear(true)
         }
         return task
     }
@@ -553,11 +556,11 @@ internal class QueuedPersonalizationStore(
     )
 
     private class OptionalTask(private val operation: () -> Unit) : Runnable {
-        override fun run() = operation()
+        override fun run() = runContained(operation)
     }
 
     private class ControlTask(private val operation: () -> Unit) : Runnable {
-        override fun run() = operation()
+        override fun run() = runContained(operation)
     }
 
     private class AwaitableControlTask(operation: () -> Unit) :
@@ -567,5 +570,19 @@ internal class QueuedPersonalizationStore(
         const val MAX_PENDING_OPERATIONS = 64
         const val MAX_CACHED_QUERIES = 64
         const val MAX_SUGGESTION_LIMIT = 50
+    }
+}
+
+// Worker Runnables are the outermost task boundary: storage or listener
+// cancellation/failures must never escape to the thread's default handler.
+private fun runContained(operation: () -> Unit) {
+    try {
+        operation()
+    } catch (_: CancellationException) {
+        // Task or storage generation cancellation is normal concurrency control.
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt()
+    } catch (_: Exception) {
+        // Degradation is handled by each branch's recoverable/onFailure logic.
     }
 }

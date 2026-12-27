@@ -1,14 +1,14 @@
 package dev.zeroinput.ime.ui
 
 internal object KeyboardLayouts {
-    fun nineKey(context: android.content.Context, languageLabel: String): List<List<KeySpec>> = listOf(
+    fun nineKey(context: android.content.Context, languageLabel: String, chinesePunctuation: Boolean): List<List<KeySpec>> = listOf(
         listOf(KeySpec("'", context.getString(R.string.pinyin_separator), KeyboardAction.Text("'")),
             digit("2 ABC", "2"), digit("3 DEF", "3"),
             KeySpec("⌫", context.getString(R.string.key_backspace), KeyboardAction.Backspace, 0.8f, KeyStyle.MODIFIER)),
         listOf(digit("4 GHI", "4"), digit("5 JKL", "5"), digit("6 MNO", "6"),
-            KeySpec("，", context.getString(R.string.key_comma), KeyboardAction.Text(","), 0.8f)),
+            KeySpec(if (chinesePunctuation) "，" else ",", context.getString(R.string.key_comma), KeyboardAction.Text(","), 0.8f)),
         listOf(digit("7 PQRS", "7"), digit("8 TUV", "8"), digit("9 WXYZ", "9"),
-            KeySpec("。", context.getString(R.string.key_period), KeyboardAction.Text("."), 0.8f)),
+            KeySpec(if (chinesePunctuation) "。" else ".", context.getString(R.string.key_period), KeyboardAction.Text("."), 0.8f)),
         listOf(KeySpec("?123", context.getString(R.string.key_symbols), KeyboardAction.ShowSymbols, 1f, KeyStyle.MODIFIER),
             KeySpec(languageLabel, context.getString(R.string.key_language), KeyboardAction.SwitchLanguage, 0.8f, KeyStyle.MODIFIER),
             KeySpec(context.getString(R.string.key_space), context.getString(R.string.key_space), KeyboardAction.Space, 2f),

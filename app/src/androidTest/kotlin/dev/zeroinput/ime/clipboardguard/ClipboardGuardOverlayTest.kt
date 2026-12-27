@@ -76,6 +76,14 @@ class ClipboardGuardOverlayTest {
             assertFalse(graph.clipboardGuardPreferences.options.overlayReminder)
             assertEquals(0, monitor.hits)
             toggleOverlay(activity.window.decorView)
+            Device.await { Device.findText(Device.context.getString(R.string.clipboard_guard_overlay_permission_reason)) != null }
+            val changed = ClipboardGuardOptions(foregroundImport = true, authenticate = true)
+            Device.onMain { graph.clipboardGuardPreferences.options = changed }
+            Device.click(Device.context.getString(R.string.clipboard_guard_overlay_continue))
+            Device.await { activity.hasWindowFocus() }
+            assertEquals(changed, graph.clipboardGuardPreferences.options)
+            assertEquals(0, monitor.hits)
+            toggleOverlay(activity.window.decorView)
             Device.click(Device.context.getString(R.string.clipboard_guard_overlay_continue))
             Device.await { monitor.hits == 1 }
             assertTrue(graph.clipboardGuardPreferences.options.overlayReminder)

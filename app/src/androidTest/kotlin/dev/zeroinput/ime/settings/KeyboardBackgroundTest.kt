@@ -12,6 +12,10 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.view.ContextThemeWrapper
+import android.view.KeyEvent
+import android.widget.SeekBar
+import androidx.core.view.children
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -118,6 +122,60 @@ class KeyboardBackgroundTest {
         f.imageFile(saved).writeBytes(original)
         AesGcmKeyStore(f.alias).deleteKey()
         assertNull(load(f, saved))
+    }
+
+    @Test fun replacingABlockedImportReleasesTheLiveOwnerExactlyOnceBeforeIoReturns() = fixture { f ->
+        f.file.writeBytes(publicImage())
+        f.block = CountDownLatch(1)
+        var cancellations = 0
+        var completions = 0
+        val released = CountDownLatch(1)
+        val removed = CountDownLatch(1)
+        onMain {
+            f.store.import(URI, onSuperseded = { cancellations++; released.countDown() }) { completions++ }
+        }
+        try {
+            assertTrue(f.opened.await(5, TimeUnit.SECONDS))
+            onMain { f.store.remove { removed.countDown() } }
+            assertTrue(released.await(5, TimeUnit.SECONDS))
+        } finally { f.block?.countDown() }
+        assertTrue(removed.await(10, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        assertEquals(1, cancellations)
+        assertEquals(0, completions)
+        assertEquals("", f.settings.keyboardAppearance.imageRevision)
+    }
+
+    @Test fun olderPanelCanEditRadiusAfterAnotherImportPublishesItsImage() = fixture { f ->
+        f.file.writeBytes(publicImage())
+        f.block = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val published = CountDownLatch(1)
+        lateinit var radius: SeekBar
+        onMain {
+            val context = ContextThemeWrapper(instrumentation.targetContext, dev.zeroinput.ime.R.style.Theme_ZeroInput)
+            val panel = AppearanceOptionsView(context, f.settings.keyboardAppearance, { edit, commit ->
+                if (commit) f.settings.editKeyboardAppearance(edit) else f.settings.keyboardAppearance.edit()
+            }, {}, {}, {}, AppearanceSection.KEYS)
+            radius = panel.children.filterIsInstance<SeekBar>().single { it.max == 20 }
+            f.store.import(URI, onSuperseded = { released.countDown() }) { fail("Replaced import completed") }
+        }
+        try {
+            assertTrue(f.opened.await(5, TimeUnit.SECONDS))
+            onMain { f.store.import(URI) { if (it) published.countDown() } }
+            assertTrue(released.await(5, TimeUnit.SECONDS))
+        } finally { f.block?.countDown() }
+        assertTrue(published.await(10, TimeUnit.SECONDS))
+        val image = f.settings.keyboardAppearance
+        assertEquals(KeyboardBackground.IMAGE, image.background)
+        onMain {
+            val key = KeyEvent.KEYCODE_DPAD_RIGHT
+            assertTrue(radius.onKeyDown(key, KeyEvent(KeyEvent.ACTION_DOWN, key)))
+        }
+        val reopened = f.reopenSettings().keyboardAppearance
+        assertEquals(image.copy(cornerRadius = image.cornerRadius + 1), reopened)
+        val loaded = checkNotNull(load(f, reopened))
+        try { assertEquals(Color.BLUE, loaded.getPixel(2, 2)) } finally { loaded.recycle() }
     }
 
     @Test fun removingWhileImportIsBlockedCannotResurrectImageOrNotifyCancelledOwner() = fixture { f ->
@@ -280,6 +338,7 @@ class KeyboardBackgroundTest {
             override fun getSharedPreferences(name: String, mode: Int) = base.getSharedPreferences("$name-$id", mode)
         }
         val settings = SettingsRepository(context)
+        fun reopenSettings() = SettingsRepository(context)
         val resolver = ContentResolver.wrap(object : ContentProvider() {
             override fun onCreate() = true
             override fun getType(uri: Uri) = "image/png"

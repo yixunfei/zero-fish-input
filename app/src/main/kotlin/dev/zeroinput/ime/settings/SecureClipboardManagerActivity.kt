@@ -341,11 +341,12 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(item: SecureClipboardMetadata) {
-        if (busy || item !in metadata) return
+        val position = metadata.indexOf(item)
+        if (busy || position < 0) return
         val generation = checkList() ?: return
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_secure_item)
-            .setMessage(item.label)
+            .setMessage(listOf(item.rowTitle(this, position), item.rowDetails(this)).joinToString("\n"))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
                 if (checkList() == generation) authenticate { grant, _ -> deleteItem(item, grant, generation) }

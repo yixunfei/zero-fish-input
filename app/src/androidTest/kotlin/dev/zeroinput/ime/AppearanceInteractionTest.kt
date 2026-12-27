@@ -34,7 +34,7 @@ class AppearanceInteractionTest {
                         }
                         val context = ContextThemeWrapper(instrumentation.targetContext.createConfigurationContext(config), R.style.Theme_ZeroInput)
                         for (section in dev.zeroinput.ime.settings.AppearanceSection.entries) {
-                            val panel = AppearanceOptionsView(context, KeyboardAppearance(), { _, _ -> }, {}, {}, {}, section)
+                            val panel = AppearanceOptionsView(context, KeyboardAppearance(), null, {}, {}, {}, section)
                             val width = (320 * context.resources.displayMetrics.density).toInt()
                             panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
@@ -75,9 +75,10 @@ class AppearanceInteractionTest {
                 val initial = KeyboardAppearance(background = KeyboardBackground.GRADIENT, backgroundBlur = 7)
                 var current = initial
                 var writes = 0
-                val panel = AppearanceOptionsView(context, initial, { value, commit ->
-                    current = value
+                val panel = AppearanceOptionsView(context, initial, { edit, commit ->
+                    current = current.edit().sanitized()
                     if (commit) writes++
+                    current
                 }, {}, {}, {})
                 fun click(label: Int) = descendants(panel).filterIsInstance<MaterialButton>()
                     .first { it.text == context.getString(label) }.performClick()

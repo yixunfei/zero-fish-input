@@ -41,4 +41,5 @@
     <string name="public_dictionary_wiki">中文维基词库</string>
     <string name="public_dictionary_qq">QQ 输入法词库</string>
     <string name="public_dictionary_sogou">搜狗细胞词库</string>
+    <string name="public_dictionary_source_not_saved">词典已安装，但未能保存来源。再次下载时可能需要重新选择。</string>
 </resources>

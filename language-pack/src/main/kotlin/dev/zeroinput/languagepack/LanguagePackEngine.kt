@@ -246,14 +246,17 @@ private object LanguagePackDictionaryLoader {
             } else addPair(first, second, output)
             return
         }
-        val line = first
-        val words = line.split(WHITESPACE).filter(String::isNotEmpty)
-        if (words.size >= 2) {
-            addPair(words[0], words[1], output)
-            return
+        // Tabs have explicit columns. In uncolumned rows an assignment owns the entire value.
+        val separator = first.indexOfAny(charArrayOf('=', ':'))
+        if (separator > 0) {
+            val key = first.substring(0, separator).trimEnd()
+            if (key.none(Char::isWhitespace)) {
+                add(key, first.substring(separator + 1), output)
+                return
+            }
         }
-        val separator = line.indexOf('=').takeIf { it > 0 } ?: line.indexOf(':').takeIf { it > 0 }
-        if (separator != null) add(line.substring(0, separator), line.substring(separator + 1), output)
+        val words = first.split(WHITESPACE, limit = 3)
+        if (words.size >= 2) addPair(words[0], words[1], output)
     }
 
     private fun addPair(first: String, second: String, output: MutableSet<PackDictionaryEntry>) {

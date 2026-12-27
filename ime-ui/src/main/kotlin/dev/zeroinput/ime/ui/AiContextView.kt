@@ -90,7 +90,7 @@ internal class AiContextView(context: Context) : LinearLayout(context) {
                 setOnCheckedChangeListener { _, checked ->
                     onHistory(value.revision, index, checked)
                     // Accepted edits synchronously replace the rows. A rejected edit leaves this row attached.
-                    if (local && parent === this@AiContextView) isChecked = index in value.selectedHistory
+                    if (parent === this@AiContextView) isChecked = index in value.selectedHistory
                 }
             })
         }

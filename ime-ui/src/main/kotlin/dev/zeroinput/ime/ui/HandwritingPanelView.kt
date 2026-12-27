@@ -54,6 +54,7 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
     private var dispatchingButton = false
     var revision = 0L
         private set
+    val hasStrokes: Boolean get() = canvas.hasStrokes()
     private var fullScreen = false
     private lateinit var fullScreenButton: MaterialButton
     private val editControls = controls()
@@ -77,11 +78,9 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         gravity = Gravity.CENTER_VERTICAL
         addView(button(R.string.handwriting_undo) { canvas.undo() }, weighted())
         addView(button(R.string.handwriting_clear) { canvas.clear() }, weighted())
-        addView(button(R.string.handwriting_delete) {
-            if (!canvas.undo()) onEditAction(KeyboardAction.Backspace)
-        }, weighted())
-        addView(button(R.string.handwriting_space) { selectOrEdit(KeyboardAction.Space) }, weighted())
-        addView(button(R.string.handwriting_enter) { selectOrEdit(KeyboardAction.Enter) }, weighted())
+        addView(button(R.string.handwriting_delete) { edit(KeyboardAction.Backspace) }, weighted())
+        addView(button(R.string.handwriting_space) { edit(KeyboardAction.Space) }, weighted())
+        addView(button(R.string.handwriting_enter) { edit(KeyboardAction.Enter) }, weighted())
         fullScreenButton = button(R.string.handwriting_fullscreen) {
             onFullScreenChanged(!fullScreen)
         }
@@ -104,15 +103,27 @@ internal class HandwritingPanelView(context: Context) : LinearLayout(context) {
         minWidth = 0
         minimumWidth = 0
         setPadding(0, 0, 0, 0)
-        setOnClickListener {
-            // An editor callback can synchronously activate another control on this panel.
-            if (dispatchingButton) return@setOnClickListener
-            dispatchingButton = true
-            try { action() } finally { dispatchingButton = false }
-        }
+        setOnClickListener { dispatch(action) }
     }
 
-    private fun selectOrEdit(action: KeyboardAction) {
+    private inline fun dispatch(action: () -> Unit) {
+        // An editor callback can synchronously activate another control on this panel.
+        if (dispatchingButton) return
+        dispatchingButton = true
+        try { action() } finally { dispatchingButton = false }
+    }
+
+    fun dispatchEdit(action: KeyboardAction): Boolean {
+        if (action != KeyboardAction.Backspace && action != KeyboardAction.Space && action != KeyboardAction.Enter) return false
+        dispatch { edit(action) }
+        return true
+    }
+
+    private fun edit(action: KeyboardAction) {
+        if (action == KeyboardAction.Backspace) {
+            if (!canvas.undo()) onEditAction(action)
+            return
+        }
         val first = candidates.firstOrNull()
         if (first == null) {
             if (!canvas.hasStrokes()) onEditAction(action)

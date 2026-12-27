@@ -149,6 +149,24 @@ class ManagementFeedbackTest {
         assertEquals(listOf("second"), actions)
     }
 
+    @Test fun unlabeledRowsAndTheirDeleteActionsUseMatchingPageOrdinalsInBothLocales() {
+        for (language in listOf("en", "zh")) {
+            val ctx = context(language)
+            val adapter = SecureClipboardAdapter {}
+            adapter.submitList(listOf("one", "two").map { SecureClipboardMetadata(it, "", 4, 0) })
+            for (index in 0..1) {
+                val holder = adapter.onCreateViewHolder(LinearLayout(ctx), 0)
+                adapter.onBindViewHolder(holder, index)
+                val title = ctx.getString(R.string.secure_clipboard_ordinal, index + 1)
+                assertEquals(title, holder.label.text)
+                assertTrue(holder.delete.contentDescription.contains(title))
+                assertTrue(holder.delete.contentDescription.contains(holder.details.text))
+                adapter.onViewRecycled(holder)
+                assertNull(holder.delete.contentDescription)
+            }
+        }
+    }
+
     @Test fun clipboardDatesUseThePageLanguageEvenWhenTheSystemLanguageDiffers() {
         val texts = listOf("en", "zh").map { language ->
             val adapter = SecureClipboardAdapter {}

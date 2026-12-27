@@ -13,6 +13,7 @@ import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import dev.zeroinput.ai.api.AiAttachment
 import dev.zeroinput.ai.api.DeviceStage6Result
@@ -39,7 +40,7 @@ internal object DeviceStage6SensorCapture {
         var wav: ByteArray? = null
         val started = SystemClock.elapsedRealtime()
         val stopped = CountDownLatch(1)
-        val registration = cancellation.register { stopped.countDown() }
+        val registration = cancellation.registerWakeup { stopped.countDown() }
         return try {
             if (!stillValid()) return expired()
             recorder.startRecording()
@@ -78,22 +79,21 @@ internal object DeviceStage6SensorCapture {
         stillValid: () -> Boolean): DeviceStage6Result {
         val manager = context.getSystemService(CameraManager::class.java) ?: return unavailable("Camera service is unavailable")
         val cameraId = findBackCamera(manager) ?: return unavailable("No camera is available")
-        val thread = HandlerThread("zeroinput-stage6-camera").apply { start() }
-        val handler = Handler(thread.looper)
-        val reader = createReader(manager, cameraId) ?: run {
-            thread.quitSafely()
-            return unavailable("Camera output is unavailable")
-        }
-        val completed = CountDownLatch(1)
+        val resources = CameraCaptureResources(cancellation::releaseLateCamera)
         val image = TransientCaptureBuffer()
-        val failure = AtomicReference<String?>()
-        val camera = AtomicReference<CameraDevice?>()
-        val session = AtomicReference<CameraCaptureSession?>()
-        reader.setOnImageAvailableListener({ source -> readJpeg(source, image, failure, completed) }, handler)
-        val registration = cancellation.register { image.close(); completed.countDown() }
         return try {
-            if (!stillValid()) return expired()
-            openCamera(manager, cameraId, reader, handler, camera, session, failure, completed, image)
+            val thread = HandlerThread("zeroinput-stage6-camera")
+            resources.own(AutoCloseable { thread.quitSafely() })
+            thread.start()
+            val handler = Handler(thread.looper)
+            val reader = createReader(manager, cameraId) ?: return unavailable("Camera output is unavailable")
+            resources.own(reader)
+            val completed = CountDownLatch(1)
+            val failure = AtomicReference<String?>()
+            reader.setOnImageAvailableListener({ source -> readJpeg(source, image, failure, completed) }, handler)
+            resources.own(cancellation.registerWakeup { image.close(); completed.countDown() })
+            if (!stillValid() || image.isClosed) return expired()
+            openCamera(manager, cameraId, reader, handler, resources, failure, completed, image)
             val deadline = SystemClock.elapsedRealtime() + CAMERA_TIMEOUT_MS
             while (SystemClock.elapsedRealtime() < deadline && !completed.await(50, TimeUnit.MILLISECONDS)) {
                 if (!stillValid()) return expired()
@@ -113,12 +113,8 @@ internal object DeviceStage6SensorCapture {
         } catch (_: Exception) {
             failed("Camera capture failed")
         } finally {
-            registration.close()
             image.close()
-            session.getAndSet(null)?.close()
-            camera.getAndSet(null)?.close()
-            reader.close()
-            thread.quitSafely()
+            resources.close()
         }
     }
 
@@ -165,61 +161,64 @@ internal object DeviceStage6SensorCapture {
         cameraId: String,
         reader: ImageReader,
         handler: Handler,
-        camera: AtomicReference<CameraDevice?>,
-        session: AtomicReference<CameraCaptureSession?>,
+        resources: CameraCaptureResources,
         failure: AtomicReference<String?>,
         completed: CountDownLatch,
         image: TransientCaptureBuffer,
     ) {
+        // State callbacks must outlive the short-lived capture looper. Only transfer ownership
+        // here. Camera configuration, capture and JPEG handling stay on the worker.
+        val callbacks = Handler(Looper.getMainLooper())
+        fun fail() {
+            failure.set("Camera capture failed")
+            completed.countDown()
+        }
+        fun dispatch(action: () -> Unit) {
+            if (image.isClosed || !handler.post {
+                    if (!image.isClosed) runCatching(action).onFailure { fail() }
+                }) fail()
+        }
         manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+            private var received = false
+
+            private fun accept(device: CameraDevice): Boolean {
+                if (received) return false
+                received = true
+                return resources.own(device)
+            }
+
             override fun onOpened(device: CameraDevice) {
-                if (image.isClosed) {
-                    device.close()
-                    return
-                }
-                camera.set(device)
-                if (image.isClosed && camera.compareAndSet(device, null)) {
-                    device.close()
-                    return
-                }
-                runCatching {
+                if (!accept(device)) return
+                dispatch {
                     device.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(value: CameraCaptureSession) {
-                            if (image.isClosed) {
-                                value.close()
-                                completed.countDown()
-                                return
-                            }
-                            session.set(value)
-                            if (image.isClosed && session.compareAndSet(value, null)) {
-                                value.close()
-                                completed.countDown()
-                                return
-                            }
-                            runCatching {
+                            if (!resources.own(value)) return
+                            dispatch {
                                 val request = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                                     addTarget(reader.surface)
                                 }.build()
-                                value.capture(request, null, handler)
-                            }.onFailure { failure.set("Camera capture failed"); completed.countDown() }
+                                if (!image.isClosed) value.capture(request, null, handler)
+                            }
                         }
 
                         override fun onConfigureFailed(value: CameraCaptureSession) {
-                            failure.set("Camera capture failed")
-                            completed.countDown()
+                            resources.own(value)
+                            fail()
                         }
-                    }, handler)
-                }.onFailure { failure.set("Camera capture failed"); completed.countDown() }
+                    }, callbacks)
+                }
             }
 
             override fun onDisconnected(device: CameraDevice) {
-                device.close(); failure.set("Camera disconnected"); completed.countDown()
+                accept(device)
+                fail()
             }
 
             override fun onError(device: CameraDevice, error: Int) {
-                device.close(); failure.set("Camera capture failed"); completed.countDown()
+                accept(device)
+                fail()
             }
-        }, handler)
+        }, callbacks)
     }
 
     private fun wav(pcm: ByteArray, length: Int, sampleRate: Int): ByteArray {
@@ -244,6 +243,27 @@ internal object DeviceStage6SensorCapture {
     private const val MAX_IMAGE_PIXELS = 1_000_000L
     private const val MAX_CAPTURE_MS = 1_000L
     private const val CAMERA_TIMEOUT_MS = 3_000L
+}
+
+/** Transfer each handle once. Never call a platform close method under the ownership lock. */
+internal class CameraCaptureResources(private val releaseLate: (AutoCloseable) -> Unit) : AutoCloseable {
+    private var resources: ArrayDeque<AutoCloseable>? = ArrayDeque()
+
+    fun own(resource: AutoCloseable): Boolean {
+        synchronized(this) {
+            resources?.let {
+                it.addFirst(resource)
+                return true
+            }
+        }
+        releaseLate(resource)
+        return false
+    }
+
+    override fun close() {
+        val pending = synchronized(this) { resources.also { resources = null } } ?: return
+        pending.forEach { runCatching { it.close() } }
+    }
 }
 
 /** Clears both replaced and late-arriving sensor frames when capture is revoked. */

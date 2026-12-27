@@ -36,6 +36,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
     private var index = -1
     private var bindingRevision = 0L
     private var touchRevision: Long? = null
+    private var inTouchSequence = false
     private var holding = false
     private val highlightColor: Int
     private var boundCandidate: Candidate? = null
@@ -63,8 +64,11 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
 
     override fun performClick(): Boolean {
         super.performClick()
-        if (index >= 0 && (touchRevision == null || touchRevision == bindingRevision)) onSelected(index)
+        if (index >= 0 && (touchRevision == null || (inTouchSequence && touchRevision == bindingRevision))) {
+            onSelected(index)
+        }
         touchRevision = null
+        inTouchSequence = false
         return true
     }
 
@@ -73,22 +77,30 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
 
     override fun onCancelPendingInputEvents() {
         super.onCancelPendingInputEvents()
-        cancelPendingTouch()
+        resetTouchState()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        if (!hasWindowFocus) cancelPendingTouch()
+        if (!hasWindowFocus) resetTouchState()
         super.onWindowFocusChanged(hasWindowFocus)
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (visibility != VISIBLE) cancelPendingTouch()
+        if (visibility != VISIBLE) resetTouchState()
     }
 
     override fun onDetachedFromWindow() {
-        cancelPendingTouch()
+        resetTouchState()
         super.onDetachedFromWindow()
+    }
+
+    private fun resetTouchState() {
+        cancelPendingTouch()
+        // Lifecycle-driven interruption means no further UP/CANCEL will arrive;
+        // non-touch activation (TalkBack, keyboard) must not inherit stale touch state.
+        touchRevision = null
+        inTouchSequence = false
     }
 
     fun cancelPendingTouch() {
@@ -162,6 +174,7 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touchRevision = bindingRevision
+                inTouchSequence = true
                 if (onHold != null) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 holding = true
                 isPressed = true
@@ -176,12 +189,14 @@ internal class CandidateItemView(context: Context) : AppCompatTextView(context) 
                 isPressed = false
                 if (click) performClick()
                 touchRevision = null
+                inTouchSequence = false
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(longPress)
                 holding = false
                 isPressed = false
                 touchRevision = null
+                inTouchSequence = false
             }
         }
         return true

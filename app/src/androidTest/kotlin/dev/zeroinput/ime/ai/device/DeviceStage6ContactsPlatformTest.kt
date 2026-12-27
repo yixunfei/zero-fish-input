@@ -96,5 +96,5 @@ class DeviceStage6ContactsPlatformTest {
         AndroidDeviceStage6Platform(context).execute(DeviceStage6OperationRequest(
             "contacts-test", 1, context.packageName, DeviceStage6Capability.CONTACTS, operation,
             DeviceStage6Target(DeviceStage6Capability.CONTACTS, name), fields,
-        ), 0, { true }, DeviceStage6Cancellation())
+        ), 0, { true }, DeviceStage6Cancellation { it.run() })
 }

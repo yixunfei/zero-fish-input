@@ -7,13 +7,21 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal enum class AiToolRunState { IDLE, THINKING, APPROVAL, EXECUTING, COMPLETED, FAILED, STOPPED }
 internal enum class AiTaskInterruption {
-    STOPPED, UNCERTAIN;
+    STOPPED, UNCERTAIN, REMOTE_UNCERTAIN;
 
-    fun event() = AiToolRunEvent(AiToolRunState.STOPPED,
-        failure = AiToolRunFailure.UNCERTAIN.takeIf { this == UNCERTAIN })
+    fun event() = AiToolRunEvent(AiToolRunState.STOPPED, failure = when (this) {
+        STOPPED -> null
+        UNCERTAIN -> AiToolRunFailure.UNCERTAIN
+        REMOTE_UNCERTAIN -> AiToolRunFailure.REMOTE_UNCERTAIN
+    })
 }
 
-internal enum class AiToolRunFailure { UNAVAILABLE, INVALID_CALL, LIMIT, MODEL, EXECUTION, UNCERTAIN }
+/** True only once the reviewed target operation can have reached its destination. */
+internal interface AiDispatchHandle : AiRequestHandle {
+    val dispatched: Boolean
+}
+
+internal enum class AiToolRunFailure { UNAVAILABLE, INVALID_CALL, LIMIT, MODEL, EXECUTION, UNCERTAIN, REMOTE_UNCERTAIN, CATALOG_CHANGED }
 internal class AiToolRunEvent(val state: AiToolRunState, val message: String = "",
     val approval: String? = null, val call: AiToolCall? = null, val tool: AiToolDefinition? = null,
     val result: AiToolResult? = null, val failure: AiToolRunFailure? = null, val networkFailure: AiNetworkFailure? = null) {
@@ -27,15 +35,17 @@ internal class AiToolRun(
     private val post: (() -> Unit) -> Boolean,
     private val schedule: (Long, () -> Unit) -> AutoCloseable,
     private val changed: (AiToolRunEvent) -> Unit,
+    private val terminalRejected: () -> Unit = {},
 ) : AutoCloseable {
     private val lock = Any()
     private val generation = AtomicLong()
     private var active: Task? = null
     private var closed = false
-    val running get() = synchronized(lock) { active != null }
+    private var terminalPending = false
+    val running get() = synchronized(lock) { active != null || terminalPending }
 
     fun start(request: AiToolRequest, executors: Map<String, AiToolExecutor>): Boolean = synchronized(lock) {
-        if (closed || active != null || !allowed() || request.turns.isNotEmpty() ||
+        if (closed || active != null || terminalPending || !allowed() || request.turns.isNotEmpty() ||
             request.tools.any { it.name !in executors }) return false
         val schemas = runCatching { request.tools.associate { it.name to AiToolJson.schema(it.schema) } }.getOrNull() ?: return false
         val task = Task(generation.incrementAndGet(), request, executors.toMap(), schemas)
@@ -58,11 +68,27 @@ internal class AiToolRun(
     }
     fun interruption(): AiTaskInterruption? = synchronized(lock) { active?.interruption() }
 
-    fun stop(report: Boolean = true): Unit = synchronized(lock) {
-        active?.let { it.end(it.interruption().event(), report) } ?: generation.incrementAndGet()
-        Unit
+    fun stop(report: Boolean = true): AiTaskInterruption? = stopTask(report, closing = false)
+    override fun close() { stopTask(report = false, closing = true) }
+
+    private fun stopTask(report: Boolean, closing: Boolean): AiTaskInterruption? {
+        val outcome: AiTaskInterruption
+        val detached = synchronized(lock) {
+            if (closing) closed = true
+            val task = active ?: run {
+                // Ordinary stop must not revoke a completed turn awaiting its owner callback.
+                if (!report) {
+                    terminalPending = false
+                    generation.incrementAndGet()
+                }
+                return null
+            }
+            outcome = task.interruption()
+            task.detach(outcome.event(), report)
+        }
+        runCatching { detached?.cancel() }
+        return outcome
     }
-    override fun close() = synchronized(lock) { stop(); closed = true; generation.incrementAndGet(); Unit }
 
     private inner class Task(val token: Long, private var request: AiToolRequest?,
         private var executors: Map<String, AiToolExecutor>, private var schemas: Map<String, org.json.JSONObject>) {
@@ -78,9 +104,15 @@ internal class AiToolRun(
         private var serial = 0L
         private var handle: AiRequestHandle? = null
 
-        fun interruption(): AiTaskInterruption =
-            if (state == AiToolRunState.EXECUTING && pendingTool?.effect?.let { it != AiToolEffect.READ } == true)
-                AiTaskInterruption.UNCERTAIN else AiTaskInterruption.STOPPED
+        fun interruption(): AiTaskInterruption {
+            if (state != AiToolRunState.EXECUTING || (handle as? AiDispatchHandle)?.dispatched == false)
+                return AiTaskInterruption.STOPPED
+            return when (pendingTool?.effect) {
+                AiToolEffect.WRITE -> AiTaskInterruption.UNCERTAIN
+                AiToolEffect.REMOTE -> AiTaskInterruption.REMOTE_UNCERTAIN
+                else -> AiTaskInterruption.STOPPED
+            }
+        }
 
         fun current() = active === this && generation.get() == token && !closed && allowed()
         private fun emit(event: AiToolRunEvent): Boolean {
@@ -125,9 +157,11 @@ internal class AiToolRun(
         private fun response(response: AiToolResponse) {
             val call = response.call ?: return end(AiToolRunEvent(AiToolRunState.COMPLETED, response.message))
             val tool = request?.tools?.singleOrNull { it.name == call.name }
-            if (tool == null || !used.add(call.id) || used.size > 40 ||
-                runCatching { AiToolJson.arguments(schemas.getValue(call.name), call.arguments) }.isFailure)
-                return fail(AiToolRunFailure.INVALID_CALL)
+            if (tool == null || !used.add(call.id) || used.size > 40) return fail(AiToolRunFailure.INVALID_CALL)
+            try {
+                val args = AiToolJson.arguments(schemas.getValue(call.name), call.arguments)
+                if (tool.origin == AiToolOrigin.FILE && call.name == AiFileTools.SAVE) AiFileTools.output(args)
+            } catch (_: Exception) { return fail(AiToolRunFailure.INVALID_CALL) }
             pending = call; pendingTool = tool; continuation = response.continuation
             approval = UUID.randomUUID().toString()
             emit(AiToolRunEvent(AiToolRunState.APPROVAL, response.message, approval, call, tool))
@@ -147,7 +181,10 @@ internal class AiToolRun(
             try {
                 val launched = executor.execute(call, executionCurrent(ticket), executionCallback(ticket))
                 if (current() && serial == ticket && state == AiToolRunState.EXECUTING) handle = launched else launched.cancel()
-            } catch (_: Exception) { fail(if (pendingTool?.effect == AiToolEffect.READ) AiToolRunFailure.EXECUTION else AiToolRunFailure.UNCERTAIN) }
+            } catch (_: Exception) {
+                // Executors report dispatched failures via their completion callback.
+                if (current() && serial == ticket) fail(AiToolRunFailure.EXECUTION)
+            }
             return true
         }
 
@@ -171,7 +208,9 @@ internal class AiToolRun(
         private fun finished(result: AiToolResult) {
             val call = pending ?: return fail(AiToolRunFailure.INVALID_CALL)
             if (result.callId != call.id) return fail(AiToolRunFailure.INVALID_CALL)
-            if (result.status == AiToolResultStatus.UNKNOWN) return fail(AiToolRunFailure.UNCERTAIN)
+            if (result.status == AiToolResultStatus.CATALOG_CHANGED) return fail(AiToolRunFailure.CATALOG_CHANGED)
+            if (result.status == AiToolResultStatus.UNKNOWN) return fail(
+                if (pendingTool?.effect == AiToolEffect.REMOTE) AiToolRunFailure.REMOTE_UNCERTAIN else AiToolRunFailure.UNCERTAIN)
             if (pendingTool?.effect != AiToolEffect.READ && result.status == AiToolResultStatus.FAILED) return fail(AiToolRunFailure.EXECUTION)
             turns = turns + AiToolTurn(call, result, continuation)
             if (!emit(AiToolRunEvent(AiToolRunState.EXECUTING, call = call, tool = pendingTool, result = result))) return
@@ -184,9 +223,16 @@ internal class AiToolRun(
             } }
             if (!accepted) fail(AiToolRunFailure.UNAVAILABLE)
         }
-        fun fail(reason: AiToolRunFailure) = end(AiToolRunEvent(AiToolRunState.FAILED, failure = reason))
-        fun end(event: AiToolRunEvent, report: Boolean = true) {
-            if (active !== this) return
+        fun fail(reason: AiToolRunFailure) {
+            val failure = if (handle is AiDispatchHandle) interruption().event().failure ?: reason else reason
+            end(AiToolRunEvent(AiToolRunState.FAILED, failure = failure))
+        }
+        private fun end(event: AiToolRunEvent) {
+            val old = detach(event, report = true)
+            runCatching { old?.cancel() }
+        }
+        fun detach(event: AiToolRunEvent, report: Boolean): AiRequestHandle? {
+            if (active !== this) return null
             active = null; serial++; state = event.state
             runCatching { deadline?.close() }; deadline = null
             val oldHandle = handle; handle = null
@@ -194,10 +240,22 @@ internal class AiToolRun(
             pending = null; pendingTool = null; continuation = emptyList(); approval = null; used.clear()
             // Invalidate executors via active/serial before cancellation can deliver a callback.
             val endedGeneration = generation.incrementAndGet()
-            runCatching { oldHandle?.cancel() }
             if (report) {
-                post { synchronized(lock) { if (generation.get() == endedGeneration && !closed) changed(event) } }
+                terminalPending = true
+                val accepted = post {
+                    synchronized(lock) {
+                        if (terminalPending && generation.get() == endedGeneration && !closed) {
+                            terminalPending = false
+                            changed(event)
+                        }
+                    }
+                }
+                if (!accepted && generation.get() == endedGeneration && terminalPending) {
+                    terminalPending = false
+                    terminalRejected()
+                }
             }
+            return oldHandle
         }
     }
 }

@@ -90,7 +90,8 @@ class AiToolTaskActivity : AppCompatActivity() {
         }
         intent = Intent(); window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         panel = AiToolTaskView(this)
-        picker = AiTaskDocumentPicker(this, graph.aiDocumentExecutor, graph.aiDataGeneration, main, ::visible) { revoke(); panel.error() }
+        picker = AiTaskDocumentPicker(this, graph.aiDocumentExecutor, graph.aiCancellationExecutor,
+            graph.aiDataGeneration, main, ::visible) { revoke(); panel.error() }
         setContentView(panel)
         ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -163,9 +164,9 @@ class AiToolTaskActivity : AppCompatActivity() {
         val request = runCatching { AiToolRequest(text, tools, workspace) }.getOrNull()
         if (request == null) { panel.error(); return }
         if (remote != null && !graph.aiConnectionGeneration.isCurrent(connectionRevision)) { panel.error(); return }
-        val reader = AiFileToolExecutor(applicationContext.contentResolver, files, graph.aiDocumentExecutor)
+        val reader = AiFileToolExecutor(applicationContext.contentResolver, files, graph.aiDocumentExecutor, graph.aiCancellationExecutor)
         val weakPicker = WeakReference(picker)
-        val writer = AiSaveAsToolExecutor(applicationContext.contentResolver, graph.aiDocumentExecutor,
+        val writer = AiSaveAsToolExecutor(applicationContext.contentResolver, graph.aiDocumentExecutor, graph.aiCancellationExecutor,
             { output, completed -> requireNotNull(weakPicker.get()).destination(output, completed) }, files.values.toSet())
         val executors = tools.associate { it.name to when (it.origin) {
             AiToolOrigin.FILE -> if (it.name == AiFileTools.SAVE) writer else reader

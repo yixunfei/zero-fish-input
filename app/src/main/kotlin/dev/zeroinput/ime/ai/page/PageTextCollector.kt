@@ -47,7 +47,8 @@ internal object PageTextCollector {
                     for (index in (0 until permitted).reversed()) {
                         check(current()) { "Page request expired" }
                         allocated++ // Missing or stale nodes still consume an IPC/visit attempt.
-                        node.child(index)?.let { pending.addLast(it to depth + 1) }
+                        val child = node.child(index)
+                        if (child == null) incomplete = true else pending.addLast(child to depth + 1)
                     }
                 }
             }

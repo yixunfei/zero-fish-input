@@ -7,6 +7,8 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal class AiMcpCatalogChanged : IllegalStateException()
+
 internal class AiMcpEntry(val definition: AiToolDefinition, val method: String, val target: String, val fingerprint: String) {
     override fun toString() = "AiMcpEntry(redacted)"
 }
@@ -39,7 +41,11 @@ internal class AiMcpClient(private val connection: AiConnection, private val tra
     fun invoke(entry: AiMcpEntry, reviewed: AiMcpCatalog, arguments: JSONObject, cancel: AiRemoteCancellation): String {
         check(initialized && !closed.get())
         // Server-side list changes cannot silently substitute a newly defined operation after approval.
-        require(catalog(cancel).fingerprint == reviewed.fingerprint)
+        val review = AiRemoteCancellation(cancel::live)
+        cancel.bind(review::cancel)
+        try {
+            if (catalog(review).fingerprint != reviewed.fingerprint) throw AiMcpCatalogChanged()
+        } finally { cancel.unbind() }
         check(!closed.get()); cancel.check()
         val params = when (entry.method) {
             "tools/call", "prompts/get" -> JSONObject().put("name", entry.target).put("arguments", arguments)
@@ -107,8 +113,8 @@ internal class AiMcpClient(private val connection: AiConnection, private val tra
         }
         val key = hash("${connection.id}/$kind/$target").take(32)
         val method = when (kind) { "tools" -> "tools/call"; "resources" -> "resources/read"; else -> "prompts/get" }
-        val definition = AiToolDefinition("mcp/$key", "mcp_$key", "${connection.name}: $label".take(160),
-            "Source: ${AiRemotePolicy.endpoint(connection.endpoint).host}\nOperation: $method\nTarget: $target\n$description".take(1_024),
+        val definition = AiToolDefinition("mcp/$key", "mcp_$key", "${connection.name}: $label".takeWholeCodePoints(160),
+            "Source: ${AiRemotePolicy.endpoint(connection.endpoint).host}\nOperation: $method\nTarget: $target\n$description".takeWholeCodePoints(1_024),
             schema.toString(), AiToolOrigin.MCP, AiToolEffect.REMOTE)
         return AiMcpEntry(definition, method, target, hash(canonical(raw)))
     }

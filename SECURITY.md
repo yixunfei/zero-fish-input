@@ -435,6 +435,38 @@ AI 面板快捷切换仅能选择当前 Provider 已保存的模型，并清空�
 会话重命名沿用加密格式；上下文逐条选择独立于历史存储，超限不静默截断，过期操作不能恢复已删除数据。
 
 
+## 2026-12-26 audit follow-up
+
+A pending chat save delays user navigation only. Locking the screen, revoking
+access or clearing data still cancels delivery. Device tasks check model media
+support before capture, bind the selected file type and retain per-operation
+approval. Optional Responses fields still undergo local validation. Physical
+scroll directions require an exact platform action. Existing-record writes
+need the permissions for both lookup and mutation. Camera cleanup covers
+setup failures and late handles. None of these changes adds a permission,
+network destination or persistent field.
+
+Clipboard overlay approval is tied to one foreground dialog and preference
+revision. It cannot reinstate an earlier cleanup policy. Vault confirmation
+uses list metadata only and retains the existing authentication requirements.
+Saved chat updates compare the original snapshot, and deleting one chat
+revokes that selection across the keyboard and assistant. The import inbox
+schedules cleanup and checks its deadline again at claim time.
+History rename and deletion also check a per-record revision under lock.
+The revision contains no message text and is never persisted.
+
+Device approval displays the bounded values used for calendar writes.
+Invalid response types and unavailable approval descriptions fail closed.
+Selecting a replacement retires the previous attachment. An interrupted check
+or an invalid target requires another choice or an explicit skip. Stopping
+a read revokes delivery immediately. Provider cancellation runs in the background.
+Document tools reject unsupported names and malformed text before approval.
+Only verified search result URL fields can produce source buttons. Remote
+catalog review and tool dispatch have separate outcomes. If a dispatched
+operation is interrupted, check the target before considering another attempt.
+The [threat model](docs/threat-model.md#review-follow-up-2026-12-26) describes
+the remaining timing and provider limitations.
+
 ## 2026-12-20 audit follow-up
 
 Deleting an entry or clearing the secure clipboard locks the old management

@@ -122,7 +122,9 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
             output += CatalogItem(path.substringAfterLast('/').removeSuffix(".dict.yaml"), path.substringAfterLast('/'),
                 validatedAddress("https://raw.githubusercontent.com/$repo/$commit/$path"), version = commit)
         }
-        return output
+        // Installed edits are keyed by source and short name. Never pick a winner by traversal order.
+        val counts = output.groupingBy(CatalogItem::id).eachCount()
+        return output.filter { counts[it.id] == 1 }
     }
 
     private fun zhwiki(): List<CatalogItem> {

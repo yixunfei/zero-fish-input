@@ -57,7 +57,8 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
     }) { uri ->
         if (uri != null) {
             setBusy(true)
-            operation = graph.keyboardBackgrounds.import(uri) { success ->
+            operation = graph.keyboardBackgrounds.import(uri, ::operationReplaced) { success ->
+                operation = null
                 setBusy(false)
                 if (!success) message(UiR.string.appearance_image_failed)
                 refreshOptions()
@@ -85,7 +86,11 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
         outState.putInt("appearance.scroll", options.scrollY)
         super.onSaveInstanceState(outState)
     }
-    override fun onStart() { super.onStart(); visible = true; if (::preview.isInitialized) updatePreview() }
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        if (operation == null && selected != settings.keyboardAppearance) refreshOptions() else updatePreview()
+    }
     override fun onStop() {
         dialog?.dismiss()
         dialog = null
@@ -171,15 +176,16 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
         updatePreview()
     }
 
-    private fun select(appearance: KeyboardAppearance, commit: Boolean) {
+    private fun select(edit: KeyboardAppearance.() -> KeyboardAppearance, commit: Boolean): KeyboardAppearance {
+        val appearance = if (commit) settings.editKeyboardAppearance(edit) else selected.edit().sanitized()
         val deferBlur = !commit && selected.backgroundBlur != appearance.backgroundBlur
         if (selected.expandedCandidates != appearance.expandedCandidates) {
             previewExpanded = true
             candidatePreviewSwitch?.isChecked = true
         }
         selected = appearance
-        if (commit) settings.keyboardAppearance = appearance
         if (!deferBlur) updatePreview()
+        return appearance
     }
 
     private fun updatePreview() {
@@ -227,7 +233,8 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
                 if (all) settings.keyboardAppearance = KeyboardAppearance()
                 binding.close()
                 setBusy(true)
-                operation = graph.keyboardBackgrounds.remove { success ->
+                operation = graph.keyboardBackgrounds.remove(::operationReplaced) { success ->
+                    operation = null
                     setBusy(false)
                     if (!success) message(UiR.string.appearance_delete_failed)
                     refreshOptions()
@@ -239,6 +246,12 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
         dialog?.dismiss()
         dialog = value
         value.show()
+    }
+
+    private fun operationReplaced() {
+        operation = null
+        setBusy(false)
+        if (visible) refreshOptions()
     }
 
     private fun setBusy(busy: Boolean) {

@@ -133,8 +133,9 @@ internal class StegoOptionsDialog(
         present(MaterialAlertDialogBuilder(owner.context).setMessage(message).setPositiveButton(android.R.string.ok, null).create())
     }
 
-    fun choose(title: Int, labels: List<String>, help: Int? = null, action: (Int) -> Unit) {
-        if (labels.isEmpty()) return
+    fun choose(title: Int, labels: List<String>, help: Int? = null,
+               onAbandoned: () -> Unit = {}, action: (Int) -> Unit) {
+        if (labels.isEmpty()) return onAbandoned()
         val revision = interaction()
         lateinit var value: AlertDialog
         value = MaterialAlertDialogBuilder(owner.context).setTitle(title).setItems(labels.toTypedArray()) { _, index ->
@@ -147,14 +148,20 @@ internal class StegoOptionsDialog(
                 if (isCurrent() && dialog === value && interaction() == revision) message(help)
             }
         }.create()
-        present(value)
+        present(value, onAbandoned)
     }
 
-    private fun present(value: AlertDialog) {
+    private fun present(value: AlertDialog, onAbandoned: () -> Unit = {}) {
         close()
-        if (!isCurrent()) return
+        if (!isCurrent()) return onAbandoned()
         dialog = value
-        value.setOnDismissListener { if (dialog === value) dialog = null }
+        // Selection and owner teardown detach the dialog before dismissing it.
+        value.setOnDismissListener {
+            if (dialog === value) {
+                dialog = null
+                onAbandoned()
+            }
+        }
         value.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (attachToIme) value.window?.apply {
             setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
@@ -171,7 +178,10 @@ internal class StegoOptionsDialog(
             value.show()
         } catch (_: WindowManager.BadTokenException) {
             // The system can detach an input window between validation and presentation.
-            if (dialog === value) dialog = null
+            if (dialog === value) {
+                dialog = null
+                onAbandoned()
+            }
         }
     }
 
@@ -181,5 +191,9 @@ internal class StegoOptionsDialog(
         return true
     }
 
-    override fun close() { dialog?.dismiss(); dialog = null }
+    override fun close() {
+        val previous = dialog
+        dialog = null
+        previous?.dismiss()
+    }
 }

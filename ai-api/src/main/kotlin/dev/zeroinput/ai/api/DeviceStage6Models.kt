@@ -33,14 +33,18 @@ data class DeviceStage6Target(
     val packageName: String? = null,
 ) {
     init {
-        require(id.length in 1..DeviceAgentLimits.MAX_STAGE6_TARGET_CHARS &&
-            id.none { it.isISOControl() }) { "Invalid stage 6 target" }
+        require(validId(id)) { "Invalid stage 6 target" }
         packageName?.let {
             require(it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.]{0,254}"))) { "Invalid stage 6 package" }
         }
     }
 
     override fun toString(): String = "DeviceStage6Target(capability=$capability,redacted)"
+
+    companion object {
+        fun validId(id: String): Boolean =
+            id.length in 1..DeviceAgentLimits.MAX_STAGE6_TARGET_CHARS && id.none(Char::isISOControl)
+    }
 }
 
 /** A grant is deliberately scoped to one task and one set of explicit targets. */
@@ -121,6 +125,7 @@ data class DeviceStage6Result(
         require(summary.isNotBlank() && summary.length <= DeviceAgentLimits.MAX_TOOL_RESULT_CHARS) {
             "Invalid stage 6 result"
         }
+        require(summary.codePoints().noneMatch { it in 0xD800..0xDFFF }) { "Invalid stage 6 text" }
         require(summary.none { it.isISOControl() && it !in "\n\r\t" }) { "Invalid stage 6 result" }
     }
 

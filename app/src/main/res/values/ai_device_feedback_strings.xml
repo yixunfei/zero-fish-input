@@ -1,0 +1,17 @@
+<resources>
+    <string name="ai_device_agent_attachment_checking">正在检查所选附件…</string>
+    <string name="ai_device_agent_attachment_interrupted">附件检查已中断。请重新选择，或点“不使用附件”继续。</string>
+    <string name="ai_device_agent_attachment_target_invalid">附件地址过长或无效。请选择其他附件，或点“不使用附件”继续。</string>
+    <string name="ai_device_agent_stage6_field_new_title">新标题</string>
+    <string name="ai_device_agent_attachment_disabled">请先在设备代理设置中启用对应的文件或媒体功能，再选择附件。</string>
+    <string name="ai_device_agent_media_disabled">请先在设备代理设置中单独同意并启用媒体能力。</string>
+    <string name="ai_device_agent_attachment_skip">不使用附件</string>
+    <string name="ai_device_agent_stage6_call">拨打电话</string>
+    <string name="ai_device_missing_read">需要读取权限</string>
+    <string name="ai_device_missing_write">需要写入权限</string>
+    <string name="ai_device_missing_both">需要读取和写入权限</string>
+    <string name="ai_device_media_unavailable">当前模型或协议不支持此类附件。请选择其他文件或切换模型。</string>
+    <string name="ai_device_no_images">当前模型不支持图片，无法使用截图或相机。</string>
+    <string name="ai_device_no_audio">当前模型或协议不支持音频，无法使用麦克风。</string>
+    <string name="ai_device_model_unsupported">当前模型或协议不支持</string>
+</resources>

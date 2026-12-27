@@ -8,6 +8,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalLearningControllerTest {
+    @Test fun dictionaryRevisionRevokesNativeSelectionBeforeTheRefreshCallback() {
+        for (alreadyEdited in listOf(false, true)) for (command in listOf(
+            InputCommand.SelectCandidate(0), InputCommand.Space, InputCommand.Text(","), InputCommand.Text(";"),
+            InputCommand.LiteralText("。"), InputCommand.PairedText("（", "）"),
+        )) {
+            val data = Store()
+            val pages = object : PagedPersonalizationStore, PersonalizationStore by data {
+                var current = 1L
+                override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                    PersonalSuggestionPage(revision = current, dictionaryEditsApplied = alreadyEdited || current > 1,
+                        suppressedDictionaryTexts = if (current > 1) setOf("产生") else emptySet())
+                override fun canSelectSuggestion(revision: Long) = revision == current
+            }
+            val attempts = mutableListOf<String>()
+            controller(pages, optIn = true, attempts = attempts).use { input ->
+                input.handle(InputCommand.Text("cs"))
+                assertEquals("产生", input.state.snapshot.candidates.first().text)
+                pages.current++
+                input.handle(command)
+                assertTrue(attempts.isEmpty())
+                assertEquals(0, data.writes)
+                assertEquals("cs", input.state.snapshot.rawInput)
+                assertEquals("测试", input.state.snapshot.candidates.single().text)
+                input.handle(InputCommand.SelectCandidate(0))
+                assertEquals(listOf("测试"), attempts)
+            }
+        }
+    }
+
     @Test fun revokedPersonalRowsCannotCommitOrLearnBeforeTheRefreshCallback() {
         for (command in listOf(InputCommand.SelectCandidate(0), InputCommand.Space, InputCommand.Text(","),
             InputCommand.LiteralText("。"), InputCommand.PairedText("（", "）"))) {

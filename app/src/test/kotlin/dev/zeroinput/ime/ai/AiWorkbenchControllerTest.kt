@@ -17,6 +17,304 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiWorkbenchControllerTest {
+    @Test fun staleListMutationCannotDeleteAnAppendOrOverwriteAnotherRename() {
+        for (select in listOf(true, false)) for (remove in listOf(true, false)) {
+            val f = Fixture()
+            val second = Fixture(standalone = true, repository = f.repository)
+            val original = AiConversation(title = "old")
+            f.repository.upsert(original)
+            if (select) {
+                f.controller.selectConversation(original.id)
+                f.flush()
+            }
+            f.controller.refreshConversations()
+            f.flush()
+            val seen = f.summaries.single()
+            if (remove) f.controller.deleteConversation(seen) else f.controller.renameConversation(seen, "late")
+            if (remove) {
+                second.controller.selectConversation(original.id)
+                second.flush()
+                second.controller.submit(AiAction.ASK, "append", null)
+                second.provider.emit(AiStreamEvent.Completed("answer"))
+            } else second.controller.renameConversation(seen, "changed")
+            second.flush()
+            val committed = f.repository.list().single()
+            assertNotEquals(original, committed)
+            f.flush()
+            assertEquals(listOf(committed), f.repository.list())
+            assertEquals(1, f.listConflicts)
+            assertEquals(f.repository.listSummaries(), f.summaries)
+        }
+    }
+
+    @Test fun aSuccessfulRenameSurvivesSubmissionBeforeOrAfterItsUiCallback() {
+        for (phase in 0..2) {
+            val f = Fixture()
+            val original = AiConversation(title = "old")
+            f.repository.upsert(original)
+            f.controller.selectConversation(original.id)
+            f.flush()
+            f.controller.renameConversation(f.target(), "renamed")
+            if (phase >= 1) f.worker.drain()
+            if (phase == 2) f.ui.drain()
+            f.controller.submit(AiAction.ASK, "prompt", null)
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.flush()
+            val stored = f.repository.list().single()
+            assertEquals("renamed", stored.title)
+            assertEquals(2, stored.messages.size)
+            assertEquals(0, f.conflicts + f.listConflicts)
+        }
+    }
+
+    @Test fun selectingHistoryWaitsForPersistenceAtBothEntryPoints() {
+        for (standalone in listOf(true, false)) {
+            val f = Fixture(standalone = standalone)
+            val old = AiConversation(title = "fixture")
+            assertTrue(f.repository.upsert(old))
+            f.controller.refreshConversations()
+            f.flush()
+            f.controller.submit(AiAction.ASK, "prompt", null)
+            f.provider.emit(AiStreamEvent.Completed("reply"))
+            f.ui.drain()
+            assertTrue(f.saves.last() == AiConversationSaveState.SAVING)
+            assertTrue(f.controller.contextState.messages.size == 2)
+            var resets = 0
+            f.controller.selectConversation(f.summaries.single().id) { resets++ }
+            assertEquals(0, resets)
+            f.flush()
+            assertEquals(1, resets)
+            assertEquals(2, f.repository.list().single { it.id != old.id }.messages.size)
+            assertTrue(f.repository.list().size == 2 && f.controller.contextState.messages.isEmpty())
+            assertTrue(f.settled == listOf(true) && f.storageFailures == 0 && f.saves.last() == AiConversationSaveState.IDLE)
+        }
+    }
+
+    @Test fun deletingAnUnrelatedChatWaitsForTheSaveAndChecksItsOriginalRevision() {
+        val f = Fixture()
+        assertTrue(f.repository.upsert(AiConversation(title = "previous")))
+        val row = f.target()
+        f.controller.submit(AiAction.ASK, "prompt", null)
+        f.provider.emit(AiStreamEvent.Completed("reply"))
+        f.ui.drain()
+        var resets = 0
+        f.controller.deleteConversation(row) { resets++ }
+        assertEquals(0, resets)
+        f.flush()
+        assertEquals(1, resets)
+        assertEquals(2, f.repository.list().single().messages.size)
+        assertEquals(2, f.controller.contextState.messages.size)
+    }
+
+    @Test fun historyCannotDiscardAnUnsavedAnswerOrDefeatRevocation() {
+        for (delete in listOf(true, false)) for (revoke in listOf(true, false)) {
+            val f = Fixture()
+            assertTrue(f.repository.upsert(AiConversation(title = "previous")))
+            val row = f.target()
+            f.store.failWrite = true
+            f.controller.submit(AiAction.ASK, "prompt", null)
+            f.provider.emit(AiStreamEvent.Completed("reply"))
+            f.ui.drain()
+            fun act() {
+                if (delete) f.controller.deleteConversation(row) else f.controller.selectConversation(row.id)
+            }
+            act()
+            if (revoke) f.controller.invalidate()
+            f.flush()
+            assertEquals(1, f.repository.list().size)
+            if (revoke) {
+                assertTrue(f.settled.isEmpty())
+                assertTrue(f.controller.contextState.messages.isEmpty())
+            } else {
+                act()
+                f.flush()
+                assertEquals(AiConversationSaveState.UNSAVED, f.saves.last())
+                assertEquals(2, f.controller.contextState.messages.size)
+                assertEquals(1, f.storageFailures)
+            }
+        }
+    }
+
+    @Test fun newChatWaitsForACompletedTurnAndRequiresExplicitDiscardIfItsSaveFails() {
+        for (failure in listOf(false, true)) {
+            val f = Fixture()
+            f.store.failWrite = failure
+            f.controller.submit(AiAction.ASK, "question", null)
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.ui.drain()
+            var started = 0
+            assertEquals(AiConversationSaveState.SAVING, f.saves.last())
+            f.controller.newConversation { started++ }
+            assertEquals(AiConversationSaveState.WAITING, f.saves.last())
+            assertEquals(0, started)
+            assertEquals(2, f.controller.contextState.messages.size)
+            f.flush()
+            assertEquals(listOf(!failure), f.settled)
+            if (failure) {
+                assertEquals(AiConversationSaveState.UNSAVED, f.saves.last())
+                assertEquals(0, started)
+                assertEquals(2, f.controller.contextState.messages.size)
+                assertEquals(1, f.storageFailures)
+                assertEquals("answer", f.controller.consumeResult { true })
+                f.controller.newConversation { started++ }
+            } else assertEquals(2, f.repository.list().single().messages.size)
+            assertEquals(1, started)
+            assertTrue(f.controller.contextState.messages.isEmpty())
+            assertEquals(AiConversationSaveState.IDLE, f.saves.last())
+        }
+    }
+
+    @Test fun revocationDuringDeferredNewChatCancelsTheSaveAndTheUiTransition() {
+        val f = Fixture()
+        f.controller.submit(AiAction.ASK, "fixture", null)
+        f.provider.emit(AiStreamEvent.Completed("answer"))
+        f.ui.drain()
+        f.controller.newConversation { fail("revoked") }
+        f.controller.invalidate()
+        f.flush()
+        assertTrue(f.repository.list().isEmpty())
+        assertEquals(AiConversationSaveState.IDLE, f.saves.last())
+    }
+
+    @Test fun newChatDoesNotLeaveTheHistoryLoadingBeforeOrAfterTheRead() {
+        for (read in listOf(false, true)) {
+            val f = Fixture()
+            f.repository.upsert(AiConversation(title = "fixture"))
+            f.controller.refreshConversations()
+            if (read) f.worker.drain()
+            f.controller.newConversation()
+            f.flush()
+            assertEquals("fixture", f.summaries.single().title)
+            assertFalse(f.historyLoading.last())
+        }
+    }
+
+    @Test fun revokedContextDropsPendingRowsAndEndsTheHistoryLoadingState() {
+        for (read in listOf(false, true)) {
+            val f = Fixture()
+            f.repository.upsert(AiConversation(title = "fixture"))
+            f.controller.refreshConversations()
+            if (read) f.worker.drain()
+            f.contextCurrent = false
+            f.flush()
+            assertTrue(f.summaries.isEmpty())
+            assertFalse(f.historyLoading.last())
+            assertTrue(f.historyFailed.last())
+        }
+    }
+
+    @Test fun reopeningWorkbenchResetsRemoteReasoningToTheDefault() {
+        val f = Fixture(save = false)
+        f.controller.setReasoningMode(AiReasoningMode.DEEP)
+        f.controller.submit(AiAction.ASK, "first", null)
+        assertEquals(AiReasoningMode.DEEP, f.provider.requests.single().reasoningMode)
+        f.controller.invalidate()
+        f.controller.restoreModelMode()
+        f.controller.submit(AiAction.ASK, "second", null)
+        assertEquals(AiReasoningMode.DEFAULT, f.provider.requests.last().reasoningMode)
+    }
+
+    @Test fun deletionFromAnotherEntryRevokesLoadedAndPendingTurnsBeforeLateDelivery() {
+        for (phase in 0..2) {
+            val keyboard = Fixture()
+            val assistant = Fixture(standalone = true, repository = keyboard.repository)
+            val saved = AiConversation(title = "fixture", messages = listOf(AiMessage(AiRole.USER, "fixture")))
+            keyboard.repository.upsert(saved)
+            assistant.controller.selectConversation(saved.id)
+            assistant.worker.drain()
+            if (phase > 0) {
+                assistant.ui.drain()
+                assistant.controller.submit(AiAction.ASK, "new question", null)
+                assistant.provider.emit(AiStreamEvent.Completed("answer"))
+                if (phase == 2) assistant.ui.drain()
+            }
+            keyboard.controller.deleteConversation(keyboard.target())
+            keyboard.flush()
+            assistant.flush()
+            assertTrue(keyboard.repository.list().isEmpty())
+            assertTrue(assistant.controller.contextState.messages.isEmpty())
+            assertNull(assistant.controller.consumeResult { true })
+            assistant.controller.submit(AiAction.ASK, "fresh", null)
+            assertNull(assistant.provider.requests.last().conversationId)
+            assertTrue(assistant.provider.requests.last().history.isEmpty())
+        }
+    }
+
+    @Test fun concurrentRenameOrAppendCannotBeOverwrittenByALateSaveFromAnotherEntry() {
+        for (rename in listOf(true, false)) {
+            val keyboard = Fixture()
+            val assistant = Fixture(standalone = true, repository = keyboard.repository)
+            val saved = AiConversation(title = "title", messages = listOf(AiMessage(AiRole.USER, "initial")))
+            keyboard.repository.upsert(saved)
+            listOf(keyboard, assistant).forEach { it.controller.selectConversation(saved.id); it.flush() }
+            assistant.controller.submit(AiAction.ASK, "stale question", null)
+            assistant.provider.emit(AiStreamEvent.Completed("stale answer"))
+            assistant.ui.drain()
+            if (rename) keyboard.controller.renameConversation(keyboard.target(), "renamed")
+            else {
+                keyboard.controller.submit(AiAction.ASK, "first question", null)
+                keyboard.provider.emit(AiStreamEvent.Completed("first answer"))
+            }
+            keyboard.flush()
+            val first = keyboard.repository.list().single()
+            assertTrue(first != saved)
+            assistant.flush()
+            assertEquals(first, keyboard.repository.list().single())
+            assertEquals(1, assistant.conflicts)
+            assertEquals(listOf(false), assistant.settled)
+            assertTrue(assistant.controller.contextState.messages.isEmpty())
+            assertEquals("stale answer", assistant.controller.consumeResult { true })
+            assistant.controller.submit(AiAction.ASK, "fresh", null)
+            assertNull(assistant.provider.requests.last().conversationId)
+            assertTrue(assistant.provider.requests.last().history.isEmpty())
+        }
+    }
+
+    @Test fun lateDeletionOrRenameOfAnotherRecordDoesNotDetachTheNewSelection() {
+        val f = Fixture()
+        val old = AiConversation(title = "old")
+        val next = AiConversation(title = "next", messages = listOf(AiMessage(AiRole.USER, "new")))
+        f.repository.upsert(old)
+        f.repository.upsert(next)
+        f.controller.selectConversation(old.id)
+        f.flush()
+        f.repository.delete(f.repository.listSummaries().first { it.id == old.id })
+        f.controller.selectConversation(next.id)
+        f.flush()
+        f.controller.renameConversation(AiConversationSummary(old.id, old.title, old.updatedAtEpochMillis), "late")
+        f.flush()
+        assertEquals(0, f.conflicts)
+        assertEquals(next.messages, f.controller.contextState.messages)
+        f.controller.submit(AiAction.ASK, "continue", null)
+        assertEquals(next.id, f.provider.requests.single().conversationId)
+    }
+
+    @Test fun deletingAPendingLoadCannotCancelANewQuestionAfterTheLoadWasRevoked() {
+        val f = Fixture()
+        val old = AiConversation(title = "old")
+        f.repository.upsert(old)
+        f.controller.selectConversation(old.id)
+        f.worker.drain()
+        f.controller.submit(AiAction.ASK, "fresh", null)
+        f.repository.delete(f.repository.listSummaries().first { it.id == old.id })
+        f.provider.emit(AiStreamEvent.Completed("new answer"))
+        f.flush()
+        assertEquals("new answer", f.controller.consumeResult { true })
+        assertNotEquals(old.id, f.repository.list().single().id)
+    }
+
+    @Test fun editingBeforeTheFirstSaveRunsCanPersistBothTurnsWithoutRevivingADeletedId() {
+        val f = Fixture()
+        for (index in 1..2) {
+            f.controller.submit(AiAction.ASK, "question $index", null)
+            f.provider.emit(AiStreamEvent.Completed("answer $index"))
+            f.ui.drain()
+        }
+        f.flush()
+        assertEquals(4, f.repository.list().single().messages.size)
+        assertEquals(0, f.conflicts)
+    }
+
     @Test fun budgetWarningMatchesTheHistorySentBeforeAndAfterChoosingRecent() {
         val f = Fixture(save = false, standalone = true)
         repeat(8) { index ->
@@ -453,7 +751,7 @@ class AiWorkbenchControllerTest {
             f.repository.upsert(AiConversation(id = "saved", title = "old"))
             f.worker.reject = reject
             f.store.failWrite = !reject
-            f.controller.renameConversation("saved", "new")
+            f.controller.renameConversation(f.target(), "new")
             f.flush()
             assertFalse(f.events.any { it is AiStreamEvent.Failed })
             assertEquals(1, f.storageFailures)
@@ -617,7 +915,7 @@ class AiWorkbenchControllerTest {
         f.provider.emit(AiStreamEvent.Completed("second answer"))
         f.flush()
         assertEquals(4, f.repository.list().single().messages.size)
-        f.controller.deleteConversation(id)
+        f.controller.deleteConversation(f.target())
         f.flush()
         assertTrue(f.repository.list().isEmpty())
         assertNull(f.controller.consumeResult { true })
@@ -648,7 +946,7 @@ class AiWorkbenchControllerTest {
         f.flush()
         f.store.failWrite = true
 
-        f.controller.deleteConversation(conversation.id)
+        f.controller.deleteConversation(f.target())
         f.flush()
         f.controller.submit(AiAction.ASK, "follow up", null)
 
@@ -832,15 +1130,15 @@ class AiWorkbenchControllerTest {
     @Test fun renameUsesExistingFormatAndQueuedRenameCannotResurrectDeletedOrClearedHistory() {
         val f = Fixture()
         f.repository.upsert(AiConversation(id = "saved", title = "old"))
-        f.controller.renameConversation("saved", "new")
+        f.controller.renameConversation(f.target(), "new")
         f.flush()
         assertEquals("new", f.repository.list().single().title)
-        f.controller.renameConversation("saved", "late")
-        f.controller.deleteConversation("saved")
+        f.controller.renameConversation(f.target(), "late")
+        f.controller.deleteConversation(f.target())
         f.flush()
         assertTrue(f.repository.list().isEmpty())
         f.repository.upsert(AiConversation(id = "saved", title = "old"))
-        f.controller.renameConversation("saved", "late")
+        f.controller.renameConversation(f.target(), "late")
         f.generation.invalidate()
         f.repository.clear()
         f.flush()
@@ -850,7 +1148,7 @@ class AiWorkbenchControllerTest {
     @Test fun renamingRefreshesTheListWithoutEnteringLoadingState() {
         val f = Fixture()
         f.repository.upsert(AiConversation(id = "saved", title = "old"))
-        f.controller.renameConversation("saved", "new")
+        f.controller.renameConversation(f.target(), "new")
         f.flush()
         assertEquals("new", f.summaries.single().title)
         assertTrue(f.historyLoading.none { it })
@@ -874,13 +1172,16 @@ class AiWorkbenchControllerTest {
         }
     }
 
-    private class Fixture(save: Boolean = true, standalone: Boolean = false) {
+    private class Fixture(save: Boolean = true, standalone: Boolean = false, val store: MemoryStore = MemoryStore(),
+        val repository: AiConversationRepository = AiConversationRepository(store)) {
         val worker = Queue()
         val ui = Queue()
         val provider = Provider()
         val generation = AiDataGeneration()
-        val store = MemoryStore()
-        val repository = AiConversationRepository(store)
+        var conflicts = 0
+        var listConflicts = 0
+        val saves = mutableListOf<AiConversationSaveState>()
+        fun target() = repository.listSummaries().single()
         var allowed = true
         var privacy: SessionPrivacy? = SessionPrivacy(false, true, true, PrivacyReason.NONE)
         var contextCurrent = true
@@ -915,7 +1216,9 @@ class AiWorkbenchControllerTest {
                 else AiEditorPolicy.generationPolicy(config.enabled, config.networkAllowed, privacy)
             },
             renderHistoryStatus = { _, loading, failed -> historyLoading += loading; historyFailed += failed },
-            contextCurrent = { contextCurrent }, storageFailed = { storageFailures++ }, turnSettled = { settled += it })
+            contextCurrent = { contextCurrent }, storageFailed = { storageFailures++ },
+            conversationConflict = { conflicts++ }, listConflict = { listConflicts++ },
+            renderSaveState = { saves += it }, turnSettled = { settled += it })
         fun flush() { repeat(3) { ui.drain(); worker.drain() }; ui.drain() }
     }
     private class Queue : Executor {

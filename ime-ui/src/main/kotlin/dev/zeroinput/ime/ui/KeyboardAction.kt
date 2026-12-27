@@ -4,7 +4,7 @@ sealed interface KeyboardAction {
     data class MoveDraftCaret(val offset: Int, val revision: Long) : KeyboardAction
     data class Text(val value: String) : KeyboardAction
 
-    data class LiteralText(val value: String) : KeyboardAction
+    data class LiteralText(val value: String, val mayExtendPinyin: Boolean = false) : KeyboardAction
 
     data class PairedText(val opening: String, val closing: String) : KeyboardAction
 

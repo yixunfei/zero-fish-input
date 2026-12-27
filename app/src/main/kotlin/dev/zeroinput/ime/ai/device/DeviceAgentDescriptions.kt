@@ -1,7 +1,5 @@
 package dev.zeroinput.ime.ai.device
 
-import dev.zeroinput.ime.ai.takeWholeCodePoints
-
 import android.content.Context
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
@@ -58,14 +56,15 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
     fun action(call: DeviceActionCall, snapshot: DeviceScreenSnapshot, selectedAttachmentName: String? = null): String {
         DeviceStage6ToolCatalog.find(call.toolName)?.let { entry ->
             val target = selectedAttachmentName?.takeIf { entry.fixedTarget == "selected_uri" }
-                ?: entry.targetId(call.arguments).takeWholeCodePoints(160)
+                ?: entry.targetId(call.arguments)
             val fields = entry.fields(call.arguments).entries.joinToString { (key, value) ->
                 "${stage6Field(key)}=${stage6FieldValue(key, value)}"
             }
-            val actionName = "${stage6Capability(entry.capability)} · ${stage6Operation(entry.operation)}"
+            val actionName = "${stage6Capability(entry.capability)} · ${stage6Operation(entry.capability, entry.operation)}"
             val detail = "$actionName: $target${if (fields.isBlank()) "" else "\n$fields"}"
             return string(
                 R.string.ai_device_agent_stage6_action_review_detail,
+                "$detail\n${snapshot.packageName}",
                 detail,
                 snapshot.packageName,
             )
@@ -119,12 +118,14 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
         DeviceStage6Capability.CALENDAR -> string(R.string.ai_device_agent_stage6_calendar, "Calendar")
     }
 
-    fun stage6Operation(operation: DeviceStage6Operation): String = when (operation) {
+    fun stage6Operation(capability: DeviceStage6Capability, operation: DeviceStage6Operation): String = when (operation) {
         DeviceStage6Operation.READ -> string(R.string.ai_device_agent_stage6_read, "Read")
         DeviceStage6Operation.CREATE -> string(R.string.ai_device_agent_stage6_create, "Create")
         DeviceStage6Operation.UPDATE -> string(R.string.ai_device_agent_stage6_update, "Update")
         DeviceStage6Operation.DELETE -> string(R.string.ai_device_agent_stage6_delete, "Delete")
-        DeviceStage6Operation.SEND -> string(R.string.ai_device_agent_stage6_send, "Send")
+        DeviceStage6Operation.SEND -> if (capability == DeviceStage6Capability.TELEPHONY)
+            string(R.string.ai_device_agent_stage6_call, "Place call")
+            else string(R.string.ai_device_agent_stage6_send, "Send SMS")
         DeviceStage6Operation.CAPTURE -> string(R.string.ai_device_agent_stage6_capture, "Capture")
         DeviceStage6Operation.MODIFY -> string(R.string.ai_device_agent_stage6_modify, "Modify")
     }
@@ -140,6 +141,7 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
         "email" -> string(R.string.ai_device_agent_stage6_field_email, "Email")
         "calendar_name" -> string(R.string.ai_device_agent_stage6_field_calendar, "Calendar")
         "title" -> string(R.string.ai_device_agent_stage6_field_title, "Title")
+        "new_title" -> string(R.string.ai_device_agent_stage6_field_new_title, "New title")
         "start_epoch_ms" -> string(R.string.ai_device_agent_stage6_field_start, "Start")
         "end_epoch_ms" -> string(R.string.ai_device_agent_stage6_field_end, "End")
         "new_start_epoch_ms" -> string(R.string.ai_device_agent_stage6_field_new_start, "New start")
@@ -150,8 +152,7 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
 
     private fun stage6FieldValue(key: String, value: String): String = when (key) {
         "start_epoch_ms", "end_epoch_ms", "new_start_epoch_ms", "new_end_epoch_ms" ->
-            value.toLongOrNull()?.let { runCatching { DateFormat.getDateTimeInstance().format(Date(it)) }.getOrNull() }
-                ?: value.takeWholeCodePoints(160)
-        else -> value.takeWholeCodePoints(160)
+            value.toLongOrNull()?.let { "${DateFormat.getDateTimeInstance().format(Date(it))} ($value)" } ?: value
+        else -> value
     }
 }

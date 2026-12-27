@@ -1,37 +1,38 @@
 package dev.zeroinput.ime.ai
 
 import dev.zeroinput.ai.api.AiLimits
+import dev.zeroinput.ai.api.AiConversationSummary
 
 /** Reuses the isolated keyboard draft while preserving the question in owner-scoped memory. */
 internal class AiConversationNameEditor(
     private val draftText: () -> String?,
     private val replaceDraft: (String) -> Boolean,
     private val stopRequest: () -> Unit,
-    private val renameConversation: (String, String) -> Unit,
+    private val renameConversation: (AiConversationSummary, String) -> Unit,
     private val render: (Boolean) -> Unit,
     private val rejected: () -> Unit,
 ) {
-    private var id: String? = null
+    private var row: AiConversationSummary? = null
     private var question: String? = null
     // Stopping output and rendering can synchronously reset the keyboard session.
     private var revision = 0L
-    val active: Boolean get() = id != null
+    val active: Boolean get() = row != null
 
-    fun start(id: String, title: String) {
+    fun start(target: AiConversationSummary) {
         if (active && !finish(restore = true)) return
         val current = ++revision
         val previous = draftText() ?: return
         if (revision != current) return
         stopRequest()
         if (revision != current) return
-        if (!replaceDraft(title) || revision != current) return
+        if (!replaceDraft(target.title) || revision != current) return
         question = previous
-        this.id = id
+        row = target
         render(true)
     }
 
     fun save() {
-        val target = id ?: return
+        val target = row ?: return
         val current = revision
         val title = draftText()?.trim() ?: return
         if (revision != current) return
@@ -50,7 +51,7 @@ internal class AiConversationNameEditor(
     private fun finish(restore: Boolean): Boolean {
         val current = ++revision
         val previous = question
-        id = null
+        row = null
         question = null
         render(false)
         if (revision != current) return false

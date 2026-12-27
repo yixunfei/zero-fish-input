@@ -10,6 +10,70 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiToolRunTest {
+    @Test fun stoppedDocumentRunReturnsBeforeProviderCloseAndDropsLateResults() {
+        val work = ArrayDeque<Runnable>()
+        val handle = AiDocumentToolHandle(java.util.concurrent.Executor { work.add(it) })
+        val f = Fixture(AiToolEffect.WRITE)
+        f.executionHandle = handle
+        f.start()
+        f.reply(AiToolResponse("", f.call()))
+        f.run.approve(requireNotNull(f.events.last().approval), true)
+        val current = requireNotNull(f.current)
+        val callback = requireNotNull(f.deliver)
+        var closed = false
+        handle.signal.setOnCancelListener {
+            closed = true
+            callback(AiToolResult("call", AiToolResultStatus.SUCCESS, "Late"))
+        }
+        assertEquals(AiTaskInterruption.STOPPED, f.run.stop())
+        assertFalse(current())
+        assertFalse(closed)
+        f.start()
+        work.single().run()
+        assertTrue(closed)
+        assertEquals(AiToolRunState.THINKING, f.events.last().state)
+        assertEquals(2, f.requests.size)
+    }
+
+    @Test fun cancellationAndFailureUseActualRemoteDispatchState() {
+        for (dispatched in listOf(false, true)) {
+            val f = Fixture(AiToolEffect.REMOTE)
+            f.executionHandle = object : AiDispatchHandle {
+                override val dispatched = dispatched
+                override fun cancel() = Unit
+            }
+            f.start()
+            f.reply(AiToolResponse("", f.call()))
+            f.run.approve(requireNotNull(f.events.last().approval), true)
+            assertEquals(if (dispatched) AiTaskInterruption.REMOTE_UNCERTAIN else AiTaskInterruption.STOPPED, f.run.interruption())
+            val status = if (dispatched) AiToolResultStatus.UNKNOWN else AiToolResultStatus.CATALOG_CHANGED
+            requireNotNull(f.deliver).invoke(AiToolResult("call", status, ""))
+            assertEquals(if (dispatched) AiToolRunFailure.REMOTE_UNCERTAIN else AiToolRunFailure.CATALOG_CHANGED, f.events.last().failure)
+            assertEquals(1, f.requests.size)
+        }
+    }
+
+    @Test fun saveAsRejectsInvalidNamesAndBrokenUnicodeBeforeApproval() {
+        val save = AiFileTools.definitions(emptyList()).single()
+        for (args in listOf(
+            """{"name":"report.pdf","content":"public"}""",
+            """{"name":"a/b.md","content":"public"}""",
+            """{"name":"report.md","content":"\ud800"}""",
+            """{"name":"report.md","content":"\udc00"}""",
+        )) {
+            val f = Fixture()
+            f.start(save)
+            f.reply(AiToolResponse("", AiToolCall("save", save.name, args)))
+            assertEquals(AiToolRunFailure.INVALID_CALL, f.events.last().failure)
+            assertTrue(f.events.none { it.state == AiToolRunState.APPROVAL })
+            assertEquals(0, f.executions)
+        }
+        val valid = Fixture()
+        valid.start(save)
+        valid.reply(AiToolResponse("", AiToolCall("save", save.name, """{"name":"report.md","content":"\ud83d\ude00"}""")))
+        assertEquals(AiToolRunState.APPROVAL, valid.events.last().state)
+    }
+
     @Test fun rejectedUiDeliveryPreventsNetworkDispatchAndQueuedApprovalsDisappearAfterStop() {
         val f = Fixture(); var requests = 0
         var deliver: (Result<AiToolResponse>) -> Unit = {}
@@ -21,9 +85,11 @@ class AiToolRunTest {
         val executor = object : AiToolExecutor {
             override fun execute(call: AiToolCall, current: () -> Boolean, completed: (AiToolResult) -> Unit) = f.handle()
         }
-        val rejected = AiToolRun(provider, { true }, { false }, { _, _ -> AutoCloseable {} }, {})
+        var released = 0
+        val rejected = AiToolRun(provider, { true }, { false }, { _, _ -> AutoCloseable {} }, {}, { released++ })
         rejected.start(AiToolRequest("Public task", listOf(f.definition)), mapOf("read" to executor))
         assertEquals(0, requests); assertFalse(rejected.running)
+        assertEquals(1, released)
         val ui = ArrayDeque<() -> Unit>(); val events = mutableListOf<AiToolRunEvent>()
         val queued = AiToolRun(provider, { true }, { ui.add(it); true }, { _, _ -> AutoCloseable {} }, events::add)
         queued.start(AiToolRequest("Public task", listOf(f.definition)), mapOf("read" to executor))
@@ -34,6 +100,38 @@ class AiToolRunTest {
         queued.stop()
         while (ui.isNotEmpty()) ui.removeFirst()()
         assertEquals(listOf(AiToolRunState.STOPPED), events.map { it.state })
+    }
+
+    @Test fun ordinaryStopsPreserveOneTerminalAndRevocationSuppressesIt() {
+        for (revoke in listOf(true, false)) {
+            val f = Fixture()
+            var deliver: (Result<AiToolResponse>) -> Unit = {}
+            val provider = object : AiToolProvider {
+                override fun request(request: AiToolRequest, completed: (Result<AiToolResponse>) -> Unit): AiRequestHandle {
+                    deliver = completed
+                    return f.handle()
+                }
+            }
+            val executor = object : AiToolExecutor {
+                override fun execute(call: AiToolCall, current: () -> Boolean, completed: (AiToolResult) -> Unit) = f.handle()
+            }
+            val ui = ArrayDeque<() -> Unit>()
+            val events = mutableListOf<AiToolRunEvent>()
+            val queued = AiToolRun(provider, { true }, { ui.add(it); true }, { _, _ -> AutoCloseable {} }, events::add)
+            queued.start(AiToolRequest("Public task", listOf(f.definition)), mapOf("read" to executor))
+            ui.removeFirst()()
+            deliver(Result.success(AiToolResponse("done")))
+            ui.removeFirst()()
+            assertTrue(queued.running)
+            assertFalse(queued.start(AiToolRequest("Next", listOf(f.definition)), mapOf("read" to executor)))
+            assertTrue(ui.isNotEmpty())
+            repeat(2) { queued.stop(report = !revoke) }
+            while (ui.isNotEmpty()) ui.removeFirst()()
+            assertEquals(if (revoke) 0 else 1, events.count { it.state == AiToolRunState.COMPLETED })
+            assertFalse(queued.running)
+            assertTrue(queued.start(AiToolRequest("Next", listOf(f.definition)), mapOf("read" to executor)))
+            queued.close()
+        }
     }
 
     @Test fun modelCannotExecuteBeforeApprovalAndRejectedCallsAreNotDispatched() {
@@ -132,6 +230,7 @@ class AiToolRunTest {
         var current: (() -> Boolean)? = null
         var timeout: (() -> Unit)? = null
         var executions = 0
+        var executionHandle: AiRequestHandle? = null
         val definition = AiToolDefinition("files/read", "read", "Read", "Read public fixture",
             """{"type":"object","properties":{"file":{"type":"string","enum":["x"]}},"required":["file"],"additionalProperties":false}""",
             AiToolOrigin.FILE, effect)
@@ -142,10 +241,11 @@ class AiToolRunTest {
         }, { allowed }, { it(); true }, { _, callback -> timeout = callback; AutoCloseable {} }, events::add)
         fun call(id: String = "call") = AiToolCall(id, "read", """{"file":"x"}""")
         fun reply(value: AiToolResponse) = reply(Result.success(value))
-        fun start() {
-            assertTrue(run.start(AiToolRequest("Public task", listOf(definition)), mapOf("read" to object : AiToolExecutor {
+        fun start(tool: AiToolDefinition = definition) {
+            assertTrue(run.start(AiToolRequest("Public task", listOf(tool)), mapOf(tool.name to object : AiToolExecutor {
                 override fun execute(call: AiToolCall, current: () -> Boolean, completed: (AiToolResult) -> Unit): AiRequestHandle {
-                    assertTrue(current()); executions++; this@Fixture.current = current; deliver = completed; return handle()
+                    assertTrue(current()); executions++; this@Fixture.current = current; deliver = completed
+                    return executionHandle ?: handle()
                 }
             })))
         }

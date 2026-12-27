@@ -2,6 +2,7 @@ package dev.zeroinput.userdata
 
 import android.content.Context
 import dev.zeroinput.ai.api.AiConversation
+import dev.zeroinput.ai.api.AiConversationRevision
 import dev.zeroinput.ai.api.AiConversationSummary
 import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ai.api.AiMessage
@@ -12,6 +13,7 @@ import dev.zeroinput.security.SecurityAliases
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
 
 class AiConversationRepository(private val store: EncryptedStore) {
     constructor(context: Context) : this(
@@ -27,7 +29,16 @@ class AiConversationRepository(private val store: EncryptedStore) {
     }
 
     private val lock = Any()
+    // Bounded by the saved record count. No message or title is cached here.
+    private val revisions = mutableMapOf<String, AiConversationRevision>()
     private var deletionFailed = false
+    private val deletionObservers = CopyOnWriteArrayList<(String) -> Unit>()
+
+    /** Observers only revoke in-memory selections and post to their owner thread. */
+    fun observeDeletion(observer: (String) -> Unit): AutoCloseable {
+        deletionObservers += observer
+        return AutoCloseable { deletionObservers.remove(observer) }
+    }
 
     fun list(): List<AiConversation> = synchronized(lock) {
         check(!deletionFailed) { "AI data unavailable" }
@@ -36,48 +47,71 @@ class AiConversationRepository(private val store: EncryptedStore) {
 
     fun listSummaries(current: () -> Boolean = { true }): List<AiConversationSummary> = synchronized(lock) {
         checkCurrent(current)
-        list().map { AiConversationSummary(it.id, it.title, it.updatedAtEpochMillis) }
+        list().map { AiConversationSummary(it.id, it.title, it.updatedAtEpochMillis,
+            revisions.getOrPut(it.id) { AiConversationRevision() }) }
             .also { checkCurrent(current) }
     }
+
+    private fun matches(target: AiConversationSummary, value: AiConversation): Boolean =
+        value.id == target.id && target.revision === revisions[value.id] &&
+            value.title == target.title && value.updatedAtEpochMillis == target.updatedAtEpochMillis
 
     fun find(id: String, current: () -> Boolean = { true }): AiConversation? = synchronized(lock) {
         checkCurrent(current)
         list().firstOrNull { it.id == id }.also { checkCurrent(current) }
     }
 
-    fun upsert(conversation: AiConversation, current: () -> Boolean = { true }) = synchronized(lock) {
+    /** A null base creates a new record. Continuations require the exact previously saved snapshot. */
+    fun upsert(
+        conversation: AiConversation,
+        expected: AiConversation? = null,
+        current: () -> Boolean = { true },
+    ): Boolean = synchronized(lock) {
         checkCurrent(current)
-        val values = list().filterNot { it.id == conversation.id }.plus(conversation)
+        val stored = list()
+        checkCurrent(current)
+        if (stored.firstOrNull { it.id == conversation.id } != expected) return false
+        val values = stored.filterNot { it.id == conversation.id }.plus(conversation)
             .sortedByDescending { it.updatedAtEpochMillis }
         check(values.size <= AiLimits.MAX_CONVERSATIONS) { "AI conversation storage is full" }
         checkCurrent(current)
         persist(values, current)
+        revisions.remove(conversation.id)
+        true
     }
 
     fun clear() = synchronized(lock) {
         deletionFailed = true
+        revisions.clear()
         store.delete(deleteKey = true)
         deletionFailed = false
     }
 
-    fun rename(id: String, title: String, current: () -> Boolean = { true }): AiConversation? = synchronized(lock) {
+    fun rename(target: AiConversationSummary, title: String, expected: AiConversation? = null,
+        current: () -> Boolean = { true }): AiConversation? = synchronized(lock) {
         checkCurrent(current)
         val normalized = title.trim()
         require(normalized.isNotEmpty() && normalized.length <= AiLimits.MAX_TITLE_CHARS &&
             normalized.none(Char::isISOControl)) { "Invalid AI conversation title" }
         val values = list()
-        val renamed = values.firstOrNull { it.id == id }?.copy(title = normalized) ?: return null
+        val original = values.firstOrNull { matches(target, it) } ?: return null
+        if (expected != null && expected != original) return null
+        val renamed = original.copy(title = normalized)
         checkCurrent(current)
-        persist(values.map { if (it.id == id) renamed else it }, current)
+        persist(values.map { if (it.id == target.id) renamed else it }, current)
+        revisions.remove(target.id)
         renamed
     }
 
-    fun delete(id: String, current: () -> Boolean = { true }) = synchronized(lock) {
+    fun delete(target: AiConversationSummary, current: () -> Boolean = { true }): Boolean = synchronized(lock) {
         checkCurrent(current)
         val values = list()
-        if (values.none { it.id == id }) return
+        if (values.none { matches(target, it) }) return false
         checkCurrent(current)
-        persist(values.filterNot { it.id == id }, current)
+        persist(values.filterNot { it.id == target.id }, current)
+        revisions.remove(target.id)
+        deletionObservers.forEach { it(target.id) }
+        true
     }
 
     private fun checkCurrent(current: () -> Boolean) {

@@ -111,7 +111,7 @@ internal class LocalDraftInput(
         when (action) {
             is KeyboardAction.MoveDraftCaret -> moveCaret(action.offset)
             is KeyboardAction.Text -> input.handle(InputCommand.Text(action.value))
-            is KeyboardAction.LiteralText -> input.handle(InputCommand.LiteralText(action.value))
+            is KeyboardAction.LiteralText -> input.handle(InputCommand.LiteralText(action.value, action.mayExtendPinyin))
             is KeyboardAction.PairedText -> input.handle(InputCommand.PairedText(action.opening, action.closing))
             KeyboardAction.InsertPinyinSeparator -> input.handle(InputCommand.InsertPinyinSeparator)
             KeyboardAction.SelectSyllable -> input.handle(InputCommand.SelectSyllable)

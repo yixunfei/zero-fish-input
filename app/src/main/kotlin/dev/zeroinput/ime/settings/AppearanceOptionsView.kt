@@ -18,11 +18,11 @@ import dev.zeroinput.ime.ui.ExpandedCandidateDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateLayout
 import dev.zeroinput.ime.ui.R
 
-/** Controls emit immutable appearance values; persistence and image access belong to the Activity. */
+/** Controls describe an edit so the owner can apply it to the latest saved appearance. */
 internal class AppearanceOptionsView(
     context: Context,
     initial: KeyboardAppearance,
-    private val changed: (KeyboardAppearance, Boolean) -> Unit,
+    private val changed: ((KeyboardAppearance.() -> KeyboardAppearance, Boolean) -> KeyboardAppearance)?,
     private val chooseImage: () -> Unit,
     private val removeImage: () -> Unit,
     private val reset: () -> Unit,
@@ -30,7 +30,7 @@ internal class AppearanceOptionsView(
     private val showDialog: (androidx.appcompat.app.AlertDialog) -> Unit = { it.show() },
     private val sectionChanged: (AppearanceSection) -> Unit = {},
 ) : LinearLayout(context) {
-    constructor(context: Context) : this(context, KeyboardAppearance(), { _, _ -> }, {}, {}, {})
+    constructor(context: Context) : this(context, KeyboardAppearance(), null, {}, {}, {})
     private var value = initial
 
     private var selectedSection = initialSection
@@ -108,7 +108,7 @@ internal class AppearanceOptionsView(
                         }
                         iconTint = null
                         setOnClickListener {
-                            update(KeyboardStylePresets.apply(value, theme))
+                            update { KeyboardStylePresets.apply(this, theme) }
                             renderSection()
                         }
                     }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
@@ -116,11 +116,11 @@ internal class AppearanceOptionsView(
             })
         }
         group(R.string.appearance_palette, KeyboardTheme.entries.map { it.label }, value.theme.ordinal) {
-            update(value.copy(theme = KeyboardTheme.entries[it]))
+            update { copy(theme = KeyboardTheme.entries[it]) }
             renderSection()
         }
         group(R.string.appearance_material, KeyboardMaterial.entries.map { it.label }, value.material.ordinal) {
-            update(value.copy(material = KeyboardMaterial.entries[it]))
+            update { copy(material = KeyboardMaterial.entries[it]) }
             renderSection()
         }
     }
@@ -131,26 +131,26 @@ internal class AppearanceOptionsView(
             setText(R.string.appearance_borders)
             minHeight = dp(48)
             isChecked = initial.borders
-            setOnCheckedChangeListener { _, enabled -> update(value.copy(borders = enabled)) }
+            setOnCheckedChangeListener { _, enabled -> update { copy(borders = enabled) } }
         })
-        slider(R.string.appearance_radius, initial.cornerRadius, 20) { number, commit -> update(value.copy(cornerRadius = number), commit) }
-        slider(R.string.appearance_spacing, initial.keySpacing, 6) { number, commit -> update(value.copy(keySpacing = number), commit) }
+        slider(R.string.appearance_radius, initial.cornerRadius, 20) { number, commit -> update(commit) { copy(cornerRadius = number) } }
+        slider(R.string.appearance_spacing, initial.keySpacing, 6) { number, commit -> update(commit) { copy(keySpacing = number) } }
         group(dev.zeroinput.ime.R.string.keyboard_height, KeyboardHeight.entries.map { it.label }, initial.height.ordinal) {
-            update(value.copy(height = KeyboardHeight.entries[it]))
+            update { copy(height = KeyboardHeight.entries[it]) }
         }
     }
 
     private fun backgroundOptions(initial: KeyboardAppearance) {
         group(R.string.appearance_background, KeyboardBackground.entries.map { it.label }, initial.background.ordinal) {
             val mode = KeyboardBackground.entries[it]
-            update(value.copy(background = mode))
+            update { copy(background = mode) }
             if (mode == KeyboardBackground.IMAGE && value.imageRevision.isEmpty()) chooseImage()
         }
         val colors = listOf(null, 0xffbed5ef.toInt(), 0xff343c49.toInt(), 0xffe8d8bc.toInt(), 0xffebcfdb.toInt())
         group(R.string.appearance_color, listOf(R.string.appearance_color_auto, R.string.appearance_color_blue,
             R.string.appearance_color_gray, R.string.appearance_color_sand, R.string.appearance_color_rose),
             colors.indexOf(initial.backgroundColor)) {
-            update(value.copy(backgroundColor = colors[it]))
+            update { copy(backgroundColor = colors[it]) }
             renderSection()
         }
         val customColor = dev.zeroinput.ime.R.string.appearance_custom_background_color
@@ -165,7 +165,7 @@ internal class AppearanceOptionsView(
                 val color = value.backgroundColor ?: com.google.android.material.color.MaterialColors.getColor(
                     themed, com.google.android.material.R.attr.colorSurface, android.graphics.Color.WHITE)
                 showDialog(keyboardBackgroundColorDialog(context, color) {
-                    update(value.copy(backgroundColor = it))
+                    update { copy(backgroundColor = it) }
                     renderSection()
                 })
             }
@@ -173,37 +173,36 @@ internal class AppearanceOptionsView(
         button(R.string.appearance_choose_image, chooseImage)
         button(R.string.appearance_remove_image, removeImage)
         description(R.string.appearance_image_hint)
-        slider(R.string.appearance_opacity, initial.backgroundOpacity, 100) { number, commit -> update(value.copy(backgroundOpacity = number), commit) }
+        slider(R.string.appearance_opacity, initial.backgroundOpacity, 100) { number, commit -> update(commit) { copy(backgroundOpacity = number) } }
         description(R.string.appearance_opacity_hint)
-        slider(R.string.appearance_dim, initial.backgroundDim, 80) { number, commit -> update(value.copy(backgroundDim = number), commit) }
-        slider(R.string.appearance_blur, initial.backgroundBlur, 20) { number, commit -> update(value.copy(backgroundBlur = number), commit) }
+        slider(R.string.appearance_dim, initial.backgroundDim, 80) { number, commit -> update(commit) { copy(backgroundDim = number) } }
+        slider(R.string.appearance_blur, initial.backgroundBlur, 20) { number, commit -> update(commit) { copy(backgroundBlur = number) } }
         description(R.string.appearance_glass_hint)
     }
 
-    private fun update(updated: KeyboardAppearance, commit: Boolean = true) {
-        value = updated.sanitized()
-        changed(value, commit)
+    private fun update(commit: Boolean = true, edit: KeyboardAppearance.() -> KeyboardAppearance) {
+        value = changed?.invoke(edit, commit) ?: value.edit().sanitized()
     }
 
     private fun candidateOptions(initial: KeyboardAppearance) {
         heading(R.string.expanded_candidates_heading)
         group(R.string.expanded_candidates_layout, ExpandedCandidateLayout.entries.map { it.label },
             initial.expandedCandidates.layout.ordinal) {
-            update(value.copy(expandedCandidates = value.expandedCandidates.copy(layout = ExpandedCandidateLayout.entries[it])))
+            update { copy(expandedCandidates = expandedCandidates.copy(layout = ExpandedCandidateLayout.entries[it])) }
         }
         group(R.string.expanded_candidates_density, ExpandedCandidateDensity.entries.map { it.label },
             initial.expandedCandidates.density.ordinal) {
-            update(value.copy(expandedCandidates = value.expandedCandidates.copy(density = ExpandedCandidateDensity.entries[it])))
+            update { copy(expandedCandidates = expandedCandidates.copy(density = ExpandedCandidateDensity.entries[it])) }
         }
         slider(R.string.expanded_candidates_text_size, initial.expandedCandidates.textSize, 24, 16) { size, commit ->
-            update(value.copy(expandedCandidates = value.expandedCandidates.copy(textSize = size)), commit)
+            update(commit) { copy(expandedCandidates = expandedCandidates.copy(textSize = size)) }
         }
         addView(SwitchMaterial(context).apply {
             setText(R.string.expanded_candidates_separators)
             minHeight = dp(48)
             isChecked = initial.expandedCandidates.separators
             setOnCheckedChangeListener { _, enabled ->
-                update(value.copy(expandedCandidates = value.expandedCandidates.copy(separators = enabled)))
+                update { copy(expandedCandidates = expandedCandidates.copy(separators = enabled)) }
             }
         })
     }
@@ -211,7 +210,7 @@ internal class AppearanceOptionsView(
     private fun workPanelOptions() {
         description(R.string.work_panel_density_hint)
         group(R.string.work_panel_density, WorkPanelDensity.entries.map { it.label }, value.workPanelDensity.ordinal) {
-            update(value.copy(workPanelDensity = WorkPanelDensity.entries[it]))
+            update { copy(workPanelDensity = WorkPanelDensity.entries[it]) }
         }
     }
 

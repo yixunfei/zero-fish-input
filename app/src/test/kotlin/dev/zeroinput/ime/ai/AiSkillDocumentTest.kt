@@ -34,4 +34,11 @@ class AiSkillDocumentTest {
             assertTrue(runCatching { AiSkillDocument.parse(text) }.isFailure)
         }
     }
+
+    @Test fun malformedJsonUsesTheControlledSkillFormatFailure() {
+        val failure = runCatching {
+            AiSkillDocument.parse("---\nname: Public\nallowed-tools: [\"read\"\n---\nInstructions")
+        }.exceptionOrNull()
+        assertTrue(failure is AiSkillDocument.FormatException)
+    }
 }

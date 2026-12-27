@@ -25,8 +25,11 @@ import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.EditorLayout
 import dev.zeroinput.ime.core.EnterAction
+import java.util.Locale
 
 class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : LinearLayout(context, attrs) {
+    private data class KeyLayoutIdentity(val widthWeight: Float, val action: KeyboardAction)
+
     var onAction: (KeyboardAction) -> Unit = {}
     var onUserInteraction: () -> Unit = {}
     var onPageChanged: () -> Unit = {}
@@ -58,6 +61,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private var symbolGroupsPopup: android.widget.PopupMenu? = null
     private var alternativesPopup: PopupWindow? = null
     private var keyboardLayout = ChineseKeyboardLayout.FULL
+    private var chinesePunctuation = true
     private var doublePinyinScheme = DoublePinyinScheme.OFF
     private var editor = EditorInputOptions()
     private var composing = false
@@ -73,7 +77,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private var symbolSwipeActive = false
     private var gestureRevision = 0L
     private var touchRevision = -1L
-    private var geometry = emptyList<List<Float>>()
+    private var layoutIdentity = emptyList<List<KeyLayoutIdentity>>()
     private val keys = mutableListOf<KeyboardKeyView>()
     internal var spaceDictation: DictationTouch? = null
         set(value) {
@@ -355,6 +359,12 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         if (page == KeyboardPage.LETTERS) render()
     }
 
+    internal fun setChinesePunctuation(enabled: Boolean) {
+        if (chinesePunctuation == enabled) return
+        chinesePunctuation = enabled
+        if (page == KeyboardPage.LETTERS) render()
+    }
+
     fun setDoublePinyinScheme(value: DoublePinyinScheme) {
         if (doublePinyinScheme == value) return
         doublePinyinScheme = value
@@ -372,11 +382,14 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     private fun specs(): List<List<KeySpec>> = (when (page) {
-        KeyboardPage.LETTERS -> if (keyboardLayout == ChineseKeyboardLayout.NINE_KEY)
-            KeyboardLayouts.nineKey(context, languageLabel) else KeyboardLayouts.letters(context, shift != Shift.OFF,
-                languageLabel, language.usesChinesePunctuation && shift == Shift.OFF,
+        KeyboardPage.LETTERS -> if (keyboardLayout == ChineseKeyboardLayout.NINE_KEY) {
+            KeyboardLayouts.nineKey(context, languageLabel, chinesePunctuation && language.usesChinesePunctuation)
+        } else {
+            KeyboardLayouts.letters(context, shift != Shift.OFF,
+                languageLabel, chinesePunctuation && language.usesChinesePunctuation && shift == Shift.OFF,
                 doublePinyinScheme == DoublePinyinScheme.MICROSOFT,
                 literalPunctuation = language.usesChinesePunctuation && shift != Shift.OFF)
+        }
         KeyboardPage.SYMBOLS, KeyboardPage.MORE_SYMBOLS -> KeyboardLayouts.symbols(context, symbolPage)
         KeyboardPage.NUMERIC -> NumericKeyboardLayout.rows(context, editor)
     }).let { if (compact) CompactKeyboardLayout.rows(it) else it }
@@ -385,8 +398,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         if (!preserveCaseGestures) cancelPendingGestures()
         updateGlideLayout()
         val rows = specs()
-        val updated = rows.map { row -> row.map(KeySpec::widthWeight) }
-        if (geometry != updated) rebuild(rows, updated)
+        val updated = rows.map { row -> row.map { it.layoutIdentity() } }
+        if (layoutIdentity != updated) rebuild(rows, updated)
         var enter: KeySpec? = null
         var index = 0
         for (row in rows) {
@@ -399,13 +412,13 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         shiftSpec = rows.flatten().firstOrNull { it.action == KeyboardAction.Shift }
     }
 
-    private fun rebuild(rows: List<List<KeySpec>>, updated: List<List<Float>>) {
+    private fun rebuild(rows: List<List<KeySpec>>, updated: List<List<KeyLayoutIdentity>>) {
         keys.forEach { it.isEnabled = false; it.onAction = {}; it.setOnLongClickListener(null) }
         removeAllViews()
         keys.clear()
         backspaceRepeater?.cancel()
         backspaceRepeater = null
-        geometry = updated
+        layoutIdentity = updated
         rows.forEach { specs ->
             val row = KeyboardRow(context).apply {
                 weights = specs.map(KeySpec::widthWeight)
@@ -639,6 +652,14 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     override fun onDetachedFromWindow() { cancelPendingGestures(); super.onDetachedFromWindow() }
     private fun rowHeight() = (dp(if (compact) 48 else heightPreset.rowHeight(landscape)) * heightScale).toInt()
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun KeySpec.layoutIdentity(): KeyLayoutIdentity {
+        val stableAction = when (val value = action) {
+            is KeyboardAction.Text -> value.copy(value = value.value.lowercase(Locale.ROOT))
+            else -> value
+        }
+        return KeyLayoutIdentity(widthWeight, stableAction)
+    }
     private fun ensureKeyColors() {
         if (colorsResolved) return
         surfaceColor = color(com.google.android.material.R.attr.colorSurface)

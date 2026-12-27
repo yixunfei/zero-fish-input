@@ -68,9 +68,10 @@ class AiCommitGuardTest {
         val original = AiConversation(title = "fixture")
         repository.upsert(original)
         store.revokeBeforeCommit = true
-        assertThrows(IllegalStateException::class.java) { repository.rename(original.id, "next") { store.current } }
+        val target = repository.listSummaries().single()
+        assertThrows(IllegalStateException::class.java) { repository.rename(target, "next") { store.current } }
         store.current = true
-        assertThrows(IllegalStateException::class.java) { repository.delete(original.id) { store.current } }
+        assertThrows(IllegalStateException::class.java) { repository.delete(target) { store.current } }
         assertEquals(original, repository.find(original.id))
     }
 }

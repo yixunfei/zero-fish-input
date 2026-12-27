@@ -25,12 +25,42 @@ import java.util.concurrent.TimeUnit
 /** Exercises the Android resolver cancellation transport with synthetic, target-scoped data. */
 @SdkSuppress(minSdkVersion = 29)
 class DeviceStage6ProviderCancellationTest {
+    @Test fun stoppingAnAttachmentWhileItsProviderBlocksCancellationReleasesTheCallerFirst() {
+        val provider = BlockingProvider().apply { delayCancellation = true }
+        val worker = Executors.newSingleThreadExecutor()
+        val cleanup = Executors.newSingleThreadExecutor()
+        val caller = Executors.newSingleThreadExecutor()
+        val cancellation = DeviceStage6Cancellation(cleanup)
+        val capability = DeviceStage6Capability.FILES
+        val request = DeviceStage6OperationRequest("attachment", 1, "dev.zeroinput.fixture", capability,
+            DeviceStage6Operation.READ, DeviceStage6Target(capability, "content://fixture/public"))
+        try {
+            val result = worker.submit<dev.zeroinput.ai.api.DeviceStage6Result> {
+                platform(provider).execute(request, 1024, { true }, cancellation)
+            }
+            assertTrue(provider.entered.await(5, TimeUnit.SECONDS))
+            caller.submit { cancellation.cancel(); cancellation.cancel() }.get(2, TimeUnit.SECONDS)
+            assertTrue(cancellation.isCancelled)
+            assertTrue(provider.cancelled.await(2, TimeUnit.SECONDS))
+            assertFalse(result.isDone)
+            provider.releaseCancellation.countDown()
+            assertEquals(DeviceStage6ResultStatus.EXPIRED, result.get(5, TimeUnit.SECONDS).status)
+        } finally {
+            provider.releaseCancellation.countDown()
+            provider.unblock.countDown()
+            for (pool in listOf(worker, cleanup, caller)) {
+                pool.shutdownNow()
+                assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS))
+            }
+        }
+    }
+
     @Test fun cancellingEachProviderReadReleasesTheSingleWorkerForTheNextOperation() {
         for (capability in listOf(DeviceStage6Capability.SMS, DeviceStage6Capability.TELEPHONY,
             DeviceStage6Capability.CONTACTS, DeviceStage6Capability.CALENDAR)) {
             val provider = BlockingProvider()
             val platform = platform(provider)
-            val cancellation = DeviceStage6Cancellation()
+            val cancellation = DeviceStage6Cancellation { it.run() }
             val worker = Executors.newSingleThreadExecutor()
             try {
                 val first = worker.submit<dev.zeroinput.ai.api.DeviceStage6Result> {
@@ -42,7 +72,7 @@ class DeviceStage6ProviderCancellationTest {
                 assertEquals(DeviceStage6ResultStatus.EXPIRED, first.get(3, TimeUnit.SECONDS).status)
                 provider.block = false
                 val next = worker.submit<dev.zeroinput.ai.api.DeviceStage6Result> {
-                    platform.execute(request(capability), 0, { true }, DeviceStage6Cancellation())
+                    platform.execute(request(capability), 0, { true }, DeviceStage6Cancellation { it.run() })
                 }
                 assertEquals(DeviceStage6ResultStatus.FAILED, next.get(3, TimeUnit.SECONDS).status)
             } finally {
@@ -55,7 +85,7 @@ class DeviceStage6ProviderCancellationTest {
 
     @Test fun alreadyCancelledOperationNeverEntersTheProvider() {
         val provider = BlockingProvider().apply { block = false }
-        val cancellation = DeviceStage6Cancellation().apply { cancel() }
+        val cancellation = DeviceStage6Cancellation { it.run() }.apply { cancel() }
         val result = platform(provider).execute(request(DeviceStage6Capability.SMS), 0, { true }, cancellation)
         assertEquals(DeviceStage6ResultStatus.EXPIRED, result.status)
         assertEquals(1L, provider.entered.count)
@@ -63,7 +93,7 @@ class DeviceStage6ProviderCancellationTest {
 
     @Test fun completedOperationUnregistersItsSignal() {
         val provider = BlockingProvider().apply { block = false }
-        val cancellation = DeviceStage6Cancellation()
+        val cancellation = DeviceStage6Cancellation { it.run() }
         platform(provider).execute(request(DeviceStage6Capability.SMS), 0, { true }, cancellation)
         val signal = checkNotNull(provider.lastSignal)
         cancellation.cancel()
@@ -72,7 +102,7 @@ class DeviceStage6ProviderCancellationTest {
 
     @Test fun cancellingAnInFlightWriteDoesNotRetryOrStartTheFallbackInsert() {
         val provider = BlockingProvider().apply { block = false; contactWrite = true }
-        val cancellation = DeviceStage6Cancellation()
+        val cancellation = DeviceStage6Cancellation { it.run() }
         val worker = Executors.newSingleThreadExecutor()
         try {
             val request = DeviceStage6OperationRequest("write-test", 1, "dev.zeroinput.fixture",
@@ -112,6 +142,8 @@ class DeviceStage6ProviderCancellationTest {
     private class BlockingProvider : ContentProvider() {
         val entered = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
+        var delayCancellation = false
+        val releaseCancellation = CountDownLatch(1)
         val unblock = CountDownLatch(1)
         val writeEntered = CountDownLatch(1)
         val finishWrite = CountDownLatch(1)
@@ -123,7 +155,11 @@ class DeviceStage6ProviderCancellationTest {
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
             selectionArgs: Array<out String>?, sortOrder: String?, cancellationSignal: CancellationSignal?): Cursor {
             lastSignal = cancellationSignal
-            cancellationSignal?.setOnCancelListener { cancelled.countDown(); unblock.countDown() }
+            cancellationSignal?.setOnCancelListener {
+                cancelled.countDown()
+                if (delayCancellation) releaseCancellation.await(10, TimeUnit.SECONDS)
+                unblock.countDown()
+            }
             entered.countDown()
             if (block) check(unblock.await(10, TimeUnit.SECONDS)) { "Fixture query timed out" }
             cancellationSignal?.throwIfCanceled()
@@ -137,7 +173,7 @@ class DeviceStage6ProviderCancellationTest {
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
             selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
             query(uri, projection, selection, selectionArgs, sortOrder, null)
-        override fun getType(uri: Uri): String? = null
+        override fun getType(uri: Uri): String = "text/plain"
         override fun insert(uri: Uri, values: ContentValues?): Uri? = error("Unexpected fixture write")
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
             check(contactWrite)

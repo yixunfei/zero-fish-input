@@ -4,7 +4,7 @@ package dev.zeroinput.ime.ui
 internal object CompactKeyboardLayout {
     fun rows(source: List<List<KeySpec>>): List<List<KeySpec>> {
         if (source.size != 4) return source
-        if (source[0].size == 10 && source[3].size == 6) {
+        if (source[0].size == 10 && source[3].size == 6 && source[2].size >= 2) {
             val controls = source[3]
             return listOf(
                 source[0] + source[2].last() + controls.last(),
@@ -13,6 +13,7 @@ internal object CompactKeyboardLayout {
             )
         }
         val keys = source.flatten()
+        if (keys.isEmpty()) return emptyList()
         val rowSize = (keys.size + 2) / 3
         return keys.chunked(rowSize)
     }

@@ -85,23 +85,100 @@ class QueuedPersonalizationStoreTest {
         }
     }
 
-    @Test fun cancellationOfACurrentWriteStillPropagates() {
+    @Test fun cancellationOfACurrentWriteIsContainedOnTheWorkerWithoutPublishingASnapshot() {
         val executor = TestExecutorService()
-        val cancelled = java.util.concurrent.CancellationException()
         val delegate = object : FrequencyFakeStore() {
             override fun recordUseIfCurrent(id: String, current: () -> Boolean) {
                 assertTrue(current())
-                throw cancelled
+                throw java.util.concurrent.CancellationException()
             }
         }
         QueuedPersonalizationStore(delegate, {}, executor).use { store ->
             store.recordUse("fixture", learningAllowed = true)
             executor.runNext() // preload
-            val failure = org.junit.Assert.assertThrows(java.util.concurrent.CancellationException::class.java) {
-                executor.runNext()
-            }
-            org.junit.Assert.assertSame(cancelled, failure)
+            executor.runNext() // cancelled write must not escape OptionalTask.run()
             assertEquals(1, delegate.snapshotReads)
+            assertFalse(executor.hasTasks())
+        }
+    }
+
+    @Test fun asyncClearFailureDegradesWithoutEscapingWhileDurableClearStillThrows() {
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+        val executor = BoundedExecutors.singleThread("personalization-clear-containment", 8)
+        val delegate = object : FrequencyFakeStore() {
+            @Volatile var failClear = true
+            override fun clear() {
+                if (failClear) throw java.io.IOException("simulated clear failure")
+            }
+        }
+        try {
+            QueuedPersonalizationStore(delegate, { current -> current() }, executor).use { store ->
+                store.clear()
+                executor.submit { }.get(2, TimeUnit.SECONDS)
+                assertFalse(store.canSelectSuggestion(Long.MAX_VALUE))
+                assertTrue(store.suggestionsFor("ni", InputLanguage.CHINESE, 3).isEmpty())
+
+                // Durable settings path must still receive the storage failure.
+                val failure = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                    store.clearAndAwait()
+                }
+                assertEquals("simulated clear failure", failure.message)
+
+                // A later retry can still recover normally.
+                delegate.failClear = false
+                store.clearAndAwait()
+                assertTrue(store.canSelectSuggestion(Long.MAX_VALUE))
+            }
+            assertTrue(uncaught.isEmpty())
+        } finally {
+            executor.shutdownNow()
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        }
+    }
+
+    @Test fun workerWriteCancellationInterruptionAndListenerCancellationStayContained() {
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+        val executor = BoundedExecutors.singleThread("personalization-task-containment", 16)
+        val cancelledWrite = CountDownLatch(1)
+        val interruptedWrite = CountDownLatch(1)
+        val listenerCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val delegate = object : FrequencyFakeStore() {
+            override fun learnIfCurrent(
+                shortcut: String, value: String, language: InputLanguage, current: () -> Boolean,
+            ) {
+                if (value == "cancel") {
+                    cancelledWrite.countDown()
+                    throw java.util.concurrent.CancellationException()
+                }
+                interruptedWrite.countDown()
+                throw InterruptedException("simulated interrupt")
+            }
+        }
+        try {
+            QueuedPersonalizationStore(delegate, {}, executor).use { store ->
+                store.observeChanges {
+                    listenerCalls.incrementAndGet()
+                    throw java.util.concurrent.CancellationException()
+                }.use {
+                    store.warmFrequencyLookup()
+                    executor.submit { }.get(2, TimeUnit.SECONDS)
+                    assertTrue(listenerCalls.get() > 0)
+                }
+
+                store.learn("a", "cancel", InputLanguage.CHINESE, learningAllowed = true)
+                store.learn("b", "interrupt", InputLanguage.CHINESE, learningAllowed = true)
+                executor.submit { }.get(2, TimeUnit.SECONDS)
+                assertEquals(0L, cancelledWrite.count)
+                assertEquals(0L, interruptedWrite.count)
+                assertTrue(uncaught.isEmpty())
+            }
+        } finally {
+            executor.shutdownNow()
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
         }
     }
 
@@ -167,19 +244,24 @@ class QueuedPersonalizationStoreTest {
         }
     }
 
-    @Test fun `cancelled preload is retryable and fatal listener errors propagate`() {
+    @Test fun `cancelled preload is retryable without escaping the worker and fatal listener errors propagate`() {
         val executor = TestExecutorService()
         var cancel = true
+        var preloadCalls = 0
         val store = QueuedPersonalizationStore(FakeStore(), preload = {
+            preloadCalls++
             if (cancel) throw java.util.concurrent.CancellationException()
         }, executor = executor)
         try {
             store.warmFrequencyLookup()
-            org.junit.Assert.assertThrows(java.util.concurrent.CancellationException::class.java) { executor.runNext() }
+            executor.runNext() // contained cancellation releases the preload stamp for retry
+            assertEquals(1, preloadCalls)
+            assertFalse(executor.hasTasks())
             cancel = false
             store.warmFrequencyLookup()
             assertTrue(executor.hasTasks())
             executor.runNext()
+            assertEquals(2, preloadCalls)
             store.observeChanges { throw AssertionError("fixture") }.use {
                 org.junit.Assert.assertThrows(AssertionError::class.java) { store.invalidatePreparedData() }
             }

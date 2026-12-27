@@ -17,7 +17,7 @@ internal object AiFileTools {
             add(AiToolDefinition("files/search", SEARCH, "Search selected file", "Find literal text in an explicitly selected UTF-8 document. Returns bounded excerpts, not a full file.",
                 schema(JSONObject().put("file", file).put("query", string(256)).put("ignore_case", JSONObject().put("type", "boolean")), "file", "query", "ignore_case"), AiToolOrigin.FILE, AiToolEffect.READ))
         }
-        add(AiToolDefinition("files/save-as", SAVE, "Save new document", "Ask the user to create and confirm a new text document. Never overwrite an existing document or retry an uncertain write.",
+        add(AiToolDefinition("files/save-as", SAVE, "Save new document", "Ask the user to create and confirm a new .txt, .md, .json or .csv document. Never overwrite an existing document or retry an uncertain write.",
             schema(JSONObject().put("name", string(128)).put("content", string(16_384)), "name", "content"), AiToolOrigin.FILE, AiToolEffect.WRITE))
     }
     private fun integer(min: Int, max: Int) = JSONObject().put("type", "integer").put("minimum", min).put("maximum", max)
@@ -66,6 +66,13 @@ internal object AiFileTools {
         }
         return if (matches == 0) "No literal matches." else "Matches shown: $matches (bounded preview).\n$output"
     }
+    fun output(args: JSONObject): AiFileOutput {
+        val name = args.getString("name")
+        return AiFileOutput(name, mimeForName(name), args.getString("content"))
+    }
+
+    fun encodeOutput(content: String) = content.encodeToByteArray(throwOnInvalidSequence = true)
+
     fun mimeForName(name: String): String {
         require(name.isNotBlank() && name.length <= 128 && name == name.trim() && name !in setOf(".", "..") &&
             name.none { it.isISOControl() || it in "/\\:*?\"<>|" })

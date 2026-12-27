@@ -8,9 +8,12 @@ import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ui.AiAssistantPanelView
+import dev.zeroinput.ime.ui.AiContextCommand
+import dev.zeroinput.ime.ui.AiWorkbenchPanelView
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,13 +25,173 @@ import dev.zeroinput.ime.ui.R as UiR
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class AiAssistantPanelViewTest {
+    @Test fun aDeferredNewChatKeepsTheDraftAndFailureOffersExplicitDiscardInBothPanels() {
+        val assistant = panel()
+        val keyboard = AiWorkbenchPanelView(assistant.context)
+        val draft = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+        draft.setText("public draft")
+        assistant.renderSaveState(AiConversationSaveState.WAITING)
+        keyboard.renderSaveState(AiConversationSaveState.WAITING)
+        assertFalse(draft.isEnabled)
+        assistant.renderSaveState(AiConversationSaveState.UNSAVED)
+        keyboard.renderSaveState(AiConversationSaveState.UNSAVED)
+        assertTrue(draft.isEnabled)
+        assertEquals("public draft", draft.text.toString())
+        val discard = assistant.context.getString(UiR.string.ai_discard_and_start)
+        assertTrue(descendants(assistant).filterIsInstance<MaterialButton>().any { it.text == discard && it.isEnabled })
+        assertTrue(descendants(keyboard).filterIsInstance<MaterialButton>().any { it.contentDescription == discard && it.isEnabled })
+    }
+
+    @Test fun deleteConfirmationIsAccessibleAndIsRevokedByClosingRefreshingAndClearingHistory() {
+        val panel = panel()
+        val first = AiConversationSummary("one", "Fixture", 1)
+        val other = AiConversationSummary("two", "Other", 1)
+        val deletes = mutableListOf<AiConversationSummary>()
+        panel.onConversationDeleted = { deletes += it }
+        panel.renderHistoryStatus(true, false, false)
+        panel.renderConversations(listOf(first, other))
+        fun button(id: Int) = descendants(panel).filterIsInstance<MaterialButton>().first {
+            it.text.toString() == panel.context.getString(id)
+        }
+        val history = button(UiR.string.ai_conversations_title)
+        history.performClick()
+        val initial = button(UiR.string.ai_delete_conversation)
+        initial.performClick()
+        val stale = button(UiR.string.ai_confirm_delete)
+        assertTrue(stale.contentDescription.contains(first.title))
+        assertNotEquals(initial.contentDescription, stale.contentDescription)
+        history.performClick()
+        history.performClick()
+        stale.performClick()
+        button(UiR.string.ai_delete_conversation).performClick()
+        val latest = AiConversationSummary("one", first.title, 1)
+        panel.renderConversations(listOf(latest, other))
+        button(UiR.string.ai_delete_conversation).performClick()
+        assertTrue(deletes.isEmpty())
+        button(UiR.string.ai_confirm_delete).performClick()
+        assertEquals(listOf(latest), deletes)
+        panel.clear()
+        assertFalse(initial.isShown)
+        var reads = 0
+        panel.onConversationsRequested = { reads++ }
+        history.performClick()
+        assertEquals(1, reads)
+    }
+
+    @Test fun pausedQueueBlocksRenameAndKeepsPendingMessagesUntilTheQueueIsEmpty() {
+        val panel = panel()
+        val row = AiConversationSummary("one", "Fixture", 1)
+        panel.renderHistoryStatus(true, false, false)
+        panel.renderConversations(listOf(row))
+        val renames = mutableListOf<AiConversationSummary>()
+        panel.onConversationRename = { renames += it }
+        fun button(id: Int) = descendants(panel).filterIsInstance<MaterialButton>().first {
+            it.text.toString() == panel.context.getString(id)
+        }
+        button(UiR.string.ai_conversations_title).performClick()
+        val oldAction = button(UiR.string.ai_conversation_rename)
+        panel.renderQueue(listOf("queued fixture"), busy = false, paused = true)
+        oldAction.performClick()
+        assertFalse(button(UiR.string.ai_rename_after_queue).isEnabled)
+        assertTrue(renames.isEmpty())
+        assertTrue(descendants(panel).filterIsInstance<TextView>().any { it.text.contains("queued fixture") })
+        panel.renderQueue(emptyList(), busy = false)
+        button(UiR.string.ai_conversation_rename).performClick()
+        assertEquals(listOf(row), renames)
+    }
+
+    private fun descendants(root: View): List<View> = listOf(root) + if (root is android.view.ViewGroup)
+        (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
+
+    @Test fun aNewPromptAndItsPartialAnswerFollowTheCompletePreviousTurnUntilFailureOrCancellation() {
+        val previous = AiConversation(title = "fixture", messages = listOf(
+            AiMessage(AiRole.USER, "first prompt"), AiMessage(AiRole.ASSISTANT, "first answer")))
+        val panel = panel()
+        panel.renderConversation(previous)
+        fun texts() = descendants(panel).filterIsInstance<TextView>().joinToString("\n") { it.text }
+        for (end in listOf(AiStreamEvent.Cancelled, AiStreamEvent.Failed(AiProviderError.Response("invalid")))) {
+            panel.beginTurn("second prompt")
+            panel.render(AiStreamEvent.Started)
+            panel.render(AiStreamEvent.Delta("partial"))
+            val active = texts()
+            val positions = listOf("first prompt", "first answer", "second prompt", "partial").map { active.indexOf(it) }
+            assertTrue(positions.first() >= 0 && positions.zipWithNext().all { it.first < it.second })
+            panel.render(end)
+            assertTrue("first answer" in texts())
+            assertFalse("partial" in texts() || "second prompt" in texts())
+        }
+        panel.beginTurn("second prompt")
+        panel.render(AiStreamEvent.Started)
+        panel.renderConversation(previous.copy(messages = previous.messages + listOf(
+            AiMessage(AiRole.USER, "second prompt"), AiMessage(AiRole.ASSISTANT, "second answer"))))
+        panel.render(AiStreamEvent.Completed("second answer"))
+        for (value in listOf("first answer", "second prompt", "second answer")) {
+            assertEquals(1, texts().split(value).size - 1)
+        }
+        panel.clear()
+        assertFalse("first answer" in texts())
+    }
+
+    @Test fun localAssistantCannotTriggerReasoningChangesDuringQueuedGeneration() {
+        val panel = panel()
+        val reasoning = descendants(panel).filterIsInstance<MaterialButton>().first {
+            it.text.toString() == panel.context.getString(UiR.string.ai_reasoning_default)
+        }
+        var changes = 0
+        panel.onReasoningChanged = { changes++ }
+        panel.renderLocalModelMode(true)
+        panel.render(AiStreamEvent.Started)
+        panel.renderQueue(listOf("waiting fixture"), true)
+        assertEquals(View.GONE, reasoning.visibility)
+        reasoning.performClick()
+        assertEquals(0, changes)
+        panel.renderLocalModelMode(false)
+        assertEquals(View.VISIBLE, reasoning.visibility)
+        reasoning.performClick()
+        assertEquals(1, changes)
+    }
+
+    @Test fun unchangedRemoteSelectionRollsBackRejectedCheckboxesInBothPanels() {
+        val assistant = panel()
+        val keyboard = AiWorkbenchPanelView(assistant.context)
+        for (fullByCount in listOf(true, false)) {
+            val selected = if (fullByCount) List(12) { AiMessage(AiRole.USER, "q$it") }
+                else listOf(AiMessage(AiRole.USER, "q".repeat(AiReference.MAX_CONTEXT_CHARS)))
+            for (view in listOf(assistant, keyboard)) {
+                val selection = AiContextSelection()
+                selection.reset(selected, true)
+                selection.append(selected + listOf(AiMessage(AiRole.USER, "more"), AiMessage(AiRole.ASSISTANT, "answer")), 0)
+                fun render() {
+                    assistant.renderContext(selection.state)
+                    keyboard.renderContext(selection.state)
+                }
+                val change: (AiContextCommand) -> Unit = { command ->
+                    check(command is AiContextCommand.History)
+                    selection.include(command.revision, command.index, command.included)
+                    render()
+                }
+                assistant.onContextAction = change
+                keyboard.onContextAction = change
+                render()
+                fun boxes() = descendants(view).filterIsInstance<MaterialCheckBox>()
+                val extra = boxes().first { it.text.contains("more") }
+                extra.performClick()
+                assertFalse(extra.isChecked)
+                assertEquals(selected, selection.history())
+                boxes().first { it.isChecked }.performClick()
+                boxes().first { it.text.contains("more") }.performClick()
+                val request = AiRequest(null, AiAction.ASK, "fixture", history = selection.history())
+                assertEquals("more", request.history.last().content)
+                assertEquals(selection.state.selectedHistory, boxes().indices.filter { boxes()[it].isChecked }.toSet())
+            }
+        }
+    }
+
     @Test fun fullContextPreviewIncludesSelectedRoleAndMemoryAndDoesNotCallItEmpty() {
         val panel = panel()
         val role = AiPersona("id", "Public role", "Public description", "Public instruction fixture")
         val memory = AiMemory("memory", role.id, "Public memory fixture")
         panel.renderContext(AiContextState(workspace = AiWorkspaceContext(role, listOf(memory))))
-        fun descendants(root: View): List<View> = listOf(root) + if (root is android.view.ViewGroup)
-            (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
         descendants(panel).filterIsInstance<MaterialButton>().first {
             it.text.toString() == panel.context.getString(UiR.string.ai_context_title)
         }.performClick()

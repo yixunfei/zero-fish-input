@@ -7,7 +7,7 @@
     <string name="import_enable_conflict">启用导入将同时关闭自动清理。普通复制已进入系统，其他应用、厂商历史和云同步已取得的副本无法追回。</string>
     <string name="import_interrupted">操作已中断。如已点保存，请认证查看库中结果。</string>
     <string name="import_read_timeout">读取已超时，请重新打开导入页面后再试。</string>
-    <string name="clipboard_guard_settings_changed">剪贴板设置已更改，请重新选择清理方式。</string>
+    <string name="clipboard_guard_settings_changed">剪贴板设置已更改，请核对后重新选择。</string>
     <string name="import_disabled">请先在隐私与剪贴板设置中启用所需功能。</string>
     <string name="import_read">读取当前文字</string>
     <string name="import_working">正在处理…</string>

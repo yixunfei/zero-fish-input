@@ -91,6 +91,7 @@
     <string name="navigate_up">Back</string>
     <string name="add_secure_item">Add private snippet</string>
     <string name="delete_secure_item">Delete private snippet</string>
+    <string name="secure_item_delete_description">Delete %1$s, %2$s</string>
     <string name="secure_item_label">Label (optional)</string>
     <string name="secure_item_value">Private content</string>
     <string name="secure_item_required">Enter private content</string>
@@ -226,6 +227,7 @@
     <string name="expression_keywords">Keywords</string>
     <string name="expression_group">Category</string>
     <string name="expression_invalid">Invalid text. Remove line breaks, control characters or excess text.</string>
+    <string name="expression_too_large">The import file is too large. Choose a smaller backup.</string>
     <string name="expression_required">Enter a name</string>
     <string name="expression_builtin_duplicate">This expression is already included. Add it to favorites.</string>
     <string name="expression_duplicate">This kaomoji already exists</string>

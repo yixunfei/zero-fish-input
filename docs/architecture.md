@@ -26,6 +26,11 @@ E6 keeps ordinary DisplayManager/Presentation ownership in AiVirtualScreen,
 with a lifecycle-owned capability dialog and local TextureView. Its fixed public
 fixture has no tool executor, private data input or device action connection.
 
+A detached tool run reserves its slot until its terminal callback runs or is
+revoked. An ordinary repeated stop cannot invalidate it. A rejected terminal
+post releases external resources without accessing the UI. Forced revocation
+still invalidates pending delivery.
+
 E5 moves tool-run ownership into an app-scoped bounded runtime with weak UI
 observers. Its optional private foreground service owns liveness, never tool
 authority. Native assistant session/platform adapters remain in app and use
@@ -69,6 +74,27 @@ language-pack -> engine-dictionary
 业务层不引用 librime 类型。升级、替换或移除 librime 时，变化限制在 `engine-rime` 模块和语言数据部署器内。
 
 ## Runtime boundaries
+
+### Input and settings consistency
+
+The hardware router sends handwriting edits through the same panel as touch.
+An unfinished stroke owns the key sequence until release. A physical apostrophe
+or semicolon may continue a composition only when the active engine accepts it.
+Reconversion retains the typed code for personal and engine candidates,
+including a native word that also matches a local entry. The selection route
+still determines the learning key. Comma and period labels use the active
+session option and engine capability, including during warm-up.
+
+Chinese candidate confirmation checks the revision used for dictionary
+filtering. Local replacements rank exact readings before frequency and text
+deduplication. Exactness follows the active spelling scheme, including nine-key
+digits. Suppression checks displayed text and the normalized reading or its
+complete code, preserving distinct readings and shorter, ambiguous prefixes.
+A completed pack scan checks the selected key against the registered engine's
+languages. A different language under the same key clears the pack selection
+while preserving the user's language. An interrupted scan keeps the prior registry.
+
+### Editor callbacks
 
 Panel insertions share the bound editor's selection tracking. Private panel
 content is excluded from ranking, automatic announcements and reconversion.
@@ -675,10 +701,12 @@ Provider configuration supports up to 16 profiles and 32 explicitly selected or 
 per profile, with image/audio support declared per model. `AiComposeActivity` owns
 explicit text review and the system document picker; `AiAttachmentReader` bounds
 reads on an application-owned document worker. `AiContentInbox` is a single expiring,
-memory-only transfer. A fresh user tap in the eligible IME claims the content and
-adds separate references and attachments without replacing the current question;
-it never binds or retains an old editor connection. The review Activity is
-nonexported; external sharing is not currently published in the manifest.
+memory-only transfer. Both the private composer and explicit import use the
+inbox timer. Replacement, successful transfer and clearing retire the timer.
+A fresh tap in an eligible IME claims the whole batch if the remaining budget
+allows it. Rejected batches keep the original deadline. Imported fragments
+preserve whitespace and repeats in order. Only page references deduplicate
+against other page references. No editor connection is retained.
 `AiWorkbenchController` copies selected attachments into each request. The provider
 owns and wipes request copies exactly once, including queued rejection and transport
 deadline cancellation; a running request releases them after serialization and
@@ -957,6 +985,12 @@ after restart a stale body-free index may need authenticated reconciliation, and
 a failed clear must be retried. See [storage validation](https://github.com/yixunfei/zero-fish-input/blob/379a463d8e5e2207815cd289c5c532d7211b99c2/docs/security-storage-validation.md).
 
 ## Opt-in system clipboard guard
+
+The settings Activity binds each confirmation to a foreground dialog and
+the displayed preference revision. Enabling the overlay updates only that
+flag under the preference lock. The worker releases its refresh reservation
+before checking for a newer revision, so either the caller or the worker
+can schedule the next refresh.
 
 P1 acquisition research is isolated in the androidTest-only
 `SystemClipboardImportPrototypeTest`. Its fixed public fixtures exercise direct
@@ -1320,6 +1354,12 @@ preserving existing palette/height keys with defaults for the additional fields.
 import, and a dedicated AES-GCM file/key under noBackupFilesDir. It normalizes and
 re-encodes bounded PNG/JPEG/WebP rasters, strips metadata and atomically writes an
 independent revision before publishing its identifier. No URI permission is retained.
+Superseding an image change releases the previous page's busy state once on
+the main thread. Closing the owning page withdraws that callback. A superseded
+import cannot publish an image, and queued removal still runs on the serial worker.
+Appearance controls submit field edits. On commit the settings repository
+applies each edit to the latest saved appearance. This keeps a delayed slider
+release from restoring a removed image or displacing a newly published one.
 `BackgroundImageCodec` checks the bounded stream against any declared asset length.
 `BackgroundImageContainer` checks the framing of the bytes actually read before
 decoding, since a platform decoder may return pixels for an incomplete file.
@@ -1615,6 +1655,19 @@ atomic pointer update and leases pin files while native sessions are open.
 
 ## Dictionary management
 
+Dictionary overrides carry the query's exact-match flag through candidate
+merging. The learning code stays canonical and reconversion keeps the physical
+keys. The worker prepares compact and segmented suppression keys. Both the
+shortcut index and the overlay compare whole strings lowercased with Locale.ROOT.
+The search offset budget includes public rows and retained local edits.
+
+Language pack text files give tab columns priority, then parse assignments
+before whitespace pairs. Closing the registry retires publication under a short
+lock independent of the scan. A late scan cannot repopulate the registry.
+Recursive public catalogs omit ambiguous short names. The installed registry
+is the commit point. A failed source receipt produces a warning and a reload
+of the installed list without retrying the download or changing identifiers.
+
 Public sources can contain rows outside the private edit format. The entry
 browser skips those rows before counting matches. A page offset belongs to
 the query and filter that produced its buttons. A different query starts at
@@ -1710,6 +1763,28 @@ the worker. UI header/options and unchanged list models skip redundant rendering
 
 ## Standalone AI entry (2026-11-01)
 
+The two chat surfaces share a repository per model route. Creating a chat
+requires an absent ID. Continuation compares the full last saved snapshot
+under the repository lock. A conflicting write drops the stale selection
+and prompts the user to reopen the chat. Single-chat deletion notifies
+bound controllers and retires pending replies for that selection.
+History rows carry an opaque, in-memory revision issued by their repository.
+Updating a record retires its revision even if the timestamp stays the same.
+Rename and delete compare the reviewed row under the storage lock. Pending
+deletion expires when the list closes or the reviewed row changes. Appends use
+the title in the last committed snapshot, including a rename whose UI callback
+is still queued. History loading has its own request counter.
+
+New chat, history selection and confirmed deletion share one pending action
+while a completed answer is being saved. Both hosts defer queue or draft
+cleanup until the save succeeds. Deletion still uses the reviewed revision.
+A storage failure leaves the answer visible and offers explicit discard. Privacy
+revocation still cancels pending work immediately. The standalone assistant
+disables rename while sending or holding queued prompts.
+The encrypted format is unchanged. The standalone transcript shows completed
+turns separately from the question currently being answered. Rejected context
+edits restore their checkbox. Local inference has no reasoning selector.
+
 The accepted 2026-11-02 context extension (ADR 0030) adds persona, scoped memory
 and reviewed projection models in `ai-api`. The private library review surface
 uses serial background I/O. `user-data` owns one atomic role/memory store with a
@@ -1775,6 +1850,21 @@ execution and captures no screenshot. [ADR 0045](adr/0045-approved-target-app-wo
 
 ## AI device agent (2026-10-19)
 
+Device tasks intersect the active model and protocol with the selected media
+type. Sensor tools also require platform support and permission. The selected
+MIME type stays local and must match the provider type before reading bytes.
+The coordinator rechecks eligibility before observation, each tool list and
+execution. The final provider check remains independent. Responses functions
+with optional arguments use non-strict schemas. Local validation still rejects
+unknown keys, nulls and wrong types before an approval can be issued.
+
+Physical scrolling requires the corresponding advertised node action. A
+generic forward or backward request remains distinct. The overview and Android
+adapter share record permissions. A missing contact detail cursor fails the
+read. An absent or reversed calendar end is reported as unknown. Expanded
+completion text uses the model message limit, while replay retains only the
+generic outcome.
+
 The 2026-11-01 interaction follow-up separates the standalone chat composer and
 device-task start/stop controls from scrolling content. `AiChatQueue` is an
 owner-thread, memory-only ordinary-chat queue with at most four pending messages
@@ -1839,6 +1929,14 @@ responses still terminate the task. Visible leaf text and notification title/tex
 are screened before entering a snapshot or result, and an incomplete snapshot
 cannot drive a coordinate swipe. Stage 6 provider work uses a separate bounded
 executor so a blocked content provider cannot stall accessibility observation.
+
+Returning a replacement URI from the picker retires the previous attachment.
+The new target must fit the same 256 UTF-16 unit limit used at execution.
+Interruption requires another choice or an explicit skip. Cancellation removes
+listeners and invalidates the task synchronously. A bounded cancellation
+executor handles provider signals and potentially blocking stream closure.
+The reader retains cleanup responsibility if submission is rejected. The
+combined notification result ends at a complete Unicode code point.
 
 Stage 6 record queries use `DeviceStage6Queries`, an operation-scoped owner of
 the Android cancellation signal. It rechecks validity before every lookup and

@@ -30,6 +30,24 @@ class AiWorkbenchPanelViewTest {
     private val context: Context = ContextThemeWrapper(
         RuntimeEnvironment.getApplication(), R.style.Theme_ZeroInput_InputMethod)
 
+    @Test fun localKeyboardHidesAndRejectsRemoteControlsUntilTheModeChanges() {
+        val panel = AiWorkbenchPanelView(context)
+        var requests = 0
+        panel.onReasoningModeChanged = { requests++ }
+        panel.onDeviceAgent = { requests++ }
+        val buttons = descendants(panel).filterIsInstance<MaterialButton>().filter {
+            it.text.toString() in listOf(context.getString(UiR.string.ai_reasoning_default),
+                context.getString(UiR.string.ai_device_agent_open_task))
+        }
+        assertEquals(2, buttons.size)
+        panel.renderLocalModelMode(true)
+        buttons.forEach { assertEquals(View.GONE, it.visibility); it.performClick() }
+        assertEquals(0, requests)
+        panel.renderLocalModelMode(false)
+        buttons.forEach { assertEquals(View.VISIBLE, it.visibility); it.performClick() }
+        assertEquals(2, requests)
+    }
+
     @Test fun longAnswerScrollsSelectsAndInsertsWholeOrChosenSectionsWithoutReasoning() {
         val panel = AiWorkbenchPanelView(context)
         val inserts = mutableListOf<Insert>()

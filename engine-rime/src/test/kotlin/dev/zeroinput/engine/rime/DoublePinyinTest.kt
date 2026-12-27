@@ -11,6 +11,29 @@ import org.junit.Test
 import java.io.File
 
 class DoublePinyinTest {
+    @Test fun fallbackKeepsTheFullDoublePinyinCodeForReselectionAndLearnsTheReading() {
+        for ((scheme, code) in listOf(DoublePinyinScheme.MICROSOFT to "m;", DoublePinyinScheme.ZIRANMA to "my")) {
+            FallbackPinyinEngine(ChineseInputOptions(doublePinyinScheme = scheme)).use { engine ->
+                engine.start(EditorContext(InputLanguage.CHINESE, false, true, null))
+                val candidates = engine.restoreComposition(code).snapshot.candidates
+                val selected = engine.selectCandidate(0)
+                assertEquals("明", selected.committedText)
+                assertEquals("ming", selected.learningInput)
+                assertEquals(code, selected.committedInput)
+                assertEquals(candidates, engine.restoreComposition(selected.committedInput).snapshot.candidates)
+                assertEquals("名", engine.selectCandidate(1).committedText)
+
+                val phrase = "ni'$code"
+                engine.restoreComposition(phrase)
+                assertTrue(engine.selectCandidate(0).snapshot.canUndoSelection)
+                val completed = engine.selectCandidate(0)
+                assertEquals("niming", completed.learningInput)
+                assertEquals(phrase, completed.committedInput)
+                assertEquals("你", engine.restoreComposition(completed.committedInput).snapshot.candidates.first().text)
+            }
+        }
+    }
+
     @Test
     fun `microsoft and ziranma encode public syllables`() {
         assertEquals("nihk", listOf("ni", "hao").joinToString("") {

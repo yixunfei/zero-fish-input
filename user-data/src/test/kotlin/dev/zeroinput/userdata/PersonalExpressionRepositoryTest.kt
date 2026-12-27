@@ -9,6 +9,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalExpressionRepositoryTest {
+    @Test fun editingPreservesFavoriteAndCustomOrder() {
+        val repo = dev.zeroinput.userdata.PersonalExpressionRepository(MemoryStore())
+        val first = repo.save(null,"a","one","","happy")
+        repo.save(null,"b","two","","happy")
+        repo.favorite("a",true)
+        repo.favorite("b",true)
+        assertTrue(repo.read().favorites.toList() == listOf("a","b"))
+        val renamed = repo.save(first,"a","renamed","","happy")
+        assertTrue(repo.read().favorites.toList() == listOf("a","b"))
+        repo.save(renamed, "c", "renamed", "", "happy")
+        assertTrue(repo.read().favorites.toList() == listOf("c", "b"))
+        assertTrue(repo.read().custom.first().id == first.id)
+    }
     @Test fun importReleasesPlaintextBeforeReadingTheLocalLibrary() {
         val delegate = TestExportCipher()
         lateinit var plaintext: ByteArray
@@ -133,7 +146,7 @@ class PersonalExpressionRepositoryTest {
         repo.favorite(other.value, true)
         repo.favorite(entry.value, false)
         val edited = repo.save(displayed, "(^.^)", "Smile", "", "happy")
-        assertTrue(repo.read() == PersonalExpressions(listOf(other, edited), setOf(other.value)))
+        assertTrue(repo.read() == PersonalExpressions(listOf(edited, other), setOf(other.value)))
     }
 
     @Test fun invalidUnicodeControlsAndOversizedFieldsCannotBeStored() {

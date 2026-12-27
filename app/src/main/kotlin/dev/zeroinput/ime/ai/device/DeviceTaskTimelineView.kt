@@ -9,6 +9,7 @@ import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ai.takeWholeCodePoints
 
 /** Bounded presentation only. No tool arguments are reconstructed or executed by a row. */
 internal class DeviceTaskTimelineView(context: Context) : LinearLayout(context) {
@@ -44,7 +45,8 @@ internal class DeviceTaskTimelineView(context: Context) : LinearLayout(context) 
             is DeviceAgentEvent.ActionFinished -> event.result.summary
             is DeviceAgentEvent.Completed -> event.message
             is DeviceAgentEvent.Failed -> context.getString(R.string.ai_task_failure_hint)
-        }.take(DeviceAgentLimits.MAX_TOOL_RESULT_CHARS)
+        }.takeWholeCodePoints(if (event is DeviceAgentEvent.Completed) DeviceAgentLimits.MAX_MESSAGE_CHARS
+            else DeviceAgentLimits.MAX_TOOL_RESULT_CHARS)
         val row = LinearLayout(context).apply { orientation = VERTICAL; isSaveEnabled = false }
         val details = TextView(context).apply {
             text = detail; textSize = 14f; visibility = View.GONE; isSaveEnabled = false

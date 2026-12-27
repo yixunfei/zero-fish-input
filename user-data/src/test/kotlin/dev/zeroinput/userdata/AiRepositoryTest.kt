@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -21,6 +22,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiRepositoryTest {
+    @Test fun summaryRevisionGuardsDeleteAndRenameEvenWhenTimestampsAndTitlesRepeat() {
+        val repository = AiConversationRepository(MemoryStore())
+        val first = AiConversation(title = "title", updatedAtEpochMillis = 1L)
+        assertTrue(repository.upsert(first))
+        val stale = repository.listSummaries().single()
+        val next = first.copy(messages = listOf(AiMessage(AiRole.USER, "new")))
+        assertTrue(repository.upsert(next, expected = first))
+        assertFalse(repository.delete(stale))
+        assertNull(repository.rename(stale, "late"))
+        val beforeRename = repository.listSummaries().single()
+        val renamed = checkNotNull(repository.rename(beforeRename, "next"))
+        assertEquals(next.updatedAtEpochMillis, renamed.updatedAtEpochMillis)
+        repository.rename(repository.listSummaries().single(), first.title)
+        assertNull(repository.rename(beforeRename, "late"))
+        assertFalse(repository.delete(beforeRename))
+        assertEquals(next, repository.find(first.id))
+        val beforeDelete = repository.listSummaries().single()
+        assertTrue(repository.delete(beforeDelete))
+        assertTrue(repository.upsert(next))
+        assertFalse(repository.delete(beforeDelete))
+        assertEquals(next, repository.find(first.id))
+    }
+
     @Test fun providersWithoutASelectionRemainEditableAndCannotSupplyCredentials() {
         val store = MemoryStore()
         val repository = AiConfigurationRepository(store)
@@ -260,6 +284,24 @@ class AiRepositoryTest {
     }
 
     @Test
+    fun savingRequiresTheOriginalRecordOrAnUnusedIdWithoutWritingOnConflict() {
+        val store = MemoryStore()
+        val repository = AiConversationRepository(store)
+        val original = AiConversation(title = "fixture")
+        val next = original.copy(title = "next")
+        repository.upsert(original)
+        val bytes = checkNotNull(store.bytes).copyOf()
+        assertFalse(repository.upsert(next, expected = null))
+        assertArrayEquals(bytes, store.bytes)
+        assertTrue(repository.upsert(next, expected = original))
+        assertFalse(repository.upsert(original, expected = original))
+        assertEquals(next, repository.find(original.id))
+        repository.delete(repository.listSummaries().single())
+        assertFalse(repository.upsert(original, expected = next))
+        assertTrue(repository.list().isEmpty())
+    }
+
+    @Test
     fun conversationRoundTripReplacesDuplicateIdsAndWipesBuffers() {
         val store = MemoryStore()
         val repository = AiConversationRepository(store)
@@ -279,7 +321,7 @@ class AiRepositoryTest {
         )
 
         repository.upsert(original)
-        repository.upsert(replacement)
+        assertTrue(repository.upsert(replacement, expected = original))
         val loaded = AiConversationRepository(store).list()
 
         assertEquals(listOf(replacement), loaded)
@@ -303,7 +345,8 @@ class AiRepositoryTest {
 
         assertArrayEquals(original, store.bytes)
         assertEquals(AiLimits.MAX_CONVERSATIONS, repository.list().size)
-        repository.upsert(AiConversation(id = "fixture-0", title = "Updated"))
+        assertTrue(repository.upsert(AiConversation(id = "fixture-0", title = "Updated"),
+            expected = repository.find("fixture-0")))
         assertEquals("Updated", repository.find("fixture-0")?.title)
         assertEquals(AiLimits.MAX_CONVERSATIONS, repository.list().size)
     }
@@ -317,7 +360,7 @@ class AiRepositoryTest {
         store.failWrite = true
 
         assertThrows(IOException::class.java) {
-            repository.upsert(original.copy(title = "Changed"))
+            repository.upsert(original.copy(title = "Changed"), expected = original)
         }
         assertEquals(listOf(original), repository.list())
     }
@@ -382,7 +425,7 @@ class AiRepositoryTest {
         val summaries = repository.listSummaries()
         assertEquals(setOf("one", "two"), summaries.map { it.id }.toSet())
         assertEquals("First", summaries.first { it.id == "one" }.title)
-        repository.delete("one")
+        repository.delete(summaries.first { it.id == "one" })
 
         assertNull(repository.find("one"))
         assertEquals("two", repository.find("two")?.id)
@@ -431,17 +474,18 @@ class AiRepositoryTest {
         val repository = AiConversationRepository(store)
         repository.upsert(AiConversation(id = "one", title = "original"))
         store.failWrite = true
-        assertThrows(IOException::class.java) { repository.rename("one", "new") }
+        val target = repository.listSummaries().single()
+        assertThrows(IOException::class.java) { repository.rename(target, "new") }
         store.failWrite = false
         assertEquals("original", repository.list().single().title)
         assertTrue(store.lastWrite?.all { it == 0.toByte() } == true)
-        assertThrows(IllegalStateException::class.java) { repository.rename("one", "new") { false } }
+        assertThrows(IllegalStateException::class.java) { repository.rename(target, "new") { false } }
         for (title in listOf("", "x".repeat(129), "invalid\nname")) {
-            assertThrows(IllegalArgumentException::class.java) { repository.rename("one", title) }
+            assertThrows(IllegalArgumentException::class.java) { repository.rename(target, title) }
         }
-        assertNull(repository.rename("missing", "new"))
+        assertNull(repository.rename(target.copy(id = "missing"), "new"))
         assertEquals("original", repository.list().single().title)
-        assertEquals("renamed", repository.rename("one", " renamed ")?.title)
+        assertEquals("renamed", repository.rename(target, " renamed ")?.title)
     }
 
     private fun providerProfile(

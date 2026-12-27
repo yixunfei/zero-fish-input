@@ -16,6 +16,8 @@ internal class DeviceAgentCoordinator(
     private val evaluator: DeviceAgentPolicyEvaluator = DeviceAgentPolicyEvaluator(),
     private val text: DeviceAgentDescriptions = DeviceAgentDescriptions(),
     private val stage6Controller: DeviceStage6Controller? = null,
+    private val modelMedia: () -> DeviceModelMedia = { DeviceModelMedia() },
+    private val sensorAvailable: (DeviceStage6Capability) -> Boolean = { false },
 ) : AutoCloseable {
     private val lock = Any()
     private var active: Task? = null
@@ -43,7 +45,7 @@ internal class DeviceAgentCoordinator(
     }
 
     fun start(task: String, targetPackage: String, policy: DeviceAgentPolicy, listener: (DeviceAgentEvent) -> Unit): AiRequestHandle =
-        start(task, targetPackage, policy, emptyList(), emptyMap(), emptyMap(), {}, listener)
+        start(task, targetPackage, policy, emptyList(), listener = listener)
 
     fun start(
         task: String,
@@ -52,15 +54,16 @@ internal class DeviceAgentCoordinator(
         attachments: List<AiAttachment>,
         stage6Targets: Map<DeviceStage6Capability, String> = emptyMap(),
         stage6TargetLabels: Map<DeviceStage6Capability, String> = emptyMap(),
+        selectedMime: String? = null,
         releaseStage6Targets: () -> Unit = {},
         listener: (DeviceAgentEvent) -> Unit,
     ): AiRequestHandle = startTask(task, targetPackage, policy, attachments, stage6Targets, stage6TargetLabels,
-        releaseStage6Targets, null, listener)
+        selectedMime, releaseStage6Targets, null, listener)
 
     fun startListWorkflow(targetPackage: String, policy: DeviceAgentPolicy, workflow: DeviceListWorkflow,
         listener: (DeviceAgentEvent) -> Unit): AiRequestHandle =
         startTask(text.listWorkflow, targetPackage, policy.copy(allowScreenshots = false), emptyList(), emptyMap(),
-            emptyMap(), {}, workflow, listener)
+            emptyMap(), null, {}, workflow, listener)
 
     private fun startTask(
         task: String,
@@ -69,6 +72,7 @@ internal class DeviceAgentCoordinator(
         attachments: List<AiAttachment>,
         stage6Targets: Map<DeviceStage6Capability, String>,
         stage6TargetLabels: Map<DeviceStage6Capability, String>,
+        selectedMime: String?,
         releaseStage6Targets: () -> Unit,
         workflow: DeviceListWorkflow?,
         listener: (DeviceAgentEvent) -> Unit,
@@ -85,7 +89,7 @@ internal class DeviceAgentCoordinator(
                 return object : AiRequestHandle { override fun cancel() = Unit }
             }
             handle = Task(task, targetPackage, policy, attachments, stage6Targets, stage6TargetLabels,
-                releaseStage6Targets, workflow, listener)
+                selectedMime, releaseStage6Targets, workflow, listener)
             active = handle
             timelineOwner = handle.id
             eventHistory = emptyList()
@@ -111,6 +115,7 @@ internal class DeviceAgentCoordinator(
         attachments: List<AiAttachment>,
         stage6Targets: Map<DeviceStage6Capability, String>,
         stage6TargetLabels: Map<DeviceStage6Capability, String>,
+        private val selectedMime: String?,
         private val releaseStage6Targets: () -> Unit,
         private var workflow: DeviceListWorkflow?,
         private val listener: (DeviceAgentEvent) -> Unit,
@@ -140,9 +145,23 @@ internal class DeviceAgentCoordinator(
         private val usedCallIds = mutableSetOf<String>()
         private var requestSerial = 0L
 
+        private fun mediaReady(media: DeviceModelMedia): Boolean =
+            (!policy.allowScreenshots || media.images) && attachments.all { media.supports(it.mimeType) } &&
+                transientAttachment?.let { media.supports(it.mimeType) } != false &&
+                stage6Targets.all { (capability, address) ->
+                    selectedMime != null && DeviceAttachmentTypes.validTarget(address) &&
+                        DeviceAttachmentTypes.permitted(policy, selectedMime, media) == capability
+                }
+
+        private fun available(entry: DeviceStage6ToolCatalog.Entry, media: DeviceModelMedia): Boolean =
+            media.supports(entry.capability) &&
+                (entry.operation != DeviceStage6Operation.CAPTURE || sensorAvailable(entry.capability)) &&
+                (entry.fixedTarget != "selected_uri" || mediaReady(media))
+
         fun begin() {
             if (!valid()) return
             if (taskText.isBlank() || taskText.length > DeviceAgentLimits.MAX_TASK_CHARS) return fail("Invalid device task")
+            if (workflow == null && !mediaReady(modelMedia())) return fail("Unsupported task media")
             state(DeviceAgentState.CONFIGURING)
             val ready = evaluator.checkReady(policy, broker.connected, broker.connected, broker.unlocked(), target, broker.currentWindow()?.packageName)
             if (!ready.allowed) return fail(ready.reason.name)
@@ -165,6 +184,7 @@ internal class DeviceAgentCoordinator(
         private fun observe() {
             val owner = lease ?: return
             if (!valid() || !broker.isCurrent(owner)) return fail("Device task expired")
+            if (workflow == null && !mediaReady(modelMedia())) return fail("Unsupported task media")
             releaseSnapshot()
             state(DeviceAgentState.OBSERVING)
             broker.capture(owner) { token, value -> synchronized(lock) {
@@ -205,9 +225,11 @@ internal class DeviceAgentCoordinator(
             if (!valid()) return
             val frame = snapshot ?: return fail("Observation expired")
             if (round >= DeviceAgentLimits.MAX_MODEL_ROUNDS || actionCount >= DeviceAgentLimits.MAX_ACTIONS) return fail("Task action limit reached")
+            val media = modelMedia()
+            if (!mediaReady(media)) return fail("Unsupported task media")
             val tools = DeviceActionCatalog.definitions.filter { it.category in policy.allowedCategories } +
                 DeviceStage6ToolCatalog.entries
-                    .filter { policy.permitsStage6(it.capability) }
+                    .filter { policy.permitsStage6(it.capability) && available(it, media) }
                     .filter { it.fixedTarget != "selected_uri" || stage6Targets[it.capability] != null }
                     .map(DeviceStage6ToolCatalog.Entry::definition)
             availableToolNames = tools.mapTo(linkedSetOf(), DeviceActionDefinition::name)
@@ -261,6 +283,7 @@ internal class DeviceAgentCoordinator(
             val definition = DeviceActionCatalog.find(call.toolName)
             val stage6 = DeviceStage6ToolCatalog.find(call.toolName)
             val decision = if (stage6 != null) {
+                if (!available(stage6, modelMedia())) return fail("Device operation unavailable")
                 evaluator.checkStage6Action(policy, stage6, call, frame, broker.currentWindow()?.packageName)
             } else {
                 evaluator.checkAction(policy, definition, call, frame, broker.currentWindow()?.packageName, taskApproved)
@@ -271,17 +294,22 @@ internal class DeviceAgentCoordinator(
                 }
                 return fail(decision.reason.name)
             }
-            pending = call
+            val reviewed = try {
+                DeviceCalendarWrite.forApproval(call)
+            } catch (_: IllegalArgumentException) { return fail("Invalid calendar fields") }
+            pending = reviewed
             continuation = response.continuation
             if (decision.requiresApproval) {
+                val description = try {
+                    text.action(reviewed, frame, stage6TargetLabels[stage6?.capability])
+                } catch (_: RuntimeException) { return fail("Approval description unavailable") }
                 approvalId = call.callId
                 state(DeviceAgentState.ACTION_APPROVAL)
-                val description = text.action(call, frame, stage6TargetLabels[stage6?.capability])
-                emit(DeviceAgentEvent.ApprovalRequired(call, requireNotNull(definition), description))
+                emit(DeviceAgentEvent.ApprovalRequired(reviewed, requireNotNull(definition), description))
                 val stage6Operation = stage6 != null
                 if (!broker.presentApproval(
                         owner, call.callId, text.actionTitle, description,
-                        call = call.takeUnless { stage6Operation }, snapshotToken = snapshotToken,
+                        call = reviewed.takeUnless { stage6Operation }, snapshotToken = snapshotToken,
                         oneShotOnly = stage6Operation,
                     ) { accepted ->
                         synchronized(lock) { if (valid()) approvalConsumed(call.callId, accepted) }
@@ -357,6 +385,7 @@ internal class DeviceAgentCoordinator(
         }
 
         private fun executeStage6(entry: DeviceStage6ToolCatalog.Entry, call: DeviceActionCall) {
+            if (!available(entry, modelMedia())) return fail("Device operation unavailable")
             val controller = stage6Controller ?: return fail("Stage 6 operation unavailable")
             val generation = controller.currentGeneration
             val stageTarget = runCatching {
@@ -376,7 +405,8 @@ internal class DeviceAgentCoordinator(
                     operation = entry.operation,
                     target = stageTarget,
                     fields = entry.fields(call.arguments) + stage6Targets[entry.capability]?.let {
-                        if (entry.fixedTarget == "selected_uri") mapOf("selected_uri" to it) else emptyMap()
+                        if (entry.fixedTarget == "selected_uri") mapOf("selected_uri" to it,
+                            "selected_mime" to requireNotNull(selectedMime)) else emptyMap()
                     }.orEmpty(),
                 )
             }.getOrElse { return fail("Invalid stage 6 operation") }

@@ -38,8 +38,9 @@ internal class AiContextSelection {
 
     fun add(revision: Long, values: List<AiReference>): Boolean {
         if (revision != state.revision) return false
-        val unique = (state.references + values).distinctBy { it.text }
-        return replace(state.selectedHistory, unique)
+        val pages = hashSetOf<String>()
+        val combined = (state.references + values).filter { it.source != AiReference.Source.PAGE || pages.add(it.text) }
+        return replace(state.selectedHistory, combined)
     }
 
     fun remove(revision: Long, index: Int): Boolean {

@@ -26,7 +26,7 @@ class AiTaskDocumentPickerTest {
         val activity = host.get(); activity.setTheme(R.style.Theme_ZeroInput)
         host.create()
         val worker = ArrayDeque<Runnable>(); val selected = mutableListOf<Uri>(); var expired = 0
-        val picker = AiTaskDocumentPicker(activity, Executor { worker.add(it) }, AiDataGeneration(), Handler(Looper.getMainLooper()),
+        val picker = AiTaskDocumentPicker(activity, Executor { worker.add(it) }, Executor { it.run() }, AiDataGeneration(), Handler(Looper.getMainLooper()),
             { true }, { expired++ })
         host.start().resume().visible()
         fun choose(): Int {

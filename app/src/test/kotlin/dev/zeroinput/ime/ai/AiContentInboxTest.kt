@@ -5,9 +5,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiContentInboxTest {
+    @Test fun deadlineActivelyClearsUnclaimedBuffersAndNeverTouchesTheirSuccessors() {
+        var time = 0L
+        val timers = mutableListOf<Runnable>()
+        val cancelled = mutableListOf<Runnable>()
+        val inbox = AiContentInbox({ delay, task ->
+            assertEquals(AiContentInbox.LIFETIME_MS, delay)
+            timers += task
+            AutoCloseable { cancelled += task }
+        }) { time }
+        val first = content()
+        inbox.put(first)
+        val second = content()
+        inbox.put(second)
+        assertTrue(timers[0] in cancelled)
+        timers[0].run()
+        assertEquals("fixture", String(second.text))
+        assertTrue(inbox.claimIfAccepted { true } == true)
+        assertTrue(timers[1] in cancelled)
+        val last = content()
+        inbox.put(last)
+        time = AiContentInbox.LIFETIME_MS
+        timers[1].run()
+        assertEquals("fixture", String(second.text))
+        assertEquals("fixture", String(last.text))
+        timers[2].run()
+        assertTrue(last.text.all { it == '\u0000' })
+        assertTrue(last.attachments.single().bytes.all { it == 0.toByte() })
+        second.close()
+    }
+
+    @Test fun rejectedDeadlineSubmissionWipesTheTransfer() {
+        val inbox = AiContentInbox({ _, _ -> null }) { 0L }
+        val value = content()
+        inbox.put(value)
+        assertTrue(value.text.all { it == '\u0000' })
+        assertFalse(inbox.available())
+    }
+
+    private fun manualInbox(clock: () -> Long) = AiContentInbox({ _, _ -> AutoCloseable {} }, clock)
+
     @Test fun rejectedImportCanBeRetriedWithoutExtendingItsOriginalDeadline() {
         var time = 0L
-        val inbox = AiContentInbox { time }
+        val inbox = manualInbox { time }
         val value = content()
         inbox.put(value)
         assertEquals(false, inbox.claimIfAccepted { false })
@@ -22,7 +62,7 @@ class AiContentInboxTest {
     }
 
     @Test fun acceptedRetryTransfersOwnershipExactlyOnce() {
-        val inbox = AiContentInbox { 0L }
+        val inbox = manualInbox { 0L }
         val value = content()
         inbox.put(value)
         assertEquals(false, inbox.claimIfAccepted { false })
@@ -35,7 +75,7 @@ class AiContentInboxTest {
 
     @Test fun replacementExpiryAndClearWipeUnclaimedContent() {
         var time = 0L
-        val inbox = AiContentInbox { time }
+        val inbox = manualInbox { time }
         val first = content()
         inbox.put(first)
         inbox.put(content())
@@ -52,7 +92,7 @@ class AiContentInboxTest {
     }
 
     @Test fun contentCanOnlyBeClaimedOnceAndOwnershipMovesToTheSession() {
-        val inbox = AiContentInbox { 0L }
+        val inbox = manualInbox { 0L }
         val value = content()
         inbox.put(value)
         assertSame(value, inbox.take())

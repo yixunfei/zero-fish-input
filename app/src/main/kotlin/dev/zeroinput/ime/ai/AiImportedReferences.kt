@@ -16,8 +16,7 @@ internal fun importedReferences(text: String): List<AiReference> {
     while (start < text.length) {
         var end = minOf(text.length, start + AiReference.MAX_REFERENCE_CHARS)
         if (end < text.length && text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
-        val value = text.substring(start, end)
-        if (value.isNotBlank()) values += AiReference(value, AiReference.Source.IMPORT)
+        values += AiReference(text.substring(start, end), AiReference.Source.IMPORT)
         start = end
     }
     return values

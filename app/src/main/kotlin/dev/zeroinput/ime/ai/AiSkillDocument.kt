@@ -8,11 +8,22 @@ import java.io.StringReader
 
 /** Deliberately small front-matter grammar, not an arbitrary YAML interpreter. */
 internal object AiSkillDocument {
+    class FormatException : IllegalArgumentException("Invalid Skill document")
+
     class Draft(val name: String, val description: String, val instructions: String, val tools: List<String>) {
         override fun toString() = "SkillDraft(redacted)"
     }
 
-    fun parse(text: String): Draft {
+    fun parse(text: String): Draft = try {
+        parseDocument(text)
+    } catch (failure: FormatException) {
+        throw failure
+    } catch (_: Exception) {
+        // Keep parser-library details out of the import contract and UI.
+        throw FormatException()
+    }
+
+    private fun parseDocument(text: String): Draft {
         val bytes = text.toByteArray(Charsets.UTF_8)
         try { require(bytes.size <= AiSkill.MAX_BYTES) } finally { bytes.fill(0) }
         require(text.none { it.isISOControl() && it !in "\n\r\t" })

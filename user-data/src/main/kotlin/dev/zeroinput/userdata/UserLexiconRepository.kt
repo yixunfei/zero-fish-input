@@ -133,6 +133,11 @@ class UserLexiconRepository(
     fun search(shortcutPrefix: String, language: InputLanguage? = null, limit: Int = 50): List<UserTerm> =
         searchPage(shortcutPrefix, language, 0, limit).items
 
+    /**
+     * Returns a display page and one look-ahead row for [UserTermPage.hasMore].
+     * A search page therefore requires at least one requested row. Use
+     * [suggestionPage] when a zero-row count-only query is needed.
+     */
     fun searchPage(query: String, language: InputLanguage? = null, offset: Int = 0, limit: Int = 50): UserTermPage {
         require(limit in 1..MAX_SUGGESTION_LIMIT && offset in 0..MAX_TERMS)
         require(query.length <= MAX_SHORTCUT_LENGTH)

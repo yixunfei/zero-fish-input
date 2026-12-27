@@ -5,6 +5,8 @@ data class PersonalSuggestion(
     val text: String,
     val frequency: Int,
     val input: String = "",
+    /** Match against this query in its active layout. The learning code remains in input. */
+    val exactMatch: Boolean? = null,
 )
 
 interface PersonalizationStore {

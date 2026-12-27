@@ -48,7 +48,7 @@ class AiWorkbenchPanelTest {
             assertEquals(KeyboardAction.Backspace, it)
             draft = draft.dropLast(1)
         }
-        editor.start("one", "title")
+        editor.start(dev.zeroinput.ai.api.AiConversationSummary("one", "title", 1))
         val down = SystemClock.uptimeMillis()
         val held = KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0)
         assertTrue(router.down(held, true, true, false))
@@ -460,7 +460,7 @@ class AiWorkbenchPanelTest {
         val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext, R.style.Theme_ZeroInput_InputMethod)
         val panel = AiWorkbenchPanelView(context)
         var rename = ""
-        panel.onConversationRename = { id, _ -> rename = id }
+        panel.onConversationRename = { rename = it.id }
         panel.renderHistoryStatus(true, false, false)
         panel.renderConversations(listOf(dev.zeroinput.ai.api.AiConversationSummary("one", "public title", 0)))
         assertFalse(visible(panel).filterIsInstance<TextView>().any { it.text == "public title" })

@@ -40,4 +40,5 @@
     <string name="ai_rename_cancel">Cancel rename</string>
     <string name="ai_show_result">View answer</string>
     <string name="ai_rename_invalid">Enter a conversation name of 1 to 128 characters without line breaks.</string>
+    <string name="ai_page_incomplete_empty">The page could only be read in part. No text is available to select. Try showing less content and retry.</string>
 </resources>

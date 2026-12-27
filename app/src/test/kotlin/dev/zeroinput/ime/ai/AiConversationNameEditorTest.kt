@@ -1,17 +1,20 @@
 package dev.zeroinput.ime.ai
 
+import dev.zeroinput.ai.api.AiConversationSummary
 import dev.zeroinput.ai.api.AiLimits
 import org.junit.Assert.*
 import org.junit.Test
 
 class AiConversationNameEditorTest {
+    private fun row(id: String, title: String) = AiConversationSummary(id, title, 1)
+
     @Test fun sessionResetDuringRequestStopCannotOpenATitleOverTheNewDraft() {
         val f = Fixture()
         f.onStop = {
             f.editor.reset()
             f.text = "next"
         }
-        f.editor.start("saved", "old")
+        f.editor.start(row("saved", "old"))
         assertFalse(f.editor.active)
         assertFalse(f.renaming)
         assertEquals("next", f.text)
@@ -19,7 +22,7 @@ class AiConversationNameEditorTest {
 
     @Test fun resetDuringCancelCannotRestoreThePreviousQuestionOverTheNewDraft() {
         val f = Fixture()
-        f.editor.start("saved", "old")
+        f.editor.start(row("saved", "old"))
         f.onExit = {
             f.onExit = {}
             f.editor.reset()
@@ -36,13 +39,13 @@ class AiConversationNameEditorTest {
         val f = Fixture()
         f.text = ""
         f.available = false
-        f.editor.start("saved", "old")
+        f.editor.start(row("saved", "old"))
         assertFalse(f.editor.active)
         assertFalse(f.renaming)
         assertEquals(0, f.stops)
         assertEquals("", f.text)
         f.available = true
-        f.editor.start("saved", "old")
+        f.editor.start(row("saved", "old"))
         assertTrue(f.renaming)
         f.available = false
         f.editor.save()
@@ -57,7 +60,7 @@ class AiConversationNameEditorTest {
 
     @Test fun rejectedTitleImportRestoresQuestionAndDoesNotEnterRenameMode() {
         val f = Fixture(maxChars = 12)
-        f.editor.start("saved", "x".repeat(13))
+        f.editor.start(row("saved", "x".repeat(13)))
         assertFalse(f.editor.active)
         assertFalse(f.renaming)
         assertEquals("question", f.text)
@@ -68,7 +71,7 @@ class AiConversationNameEditorTest {
     @Test fun invalidTitleExitsRenameModeAndRestoresQuestionBeforeReportingRejection() {
         for (invalid in listOf("   ", "x".repeat(AiLimits.MAX_TITLE_CHARS + 1), "bad\u0000title")) {
             val f = Fixture()
-            f.editor.start("saved", "old")
+            f.editor.start(row("saved", "old"))
             f.text = invalid
             f.editor.save()
             assertFalse(f.editor.active)
@@ -83,7 +86,7 @@ class AiConversationNameEditorTest {
 
     @Test fun validTitleIsTrimmedAndQuestionIsRestoredAfterRename() {
         val f = Fixture()
-        f.editor.start("saved", "old")
+        f.editor.start(row("saved", "old"))
         assertTrue(f.editor.active)
         f.text = "  new title  "
         f.editor.save()
@@ -94,9 +97,9 @@ class AiConversationNameEditorTest {
 
     @Test fun restartingRenamePreservesOriginalQuestionAndCancelDoesNotRename() {
         val f = Fixture()
-        f.editor.start("first", "first title")
+        f.editor.start(row("first", "first title"))
         f.text = "edited title"
-        f.editor.start("second", "second title")
+        f.editor.start(row("second", "second title"))
         assertEquals("second title", f.text)
         f.editor.cancel()
         assertEquals("question", f.text)
@@ -118,7 +121,7 @@ class AiConversationNameEditorTest {
             replaceDraft = { value ->
                 if (value.length > maxChars) false else { text = value; true }
             },
-            stopRequest = { stops++; onStop() }, renameConversation = { id, title -> renames += id to title },
+            stopRequest = { stops++; onStop() }, renameConversation = { id, title -> renames += id.id to title },
             render = { renaming = it; if (!it) onExit() }, rejected = { rejectedDrafts += text },
         )
     }

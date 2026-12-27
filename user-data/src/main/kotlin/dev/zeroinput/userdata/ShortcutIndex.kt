@@ -11,26 +11,25 @@ internal class ShortcutIndex(terms: List<UserTerm>) {
         val key = term.shortcut.lowercase(Locale.ROOT)
     }
 
-    private class Block(val best: UserTerm, val shortest: Int)
+    private class Block(val best: Entry, val shortest: Int)
 
     private val entries = terms.map(::Entry).sortedBy { it.key }
     private val blocks = Array((entries.size + BLOCK_SIZE - 1) / BLOCK_SIZE) { block ->
         val start = block * BLOCK_SIZE
-        var best = entries[start].term
-        var shortest = best.shortcut.length
+        var best = entries[start]
+        var shortest = best.key.length
         for (i in start + 1 until minOf(start + BLOCK_SIZE, entries.size)) {
-            val term = entries[i].term
-            if (compareTerms(term, best) < 0) best = term
-            shortest = minOf(shortest, term.shortcut.length)
+            val entry = entries[i]
+            if (compareTerms(entry.term, best.term) < 0) best = entry
+            shortest = minOf(shortest, entry.key.length)
         }
         Block(best, shortest)
     }
 
     fun page(prefix: String, offset: Int, limit: Int): PersonalSuggestionPage {
-        val rank = Comparator<UserTerm> { a, b ->
-            val exact = b.shortcut.equals(prefix, ignoreCase = true)
-                .compareTo(a.shortcut.equals(prefix, ignoreCase = true))
-            if (exact != 0) exact else compareTerms(a, b)
+        val rank = Comparator<Entry> { a, b ->
+            val exact = (b.key == prefix).compareTo(a.key == prefix)
+            if (exact != 0) exact else compareTerms(a.term, b.term)
         }
         val requested = offset + limit + 1
         val best = PriorityQueue(rank.reversed())
@@ -41,7 +40,7 @@ internal class ShortcutIndex(terms: List<UserTerm>) {
             val block = blocks[blockIndex]
             val end = minOf((blockIndex + 1) * BLOCK_SIZE, entries.size)
             // Even a low-frequency exact match precedes every completion. Check the
-            // original length because lowercasing a Unicode shortcut can expand it.
+            // normalized length because lowercasing a Unicode shortcut can expand it.
             if (best.size == requested && block.shortest > prefix.length &&
                 rank.compare(block.best, best.element()) >= 0) {
                 position = end
@@ -51,15 +50,15 @@ internal class ShortcutIndex(terms: List<UserTerm>) {
                 val entry = entries[position++]
                 if (!entry.key.startsWith(prefix)) break@scan
                 if (best.size < requested) {
-                    best.add(entry.term)
-                } else if (rank.compare(entry.term, best.element()) < 0) {
+                    best.add(entry)
+                } else if (rank.compare(entry, best.element()) < 0) {
                     best.remove()
-                    best.add(entry.term)
+                    best.add(entry)
                 }
             }
         }
         val items = best.sortedWith(rank).asSequence().drop(offset).take(limit)
-            .map { PersonalSuggestion(it.id, it.value, it.frequency, it.shortcut) }.toList()
+            .map { PersonalSuggestion(it.term.id, it.term.value, it.term.frequency, it.term.shortcut, it.key == prefix) }.toList()
         return PersonalSuggestionPage(items, best.size == requested)
     }
 

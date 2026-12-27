@@ -50,7 +50,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         Stage6RuntimePermission(DeviceStage6Capability.SMS, R.string.ai_device_agent_stage6_read, android.Manifest.permission.READ_SMS),
         Stage6RuntimePermission(DeviceStage6Capability.SMS, R.string.ai_device_agent_stage6_send, android.Manifest.permission.SEND_SMS),
         Stage6RuntimePermission(DeviceStage6Capability.TELEPHONY, R.string.ai_device_agent_stage6_read, android.Manifest.permission.READ_CALL_LOG),
-        Stage6RuntimePermission(DeviceStage6Capability.TELEPHONY, R.string.ai_device_agent_stage6_send, android.Manifest.permission.CALL_PHONE),
+        Stage6RuntimePermission(DeviceStage6Capability.TELEPHONY, R.string.ai_device_agent_stage6_call, android.Manifest.permission.CALL_PHONE),
         Stage6RuntimePermission(DeviceStage6Capability.CONTACTS, R.string.ai_device_agent_stage6_read, android.Manifest.permission.READ_CONTACTS),
         Stage6RuntimePermission(DeviceStage6Capability.CONTACTS, R.string.ai_device_agent_stage6_update, android.Manifest.permission.WRITE_CONTACTS),
         Stage6RuntimePermission(DeviceStage6Capability.CALENDAR, R.string.ai_device_agent_stage6_read, android.Manifest.permission.READ_CALENDAR),

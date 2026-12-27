@@ -112,7 +112,7 @@
     <string name="ai_device_agent_stage6_create">创建</string>
     <string name="ai_device_agent_stage6_update">修改</string>
     <string name="ai_device_agent_stage6_delete">删除</string>
-    <string name="ai_device_agent_stage6_send">发送</string>
+    <string name="ai_device_agent_stage6_send">发送短信</string>
     <string name="ai_device_agent_stage6_capture">采集</string>
     <string name="ai_device_agent_stage6_modify">修改设置</string>
     <string name="ai_device_agent_stage6_field_package">包名</string>

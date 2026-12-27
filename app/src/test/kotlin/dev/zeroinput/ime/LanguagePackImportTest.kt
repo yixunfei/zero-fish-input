@@ -38,6 +38,22 @@ class LanguagePackImportTest {
         override fun getCacheDir(): File = temporary.root.resolve("cache")
     }
 
+    @Test fun closingDuringTheLastScanCheckpointPreventsLatePublication() {
+        val installer = LanguagePackInstaller(storageContext())
+        val pack = archive("你").inputStream().use(installer::install)
+        val registry = LanguagePackRegistry(installer)
+        val checkpoints = countInterruptChecks { registry.refresh() }
+        assertTrue(registry.contains(pack.key))
+        countInterruptChecks(cancelAt = checkpoints, interruptAtCheckpoint = false, beforeCancel = {
+            val close = FutureTask { registry.close() }
+            Thread(close).start()
+            close.get(5, TimeUnit.SECONDS)
+            assertFalse(registry.contains(pack.key))
+        }) { registry.refresh() }
+        assertTrue(registry.descriptors().isEmpty())
+        assertNull(registry.create(pack.key))
+    }
+
     @Test fun cancellationAtPublicationKeepsThePreviousListAndEngineUntilRetry() {
         val context = storageContext()
         val installer = LanguagePackInstaller(context)
@@ -77,14 +93,14 @@ class LanguagePackImportTest {
     }
 
     // Replay the same disk scan and interrupt its final checkpoint without racing a timer.
-    private fun countInterruptChecks(cancelAt: Int = -1, beforeCancel: () -> Unit = {}, block: () -> Unit): Int {
+    private fun countInterruptChecks(cancelAt: Int = -1, interruptAtCheckpoint: Boolean = true, beforeCancel: () -> Unit = {}, block: () -> Unit): Int {
         var checks = 0
         val task = FutureTask { block(); checks }
         val worker = object : Thread(task) {
             override fun isInterrupted(): Boolean {
                 if (currentThread() === this && ++checks == cancelAt) {
                     beforeCancel()
-                    interrupt()
+                    if (interruptAtCheckpoint) interrupt()
                 }
                 return super.isInterrupted()
             }

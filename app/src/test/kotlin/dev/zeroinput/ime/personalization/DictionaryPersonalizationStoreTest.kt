@@ -1,6 +1,10 @@
 package dev.zeroinput.ime.personalization
 
+import android.view.inputmethod.EditorInfo
 import dev.zeroinput.engine.api.*
+import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.*
+import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.*
 import org.junit.Assert.*
@@ -9,6 +13,150 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28])
 class DictionaryPersonalizationStoreTest {
+    @Test fun localSelectionLearnsCanonicalReadingButReopensTheEntirePhysicalCode() {
+        val graph = (org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication).graph
+        for ((layout, code) in listOf(
+            ChineseInputOptions() to "ming",
+            ChineseInputOptions() to "ming'",
+            ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.MICROSOFT) to "m;",
+            ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.ZIRANMA) to "my",
+            ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY) to "6464",
+        )) {
+            var options = layout
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("fixture", null, DictionaryWord("茗", "ming", 5)))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") }, { options })
+            val editor = ReopeningEditor()
+            InputSessionController(editor, { graph.createDraftEngine(it, options) }, store).use { session ->
+                session.start(EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT },
+                    InputLanguage.CHINESE, PrivacyConfiguration())
+                fun select(text: String) {
+                    val choices = session.state.snapshot.candidates
+                    val index = choices.indexOfFirst { it.text == text }
+                    assertTrue(index >= 0)
+                    session.handle(InputCommand.SelectCandidate(index, choices[index].id))
+                }
+                fun type() = code.forEach { session.handle(InputCommand.Text(it.toString())) }
+                type()
+                select("茗")
+                assertEquals("ming", lexicon.list().single().shortcut)
+                session.handle(InputCommand.ReconvertLast)
+                assertEquals(code, session.state.snapshot.rawInput)
+                assertTrue(session.state.snapshot.candidates.any { it.text == "名" })
+                select("明")
+                assertEquals(listOf("茗", "明"), editor.commits)
+                type()
+                select("茗")
+                assertTrue(session.state.canReconvert)
+                options = if (layout == ChineseInputOptions()) ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY)
+                    else ChineseInputOptions()
+                assertTrue(session.reloadEngineIfIdle())
+                assertFalse(session.state.canReconvert)
+                session.handle(InputCommand.ReconvertLast)
+                assertFalse(session.state.snapshot.isComposing)
+                assertEquals(1, editor.reopened)
+            }
+        }
+    }
+
+    @Test fun nineKeyExactReadingAndSelectionIdentityWinWithEitherWeightOrder() {
+        for (weight in listOf(1, 5, 90)) {
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("fixture", null, DictionaryWord("差", "chai", weight)))
+            edits.save(DictionaryEdit("fixture", null, DictionaryWord("差", "cha", 5)))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") },
+                { ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY) })
+            val short = store.suggestionsFor("242", InputLanguage.CHINESE, 8).single()
+            val long = store.suggestionsFor("2424", InputLanguage.CHINESE, 8).single()
+            assertEquals("cha", short.input)
+            assertEquals("chai", long.input)
+            assertNotEquals(short.id, long.id)
+            store.recordUse(short.id, true)
+            assertEquals("cha", lexicon.list().single().shortcut)
+            store.recordUse(long.id, true)
+            assertEquals(setOf("cha", "chai"), lexicon.list().map { it.shortcut }.toSet())
+        }
+    }
+
+    @Test fun deletionMatchesTheEntireLearnedCodeAndRetainsOtherReadingsAndShortcuts() {
+        for ((options, codes) in listOf(
+            ChineseInputOptions() to listOf("xianzhi", "xian'zhi"),
+            ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.MICROSOFT) to listOf("xmvi", "xm'vi"),
+            ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.ZIRANMA) to listOf("xmvi", "xm'vi"),
+            ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY) to listOf("9426944", "xian'944", "9426'zhi"),
+        )) {
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("fixture", DictionaryWord("限制", "xian zhi", 1), null))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") }, { options })
+            codes.forEach { lexicon.learn(it, "限制", InputLanguage.CHINESE, true) }
+            for (code in codes) assertTrue(store.suggestionsFor(code, InputLanguage.CHINESE, 8).isEmpty())
+            val prefix = codes.first().dropLast(1)
+            val other = lexicon.addPhrase(prefix, "限制", InputLanguage.CHINESE)
+            assertEquals(other.id, store.suggestionsFor(prefix, InputLanguage.CHINESE, 8).single().id)
+            assertEquals(codes.size + 1, lexicon.list().size)
+        }
+    }
+
+    @Test fun nineKeyDeletionDoesNotHideACompleteShorterReadingOfTheSameWord() {
+        val lexicon = UserLexiconRepository(MemoryStore())
+        val edits = DictionaryEditRepository(MemoryStore())
+        edits.save(DictionaryEdit("fixture", DictionaryWord("差", "chai", 1), null))
+        val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") },
+            { ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY) })
+        lexicon.addPhrase("2424", "差", InputLanguage.CHINESE, 90)
+        val kept = lexicon.addPhrase("242", "差", InputLanguage.CHINESE)
+        assertEquals(kept.id, store.suggestionsFor("242", InputLanguage.CHINESE, 8).single().id)
+        assertTrue(store.suggestionsFor("2424", InputLanguage.CHINESE, 8).isEmpty())
+    }
+
+    @Test fun doublePinyinDeletionChecksTheWholeCodeOfEachReading() {
+        for (scheme in listOf(DoublePinyinScheme.MICROSOFT, DoublePinyinScheme.ZIRANMA)) {
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("fixture", DictionaryWord("差", "chai", 1), null))
+            edits.save(DictionaryEdit("fixture", DictionaryWord("明", "ming", 1), null))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") },
+                { ChineseInputOptions(doublePinyinScheme = scheme) })
+            val kept = lexicon.addPhrase("ia", "差", InputLanguage.CHINESE)
+            lexicon.addPhrase("il", "差", InputLanguage.CHINESE, 90)
+            lexicon.addPhrase(if (scheme == DoublePinyinScheme.MICROSOFT) "m;" else "my", "明", InputLanguage.CHINESE)
+            assertEquals(kept.id, store.suggestionsFor("i", InputLanguage.CHINESE, 8).single().id)
+            assertTrue(store.suggestionsFor("il", InputLanguage.CHINESE, 8).isEmpty())
+            assertTrue(store.suggestionsFor("m", InputLanguage.CHINESE, 8).isEmpty())
+        }
+    }
+
+    @Test fun exactOverrideReadingWinsBeforeDeduplicationAndDeterminesLearning() {
+        for (weight in listOf(1, 5, 90)) {
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("ice_fixture", null, DictionaryWord("差", "chai", weight)))
+            edits.save(DictionaryEdit("ice_fixture", null, DictionaryWord("差", "cha", 5)))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("ice_fixture") }, { ChineseInputOptions() })
+            val selected = store.suggestionsFor("cha", InputLanguage.CHINESE, 8).single()
+            assertEquals("cha", selected.input)
+            assertNotEquals(selected.id, store.suggestionsFor("chai", InputLanguage.CHINESE, 8).single().id)
+            store.recordUse(selected.id, true)
+            assertEquals("cha", lexicon.list().single().shortcut)
+        }
+    }
+
+    @Test fun deletionOnlySuppressesTheLearnedDuplicateWithTheSameReading() {
+        for (script in ChineseScript.entries) {
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val kept = lexicon.addPhrase("cha", "差", InputLanguage.CHINESE)
+            lexicon.addPhrase("CHAI", "差", InputLanguage.CHINESE, 90)
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("ice_fixture", DictionaryWord("差", "chai", 1), null))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("ice_fixture") }, { ChineseInputOptions(script) })
+            assertEquals(kept.id, store.suggestionsFor("cha", InputLanguage.CHINESE, 8).single().id)
+            assertTrue(store.suggestionsFor("chai", InputLanguage.CHINESE, 8).isEmpty())
+        }
+    }
+
     @Test fun queuedOrRejectedClearWithdrawsPreparedDictionaryFiltersUntilDeletionCompletes() {
         val edits = DictionaryEditRepository(MemoryStore())
         edits.save(DictionaryEdit("ice_fixture", DictionaryWord("你好", "ni hao", 1), null))
@@ -98,7 +246,7 @@ class DictionaryPersonalizationStoreTest {
                 assertFalse(pending.ready)
                 assertFalse(pending.editsUnproven)
                 assertTrue(pending.dictionaryEditsApplied)
-                assertEquals(setOf("你好\tnihao"), pending.suppressedDictionaryEntries)
+                assertEquals(setOf("你好\tnihao", "你好\tni hao"), pending.suppressedDictionaryEntries)
             }
             assertEquals(reads, disk.reads)
             store.invalidatePreparedData()
@@ -255,6 +403,22 @@ class DictionaryPersonalizationStoreTest {
         assertEquals("公开甲", store.suggestionPage("nihao", InputLanguage.CHINESE, 1, 1).items.single().text)
         store.recordUse(first.items.single().id, true)
         assertEquals(90, edits.read().entries.mapNotNull { it.replacement?.weight }.max())
+    }
+
+    private class ReopeningEditor : EditorConnection, ReconversionEditorConnection {
+        val commits = mutableListOf<String>()
+        var reopened = 0
+        override fun reopenCommittedText(expectedText: String): Boolean {
+            reopened++
+            return commits.lastOrNull() == expectedText
+        }
+        override fun invalidateReconversion() = Unit
+        override fun setComposingText(text: String) = Unit
+        override fun finishComposingText() = Unit
+        override fun commitText(text: String): Boolean { commits += text; return true }
+        override fun deleteBeforeCursor() = Unit
+        override fun performEditorAction(actionId: Int) = false
+        override fun sendEnterKey() = Unit
     }
 
     private object NoExport : EncryptedExportCipher {

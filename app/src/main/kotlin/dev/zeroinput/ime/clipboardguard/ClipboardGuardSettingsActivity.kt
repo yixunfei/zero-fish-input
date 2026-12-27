@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -26,6 +27,8 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
     private var focused = AtomicBoolean(false)
     private var automaticChecked = false
     private var checking = false
+    private var approval: AlertDialog? = null
+    private var displayedRevision = -1L
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { render() }
     private val overlayPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { render() }
 
@@ -38,7 +41,7 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
         screen.onNotificationPermission = ::requestNotificationPermission
         screen.onClear = ::inspectCurrent
         screen.onRetry = { graph.clipboardGuard.retryMonitoring() }
-        screen.onOverlayPermission = { explainOverlayPermission(graph.clipboardGuardPreferences.options) }
+        screen.onOverlayPermission = { explainOverlayPermission(displayedRevision) }
         screen.onOverlayPreview = {
             val owner = WeakReference(this)
             graph.clipboardGuard.previewOverlay { shown ->
@@ -58,6 +61,8 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground.set(false)
+        approval?.dismiss()
+        approval = null
         focused.set(false)
         automaticChecked = false
         super.onPause()
@@ -78,36 +83,55 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
 
     private fun changeOptions(next: ClipboardGuardOptions) {
         if (!foreground.get() || isFinishing || isDestroyed) return
-        val previous = graph.clipboardGuardPreferences.options
+        val (previous, expected) = graph.clipboardGuardPreferences.snapshot()
+        if (displayedRevision != expected) return settingsChanged()
         if (next.overlayReminder && !previous.overlayReminder) {
             render()
-            explainOverlayPermission(next)
+            explainOverlayPermission(expected)
         } else if (next.clearMode == ClipboardClearMode.AUTOMATIC && previous.clearMode != next.clearMode) {
             render()
-            MaterialAlertDialogBuilder(this)
+            showApproval(MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.clipboard_guard_clear_automatic)
                 .setMessage(if (previous.foregroundImport) R.string.import_disable_for_automatic else R.string.clipboard_guard_automatic_warning)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.clipboard_guard_enable_automatic) { _, _ ->
-                    if (foreground.get() && graph.clipboardGuardPreferences.options == previous) {
-                        applyOptions(next.copy(foregroundImport = false))
-                    } else if (foreground.get()) {
-                        render()
-                        Toast.makeText(this, R.string.clipboard_guard_settings_changed, Toast.LENGTH_SHORT).show()
-                    }
+                .setPositiveButton(R.string.clipboard_guard_enable_automatic) { owner, _ ->
+                    if (canApprove(owner)) applyOptions(next.copy(foregroundImport = false), expected)
                 }
-                .show()
-        } else applyOptions(next)
+                .create())
+        } else applyOptions(next, expected)
     }
 
-    private fun explainOverlayPermission(next: ClipboardGuardOptions) {
+    private fun showApproval(value: AlertDialog) {
+        if (!foreground.get() || isFinishing || isDestroyed) return
+        approval?.dismiss()
+        approval = value
+        value.setOnDismissListener { if (approval === value) approval = null }
+        value.show()
+        value.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
+
+    private fun canApprove(owner: android.content.DialogInterface): Boolean {
+        val current = approval ?: return false
+        if (current !== owner || !current.isShowing || !foreground.get() || isFinishing || isDestroyed) return false
+        approval = null
+        return true
+    }
+
+    private fun settingsChanged() {
+        render()
+        Toast.makeText(this, R.string.clipboard_guard_settings_changed, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun explainOverlayPermission(expected: Long) {
         val granted = Settings.canDrawOverlays(this)
-        MaterialAlertDialogBuilder(this)
+        showApproval(MaterialAlertDialogBuilder(this)
             .setTitle(R.string.clipboard_guard_overlay_permission_title)
             .setMessage(R.string.clipboard_guard_overlay_permission_reason)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(if (granted) R.string.clipboard_guard_overlay_enable else R.string.clipboard_guard_overlay_continue) { _, _ ->
-                applyOptions(next)
+            .setPositiveButton(if (granted) R.string.clipboard_guard_overlay_enable else R.string.clipboard_guard_overlay_continue) { owner, _ ->
+                if (!canApprove(owner)) return@setPositiveButton
+                if (!graph.clipboardGuardPreferences.enableOverlayIfCurrent(expected)) return@setPositiveButton settingsChanged()
+                render()
                 if (!granted) {
                     launchSystemPage(showError = {
                         Toast.makeText(this, R.string.clipboard_guard_overlay_unavailable, Toast.LENGTH_LONG).show()
@@ -116,7 +140,7 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
                     }
                 }
             }
-            .show().getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+            .create())
     }
 
     private fun inspectCurrent() {
@@ -137,9 +161,9 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
         })
     }
 
-    private fun applyOptions(next: ClipboardGuardOptions) {
+    private fun applyOptions(next: ClipboardGuardOptions, expected: Long) {
         val requestPermission = next.notificationReminder && !graph.clipboardGuardPreferences.options.notificationReminder
-        graph.clipboardGuardPreferences.options = next
+        if (!graph.clipboardGuardPreferences.replaceIfCurrent(expected, next)) return settingsChanged()
         automaticChecked = false
         render()
         if (requestPermission && !ClipboardGuardNotifications(this).allowed()) requestNotificationPermission()
@@ -157,7 +181,9 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
 
     private fun render() {
         if (!::screen.isInitialized || isFinishing || isDestroyed) return
-        screen.render(graph.clipboardGuardPreferences.options, graph.clipboardGuard.state,
+        val (options, revision) = graph.clipboardGuardPreferences.snapshot()
+        displayedRevision = revision
+        screen.render(options, graph.clipboardGuard.state,
             ClipboardGuardNotifications(this).allowed(), Settings.canDrawOverlays(this))
         protectCurrentIfAutomatic()
     }

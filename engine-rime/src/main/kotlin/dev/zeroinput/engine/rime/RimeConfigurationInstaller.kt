@@ -41,16 +41,22 @@ internal class RimeConfigurationInstaller(
             if (options.effectiveDoublePinyinScheme == DoublePinyinScheme.MICROSOFT) {
                 schema.getJSONObject("speller").put("alphabet", "abcdefghijklmnopqrstuvwxyz;")
             }
-            val temporary = Files.createTempFile(directories.user.toPath(), "$id-", ".tmp").toFile()
-            temporary.writeText(schema.toString())
+            installSchema(file) { it.writeText(schema.toString()) }
+        }
+        return id to file
+    }
+
+    internal fun installSchema(file: File, write: (File) -> Unit) {
+        val temporary = Files.createTempFile(directories.user.toPath(), file.name + "-", ".tmp").toFile()
+        try {
+            write(temporary)
             try {
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE)
             } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            } finally { temporary.delete() }
-        }
-        return id to file
+            }
+        } finally { temporary.delete() }
     }
 
     fun removeUnused(retained: Set<String>) {

@@ -4,11 +4,18 @@ import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.TextView
+import dev.zeroinput.engine.api.ChineseKeyboardLayout
+import dev.zeroinput.engine.api.EngineCapability
+import dev.zeroinput.engine.api.EngineDescriptor
+import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.input.ShapeLookup
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
@@ -24,6 +31,93 @@ import dev.zeroinput.ime.ui.R as UiR
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class KeyboardReportedBugsTest {
+    @Test fun physicalDeleteAndConfirmationKeysRespectPendingAndRejectedHandwriting() = withActivity { activity ->
+        val panel = ZeroInputView(activity)
+        activity.setContentView(panel)
+        try {
+            val edits = mutableListOf<KeyboardAction>()
+            val router = HardwareKeyRouter(panel::dispatchKeyboardAction)
+            panel.onKeyboardAction = { edits += it }
+            panel.onCancelHardwareKeys = router::cancel
+            key(panel, UiR.string.handwriting_open).performClick()
+            assertTrue(panel.isHandwritingOpen)
+            var strokes = 0
+            panel.onHandwritingStrokesChanged = { strokes = it.size }
+            val canvas = key(panel, UiR.string.handwriting_canvas)
+            canvas.layout(0, 0, 400, 200)
+            fun stroke() {
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(now, now, action, 80f, 60f, 0)
+                    try { canvas.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+            }
+            fun press(code: Int, held: Boolean = false) {
+                val event = KeyEvent(KeyEvent.ACTION_DOWN, code)
+                assertTrue(router.down(event, true, panel.hasIsolatedHardwareTarget, false))
+                if (held) assertTrue(router.down(KeyEvent.changeTimeRepeat(event, event.downTime + 50, 1),
+                    true, panel.hasIsolatedHardwareTarget, false))
+                assertEquals(HardwareKeyRouter.Release.CONSUME, router.up(KeyEvent.changeAction(event, KeyEvent.ACTION_UP)))
+            }
+            stroke()
+            stroke()
+            assertEquals(2, strokes)
+            press(KeyEvent.KEYCODE_DEL)
+            assertEquals(1, strokes)
+            press(KeyEvent.KEYCODE_ENTER)
+            press(KeyEvent.KEYCODE_SPACE)
+            assertTrue(edits.isEmpty())
+            panel.renderHandwritingCandidates(listOf("十"))
+            var attempts = 0
+            panel.onHandwritingCandidateSelected = {
+                if (++attempts == 1) CommitTextResult.REJECTED else CommitTextResult.ACCEPTED
+            }
+            press(KeyEvent.KEYCODE_ENTER)
+            assertTrue(edits.isEmpty())
+            assertEquals(1, strokes)
+            press(KeyEvent.KEYCODE_SPACE, held = true)
+            assertEquals(2, attempts)
+            assertEquals(0, strokes)
+            assertEquals(listOf(KeyboardAction.Space), edits)
+            stroke()
+            press(KeyEvent.KEYCODE_DEL, held = true)
+            assertEquals(0, strokes)
+            press(KeyEvent.KEYCODE_DEL)
+            press(KeyEvent.KEYCODE_NUMPAD_ENTER)
+            assertEquals(listOf(KeyboardAction.Space, KeyboardAction.Backspace, KeyboardAction.Enter), edits)
+        } finally { panel.release() }
+    }
+
+    @Test fun punctuationLabelsFollowTheRunningEngineAcrossLayoutsAndWarmup() = withActivity { activity ->
+        val panel = ZeroInputView(activity)
+        activity.setContentView(panel)
+        try {
+            fun render(capable: Boolean) {
+                val capabilities = setOf(EngineCapability.NINE_KEY_PINYIN) +
+                    if (capable) setOf(EngineCapability.PUNCTUATION_MODE) else emptySet()
+                panel.renderSession(InputSessionState(engineDescriptor = EngineDescriptor("test", "test", "1",
+                    setOf(InputLanguage.CHINESE), isFallback = !capable, capabilities = capabilities)))
+            }
+            fun labels() = listOf(UiR.string.key_comma, UiR.string.key_period).map { (key(panel, it) as TextView).text.toString() }
+            for (layout in ChineseKeyboardLayout.entries) {
+                panel.renderActiveLayout(layout, chinesePunctuation = true)
+                render(false)
+                assertEquals(listOf(",", "."), labels())
+                render(true)
+                assertEquals(listOf("，", "。"), labels())
+                panel.renderActiveLayout(layout, chinesePunctuation = false)
+                assertEquals(listOf(",", "."), labels())
+                if (layout == ChineseKeyboardLayout.FULL) {
+                    var action: KeyboardAction? = null
+                    panel.onKeyboardAction = { action = it }
+                    key(panel, UiR.string.key_shift).performClick()
+                    key(panel, UiR.string.key_period).performClick()
+                    assertEquals(KeyboardAction.LiteralText("."), action)
+                }
+            }
+        } finally { panel.release() }
+    }
+
     @Test fun languageLongPressUsesTheLocalizedCurrentPrivacyDescription() = withActivity { activity ->
         for (locale in listOf(java.util.Locale.ENGLISH, java.util.Locale.SIMPLIFIED_CHINESE)) {
             val config = android.content.res.Configuration(activity.resources.configuration).apply { setLocale(locale) }

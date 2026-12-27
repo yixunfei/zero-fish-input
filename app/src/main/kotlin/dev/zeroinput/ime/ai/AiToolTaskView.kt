@@ -124,6 +124,9 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
         status.setText(when {
             value.networkFailure != null -> dev.zeroinput.ime.ui.aiNetworkErrorMessage(value.networkFailure)
             value.failure == AiToolRunFailure.UNCERTAIN -> R.string.ai_tool_uncertain
+            value.failure == AiToolRunFailure.REMOTE_UNCERTAIN -> R.string.ai_tool_remote_uncertain
+            value.failure == AiToolRunFailure.CATALOG_CHANGED -> R.string.ai_tool_catalog_changed
+            value.failure == AiToolRunFailure.INVALID_CALL -> R.string.ai_tool_invalid_call
             value.state == AiToolRunState.THINKING -> R.string.ai_tool_thinking
             value.state == AiToolRunState.APPROVAL -> R.string.ai_tool_waiting
             value.state == AiToolRunState.EXECUTING -> R.string.ai_tool_executing
@@ -133,7 +136,7 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
         })
         if (value.result != null && value.tool != null) {
             append(context.getString(R.string.ai_tool_result, title(value.tool), value.result.content))
-            if (value.tool.origin == AiToolOrigin.SEARCH) value.result.content.lineSequence().filter(AiRemotePolicy::source).take(5).forEach { url ->
+            if (value.tool.origin == AiToolOrigin.SEARCH) value.result.sources.filter(AiRemotePolicy::source).forEach { url ->
                 if (sources.childCount < 25) sources.addView(MaterialButton(context).apply {
                     text = url; maxLines = 2; contentDescription = context.getString(R.string.ai_remote_open_source, url)
                     setOnClickListener { onSource(url) }

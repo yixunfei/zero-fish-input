@@ -7,7 +7,7 @@
     <string name="import_enable_conflict">Enabling import also turns off automatic cleanup. Copies already held by other apps, device history or cloud sync cannot be recalled.</string>
     <string name="import_interrupted">Session interrupted. If you pressed Save, unlock the vault to check the result.</string>
     <string name="import_read_timeout">Reading timed out. Reopen clipboard import to try again.</string>
-    <string name="clipboard_guard_settings_changed">Clipboard settings changed. Choose the cleanup mode again.</string>
+    <string name="clipboard_guard_settings_changed">Clipboard settings changed. Review them and try again.</string>
     <string name="import_disabled">Enable the feature in Privacy and clipboard first.</string>
     <string name="import_read">Read current text</string>
     <string name="import_working">Working…</string>

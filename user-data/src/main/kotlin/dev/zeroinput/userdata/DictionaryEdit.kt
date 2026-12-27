@@ -18,10 +18,12 @@ data class DictionaryEdit(val dictionaryId: String, val original: DictionaryWord
     val key: String get() = (original ?: requireNotNull(replacement)).let { "${it.text}\t${it.reading}" }
 }
 
-data class DictionaryEdits(val names: Map<String, String> = emptyMap(), val entries: List<DictionaryEdit> = emptyList())
+data class DictionaryEdits(val names: Map<String, String> = emptyMap(), val entries: List<DictionaryEdit> = emptyList()) {
+    companion object { const val MAX_ENTRIES = 20_000 }
+}
 
 internal object DictionaryEditLimits {
-    const val ENTRIES = 20_000
+    const val ENTRIES = DictionaryEdits.MAX_ENTRIES
     const val BYTES = 5 * 1024 * 1024
     fun id(value: String) { require(value.matches(Regex("[a-z0-9_]{1,64}"))) { "Invalid dictionary identity" } }
     fun text(value: String, limit: Int) {

@@ -29,30 +29,36 @@ internal class ClipboardGuardPreferences(private val preferences: SharedPreferen
 
     var options: ClipboardGuardOptions
         get() = snapshot().first
-        set(value) {
-            val options = value.normalized()
-            var changed = false
-            synchronized(lock) {
-                val current = cachedOptions ?: readOptions().also { cachedOptions = it }
-                if (options == current) return
-                // Invalidate active leases before publishing the new settings.
-                revision.incrementAndGet()
-                cachedOptions = options
-                preferences.edit {
-                    putBoolean("foreground-import", options.foregroundImport)
-                    putBoolean("listening", options.listening)
-                    putBoolean("keyboard-reminder", options.keyboardReminder)
-                    putBoolean("notification-reminder", options.notificationReminder)
-                    putString("clear-mode", options.clearMode.name)
-                    putBoolean("authenticate", options.authenticate)
-                    putBoolean("overlay-reminder", options.overlayReminder)
-                    putString("overlay-position", options.overlayPosition.name)
-                    putInt("overlay-seconds", options.overlaySeconds)
-                }
-                changed = true
+        set(value) { update(null) { value } }
+
+    fun enableOverlayIfCurrent(expected: Long): Boolean = update(expected) { it.copy(overlayReminder = true) }
+
+    fun replaceIfCurrent(expected: Long, value: ClipboardGuardOptions): Boolean = update(expected) { value }
+
+    private fun update(expected: Long?, change: (ClipboardGuardOptions) -> ClipboardGuardOptions): Boolean {
+        synchronized(lock) {
+            if (expected != null && revision.get() != expected) return false
+            val current = cachedOptions ?: readOptions().also { cachedOptions = it }
+            val options = change(current).normalized()
+            if (options == current) return true
+            // Invalidate active leases before publishing the new settings.
+            revision.incrementAndGet()
+            cachedOptions = options
+            preferences.edit {
+                putBoolean("foreground-import", options.foregroundImport)
+                putBoolean("listening", options.listening)
+                putBoolean("keyboard-reminder", options.keyboardReminder)
+                putBoolean("notification-reminder", options.notificationReminder)
+                putString("clear-mode", options.clearMode.name)
+                putBoolean("authenticate", options.authenticate)
+                putBoolean("overlay-reminder", options.overlayReminder)
+                putString("overlay-position", options.overlayPosition.name)
+                putInt("overlay-seconds", options.overlaySeconds)
             }
-            if (changed) listeners.forEach { it() }
         }
+        listeners.forEach { it() }
+        return true
+    }
 
     fun revision(): Long = revision.get()
 

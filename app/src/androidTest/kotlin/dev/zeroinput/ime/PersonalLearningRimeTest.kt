@@ -5,10 +5,15 @@ import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.*
+import dev.zeroinput.engine.rime.DictionaryEditReading
 import dev.zeroinput.ime.core.*
 import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
+import dev.zeroinput.ime.personalization.DictionaryPersonalizationStore
 import dev.zeroinput.ime.personalization.QueuedPersonalizationStore
 import dev.zeroinput.security.EncryptedStore
+import dev.zeroinput.userdata.DictionaryEdit
+import dev.zeroinput.userdata.DictionaryEditRepository
+import dev.zeroinput.userdata.DictionaryWord
 import dev.zeroinput.userdata.UserLexiconRepository
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,6 +24,38 @@ import java.util.concurrent.TimeUnit
 /** Public fixture through real Rime and the production asynchronous learning adapter. */
 @RunWith(AndroidJUnit4::class)
 class PersonalLearningRimeTest {
+    @Test fun deletionMatchesTheDisplayedScriptAndWholeDoublePinyinCode() {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        graph.engineExecutor.submit {
+            check(graph.rime.warmUp())
+            for (script in ChineseScript.entries) {
+                val expected = if (script == ChineseScript.TRADITIONAL) "中國" else "中国"
+                assertEquals(expected, DictionaryEditReading.displayText("中国", script))
+                assertEquals(expected, DictionaryEditReading.displayText("中國", script))
+                val termsDisk = MemoryStore()
+                val editsDisk = MemoryStore()
+                val lexicon = UserLexiconRepository(termsDisk)
+                val edits = DictionaryEditRepository(editsDisk)
+                val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") },
+                    { ChineseInputOptions(script = script, doublePinyinScheme = DoublePinyinScheme.MICROSOFT) })
+                try {
+                    lexicon.learn("vsgo", "中國", InputLanguage.CHINESE, true)
+                    val retained = lexicon.addPhrase("vs", "中國", InputLanguage.CHINESE)
+                    edits.save(DictionaryEdit("fixture", DictionaryWord("中国", "zhong guo", 1), null))
+                    store.prepare()
+                    assertTrue(store.suggestionsFor("vsgo", InputLanguage.CHINESE, 8).isEmpty())
+                    val partial = store.suggestionsFor("vs", InputLanguage.CHINESE, 8).single()
+                    assertEquals(retained.id, partial.id)
+                    assertEquals(expected, partial.text)
+                    assertEquals(2, lexicon.list().size)
+                } finally {
+                    termsDisk.delete(true)
+                    editsDisk.delete(true)
+                }
+            }
+        }.get(300, TimeUnit.SECONDS)
+    }
+
     @Test fun exhaustedRelatedReadingsKeepTheLastPrimaryCandidatesSelectable() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         val engine = graph.engineExecutor.submit<InputEngine> {

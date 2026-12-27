@@ -7,6 +7,7 @@ import dev.zeroinput.languagepack.PublicDictionaryStore
 import dev.zeroinput.userdata.DictionaryEdit
 import dev.zeroinput.userdata.DictionaryEditRepository
 import dev.zeroinput.userdata.DictionaryWord
+import dev.zeroinput.userdata.DictionaryEdits
 import java.io.InputStream
 
 internal data class DictionaryEntryRow(val entry: DictionaryEdit, val isLocal: Boolean) {
@@ -29,7 +30,7 @@ internal class DictionaryEntrySearch(
     )
 
     fun search(id: String, query: String, offset: Int, changesOnly: Boolean): DictionaryEntryPage {
-        require(query.length <= 256 && offset in 0..5_000_000)
+        require(query.length <= 256 && offset in 0..(RimeTextDictionaryParser.MAX_ENTRIES + DictionaryEdits.MAX_ENTRIES))
         checkCancelled()
         val changes = edits.read().entries.filter { it.dictionaryId == id }
         val changedKeys = changes.mapTo(HashSet()) { it.key }

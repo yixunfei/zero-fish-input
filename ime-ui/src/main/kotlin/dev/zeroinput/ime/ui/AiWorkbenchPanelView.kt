@@ -42,10 +42,10 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     var onCandidatesExpanded: () -> Unit = {}
     var onReasoningModeChanged: (AiReasoningMode) -> Unit = {}
     var onConversationSelected: (String) -> Unit = {}
-    var onConversationDeleted: (String) -> Unit = {}
+    var onConversationDeleted: (AiConversationSummary) -> Unit = {}
     var onNewConversation: () -> Unit = {}
     var onConversationsRequested: () -> Unit = {}
-    var onConversationRename: (String, String) -> Unit = { _, _ -> }
+    var onConversationRename: (AiConversationSummary) -> Unit = {}
     var onRenameCancelled: () -> Unit = {}
     var onContextAction: (AiContextCommand) -> Unit = {}
     var onPageRequested: () -> Unit = {}
@@ -101,9 +101,10 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
     private val modelMenu: AiModelMenu = AiModelMenu(model, { onModelSelected(it); setEditing(true) }, { onSettings() },
         { onModelModeSelected(it); setEditing(true) }, { onLocalModelSettings() })
+    private var waitingForSave = false
     private val newConversation = button(R.string.ai_new_conversation) {
         onNewConversation()
-        setEditing(true)
+        if (!waitingForSave) setEditing(true)
     }
 
     private val draft = DraftTextView(context).apply {
@@ -153,7 +154,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private val conversationRows = AiConversationListView(context).apply {
         onSelect = { onConversationSelected(it); showDetail(DetailMode.RESULT) }
         onDelete = { onConversationDeleted(it) }
-        onRename = { id, title -> onConversationRename(id, title) }
+        onRename = { onConversationRename(it) }
         onRefresh = { onConversationsRequested() }
     }
     private val contextRows = AiContextView(context).apply {
@@ -243,7 +244,9 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
     private val settings = button(R.string.ai_settings) { onSettings() }
     private val assistant = button(R.string.ai_assistant_fullscreen) { onOpenAssistant() }
-    private val deviceAgent = button(R.string.ai_device_agent_open_task) { onDeviceAgent() }
+    private val deviceAgent = button(R.string.ai_device_agent_open_task) {
+        if (!modelMenu.local && !deviceAgentMode) onDeviceAgent()
+    }
     private val addContent = button(R.string.ai_add_content) { onAddContent() }
     private val importContent = button(R.string.ai_import_content) { onImportContent() }
     private val more = panelIconButton(context, R.drawable.ic_keyboard_tools, R.string.ai_more) { showMore() }
@@ -420,6 +423,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun setEditing(value: Boolean) {
+        if (value) conversationRows.cancelConfirmation()
         if (editing == value) return
         if (value && detailMode == DetailMode.PAGE) {
             onPageCancelled()
@@ -436,6 +440,11 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun renderConversations(values: List<AiConversationSummary>) { conversationRows.render(values) }
+
+    fun renderSaveState(state: AiConversationSaveState) {
+        waitingForSave = state == AiConversationSaveState.WAITING
+        newConversation.renderNewChatAction(state, compact = true)
+    }
 
     fun renderHistoryStatus(saving: Boolean, loading: Boolean, failed: Boolean) {
         conversationRows.status(saving, loading, failed)
@@ -483,6 +492,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     private fun updateDetailVisibility() {
+        if (detailMode != DetailMode.CONVERSATIONS) conversationRows.cancelConfirmation()
         conversationRows.visibility = if (detailMode == DetailMode.CONVERSATIONS) VISIBLE else GONE
         contextRows.visibility = if (detailMode == DetailMode.CONTEXT) VISIBLE else GONE
         pageRows.visibility = if (detailMode == DetailMode.PAGE) VISIBLE else GONE
@@ -517,9 +527,21 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         updateResultPresentation()
     }
 
+    fun discardConversationHistory() {
+        conversationRows.current(null)
+        transcript.text = ""
+        hasTranscript = false
+        transcriptExpanded = false
+        updateTranscriptVisibility()
+    }
+
     fun renderModels(models: List<String>, selected: String?) { modelMenu.render(models, selected) }
 
     fun renderLocalModelMode(local: Boolean) {
+        if (modelMenu.local != local) {
+            reasoningMode = AiReasoningMode.DEFAULT
+            reasoning.setText(R.string.ai_reasoning_default)
+        }
         modelMenu.renderMode(local)
         updateModelControls()
     }
@@ -527,6 +549,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private fun updateModelControls() {
         val local = modelMenu.local
         pageButton.isVisible = !deviceAgentMode && !local
+        reasoning.isVisible = !deviceAgentMode && !local
+        deviceAgent.isVisible = !deviceAgentMode && !local
         val supported = dev.zeroinput.ai.api.LocalTextRequest.SUPPORTED_ACTIONS
         actions.forEach { (value, button) -> button.isVisible = !deviceAgentMode && (!local || value in supported) }
         if (local && action !in supported) {
@@ -640,6 +664,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun reset() {
+        renderSaveState(AiConversationSaveState.IDLE)
         contextRows.closePreview()
         renderRenaming(false)
         detailMode = DetailMode.RESULT
@@ -715,8 +740,8 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         controlsRow.visibility = if (ordinary) VISIBLE else GONE
         attachmentViewport.visibility = if (ordinary && attachmentRow.isNotEmpty()) VISIBLE else GONE
         detail.visibility = if (ordinary && !editing) VISIBLE else GONE
-        listOf(contextButton, conversationsButton, answerButton, deviceAgent,
-            renameCancel, target, reasoning, edit, sectionMode, insert, more).forEach {
+        listOf(contextButton, conversationsButton, answerButton,
+            renameCancel, target, edit, sectionMode, insert, more).forEach {
             it.visibility = if (ordinary) VISIBLE else GONE
         }
         updateModelControls()
@@ -797,6 +822,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     private fun cycleReasoningMode() {
+        if (modelMenu.local || deviceAgentMode) return
         reasoningMode = when (reasoningMode) {
             AiReasoningMode.DEFAULT -> AiReasoningMode.FAST
             AiReasoningMode.FAST -> AiReasoningMode.DEEP

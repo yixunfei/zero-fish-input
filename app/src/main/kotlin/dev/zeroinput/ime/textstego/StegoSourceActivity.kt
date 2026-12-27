@@ -225,7 +225,8 @@ class StegoSourceActivity : AppCompatActivity() {
     }
 
     private fun showVaultEntries(expected: Long, entries: List<dev.zeroinput.userdata.SecureClipboardSummary>) {
-        if (expected != operation || !current()) return
+        if (expected != operation) return
+        if (!current()) return discard()
         if (entries.isEmpty()) { message(R.string.stego_no_entries); discard(); return }
         val host = TextView(this)
         setContentView(host)
@@ -234,7 +235,10 @@ class StegoSourceActivity : AppCompatActivity() {
         val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
         chooser.choose(dev.zeroinput.ime.ui.R.string.stego_vault, entries.mapIndexed { index, entry ->
             getString(R.string.stego_entry_time, index + 1, date.format(java.util.Date(entry.updatedAtEpochMillis)))
+        }, onAbandoned = {
+            if (dialog === chooser && expected == operation) discard()
         }) {
+            dialog = null
             selectedId = entries[it].id; authenticate(save = false)
         }
     }

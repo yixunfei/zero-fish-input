@@ -7,6 +7,44 @@ import java.util.ArrayDeque
 import java.util.concurrent.Executor
 
 class DeviceAgentCoordinatorTest {
+    @Test fun textOnlyModelNeverOffersSensorsOrStartsScreenshotCapture() {
+        val fixture = Fixture()
+        val sensor = fixture.policy.copy(stage6DisclosureAccepted = true,
+            stage6Capabilities = setOf(DeviceStage6Capability.CAMERA, DeviceStage6Capability.MICROPHONE))
+        fixture.coordinator.start("Public task", target.packageName, sensor.copy(allowScreenshots = true)) {}
+        fixture.drain()
+        assertTrue(fixture.provider.requests.isEmpty())
+        assertFalse(fixture.coordinator.hasActiveTask)
+        fixture.coordinator.start("Public task", target.packageName, sensor) {}
+        fixture.drain()
+        assertTrue(fixture.provider.requests.single().tools.none { it.name.startsWith("capture_") })
+        fixture.close()
+    }
+
+    @Test fun sensorToolsRequireBothPlatformPermissionAndTheCurrentModelAtApproval() {
+        val f = Fixture(media = DeviceModelMedia(images = true))
+        val sensor = f.policy.copy(stage6DisclosureAccepted = true,
+            stage6Capabilities = setOf(DeviceStage6Capability.CAMERA, DeviceStage6Capability.MICROPHONE))
+        f.coordinator.start("Public task", target.packageName, sensor) {}
+        f.drain()
+        val request = f.provider.requests.single()
+        assertTrue(request.tools.any { it.name == "capture_camera" })
+        assertFalse(request.tools.any { it.name == "capture_microphone" })
+        f.media = DeviceModelMedia()
+        val call = DeviceActionCall("capture", "capture_camera", request.snapshot.snapshotId, emptyMap(), 0)
+        f.provider.complete(0, DeviceAgentModelResponse(null, listOf(call), completed = false))
+        f.drain()
+        assertNull(f.port.approval)
+        assertFalse(f.coordinator.hasActiveTask)
+        f.close()
+
+        val blocked = Fixture(media = DeviceModelMedia(images = true, audio = true), sensors = false)
+        blocked.coordinator.start("Public task", target.packageName, sensor) {}
+        blocked.drain()
+        assertTrue(blocked.provider.requests.single().tools.none { it.name.startsWith("capture_") })
+        blocked.close()
+    }
+
     @Test fun listMarkerMustBeRepresentableInTheTrimmedSnapshotText() {
         assertNull(DeviceListWorkflow.create(" Public marker"))
         assertNull(DeviceListWorkflow.create("Public marker\u3000"))
@@ -252,6 +290,7 @@ class DeviceAgentCoordinatorTest {
     fun stage6AttachmentRemainsReadableUntilProviderOwnsRequest() {
         val attachment = dev.zeroinput.ai.api.AiAttachment("image/jpeg", byteArrayOf(9, 8, 7), "selected.jpg")
         val stage6 = DeviceStage6Controller(
+            cancellationExecutor = Executor { it.run() },
             executor = Executor { it.run() },
             platform = object : DeviceStage6Platform {
                 override fun execute(
@@ -266,7 +305,7 @@ class DeviceAgentCoordinatorTest {
             unlocked = { true },
             foregroundPackage = { target.packageName },
         )
-        val fixture = Fixture(stage6Controller = stage6)
+        val fixture = Fixture(stage6Controller = stage6, media = DeviceModelMedia(images = true))
         val stage6Policy = fixture.policy.copy(
             stage6DisclosureAccepted = true,
             stage6Capabilities = setOf(DeviceStage6Capability.CONTACTS),
@@ -287,6 +326,59 @@ class DeviceAgentCoordinatorTest {
         fixture.close()
     }
 
+    @Test fun calendarWritesUseExactlyTheOnceApprovedValues() {
+        val writes = mutableListOf<DeviceStage6OperationRequest>()
+        val controller = DeviceStage6Controller(Executor { it.run() }, object : DeviceStage6Platform {
+            override fun execute(request: DeviceStage6OperationRequest, maxAttachmentBytes: Int,
+                stillValid: () -> Boolean, cancellation: DeviceStage6Cancellation): DeviceStage6Result {
+                writes += request
+                return DeviceStage6Result(DeviceStage6ResultStatus.SUCCESS, "Done")
+            }
+        }, unlocked = { true }, foregroundPackage = { target.packageName }, cancellationExecutor = Executor { it.run() })
+        val f = Fixture(stage6Controller = controller)
+        val events = mutableListOf<DeviceAgentEvent>()
+        val policy = f.policy.copy(stage6DisclosureAccepted = true, stage6Capabilities = setOf(DeviceStage6Capability.CALENDAR))
+        f.coordinator.start("Schedule", target.packageName, policy, events::add)
+        f.drain()
+        val description = "s".repeat(161)
+        val title = "t".repeat(128)
+        val call = DeviceActionCall("calendar", "create_calendar_event", "frame", mapOf(
+            "calendar_name" to "Public", "title" to title + "x", "description" to description,
+            "start_epoch_ms" to "1000", "end_epoch_ms" to "2000",
+        ), 0)
+        f.provider.complete(0, DeviceAgentModelResponse(null, listOf(call), completed = false))
+        f.drain()
+        assertTrue(writes.isEmpty())
+        val approval = events.filterIsInstance<DeviceAgentEvent.ApprovalRequired>().single()
+        assertEquals(title, approval.call.arguments["title"])
+        assertTrue(title in approval.description && title + "x" !in approval.description)
+        assertTrue(description in approval.description)
+        assertTrue(f.coordinator.approve(call.callId, true))
+        f.drain()
+        assertEquals(title, writes.single().fields["title"])
+        assertEquals(description, writes.single().fields["description"])
+        assertFalse(f.coordinator.approve(call.callId, true))
+        f.close()
+    }
+
+    @Test fun unusableSelectedTargetIsRejectedBeforeApprovalOrModelAccess() {
+        val f = Fixture()
+        var released = 0
+        val events = mutableListOf<DeviceAgentEvent>()
+        val files = DeviceStage6Capability.FILES
+        val policy = f.policy.copy(stage6DisclosureAccepted = true, stage6Capabilities = setOf(files))
+        f.coordinator.start("Read", target.packageName, policy, emptyList(),
+            stage6Targets = mapOf(files to "content://fixture/".padEnd(257, 'x')),
+            releaseStage6Targets = { released++ }, listener = events::add)
+        f.drain()
+        assertTrue(events.last() is DeviceAgentEvent.Failed)
+        assertEquals(1, released)
+        assertNull(f.port.approval)
+        assertTrue(f.provider.requests.isEmpty())
+        assertFalse(f.coordinator.hasActiveTask)
+        f.close()
+    }
+
     private fun clickResponse(snapshotId: String) = DeviceAgentModelResponse(
         message = null,
         calls = listOf(DeviceActionCall("call-1", "click", snapshotId, mapOf("element_ref" to "0"), 0)),
@@ -296,6 +388,8 @@ class DeviceAgentCoordinatorTest {
     private inner class Fixture(
         private val providerFailure: Boolean = false,
         private val stage6Controller: DeviceStage6Controller? = null,
+        var media: DeviceModelMedia = DeviceModelMedia(),
+        sensors: Boolean = true,
     ) {
         val queue = ArrayDeque<() -> Unit>()
         val provider = FakeProvider(providerFailure)
@@ -317,6 +411,7 @@ class DeviceAgentCoordinatorTest {
                 else { deadline = action; AutoCloseable { deadline = null } }
             },
             stage6Controller = stage6Controller,
+            modelMedia = { media }, sensorAvailable = { sensors },
         )
 
         init { broker.attach(port) }

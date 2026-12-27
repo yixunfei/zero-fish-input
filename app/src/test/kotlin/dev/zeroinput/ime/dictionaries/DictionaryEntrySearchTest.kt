@@ -13,6 +13,12 @@ class DictionaryEntrySearchTest {
     private val edits = DictionaryEditRepository(MemoryStore())
     private var originalReads = 0
 
+    @Test fun mergedOffsetsCanReachTheLastLocalPageBeyondThePublicLimit() {
+        val search = search(listOf(DictionaryWord("公开词", "gong kai ci", 1)))
+        assertFalse(search.search(id, "", 5_000_040, false).hasMore)
+        assertThrows(IllegalArgumentException::class.java) { search.search(id, "", 5_020_001, false) }
+    }
+
     @Test fun unsupportedPublicRowsDoNotHideOtherMatchesOrCountTowardsPages() {
         val source = "---\nname: fixture\n...\n👩‍💻\tma\t1\n  \tci\t2\n" +
             (1..41).joinToString("") { "word$it\tci\t1\n" }

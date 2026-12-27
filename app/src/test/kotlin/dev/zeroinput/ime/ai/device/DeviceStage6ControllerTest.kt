@@ -20,6 +20,48 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 class DeviceStage6ControllerTest {
+    @Test fun endingTaskRevokesImmediatelyAndHandsProviderCleanupOffOnlyOnce() {
+        val cleanup = ArrayDeque<Runnable>()
+        val bytes = byteArrayOf(4, 5)
+        var closes = 0
+        var deliveries = 0
+        lateinit var controller: DeviceStage6Controller
+        val platform = object : DeviceStage6Platform {
+            override fun execute(request: DeviceStage6OperationRequest, maxAttachmentBytes: Int,
+                stillValid: () -> Boolean, cancellation: DeviceStage6Cancellation): DeviceStage6Result {
+                cancellation.register { closes++ }
+                controller.endTask(request.taskId)
+                controller.endTask(request.taskId)
+                assertTrue(cancellation.isCancelled)
+                assertFalse(stillValid())
+                assertEquals(0, closes)
+                return DeviceStage6Result(DeviceStage6ResultStatus.SUCCESS, "Late", AiAttachment("image/jpeg", bytes, "public.jpg"))
+            }
+        }
+        controller = controller(Executor { it.run() }, platform, Executor { cleanup += it })
+        val handle = controller.execute(policy, grant(), request(), "approval", true) { deliveries++ }
+        handle.cancel()
+        assertEquals(0, deliveries)
+        assertTrue(bytes.all { it == 0.toByte() })
+        cleanup.single().run()
+        assertEquals(1, closes)
+        controller.close()
+    }
+
+    @Test fun rejectingCleanupNeverRunsBlockingListenersInlineOrRestoresAccess() {
+        var requests = 0
+        val cancellation = DeviceStage6Cancellation { requests++; throw RejectedExecutionException() }
+        var closes = 0
+        cancellation.register { closes++ }
+        cancellation.cancel()
+        cancellation.cancel()
+        assertEquals(1, requests)
+        assertTrue(cancellation.isCancelled)
+        assertEquals(0, closes)
+        cancellation.register { closes++ }
+        assertEquals(0, closes)
+    }
+
     private val now = 2_000L
     private val target = dev.zeroinput.ai.api.DeviceStage6Target(DeviceStage6Capability.CONTACTS, "42")
     private val policy = DeviceAgentPolicy(
@@ -87,6 +129,23 @@ class DeviceStage6ControllerTest {
             DeviceStage6PolicyReason.APPROVAL_REQUIRED,
             evaluator.check(policy, grant(), request, true, "com.example.target", false).reason,
         )
+    }
+
+    @Test fun lateWorkerCannotReleaseTheNextGenerationOfTheSameTask() {
+        val queued = ArrayDeque<Runnable>()
+        val platform = FakePlatform()
+        val controller = controller(Executor { queued += it }, platform)
+        val delivered = mutableListOf<DeviceStage6Result>()
+        controller.execute(policy, grant(), request(), "first", true, deliver = delivered::add)
+        controller.invalidate()
+        val current = controller.currentGeneration
+        controller.execute(policy, grant(generation = current), request(current), "second", true, deliver = delivered::add)
+        queued.removeFirst().run()
+        assertTrue(delivered.isEmpty())
+        queued.removeFirst().run()
+        assertEquals(1, platform.calls)
+        assertEquals(DeviceStage6ResultStatus.SUCCESS, delivered.single().status)
+        controller.close()
     }
 
     @Test
@@ -245,17 +304,19 @@ class DeviceStage6ControllerTest {
         controller!!.close()
     }
 
-    private fun controller(executor: Executor, platform: DeviceStage6Platform) = DeviceStage6Controller(
+    private fun controller(executor: Executor, platform: DeviceStage6Platform,
+        cancellationExecutor: Executor = Executor { it.run() }) = DeviceStage6Controller(
         executor = executor,
+        cancellationExecutor = cancellationExecutor,
         platform = platform,
         policy = DeviceStage6PolicyEvaluator { now },
         unlocked = { true },
         foregroundPackage = { "com.example.target" },
     )
 
-    private fun grant(targetId: String = target.id) = DeviceStage6Grant(
+    private fun grant(targetId: String = target.id, generation: Long = 1) = DeviceStage6Grant(
         taskId = "task-1",
-        generation = 1,
+        generation = generation,
         taskTargetPackage = "com.example.target",
         capability = DeviceStage6Capability.CONTACTS,
         operations = setOf(DeviceStage6Operation.READ),
@@ -263,9 +324,9 @@ class DeviceStage6ControllerTest {
         expiresAtElapsedMillis = 5_000,
     )
 
-    private fun request() = DeviceStage6OperationRequest(
+    private fun request(generation: Long = 1) = DeviceStage6OperationRequest(
         taskId = "task-1",
-        generation = 1,
+        generation = generation,
         taskTargetPackage = "com.example.target",
         capability = DeviceStage6Capability.CONTACTS,
         operation = DeviceStage6Operation.READ,

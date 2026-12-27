@@ -68,12 +68,11 @@ internal data class ExpressionQuery(
 ) {
     fun resolve(): List<EmojiEntry> {
         val source = when {
-            category == EmojiCategory.RECENT -> {
+            category == EmojiCategory.RECENT || category == EmojiCategory.FAVORITES -> {
                 val custom = personal.custom.associateBy(EmojiEntry::value)
-                recent.mapNotNull { custom[it] ?: catalog.find(it) }
+                val ordered = if (category == EmojiCategory.RECENT) recent else personal.favorites
+                ordered.mapNotNull { custom[it] ?: catalog.find(it) }
             }
-            category == EmojiCategory.FAVORITES ->
-                personal.favorites.mapNotNull(catalog::find) + personal.custom.filter { it.value in personal.favorites }
             category == EmojiCategory.CUSTOM -> personal.custom
             category == EmojiCategory.KAOMOJI ->
                 (catalog.categories[EmojiCategory.KAOMOJI].orEmpty() + personal.custom)

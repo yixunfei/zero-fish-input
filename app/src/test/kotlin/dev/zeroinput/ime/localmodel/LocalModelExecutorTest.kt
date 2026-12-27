@@ -344,6 +344,24 @@ class LocalModelExecutorTest {
         }
     }
 
+    @Test fun aTransientMemoryCheckFailureDoesNotStopFuturePeriodicChecks() {
+        val stopped = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        LocalModelExecutor().use { executor ->
+            val task = LocalModelExecutor.Task("model", LocalModelExecutor.Kind.CHAT)
+            task.registerCancellation { stopped.countDown() }.use {
+                executor.watchMemory(task) {
+                    if (calls.incrementAndGet() == 1) error("transient activity manager failure")
+                    true
+                }.use {
+                    assertTrue("Periodic memory protection must continue after a transient exception", stopped.await(4, TimeUnit.SECONDS))
+                    assertTrue(calls.get() >= 2)
+                    assertEquals(LocalModelExecutor.Task.Stop.LOW_MEMORY, task.stopReason)
+                }
+            }
+        }
+    }
+
     @Test fun modelRemovalCancelsTheWaitingTextRequest() {
         val running = CountDownLatch(1)
         val cleanup = CountDownLatch(1)

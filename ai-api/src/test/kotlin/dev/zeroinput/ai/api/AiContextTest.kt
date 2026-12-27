@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiContextTest {
+    @Test fun onlyNonemptyImportChunksMayConsistEntirelyOfWhitespace() {
+        val whitespace = " ".repeat(AiReference.MAX_REFERENCE_CHARS)
+        assertEquals(whitespace, AiReference(whitespace, AiReference.Source.IMPORT).text)
+        assertThrows(IllegalArgumentException::class.java) { AiReference(whitespace, AiReference.Source.SUMMARY) }
+        for (text in listOf("", whitespace + " ", "\u0000")) {
+            assertThrows(IllegalArgumentException::class.java) { AiReference(text, AiReference.Source.IMPORT) }
+        }
+    }
+
     @Test fun requestRejectsSystemHistoryAndContextOverflowBeforeTransport() {
         val system = listOf(AiMessage(AiRole.SYSTEM, "untrusted"))
         val oversized = listOf(AiMessage(AiRole.USER, "x".repeat(16_385)))

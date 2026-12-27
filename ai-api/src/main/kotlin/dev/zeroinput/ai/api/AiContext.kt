@@ -5,7 +5,10 @@ class AiReference(val text: String, val source: Source = Source.PAGE) {
     enum class Source { PAGE, IMPORT, SUMMARY }
 
     init {
-        require(text.isNotBlank() && text.length <= MAX_REFERENCE_CHARS) { "Invalid AI reference" }
+        // A reviewed import can contain a complete chunk of meaningful whitespace.
+        require(text.length in 1..MAX_REFERENCE_CHARS && (source == Source.IMPORT || text.isNotBlank())) {
+            "Invalid AI reference"
+        }
         require(text.none { it.isISOControl() && it !in "\n\r\t" }) { "Invalid AI reference" }
     }
 

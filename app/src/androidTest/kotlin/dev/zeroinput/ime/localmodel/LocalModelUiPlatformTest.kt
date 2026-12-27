@@ -758,7 +758,7 @@ class LocalModelUiPlatformTest {
                 insertKeyboardPreview(editor, answer)
             }
         } finally {
-            chats.delete(chat.id)
+            chats.listSummaries().firstOrNull { it.id == chat.id }?.let { chats.delete(it) }
         }
     }
 

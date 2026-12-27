@@ -37,7 +37,8 @@ internal object AiToolJson {
             JsonToken.BEGIN_OBJECT -> JSONObject().also { result ->
                 val keys = mutableSetOf<String>(); reader.beginObject()
                 while (reader.hasNext()) {
-                    val key = reader.nextName(); require(key.length <= 128 && keys.size < 128 && keys.add(key))
+                    val key = reader.nextName()
+                    require(key.length <= 128 && validUnicode(key) && keys.size < 128 && keys.add(key))
                     result.put(key, read(reader, depth + 1))
                 }
                 reader.endObject()
@@ -47,12 +48,24 @@ internal object AiToolJson {
                 while (reader.hasNext()) { require(result.length() < 128); result.put(read(reader, depth + 1)) }
                 reader.endArray()
             }
-            JsonToken.STRING -> reader.nextString().also { require(it.length <= 65_536 && it.none { c -> c.isISOControl() && c !in "\n\r\t" }) }
+            JsonToken.STRING -> reader.nextString().also {
+                require(it.length <= 65_536 && validUnicode(it) && it.none { c -> c.isISOControl() && c !in "\n\r\t" })
+            }
             JsonToken.NUMBER -> reader.nextString().let { require(it.length <= 64); BigDecimal(it).also { number -> require(number.abs() <= BigDecimal("1e100")) } }
             JsonToken.BOOLEAN -> reader.nextBoolean()
             JsonToken.NULL -> { reader.nextNull(); JSONObject.NULL }
             else -> error("Invalid JSON")
         }
+    }
+
+    private fun validUnicode(value: String): Boolean {
+        var index = 0
+        while (index < value.length) {
+            val unit = value[index++]
+            if (unit.isLowSurrogate()) return false
+            if (unit.isHighSurrogate() && (index == value.length || !value[index++].isLowSurrogate())) return false
+        }
+        return true
     }
 
     fun schema(text: String): JSONObject = objectValue(text, 16_384).also {

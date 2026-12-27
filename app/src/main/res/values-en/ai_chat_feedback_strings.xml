@@ -1,0 +1,4 @@
+<resources>
+    <string name="ai_history_changed">This chat changed or was deleted. Review the updated history before trying again.</string>
+    <string name="ai_conversation_changed">This chat changed in another window. Your changes were not saved. Reopen the chat from history.</string>
+</resources>

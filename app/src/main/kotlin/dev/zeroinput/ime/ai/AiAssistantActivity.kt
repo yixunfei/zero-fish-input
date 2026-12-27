@@ -21,8 +21,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.AiLimits
+import dev.zeroinput.ai.api.AiConversationSummary
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ime.ai.device.DeviceCapabilityOverview
+import dev.zeroinput.ime.ai.device.DeviceModelMedia
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ai.device.AiDeviceAgentActivity
@@ -65,6 +67,7 @@ class AiAssistantActivity : AppCompatActivity() {
             post = { main.post(it) },
             submit = { message ->
                 queueTurn++
+                panel.beginTurn(message.text)
                 dispatching = true
                 try { workbench.submit(message.action, message.text, message.target) }
                 finally { dispatching = false }
@@ -94,6 +97,12 @@ class AiAssistantActivity : AppCompatActivity() {
                 panel.compactionState(workbench.canCompact, workbench.canUndoCompaction)
             }, renderHistoryStatus = panel::renderHistoryStatus,
             storageFailed = { Toast.makeText(this, dev.zeroinput.ime.ui.R.string.ai_storage_failed, Toast.LENGTH_LONG).show() },
+            listConflict = { Toast.makeText(this, R.string.ai_history_changed, Toast.LENGTH_LONG).show() },
+            renderSaveState = panel::renderSaveState,
+            conversationConflict = {
+                panel.discardConversationHistory()
+                Toast.makeText(this, R.string.ai_conversation_changed, Toast.LENGTH_LONG).show()
+            },
             localModels = graph.localModels, localConversations = graph.localAiConversations,
             localEnabled = { graph.settings.localAiEnabled },
             preference = graph.settings.assistantModel,
@@ -124,22 +133,31 @@ class AiAssistantActivity : AppCompatActivity() {
             else queue.remove(index)?.let { panel.editQueued(it.action, it.text, it.target) }
         }
         panel.onCancel = { queueTurn++; queue.failed(); workbench.cancelRequest() }
-        panel.onNewConversation = { queue.reset(); workbench.newConversation() }
+        panel.onNewConversation = {
+            if (allowed()) workbench.newConversation { queue.reset(); panel.accepted() }
+        }
         panel.onModelSelected = { queue.reset(); workbench.selectModel(it); refresh() }
         panel.onModelModeSelected = ::selectModelMode
         panel.onLocalModelSettings = ::openLocalModelSettings
-        panel.onReasoningChanged = { queue.reset(); workbench.setReasoningMode(it) }
+        panel.onReasoningChanged = {
+            if (!workbench.localMode) { queue.reset(); workbench.setReasoningMode(it) }
+        }
         panel.onConversationsRequested = workbench::refreshConversations
-        panel.onConversationSelected = { queue.reset(); workbench.selectConversation(it) }
-        panel.onConversationDeleted = { queue.reset(); workbench.deleteConversation(it) }
+        panel.onConversationSelected = { workbench.selectConversation(it, queue::reset) }
+        panel.onConversationDeleted = { workbench.deleteConversation(it, queue::reset) }
         panel.onConversationRename = ::renameConversation
         panel.onContextAction = { command ->
-            queue.reset()
-            when (command) {
+            val accepted = when (command) {
                 is AiContextCommand.History -> workbench.includeHistory(command.revision, command.index, command.included)
                 is AiContextCommand.Recent -> workbench.recentHistory(command.revision)
                 is AiContextCommand.Clear -> workbench.clearContext(command.revision)
                 is AiContextCommand.Remove -> workbench.removeReference(command.revision, command.index)
+            }
+            if (accepted) queue.reset()
+            else {
+                val message = if (workbench.localMode) dev.zeroinput.ime.ui.R.string.ai_local_context_rejected
+                    else dev.zeroinput.ime.ui.R.string.ai_context_rejected
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }
         panel.onSettings = {
@@ -147,7 +165,8 @@ class AiAssistantActivity : AppCompatActivity() {
         }
         panel.onCapabilities = {
             capabilityDialog?.dismiss()
-            capabilityDialog = DeviceCapabilityOverview.show(this, graph.deviceAgentPolicySnapshot(), graph.deviceAgentBroker.connected)
+            capabilityDialog = DeviceCapabilityOverview.show(this, graph.deviceAgentPolicySnapshot(), graph.deviceAgentBroker.connected,
+                DeviceModelMedia.from(graph.aiConfigurationSnapshot()?.activeProvider()))
         }
         panel.onContextLibrary = ::showContextLibrary
         panel.onCompact = ::showCompaction
@@ -356,13 +375,11 @@ class AiAssistantActivity : AppCompatActivity() {
         refresh()
     }
 
-    private fun renameConversation(id: String, title: String) {
-        if (!allowed()) return
-        queue.reset()
-        workbench.stop()
+    private fun renameConversation(target: AiConversationSummary) {
+        if (!allowed() || queue.busy || queue.hasEntries) return
         renameDialog?.dismiss()
         val input = EditText(this).apply {
-            setText(title)
+            setText(target.title)
             filters = arrayOf(InputFilter.LengthFilter(AiLimits.MAX_TITLE_CHARS))
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -371,8 +388,11 @@ class AiAssistantActivity : AppCompatActivity() {
         renameDialog = MaterialAlertDialogBuilder(this)
             .setTitle(dev.zeroinput.ime.ui.R.string.ai_conversation_rename).setView(input)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(dev.zeroinput.ime.ui.R.string.ai_conversation_rename) { _, _ ->
-                if (allowed() && input.text.toString().isNotBlank()) workbench.renameConversation(id, input.text.toString().trim())
+            .setPositiveButton(dev.zeroinput.ime.ui.R.string.ai_conversation_rename) { dialog, _ ->
+                val title = input.text.toString().trim()
+                if (renameDialog === dialog && allowed() && !queue.busy && !queue.hasEntries && title.isNotEmpty()) {
+                    workbench.renameConversation(target, title)
+                }
             }.create().also { dialog ->
                 dialog.setOnDismissListener { input.text?.clear(); if (renameDialog === dialog) renameDialog = null }
                 dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

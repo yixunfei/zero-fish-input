@@ -24,10 +24,16 @@ class AiToolCall(val id: String, val name: String, val arguments: String) {
     override fun toString() = "AiToolCall(redacted)"
 }
 
-enum class AiToolResultStatus { SUCCESS, REJECTED, FAILED, UNKNOWN }
-class AiToolResult(val callId: String, val status: AiToolResultStatus, val content: String) {
-    init { require(callId.length in 1..128 && content.length <= 4_096 &&
-        content.none { it.isISOControl() && it !in "\n\r\t" }) }
+enum class AiToolResultStatus { SUCCESS, REJECTED, FAILED, UNKNOWN, CATALOG_CHANGED }
+class AiToolResult(val callId: String, val status: AiToolResultStatus, val content: String,
+    sources: List<String> = emptyList()) {
+    /** Reviewed search result URLs, never inferred from the untrusted display text. */
+    val sources: List<String> = Collections.unmodifiableList(sources.toList())
+    init {
+        require(callId.length in 1..128 && content.length <= 4_096 &&
+            content.none { it.isISOControl() && it !in "\n\r\t" })
+        require(sources.size <= 5 && sources.all { it.length in 1..400 && it.none(Char::isISOControl) })
+    }
     override fun toString() = "AiToolResult(status=$status)"
 }
 class AiToolContinuation(val id: String, val opaque: String) {

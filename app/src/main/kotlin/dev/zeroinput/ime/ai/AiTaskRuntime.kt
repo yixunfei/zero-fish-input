@@ -54,7 +54,13 @@ internal class AiTaskRuntime(private val context: Context, private val configura
     }
     private val run = AiToolRun(provider, ::dispatchAllowed, { main.post(it) }, { delay, callback ->
         val action = Runnable(callback); main.postDelayed(action, delay); AutoCloseable { main.removeCallbacks(action) }
-    }, ::changed)
+    }, ::changed, terminalRejected = {
+        // A quitting looper cannot deliver history or observer updates. Release external resources
+        // without touching views, even when the provider reported failure on its worker.
+        runCatching { remote?.close() }
+        runCatching { context.stopService(serviceIntent) }
+        runCatching { notifications.clear() }
+    })
     val running get() = pending != null || run.running
     val notificationEnabled get() = notify
     val backgroundEnabled get() = background
@@ -154,10 +160,9 @@ internal class AiTaskRuntime(private val context: Context, private val configura
     }
     fun revoke() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { revoke() }; return }
-        val interruption = run.interruption() ?: AiTaskInterruption.STOPPED.takeIf { pending != null }
         lease.revoke()
         // The runtime reports the generic interruption after clearing private state.
-        run.stop(report = false)
+        val interruption = run.stop(report = false) ?: AiTaskInterruption.STOPPED.takeIf { pending != null }
         clearState()
         if (foreground) observer.get()?.cleared(interruption)
     }

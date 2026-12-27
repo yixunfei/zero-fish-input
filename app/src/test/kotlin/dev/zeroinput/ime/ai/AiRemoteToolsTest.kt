@@ -142,21 +142,80 @@ class AiRemoteToolsTest {
         search.execute(AiToolCall("query", AiRemoteTools.SEARCH, """{"query":"public fixture"}"""), { true }, results::add)
         assertTrue(results.last().content.contains("https://example.com/source")); assertFalse(results.last().content.contains("<b>"))
         assertEquals("public fixture", server.query)
-        assertTrue(runCatching { AiRemoteTools.search(AiRemoteReply(200, """{"web":{"results":[{"title":"Bad","url":"javascript:alert(1)","description":"bad"}]}}""")) }.isFailure)
+        assertTrue(runCatching { AiRemoteTools.search(AiRemoteReply(200, """{"web":{"results":[{"title":"Bad","url":"javascript:alert(1)","description":"bad"}]}}"""), "query") }.isFailure)
         search.close()
     }
+    @Test fun catalogChangesAndTimeoutsAreNotUncertainInvocations() {
+        val server = Server()
+        val results = mutableListOf<AiToolResult>()
+        val tools = AiRemoteTools.connect(connection, server, Executor { it.run() }, live())
+        val call = AiToolCall("call", tools.definitions.single { it.title.contains("public_tool") }.name, "{}")
+        server.changed = true
+        tools.execute(call, { true }, results::add)
+        assertEquals(AiToolResultStatus.CATALOG_CHANGED, results.last().status)
+        server.failList = true
+        tools.execute(call, { true }, results::add)
+        assertEquals(AiToolResultStatus.FAILED, results.last().status)
+        assertEquals(0, server.calls)
+        tools.close()
+    }
+
+    @Test fun searchSourcesOnlyIncludeReviewedUrlFieldsInOrder() {
+        val urls = (1..5).map { "https://example.com/result$it" }
+        val items = JSONArray()
+        urls.forEach { url ->
+            items.put(JSONObject().put("title", "https://example.com/title").put("url", url)
+                .put("description", "Public<br>https://example.com/snippet"))
+        }
+        val body = JSONObject().put("web", JSONObject().put("results", items)).toString()
+        val result = AiRemoteTools.search(AiRemoteReply(200, body), "search")
+        assertEquals(urls, result.sources)
+        assertTrue("https://example.com/snippet" in result.content)
+        val context = androidx.appcompat.view.ContextThemeWrapper(
+            org.robolectric.RuntimeEnvironment.getApplication(), dev.zeroinput.ime.R.style.Theme_ZeroInput)
+        val panel = AiToolTaskView(context)
+        val clicked = mutableListOf<String>()
+        panel.onSource = { clicked += it }
+        val tool = AiToolDefinition("web/brave", AiRemoteTools.SEARCH, "Search", "Public search", "{}",
+            AiToolOrigin.SEARCH, AiToolEffect.READ)
+        panel.event(AiToolRunEvent(AiToolRunState.EXECUTING, tool = tool, result = result))
+        fun openSources(view: android.view.View) {
+            if (view is android.widget.Button && view.text.startsWith("https://")) view.performClick()
+            if (view is android.view.ViewGroup) for (index in 0 until view.childCount) openSources(view.getChildAt(index))
+        }
+        openSources(panel)
+        assertEquals(urls, clicked)
+    }
+
+    @Test fun prefixedCatalogFieldsPreserveWholeCharacters() {
+        val catalog = AiMcpClient(connection, Server().apply { boundary = true }).use { it.discover(live()) }
+        val tool = catalog.entries.single { it.target == "public_tool" }.definition
+        assertFalse(tool.title.last().isHighSurrogate())
+        assertFalse(tool.description.last().isHighSurrogate())
+    }
+
     private class Server : AiRemoteTransport {
+        var boundary = false
+        var failList = false
         val methods = mutableListOf<String>(); var calls = 0; var changed = false; var failCall = false
         var emptyResult = false; var emptyResultIsError = false
         var command = false; var systemRole = false; var version = "2025-11-25"; var query = ""
         override fun mcp(connection: AiConnection, body: String, session: String?, cancellation: AiRemoteCancellation): AiRemoteReply {
             assertEquals("mcp-fixture-token", connection.token); cancellation.check()
             val request = AiToolJson.objectValue(body); val method = request.getString("method"); methods += method
+            if (method.endsWith("/list")) {
+                cancellation.dispatched.set(true)
+                if (failList) throw java.net.SocketTimeoutException()
+            }
             if (method != "initialize") assertEquals("public-session", session)
             if (method == "notifications/initialized") return AiRemoteReply(202, "")
             val result = when (method) {
                 "initialize" -> JSONObject().put("protocolVersion", version).put("capabilities", JSONObject("""{"tools":{},"resources":{},"prompts":{}}"""))
-                "tools/list" -> JSONObject().put("tools", JSONArray().put(JSONObject().put("name", "public_tool").put("description", if (changed) "changed" else "public")
+                "tools/list" -> JSONObject().put("tools", JSONArray().put(JSONObject().put("name", "public_tool")
+                    .put("title", if (boundary) "x".repeat(159 - connection.name.length - 2) + "😀" else "public_tool")
+                    .put("description", if (boundary)
+                        "x".repeat(1023 - "Source: example.com\nOperation: tools/call\nTarget: public_tool\n".length) + "😀"
+                        else if (changed) "changed" else "public")
                     .put("inputSchema", JSONObject("""{"type":"object","properties":{},"additionalProperties":false}"""))))
                 "resources/list" -> JSONObject("""{"resources":[{"uri":"fixture://public","name":"Public resource"}]}""")
                 "prompts/list" -> JSONObject("""{"prompts":[{"name":"public_prompt","arguments":[]}]}""")

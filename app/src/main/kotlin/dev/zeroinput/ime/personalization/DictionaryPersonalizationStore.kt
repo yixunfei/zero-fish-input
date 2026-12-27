@@ -4,6 +4,7 @@ import dev.zeroinput.engine.api.*
 import dev.zeroinput.engine.rime.DictionaryEditReading
 import dev.zeroinput.userdata.DictionaryEdit
 import dev.zeroinput.userdata.DictionaryEditRepository
+import dev.zeroinput.userdata.DictionaryWord
 import dev.zeroinput.userdata.UserLexiconRepository
 import dev.zeroinput.userdata.UserTerm
 import java.util.Locale
@@ -15,6 +16,8 @@ internal class DictionaryPersonalizationStore(
     private val activeIds: () -> Set<String>,
     private val options: () -> ChineseInputOptions,
 ) : PagedPersonalizationStore, PersonalFrequencyStore {
+    private data class Ranked(val row: PersonalSuggestion, val exact: Boolean)
+
     @Volatile private var filtering: PersonalSuggestionPage? = null
     private val requiresFiltering: Boolean get() = filtering?.dictionaryEditsApplied ?: true
     private val preparationLock = Any()
@@ -26,13 +29,13 @@ internal class DictionaryPersonalizationStore(
         val selected = edits.read().entries.filter { it.dictionaryId in active }
         val script = options().script
         val originals = selected.mapNotNull { it.original }.map {
-            DictionaryEditReading.displayText(it.text, script) to it.reading.replace(" ", "").replace("'", "")
+            it to DictionaryEditReading.displayText(it.text, script)
         }
         // Prepare exact suppression sets once on the worker. Cache misses only
         // read these immutable sets, so they need not hide every native row.
         val snapshot = PersonalSuggestionPage(ready = false, dictionaryEditsApplied = selected.isNotEmpty(),
-            suppressedDictionaryTexts = originals.mapTo(HashSet()) { it.first },
-            suppressedDictionaryEntries = originals.mapTo(HashSet()) { "${it.first}\t${it.second}" })
+            suppressedDictionaryTexts = originals.mapTo(HashSet()) { it.second },
+            suppressedDictionaryEntries = suppressionKeys(originals))
         synchronized(preparationLock) { if (revision == preparationRevision) filtering = snapshot }
     }
 
@@ -62,32 +65,74 @@ internal class DictionaryPersonalizationStore(
         }
         val hidden = originals.filter { (word, _) -> word.reading.isEmpty() || DictionaryEditReading.matches(word.reading, input, configuration) }
             .mapTo(HashSet()) { it.second }
-        val hiddenEntries = originals.mapTo(HashSet()) { (word, text) -> "$text\t${word.reading.replace(" ", "")}" }
+        val hiddenEntries = suppressionKeys(originals)
+        val hiddenCodes = indexEncodedReadings(originals, configuration)
         val frequencies = lexicon.frequencyLookupSnapshot()
         val replacements = selected.mapNotNull { entry ->
             val word = entry.replacement ?: return@mapNotNull null
-            if (!DictionaryEditReading.matches(word.reading, input, configuration)) return@mapNotNull null
+            val match = DictionaryEditReading.match(word.reading, input, configuration)
+            if (match == DictionaryEditReading.Match.NONE) return@mapNotNull null
             val text = DictionaryEditReading.displayText(word.text, configuration.script)
             val learnedFrequency = frequencies.frequenciesFor(listOf(text), language)[text] ?: 0
-            PersonalSuggestion(entry.selectionId(text),
-                text, maxOf(word.weight, learnedFrequency), word.reading.replace(" ", ""))
+            val row = PersonalSuggestion(entry.selectionId(text),
+                text, maxOf(word.weight, learnedFrequency), normalizedReading(word.reading), match == DictionaryEditReading.Match.EXACT)
+            Ranked(row, match == DictionaryEditReading.Match.EXACT)
         }
-        val rank = compareByDescending<PersonalSuggestion> { it.input.equals(input, ignoreCase = true) }
-            .thenByDescending { it.frequency }
-        val learnedTerms = lexicon.list(language).filter { it.shortcut.startsWith(input, ignoreCase = true) }
-            .sortedWith(compareByDescending<UserTerm> { it.shortcut.equals(input, ignoreCase = true) }
+        val rank = compareByDescending<Ranked> { it.exact }.thenByDescending { it.row.frequency }
+        val learnedTerms = lexicon.list(language).filter { it.shortcut.lowercase(Locale.ROOT).startsWith(input) }
+            .sortedWith(compareByDescending<UserTerm> { it.shortcut.lowercase(Locale.ROOT) == input }
                 .thenByDescending { it.frequency }.thenByDescending { it.lastUsedEpochMillis }.thenBy { it.id })
         val learned = learnedTerms.mapNotNull { term ->
             val text = DictionaryEditReading.displayText(term.value, configuration.script)
-            if (text in hidden) null else PersonalSuggestion(term.id, text, term.frequency, term.shortcut)
+            val shortcut = normalizedReading(term.shortcut)
+            if ("$text\t" in hiddenEntries || "$text\t${segmentedReading(term.shortcut)}" in hiddenEntries ||
+                matchesEncodedReading(text, term.shortcut, shortcut, configuration, hiddenCodes)) return@mapNotNull null
+            val exact = term.shortcut.lowercase(Locale.ROOT) == input
+            Ranked(PersonalSuggestion(term.id, text, term.frequency, term.shortcut, exact), exact)
         }
         // Preserve an override's selection route on duplicates, then rank the
         // combined pool before slicing: low-weight edits must not crowd learned
         // exact matches out of the first page. Stable ties retain lexicon recency.
-        val values = (replacements.sortedWith(compareByDescending<PersonalSuggestion> { it.frequency }.thenBy { it.id }) +
-            learned).distinctBy { it.text }.sortedWith(rank).take(20000)
-        return PersonalSuggestionPage(values.drop(offset).take(limit), values.size > offset + limit,
+        val values = (replacements.sortedWith(rank.thenBy { it.row.id }) +
+            learned).distinctBy { it.row.text }.sortedWith(rank).take(20000)
+        return PersonalSuggestionPage(values.drop(offset).take(limit).map { it.row }, values.size > offset + limit,
             suppressedDictionaryTexts = hidden, suppressedDictionaryEntries = hiddenEntries, dictionaryEditsApplied = selected.isNotEmpty())
+    }
+
+    // Compact spellings are ambiguous. A supplied syllable break must also match.
+    private fun suppressionKeys(originals: List<Pair<DictionaryWord, String>>) = buildSet {
+        for ((word, text) in originals) {
+            add("$text\t${normalizedReading(word.reading)}")
+            if (' ' in word.reading) add("$text\t${word.reading}")
+        }
+    }
+
+    private fun segmentedReading(value: String) = value.lowercase(Locale.ROOT).replace('\'', ' ').trim()
+
+    private fun normalizedReading(value: String) = value.lowercase(Locale.ROOT).replace(" ", "").replace("'", "")
+
+    /** Index complete physical codes once on the worker. Keep native suppression keyed by canonical reading. */
+    private fun indexEncodedReadings(
+        originals: List<Pair<DictionaryWord, String>>,
+        configuration: ChineseInputOptions,
+    ): Map<String, List<String>> {
+        val codes = HashMap<String, MutableList<String>>()
+        for ((word, text) in originals) {
+            val code = DictionaryEditReading.fullCode(word.reading, configuration) ?: continue
+            codes.getOrPut("$text\t$code") { mutableListOf() }.add(word.reading)
+        }
+        return codes
+    }
+
+    private fun matchesEncodedReading(text: String, raw: String, compact: String, configuration: ChineseInputOptions,
+        codes: Map<String, List<String>>): Boolean {
+        if (codes.isEmpty()) return false
+        // Nine-key codes can contain already resolved syllables. Only use the digits to narrow the
+        // lookup, then verify those letters and each explicit boundary against the original reading.
+        val code = if (configuration.keyboardLayout == ChineseKeyboardLayout.NINE_KEY)
+            DictionaryEditReading.fullCode(compact, configuration) else compact
+        val readings = codes["$text\t$code"] ?: return false
+        return readings.any { DictionaryEditReading.match(it, raw, configuration) == DictionaryEditReading.Match.EXACT }
     }
 
     override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = suggestionPage(prefix, language, 0, limit).items

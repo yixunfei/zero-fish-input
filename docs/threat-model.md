@@ -251,6 +251,27 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 
 ## Enforced controls
 
+### Review follow-up (2026-12-26)
+
+| Attack or failure | Control and remaining limits |
+| --- | --- |
+| History navigation cancels the last saved turn | Defer a single user transition until the answer is committed. A failed save cancels that transition. Clear, lock and policy revocation invalidate pending work immediately. A repeated ordinary tool stop cannot consume or cancel an already queued outcome. |
+| A replacement attachment or a sensor produces unsupported data | Intersect category, model and protocol before selection and dispatch. Check sensor support and permissions, bind the selected MIME type and recheck it before opening data. Final sending still checks provider capabilities. |
+| Approval could name a different action or target | Match directional scroll actions exactly. Validate names, control characters and positive event timestamps before approval. Show distinct call and SMS verbs. Require read access as well as write access for operations that locate records. |
+| A delayed camera callback arrives after timeout | The platform delivers state callbacks on a longer-lived looper. The capture owner closes resources independently and hands late handles to the cleanup executor. A rejected cleanup uses direct close. Platform callback and close latency still vary by device. |
+| A late scan republishes a closed pack, or duplicate catalog names replace a dictionary | Serialize registry closure with publication only. Omit ambiguous source names, validate bounded metadata before download and distinguish committed installs from receipt failures. Existing installs and private edit identifiers keep their format. |
+| An incomplete page looks empty or complete | Missing children count against the original budget and mark the result incomplete. An incomplete empty result has its own prompt. No additional traversal, capture or transmission is authorized. |
+| An old overlay dialog restores automatic cleanup | Check the current foreground dialog and preference revision, including changes that return to the old value. Merge only the overlay flag. The refresh worker rechecks revisions after releasing its queue slot. |
+| An unlabeled vault entry is mistaken for another | The authenticated list, accessibility action and delete confirmation share the current ordinal, time and available length. The ordinal can change on refresh. Deletion still requires the original entry ID, generation and fresh authentication. Cancelling the stego vault picker or failing to display it ends that request. |
+| A second chat window saves over a changed or deleted record | Check the saved snapshot inside the storage lock. Retire the matching selection on deletion. The handoff timer wipes unclaimed text and attachments. Sleep or a busy main loop can delay cleanup, so claims independently check elapsed time. |
+| A stale history row authorizes deletion or rename | Bind both actions to the reviewed repository revision, retire it on every successful mutation and recheck under lock. Hiding the list cancels pending confirmation. New chat can await saving without delaying privacy revocation. |
+| An old appearance control restores an obsolete image reference | Merge only the requested edit into current settings. Image publication and removal update the reference and background mode together. |
+| Attachment verification is interrupted or the target is too long | Retire the previous selection on a new URI. Reject invalid targets before approval. Require reselection or explicit removal after interruption. Never truncate a URI. |
+| Stopping an approved read blocks the UI | Revoke delivery immediately and cancel the provider off the UI thread. A saturated cancellation queue or an unresponsive provider can delay resource release until the reader exits. Merged notification text is bounded at a code point boundary. |
+| Invalid model output or mismatched device approval | Require string types before interpreting device protocol fields. Format the complete reviewed calendar values before offering approval. Failure to build a review ends the task. Restrict attachment MIME types to enabled capabilities and recheck on return and at launch. |
+| A search snippet supplies an unrelated link | Build buttons only from separately validated result URL fields. Titles and snippets remain untrusted text. Validation does not vouch for the destination's content. |
+| A preflight failure looks like an uncertain write | Validate Save As names and Unicode before approval and encode strictly. Track MCP catalog review separately from target dispatch. Revoke task state before scheduling document cancellation off the main thread. A provider may still delay cleanup or complete a dispatched write. No automatic replay occurs. |
+
 - A callback can restart input during a commit or preedit update. The controller
   discards superseded results and learning callbacks. A closed controller
   rejects late keys and releases incoming prepared engines. The adapter gives

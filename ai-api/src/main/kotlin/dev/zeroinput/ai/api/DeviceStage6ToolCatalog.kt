@@ -85,10 +85,10 @@ object DeviceStage6ToolCatalog {
         tool("read_contact", "Read one unique contact selected by exact display name.", DeviceStage6Capability.CONTACTS, DeviceStage6Operation.READ,
             listOf(parameter("display_name", maxLength = 128)), targetParameter = "display_name"),
         tool("create_contact", "Create one contact from explicitly supplied fields after approval.", DeviceStage6Capability.CONTACTS, DeviceStage6Operation.CREATE,
-            listOf(parameter("display_name"), parameter("phone", required = false, maxLength = 64), parameter("email", required = false, maxLength = 256)),
+            listOf(parameter("display_name", maxLength = 128), parameter("phone", required = false, maxLength = 64), parameter("email", required = false, maxLength = 256)),
             fixedTarget = "new_contact", fieldParameters = setOf("display_name", "phone", "email")),
         tool("update_contact", "Rename one unique contact selected by exact display name after approval.", DeviceStage6Capability.CONTACTS, DeviceStage6Operation.UPDATE,
-            listOf(parameter("display_name", maxLength = 128), parameter("new_display_name")), targetParameter = "display_name",
+            listOf(parameter("display_name", maxLength = 128), parameter("new_display_name", maxLength = 128)), targetParameter = "display_name",
             fieldParameters = setOf("new_display_name")),
         tool("delete_contact", "Delete one unique contact selected by exact display name after approval.", DeviceStage6Capability.CONTACTS, DeviceStage6Operation.DELETE,
             listOf(parameter("display_name", maxLength = 128)), targetParameter = "display_name"),
@@ -117,7 +117,7 @@ object DeviceStage6ToolCatalog {
     fun valid(entry: Entry, arguments: Map<String, String>): Boolean {
         if (!DeviceActionArguments.validGeneric(entry.definition, arguments)) return false
         val target = entry.targetId(arguments)
-        if (target.isBlank() || target.length > DeviceAgentLimits.MAX_STAGE6_TARGET_CHARS) return false
+        if (target.isBlank() || !DeviceStage6Target.validId(target)) return false
         if (entry.targetParameter?.contains("uri") == true && !target.startsWith("content://")) return false
         if (entry.targetParameter?.endsWith("_id") == true && target.toLongOrNull() == null) return false
         if (entry.targetParameter in setOf("phone_number", "address") && !validPhoneTarget(target)) return false
@@ -127,10 +127,14 @@ object DeviceStage6ToolCatalog {
         if (entry.definition.name == "modify_system_setting" &&
             !validSettingValue(arguments["key"].orEmpty(), arguments["value"].orEmpty())) return false
         if (entry.definition.name == "send_sms" && arguments["body"].orEmpty().isBlank()) return false
-        if (entry.definition.name == "create_contact" && arguments["display_name"].orEmpty().isBlank()) return false
-        if (entry.definition.name == "update_contact" && arguments["new_display_name"].orEmpty().isBlank()) return false
+        if (entry.capability == DeviceStage6Capability.CONTACTS &&
+            listOfNotNull(arguments["display_name"], arguments["new_display_name"]).any { !validRecordName(it) }) return false
+        if (entry.capability == DeviceStage6Capability.CALENDAR) {
+            if (epochMillis(arguments["start_epoch_ms"]) == null) return false
+            // New titles are shortened for review. Reject controls even beyond the displayed prefix.
+            if (listOfNotNull(arguments["title"], arguments["new_title"]).any { it.isBlank() || it.any(Char::isISOControl) }) return false
+        }
         if (entry.definition.name == "create_calendar_event") {
-            if (arguments["title"].orEmpty().isBlank()) return false
             if (!validEventWindow(arguments["start_epoch_ms"], arguments["end_epoch_ms"])) return false
         }
         if (entry.definition.name == "update_calendar_event") {
@@ -161,10 +165,15 @@ object DeviceStage6ToolCatalog {
         return value.count(Char::isDigit) in 3..15
     }
 
+    fun validRecordName(value: String): Boolean =
+        value.isNotBlank() && value.length <= 128 && DeviceStage6Target.validId(value)
+
+    fun epochMillis(value: String?): Long? = value?.toLongOrNull()?.takeIf { it > 0 }
+
     private fun validEventWindow(startValue: String?, endValue: String?): Boolean {
-        val start = startValue?.toLongOrNull() ?: return false
-        val end = endValue?.toLongOrNull() ?: return false
-        return start > 0L && end > start && end - start <= MAX_EVENT_DURATION_MS
+        val start = epochMillis(startValue) ?: return false
+        val end = epochMillis(endValue) ?: return false
+        return end > start && end - start <= MAX_EVENT_DURATION_MS
     }
 
     private const val MAX_EVENT_DURATION_MS = 24 * 60 * 60 * 1_000L

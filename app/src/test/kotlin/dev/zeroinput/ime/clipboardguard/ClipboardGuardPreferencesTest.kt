@@ -12,6 +12,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class ClipboardGuardPreferencesTest {
+    @Test fun overlayApprovalCannotRestoreAutomaticCleanupOrSurviveASettingsRoundTrip() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        ClipboardGuardPreferences(context).use { prefs ->
+            val automatic = ClipboardGuardOptions(listening = true, clearMode = ClipboardClearMode.AUTOMATIC)
+            prefs.options = automatic
+            val old = prefs.revision()
+            val guarded = automatic.copy(clearMode = ClipboardClearMode.CONFIRM, foregroundImport = true, authenticate = true)
+            prefs.options = guarded
+            assertFalse(prefs.enableOverlayIfCurrent(old))
+            assertEquals(guarded, prefs.options)
+            prefs.options = automatic
+            assertFalse(prefs.enableOverlayIfCurrent(old))
+            prefs.options = guarded
+            assertTrue(prefs.enableOverlayIfCurrent(prefs.revision()))
+            assertEquals(guarded.copy(overlayReminder = true), prefs.options)
+        }
+    }
+
     @Test fun cachedOptionsTrackLocalAndDirectPreferenceChangesByRevision() {
         val context = RuntimeEnvironment.getApplication() as Context
         val file = context.getSharedPreferences("guard-review-${UUID.randomUUID()}", Context.MODE_PRIVATE)

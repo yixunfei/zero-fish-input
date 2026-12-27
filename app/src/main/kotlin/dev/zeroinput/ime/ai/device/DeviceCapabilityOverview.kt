@@ -15,6 +15,20 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 
+/** Writes that locate an existing record or calendar also require read access. */
+internal fun recordPermissions(capability: DeviceStage6Capability, operation: DeviceStage6Operation): List<String> {
+    val (read, write) = when (capability) {
+        DeviceStage6Capability.CONTACTS -> Manifest.permission.READ_CONTACTS to Manifest.permission.WRITE_CONTACTS
+        DeviceStage6Capability.CALENDAR -> Manifest.permission.READ_CALENDAR to Manifest.permission.WRITE_CALENDAR
+        else -> return emptyList()
+    }
+    return when {
+        operation == DeviceStage6Operation.READ -> listOf(read)
+        capability == DeviceStage6Capability.CONTACTS && operation == DeviceStage6Operation.CREATE -> listOf(write)
+        else -> listOf(read, write)
+    }
+}
+
 /** A read-only projection of current gates; viewing this list never requests a grant. */
 internal object DeviceCapabilityOverview {
     enum class Availability { DISABLED, PERMISSION_REQUIRED, UNSUPPORTED, READY }
@@ -26,7 +40,8 @@ internal object DeviceCapabilityOverview {
         else -> Availability.READY
     }
 
-    fun show(context: Context, policy: DeviceAgentPolicy, connected: Boolean): AlertDialog {
+    fun show(context: Context, policy: DeviceAgentPolicy, connected: Boolean,
+        media: DeviceModelMedia = DeviceModelMedia()): AlertDialog {
         val text = DeviceAgentDescriptions(context)
         val rows = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -63,8 +78,23 @@ internal object DeviceCapabilityOverview {
         DeviceStage6ToolCatalog.entries.groupBy { it.capability }.forEach { (capability, entries) ->
             row(text.stage6Capability(capability))
             entries.forEach { entry ->
-                row(text.stage6Operation(entry.operation), availability(policy.permitsStage6(capability),
-                    supported(context, capability), connected && permitted(context, capability, entry.operation)))
+                val title = text.stage6Operation(capability, entry.operation)
+                val enabled = policy.permitsStage6(capability)
+                val missing = recordPermissions(capability, entry.operation).filter {
+                    ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                }
+                val reason = when {
+                    !enabled -> null
+                    !media.supports(capability) -> R.string.ai_device_model_unsupported
+                    missing.size == 2 -> R.string.ai_device_missing_both
+                    missing.firstOrNull() in listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALENDAR) ->
+                        R.string.ai_device_missing_read
+                    missing.isNotEmpty() -> R.string.ai_device_missing_write
+                    else -> null
+                }
+                if (reason != null) row(context.getString(R.string.ai_capability_row, title, context.getString(reason)))
+                else row(title, availability(enabled, supported(context, capability),
+                    connected && permitted(context, capability, entry.operation)))
             }
         }
         return MaterialAlertDialogBuilder(context).setTitle(R.string.ai_capabilities)
@@ -81,6 +111,9 @@ internal object DeviceCapabilityOverview {
         Availability.UNSUPPORTED -> R.string.ai_capability_unsupported
         Availability.READY -> R.string.ai_capability_ready
     }
+
+    fun sensorAvailable(context: Context, capability: DeviceStage6Capability): Boolean =
+        supported(context, capability) && permitted(context, capability, DeviceStage6Operation.CAPTURE)
 
     private fun supported(context: Context, capability: DeviceStage6Capability): Boolean {
         val feature = when (capability) {
@@ -99,8 +132,7 @@ internal object DeviceCapabilityOverview {
             DeviceStage6Capability.MICROPHONE -> Manifest.permission.RECORD_AUDIO
             DeviceStage6Capability.SMS -> if (read) Manifest.permission.READ_SMS else Manifest.permission.SEND_SMS
             DeviceStage6Capability.TELEPHONY -> if (read) Manifest.permission.READ_CALL_LOG else Manifest.permission.CALL_PHONE
-            DeviceStage6Capability.CONTACTS -> if (read) Manifest.permission.READ_CONTACTS else Manifest.permission.WRITE_CONTACTS
-            DeviceStage6Capability.CALENDAR -> if (read) Manifest.permission.READ_CALENDAR else Manifest.permission.WRITE_CALENDAR
+            DeviceStage6Capability.CONTACTS, DeviceStage6Capability.CALENDAR -> return true // checked per operation above
             DeviceStage6Capability.NOTIFICATIONS -> return DeviceStage6NotificationListenerService.connected
             DeviceStage6Capability.SYSTEM_SETTINGS -> return read || Settings.System.canWrite(context)
             DeviceStage6Capability.FILES, DeviceStage6Capability.MEDIA -> return true

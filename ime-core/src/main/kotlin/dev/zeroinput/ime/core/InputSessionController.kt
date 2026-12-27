@@ -181,7 +181,8 @@ class InputSessionController(
         try {
             when (command) {
                 is InputCommand.Text -> handleText(activeEngine, command.value, literal = false)
-                is InputCommand.LiteralText -> handleText(activeEngine, command.value, literal = true)
+                is InputCommand.LiteralText -> handleText(activeEngine, command.value, literal = true,
+                    mayExtendPinyin = command.mayExtendPinyin)
                 is InputCommand.PairedText -> commitPaired(activeEngine, command.opening, command.closing)
                 InputCommand.Backspace -> handleKey(activeEngine, EngineKey.Backspace)
                 InputCommand.Space -> handleSpace(activeEngine)
@@ -394,7 +395,18 @@ class InputSessionController(
         }
     }
 
+    /** A dictionary change can be published before its UI refresh reaches this thread. */
+    private fun rejectRevokedPage(activeEngine: InputEngine, character: Char? = null): Boolean {
+        if (language != InputLanguage.CHINESE || !personalPaging.filtersRevoked(personalization)) return false
+        // A code extension still belongs to the composition and will publish its own fresh page.
+        if (character != null && engineOperation { activeEngine.acceptsCompositionCharacter(character) }) return false
+        personalPaging.clear()
+        publish(rawEngineSnapshot)
+        return true
+    }
+
     private fun handleSpace(activeEngine: InputEngine) {
+        if (rejectRevokedPage(activeEngine)) return
         val snapshot = state.snapshot
         if (personalPaging.editsPending ||
             (personalPaging.editsApplied && snapshot.isComposing && snapshot.candidates.isEmpty())) {
@@ -741,12 +753,16 @@ class InputSessionController(
         publish(EngineSnapshot.Empty)
     }
 
-    private fun handleText(activeEngine: InputEngine, value: String, literal: Boolean) {
+    private fun handleText(activeEngine: InputEngine, value: String, literal: Boolean, mayExtendPinyin: Boolean = false) {
         // The keyboard emits an apostrophe as a delimiter while composing. The selected
         // pack may still be loading, so only the actual engine can override that route.
         val asCode = if (activeEngine is SymbolCodeEngine && state.snapshot.isComposing &&
             value.length == 1 && (literal || value == "'")) {
             engineOperation { activeEngine.continuesCodeWithSymbol(value[0]) }
+        } else if (mayExtendPinyin && state.snapshot.isComposing &&
+            (language == InputLanguage.ENGLISH && value == "'" ||
+                language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine && (value == "'" || value == ";"))) {
+            engineOperation { activeEngine.acceptsCompositionCharacter(value[0]) }
         } else !literal
         if (asCode) handleKey(activeEngine, EngineKey.Character(value))
         else commitLiteral(activeEngine, value)
@@ -758,6 +774,9 @@ class InputSessionController(
         allowLearning: Boolean = implicitLearningAllowed(),
     ) {
         if (tryCursorEdit(activeEngine, key, allowLearning)) return
+        // Engines can commit their own highlight on punctuation, even when the old page had no edits.
+        if (key is EngineKey.Character && state.snapshot.isComposing &&
+            rejectRevokedPage(activeEngine, key.text.singleOrNull())) return
         // Resolve the displayed choice first, then let the engine format punctuation.
         val reroutedChinese = key is EngineKey.Character && language == InputLanguage.CHINESE &&
             state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() && hasReroutedHighlight()
@@ -849,7 +868,9 @@ class InputSessionController(
             } else associations.clear()
             if (language == InputLanguage.CHINESE && engine is CompositionEditingEngine &&
                 connection is ReconversionEditorConnection && !update.snapshot.isComposing) {
-                recentComposition.remember(reading, update.committedText)
+                // A local and a native candidate with the same text share the native route.
+                // Its canonical learning reading may not be a valid code in this layout.
+                recentComposition.remember(before.rawInput.ifBlank { reading }, update.committedText)
             }
         }
         if (update.snapshot.composition.isNotEmpty()) {
@@ -978,6 +999,7 @@ class InputSessionController(
                 } else handleKey(activeEngine, EngineKey.Space, allowLearning = learn)
             }
             is CandidateRoute.Engine -> {
+                if (rejectRevokedPage(activeEngine)) return false
                 // Use the last published state rather than the adapter's
                 // mutable property; native adapters may expose a stale
                 // snapshot between callbacks.
@@ -989,7 +1011,8 @@ class InputSessionController(
                 if (!update.consumed && update.committedText.isEmpty()) return false
             }
             is CandidateRoute.Personal -> {
-                val reading = route.input.ifBlank { state.snapshot.rawInput }
+                // The selection ID owns learning. Reopening needs the actual keys, including separators.
+                val rawInput = state.snapshot.rawInput
                 val record = if (learn && canPersonalizeCandidates()) {
                     learnOnConfirmation { personalization.prepareUsageRecord(route.id) }
                 } else null
@@ -1000,7 +1023,7 @@ class InputSessionController(
                 }
                 if (!commitLocalCandidate(activeEngine, route.text, record)) return false
                 if (language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine &&
-                    connection is ReconversionEditorConnection) recentComposition.remember(reading, route.text)
+                    connection is ReconversionEditorConnection) recentComposition.remember(rawInput, route.text)
                 publish(EngineSnapshot.Empty)
             }
             is CandidateRoute.Association -> {
@@ -1227,7 +1250,7 @@ class InputSessionController(
                 val id = candidate.id.removePrefix("kaomoji:")
                 CandidateRoute.Kaomoji(id, candidate.text, id.startsWith("custom:"))
             } else if (candidate.id.startsWith("personal:")) {
-                CandidateRoute.Personal(candidate.id.removePrefix("personal:"), candidate.text, candidate.input)
+                CandidateRoute.Personal(candidate.id.removePrefix("personal:"), candidate.text)
             } else {
                 candidateWindow.route(candidate.id)?.let(CandidateRoute::Engine)
             }
@@ -1304,7 +1327,7 @@ class InputSessionController(
         data object EnglishSpelling : CandidateRoute
         data class Engine(val reference: CandidateWindow.Route) : CandidateRoute
 
-        data class Personal(val id: String, val text: String, val input: String) : CandidateRoute
+        data class Personal(val id: String, val text: String) : CandidateRoute
         data class Association(val id: String) : CandidateRoute
         data class Kaomoji(val id: String, val text: String, val personal: Boolean) : CandidateRoute
     }

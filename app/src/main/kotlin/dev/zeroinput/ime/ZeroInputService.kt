@@ -244,12 +244,14 @@ class ZeroInputService : InputMethodService() {
             renderHistoryStatus = { saving, loading, failed -> inputView?.renderAiHistoryStatus(saving, loading, failed) },
             contextCurrent = { !aiPageBinding.isInitialized() || aiPages.referencesCurrent() },
             storageFailed = { showAiFeedback(dev.zeroinput.ime.ui.R.string.ai_storage_failed) },
+            listConflict = { showAiFeedback(R.string.ai_history_changed) },
+            renderSaveState = { inputView?.renderAiSaveState(it) },
+            conversationConflict = { inputView?.discardAiConversationHistory(); showAiFeedback(R.string.ai_conversation_changed) },
             localModels = graph.localModels, localConversations = graph.localAiConversations,
             localEnabled = { graph.settings.localAiEnabled },
             preference = graph.settings.keyboardModel,
         )
     }
-
     private val aiNameEditor by lazy {
         dev.zeroinput.ime.ai.AiConversationNameEditor(
             draftText = aiDraft::submittedText, replaceDraft = aiDraft::replaceCommittedText,
@@ -1209,17 +1211,18 @@ class ZeroInputService : InputMethodService() {
         view.onAiReasoningModeChanged = aiWorkbench::setReasoningMode
         view.onAiConversationsRequested = { aiWorkbench.refreshConversations() }
         view.onAiConversationSelected = {
-            aiNameEditor.reset(); aiPages.invalidate()
-            clearAiAttachments(); aiDraft.clear(); aiWorkbench.selectConversation(it)
+            aiWorkbench.selectConversation(it) {
+                aiNameEditor.reset(); aiPages.invalidate()
+                clearAiAttachments(); aiDraft.clear()
+            }
         }
         view.onAiConversationDeleted = {
-            aiNameEditor.cancel(); aiPages.invalidate(); aiWorkbench.deleteConversation(it)
+            aiWorkbench.deleteConversation(it) { aiNameEditor.cancel(); aiPages.invalidate() }
         }
         view.onAiNewConversation = {
             syncSessionPrivacy()
-            if (aiAllowed()) {
-                aiNameEditor.reset(); aiPages.invalidate()
-                clearAiAttachments(); aiWorkbench.newConversation(); aiDraft.clear()
+            if (aiAllowed()) aiWorkbench.newConversation {
+                aiNameEditor.reset(); aiPages.invalidate(); clearAiAttachments(); aiDraft.clear(); inputView?.startAiChatDraft()
             }
         }
         view.onAiModelSelected = { model ->
@@ -1333,9 +1336,9 @@ class ZeroInputService : InputMethodService() {
         view.onAiPageRequested = { syncSessionPrivacy(); if (!aiWorkbench.localMode) aiPages.request() }
         view.onAiPageSelected = aiPages::apply
         view.onAiPageCancelled = aiPages::cancelReview
-        view.onAiConversationRename = { id, title ->
+        view.onAiConversationRename = { target ->
             syncSessionPrivacy()
-            if (aiAllowed()) { aiPages.cancelReview(); aiNameEditor.start(id, title) }
+            if (aiAllowed()) { aiPages.cancelReview(); aiNameEditor.start(target) }
         }
         view.onAiRenameCancelled = aiNameEditor::cancel
     }
@@ -1807,7 +1810,7 @@ class ZeroInputService : InputMethodService() {
         when (action) {
             is KeyboardAction.MoveDraftCaret -> Unit
             is KeyboardAction.Text -> controller?.handle(InputCommand.Text(action.value))
-            is KeyboardAction.LiteralText -> controller?.handle(InputCommand.LiteralText(action.value))
+            is KeyboardAction.LiteralText -> controller?.handle(InputCommand.LiteralText(action.value, action.mayExtendPinyin))
             is KeyboardAction.PairedText -> controller?.handle(InputCommand.PairedText(action.opening, action.closing))
             KeyboardAction.Backspace -> controller?.handle(InputCommand.Backspace)
             KeyboardAction.InsertPinyinSeparator -> controller?.handle(InputCommand.InsertPinyinSeparator)
@@ -2424,7 +2427,7 @@ class ZeroInputService : InputMethodService() {
         )
         inputView?.renderEngineStatus(status)
         inputView?.renderChineseOptions(configuredChineseOptions)
-        inputView?.renderActiveLayout(sessionChineseOptions.keyboardLayout)
+        inputView?.renderActiveLayout(sessionChineseOptions.keyboardLayout, sessionChineseOptions.chinesePunctuation)
         inputView?.renderActiveDoublePinyin(sessionChineseOptions.effectiveDoublePinyinScheme)
     }
 

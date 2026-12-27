@@ -24,6 +24,7 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.ime.settings.BoundedInputTooLargeException
 import dev.zeroinput.ime.settings.readBoundedBytesAndClose
 import dev.zeroinput.userdata.ExpressionException
 import dev.zeroinput.userdata.ExpressionFailure
@@ -241,7 +242,11 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             val active = { current() && request.generation == repository.generation() }
             check(active())
             val input = contentResolver.openInputStream(request.source) ?: error("Unable to open import")
-            val bytes = input.readBoundedBytesAndClose(EXPRESSION_IMPORT_BYTES, active)
+            val bytes = try {
+                input.readBoundedBytesAndClose(EXPRESSION_IMPORT_BYTES, active)
+            } catch (_: BoundedInputTooLargeException) {
+                throw ExpressionException(ExpressionFailure.TOO_LARGE)
+            }
             try {
                 repository.importEncrypted(bytes, request.generation, current)
             } finally {
@@ -340,6 +345,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         val failure = (error as? ExpressionException)?.failure
         val message = if (failedExport) R.string.expression_export_failed else when (failure) {
             ExpressionFailure.INVALID -> R.string.expression_invalid
+            ExpressionFailure.TOO_LARGE -> R.string.expression_too_large
             ExpressionFailure.DUPLICATE -> R.string.expression_duplicate
             ExpressionFailure.ENTRY_CHANGED -> R.string.expression_entry_changed
             ExpressionFailure.CAPACITY -> R.string.expression_capacity

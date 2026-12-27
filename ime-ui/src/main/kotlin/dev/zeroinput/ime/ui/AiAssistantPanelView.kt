@@ -46,8 +46,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     var onReasoningChanged: (AiReasoningMode) -> Unit = {}
     var onConversationsRequested: () -> Unit = {}
     var onConversationSelected: (String) -> Unit = {}
-    var onConversationDeleted: (String) -> Unit = {}
-    var onConversationRename: (String, String) -> Unit = { _, _ -> }
+    var onConversationDeleted: (AiConversationSummary) -> Unit = {}
+    var onConversationRename: (AiConversationSummary) -> Unit = {}
     var onContextAction: (AiContextCommand) -> Unit = {}
     private var allowed = false
     private var streaming = false
@@ -67,7 +67,9 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     private val status = label(14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val workspace = button(R.string.ai_workspace_context) { onContextLibrary() }.apply { id = R.id.ai_workspace_context }
     private val skills = button(R.string.ai_workspace_skills) { onSkills() }
-    private val transcript = label(15f)
+    private var messages = emptyList<AiMessage>()
+    private val transcript = label(15f).apply { setTextIsSelectable(true) }
+    private val currentQuestion = label(15f).apply { visibility = GONE }
     private val result = label(16f).apply { id = R.id.ai_assistant_result; setTextIsSelectable(true) }
     private val thinking = label(14f).apply { visibility = GONE }
     private val prompt = EditText(context).apply {
@@ -112,15 +114,18 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         }
     }.apply { visibility = GONE; text = targetLanguage }
     private val reasoningButton: MaterialButton = button(R.string.ai_reasoning_default) {
-        reasoning = AiReasoningMode.entries[(reasoning.ordinal + 1) % AiReasoningMode.entries.size]
-        reasoningButtonText()
-        onReasoningChanged(reasoning)
+        if (!localMode) {
+            reasoning = AiReasoningMode.entries[(reasoning.ordinal + 1) % AiReasoningMode.entries.size]
+            reasoningButtonText()
+            onReasoningChanged(reasoning)
+        }
     }
+    private val newChat = button(R.string.ai_new_conversation) { onNewConversation() }
     private val history = AiConversationListView(context).apply {
         visibility = GONE
         onSelect = { onConversationSelected(it); visibility = GONE }
         onDelete = { onConversationDeleted(it) }
-        onRename = { id, title -> onConversationRename(id, title) }
+        onRename = { onConversationRename(it) }
         onRefresh = { onConversationsRequested() }
     }
     private val contextRows = AiContextView(context).apply {
@@ -177,10 +182,10 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         content.addView(localProgramButton)
         content.addView(localWorkflowButton)
         content.addView(row(
-            button(R.string.ai_new_conversation) { onNewConversation(); prompt.text?.clear() },
+            newChat,
             button(R.string.ai_conversations_title) {
                 history.isVisible = history.isGone
-                if (history.isVisible) onConversationsRequested()
+                if (history.isVisible) onConversationsRequested() else history.cancelConfirmation()
             },
             contextButton,
         ))
@@ -188,6 +193,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         content.addView(contextRows)
         content.addView(contextTools)
         content.addView(transcript)
+        content.addView(currentQuestion)
         content.addView(thinking)
         content.addView(result)
         content.addView(status)
@@ -242,10 +248,17 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         localWorkflowButton.isEnabled = enabled
     }
 
+    /** Only dispatched prompts belong in the transcript. Queued drafts have their own rows. */
+    fun beginTurn(question: String) {
+        currentQuestion.text = context.getString(R.string.ai_user_message, question)
+        currentQuestion.visibility = VISIBLE
+    }
+
     fun render(event: AiStreamEvent) {
         when (event) {
             AiStreamEvent.Started -> {
                 streaming = true
+                renderTranscript()
                 answer.clear(); thoughts.clear(); result.text = ""; thinking.text = ""
                 status.setText(if (localMode) R.string.ai_local_preparing else R.string.ai_assistant_working)
             }
@@ -258,6 +271,8 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
             }
             is AiStreamEvent.Completed -> {
                 streaming = false
+                finishTurn()
+                renderTranscript(latestInResult = true)
                 answer.clear(); answer.append(event.text.take(AiLimits.MAX_OUTPUT_CHARS))
                 thoughts.clear(); thoughts.append(event.thinking.take(AiLimits.MAX_OUTPUT_CHARS))
                 result.text = answer.toString(); thinking.text = thoughts.toString()
@@ -265,11 +280,17 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
             }
             is AiStreamEvent.Failed -> {
                 streaming = false
+                renderTranscript()
                 clearOutput()
                 status.setText(if (event.error is AiProviderError.LocalInputLimit)
                     R.string.ai_assistant_local_input_limit else aiErrorMessage(event.error))
             }
-            AiStreamEvent.Cancelled -> { streaming = false; clearOutput(); status.setText(R.string.ai_assistant_stopped) }
+            AiStreamEvent.Cancelled -> {
+                streaming = false
+                renderTranscript()
+                clearOutput()
+                status.setText(R.string.ai_assistant_stopped)
+            }
         }
         thinking.visibility = if (thinkingVisible && thoughts.isNotEmpty()) VISIBLE else GONE
         updateActions()
@@ -277,18 +298,40 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
 
     fun renderConversation(value: AiConversation?) {
         history.current(value?.id)
-        val messages = value?.messages.orEmpty()
-        transcript.text = messages.dropLast(if (messages.lastOrNull()?.role == AiRole.ASSISTANT) 1 else 0).joinToString("\n\n") {
+        messages = value?.messages.orEmpty()
+        if (streaming && value != null) return
+        renderTranscript(latestInResult = true)
+        if (value == null) { clearOutput(); status.text = "" }
+        else result.text = messages.lastOrNull()?.takeIf { it.role == AiRole.ASSISTANT }?.content.orEmpty()
+    }
+
+    private fun renderTranscript(latestInResult: Boolean = false) {
+        val split = latestInResult && messages.lastOrNull()?.role == AiRole.ASSISTANT
+        transcript.text = (if (split) messages.dropLast(1) else messages).joinToString("\n\n") {
             context.getString(if (it.role == AiRole.USER) R.string.ai_user_message else R.string.ai_assistant_message, it.content)
         }
-        if (value == null) { clearOutput(); status.text = "" }
-        else if (!streaming) result.text = messages.lastOrNull { it.role == AiRole.ASSISTANT }?.content.orEmpty()
+    }
+
+    private fun finishTurn() {
+        currentQuestion.text = ""
+        currentQuestion.visibility = GONE
+    }
+
+    fun discardConversationHistory() {
+        history.current(null)
+        messages = emptyList()
+        transcript.text = ""
     }
 
     fun renderModels(models: List<String>, selected: String?) = modelMenu.render(models, selected)
 
     fun renderLocalModelMode(local: Boolean) {
+        if (local != localMode) {
+            reasoning = AiReasoningMode.DEFAULT
+            reasoningButtonText()
+        }
         localMode = local
+        reasoningButton.isVisible = !local
         workspace.isVisible = !local
         skills.isVisible = !local
         contextTools.isVisible = contextRows.isVisible && !local
@@ -311,6 +354,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
             value.workspace.memories.size, value.characterCount, value.characterLimit, value.workspace.skills.size)
     }
     fun renderConversations(values: List<AiConversationSummary>) = history.render(values)
+    fun renderSaveState(state: AiConversationSaveState) {
+        newChat.renderNewChatAction(state)
+        prompt.isEnabled = state != AiConversationSaveState.WAITING
+        updateActions()
+    }
     fun renderHistoryStatus(saving: Boolean, loading: Boolean, failed: Boolean) = history.status(saving, loading, failed)
 
     fun accepted() { prompt.text?.clear() }
@@ -326,11 +374,12 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     }
     fun hasDraft() = prompt.text.isNotEmpty()
     fun renderQueue(messages: List<String>, busy: Boolean, paused: Boolean = false) {
+        history.renameAllowed = !busy && messages.isEmpty()
         queueBusy = busy
         queueRows.removeAllViews()
         if (paused) queueRows.addView(label(14f).apply { setText(R.string.ai_queue_paused) })
         messages.forEachIndexed { index, text ->
-            queueRows.addView(label(14f).apply { this.text = context.getString(R.string.ai_queue_item, index + 1, text.take(160)) })
+            queueRows.addView(label(14f).apply { this.text = context.getString(R.string.ai_queue_item, index + 1, referencePreview(text)) })
             if (paused && !busy) queueRows.addView(button(R.string.ai_queue_retry) { onQueueRetry(index) })
             queueRows.addView(row(button(R.string.ai_queue_edit) { onQueueEdit(index) },
                 button(R.string.ai_queue_remove) { onQueueRemove(index) }))
@@ -341,22 +390,32 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
 
     fun clear() {
         streaming = false
+        history.visibility = GONE
+        history.cancelConfirmation()
+        history.render(emptyList())
+        renderSaveState(AiConversationSaveState.IDLE)
         compactionState(false, false)
         contextTools.visibility = GONE
         renderQueue(emptyList(), false)
         prompt.text?.clear()
+        messages = emptyList()
+        reasoning = AiReasoningMode.DEFAULT
+        reasoningButtonText()
         transcript.text = ""
         clearOutput()
         modelMenu.dismiss()
     }
 
-    private fun clearOutput() { answer.clear(); thoughts.clear(); result.text = ""; thinking.text = ""; thinking.visibility = GONE }
+    private fun clearOutput() {
+        finishTurn()
+        answer.clear(); thoughts.clear(); result.text = ""; thinking.text = ""; thinking.visibility = GONE
+    }
     private fun updateActions() {
-        send.isEnabled = allowed
+        send.isEnabled = allowed && prompt.isEnabled
         send.setText(if (streaming || queueBusy) R.string.ai_queue_send else R.string.ai_submit)
         stop.isEnabled = streaming || queueBusy
         interrupt.visibility = if (streaming || queueBusy) VISIBLE else GONE
-        interrupt.isEnabled = allowed
+        interrupt.isEnabled = allowed && prompt.isEnabled
         model.isEnabled = modelChoiceAvailable && !streaming && !queueBusy
     }
 

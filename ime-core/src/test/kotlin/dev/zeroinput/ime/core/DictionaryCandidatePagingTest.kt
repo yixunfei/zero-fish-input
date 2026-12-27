@@ -87,6 +87,15 @@ class DictionaryCandidatePagingTest {
     }
 
     private val native = EngineSnapshot("nihao", "ni hao", listOf(Candidate("original", "你好"), Candidate("other", "拟好")))
+    @Test fun explicitSyllableBreaksDistinguishNativeReadings() {
+        val store = Store(PersonalSuggestionPage(dictionaryEditsApplied = true,
+            suppressedDictionaryEntries = setOf("西安\txian")))
+        val snapshot = EngineSnapshot("xi'an", "xi an", listOf(
+            Candidate("joined", "西安", input = "xian"), Candidate("split", "西安", input = "xi an")))
+        val page = PersonalCandidatePaging().publish(snapshot, store, InputLanguage.CHINESE, true) { it }
+        assertEquals(listOf("split"), page.candidates.map { it.id })
+    }
+
     @Test fun canonicalCandidateReadingsFilterTyposWithoutHidingAnotherPronunciation() {
         val paging = PersonalCandidatePaging()
         val store = Store(PersonalSuggestionPage(dictionaryEditsApplied = true,

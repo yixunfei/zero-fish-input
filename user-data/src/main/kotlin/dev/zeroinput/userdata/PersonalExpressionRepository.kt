@@ -75,9 +75,10 @@ class PersonalExpressionRepository(
         update(expected, isCurrent) { current ->
             if (displayed != null && displayed !in current.custom) fail(ExpressionFailure.ENTRY_CHANGED)
             if (current.custom.any { it.value == value && it != displayed }) fail(ExpressionFailure.DUPLICATE)
-            val custom = current.custom.filterNot { it == displayed } + entry
-            val favorites = if (displayed != null && displayed.value in current.favorites) {
-                current.favorites - displayed.value + value
+            val custom = if (displayed == null) current.custom + entry
+                else current.custom.map { if (it.id == displayed.id) entry else it }
+            val favorites = if (displayed != null && displayed.value != value && displayed.value in current.favorites) {
+                current.favorites.mapTo(linkedSetOf()) { if (it == displayed.value) value else it }
             } else current.favorites
             PersonalExpressions(custom, favorites)
         }

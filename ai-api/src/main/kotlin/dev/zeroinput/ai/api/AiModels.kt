@@ -40,11 +40,17 @@ data class AiConversation(
     }
 }
 
+/** Opaque per-record identity. Only the repository that issued it can validate it. */
+class AiConversationRevision
+
+enum class AiConversationSaveState { IDLE, SAVING, WAITING, UNSAVED }
+
 /** Metadata shown before a user explicitly opens a saved conversation. */
 data class AiConversationSummary(
     val id: String,
     val title: String,
     val updatedAtEpochMillis: Long,
+    val revision: AiConversationRevision = AiConversationRevision(),
 )
 
 data class AiRequest(

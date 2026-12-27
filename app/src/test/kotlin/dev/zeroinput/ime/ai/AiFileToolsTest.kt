@@ -9,6 +9,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiFileToolsTest {
+    @Test fun strictSaveEncoderPreservesEmojiAtLimitAndRejectsLoneSurrogates() {
+        val content = "a".repeat(16_382) + "😀"
+        assertArrayEquals(content.toByteArray(), AiFileTools.encodeOutput(content))
+        for (invalid in listOf("\ud800", "\udc00")) {
+            assertTrue(runCatching { AiFileTools.encodeOutput(invalid) }.isFailure)
+        }
+    }
+
+    @Test fun cancellingDocumentsRevokesImmediatelyAndClosesOnCancellationWorker() {
+        val work = ArrayDeque<Runnable>()
+        val handle = AiDocumentToolHandle(java.util.concurrent.Executor { work.add(it) })
+        var closed = 0
+        handle.signal.setOnCancelListener { closed++ }
+        handle.cancel()
+        assertFalse(handle.live())
+        assertFalse(handle.beforeWrite { true })
+        handle.cancel()
+        assertEquals(0, closed)
+        work.single().run()
+        assertEquals(1, closed)
+    }
+
+    @Test fun rejectedCancellationCannotRestoreWritePermission() {
+        val handle = AiDocumentToolHandle(java.util.concurrent.Executor {
+            throw java.util.concurrent.RejectedExecutionException()
+        })
+        handle.cancel()
+        assertFalse(handle.beforeWrite { true })
+        assertFalse(handle.dispatched)
+    }
+
     @Test fun supplementaryFormattingControlsAreVisibleInApprovalText() {
         val tag = String(Character.toChars(0xe0061))
         val visible = AiFileTools.previewLiteral("😀" + tag)

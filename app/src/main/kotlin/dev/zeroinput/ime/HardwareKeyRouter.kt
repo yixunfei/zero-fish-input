@@ -5,7 +5,8 @@ import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
 
 internal val ZeroInputView?.hasIsolatedHardwareTarget: Boolean
-    get() = this != null && (isPrivateDraftOpen || isTextStegoOpen || isShapeLookupOpen || isSearchEditing || isAiOpen)
+    get() = this != null && (isPrivateDraftOpen || isTextStegoOpen || isShapeLookupOpen || isSearchEditing ||
+        isAiOpen || hasHandwritingStrokes)
 
 /** Main-thread ownership of physical key sequences. Never retain events, text, views or connections. */
 internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit) {
@@ -107,7 +108,7 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
         }?.let {
             val value = String(Character.toChars(it))
             if (value.length == 1 && value[0].isLetter()) KeyboardAction.Text(value)
-            else KeyboardAction.LiteralText(value)
+            else KeyboardAction.LiteralText(value, mayExtendPinyin = value == "'" || value == ";")
         }
     }
 

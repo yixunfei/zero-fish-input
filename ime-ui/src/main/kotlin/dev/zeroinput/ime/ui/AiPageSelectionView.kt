@@ -21,6 +21,7 @@ internal class AiPageSelectionView(context: Context) : LinearLayout(context) {
             setText(when {
                 loading -> R.string.ai_page_loading
                 texts == null -> R.string.ai_page_failed
+                texts.isEmpty() && incomplete -> R.string.ai_page_incomplete_empty
                 texts.isEmpty() -> R.string.ai_page_empty
                 incomplete -> R.string.ai_page_partial
                 else -> R.string.ai_page_choose

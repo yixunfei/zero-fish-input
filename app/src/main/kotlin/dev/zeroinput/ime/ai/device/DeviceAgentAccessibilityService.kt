@@ -45,6 +45,19 @@ import dev.zeroinput.ai.api.DeviceActionArguments
 import dev.zeroinput.ai.api.DeviceActionCatalog
 import dev.zeroinput.ime.ZeroInputApplication
 
+internal fun deviceScrollAction(direction: String?, supported: Collection<Int>): Int? {
+    val action = when (direction) {
+        "forward" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        "backward" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        "left" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
+        "right" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
+        "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+        "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+        else -> return null
+    }
+    return action.takeIf { it in supported }
+}
+
 /** Operation-capable adapter. It is separate from the read-only page reference service. */
 class DeviceAgentAccessibilityService : AccessibilityService() {
     private val graph get() = (application as ZeroInputApplication).graph
@@ -343,10 +356,8 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         if (!element.scrollable || element.sensitive || !element.enabled) return rejected(call, "Element is not safe to scroll")
         val node = resolve(root, element.ref) ?: return failed(call, "Element expired")
         return try {
-            val direction = call.arguments["direction"]
-            val action = if (direction in setOf("backward", "up", "left")) {
-                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            } else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            val action = deviceScrollAction(call.arguments["direction"], node.actionList.map { it.id })
+                ?: return rejected(call, "Scroll direction is unavailable")
             if (current() && matches(node, element) && node.isScrollable && !sensitive(node) &&
                 node.performAction(action)) success(call, "Scroll completed") else failed(call, "Scroll was not accepted")
         } finally { node.recycle() }

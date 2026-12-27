@@ -8,6 +8,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReconversionControllerTest {
+    @Test fun nativeRoutePreservesTheTypedCodeEvenWhenTheSameWordHasAPersonalReading() {
+        val editor = Editor()
+        val store = Store().apply { duplicate = true }
+        InputSessionController(editor, { Engine() }, store).use { controller ->
+            controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+            controller.handle(InputCommand.Text("ni'hk"))
+            assertEquals("fixture", controller.state.snapshot.candidates.single().id)
+            controller.handle(InputCommand.SelectCandidate(0))
+            assertEquals("nihao", store.reading)
+            controller.handle(InputCommand.ReconvertLast)
+            assertEquals("ni'hk", controller.state.snapshot.rawInput)
+            assertEquals(1, editor.reopens)
+        }
+    }
+
     @Test fun invalidRestoreNeverReopensOrReplacesTheCommittedWord() {
         val valid = EngineSnapshot("nihao", "ni hao", emptyList())
         for (result in listOf(
@@ -150,7 +165,9 @@ class ReconversionControllerTest {
     }
     private class Store : PersonalizationStore {
         var reading = ""
-        override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
+        var duplicate = false
+        override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) =
+            if (duplicate) listOf(PersonalSuggestion("local", "你好", 3, "nihao")) else emptyList()
         override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) { reading = shortcut }
         override fun recordUse(id: String, learningAllowed: Boolean) = Unit
     }

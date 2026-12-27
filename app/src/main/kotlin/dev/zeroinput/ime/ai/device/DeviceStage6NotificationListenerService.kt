@@ -3,6 +3,8 @@ package dev.zeroinput.ime.ai.device
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import dev.zeroinput.ai.api.DeviceAgentLimits
+import dev.zeroinput.ime.ai.takeWholeCodePoints
 import java.util.concurrent.atomic.AtomicReference
 
 /** System-bound reader; it retains no notification text or history between requests. */
@@ -54,6 +56,9 @@ class DeviceStage6NotificationListenerService : NotificationListenerService() {
 
 /** Bounds platform text before conversion and drops notifications that carry a hard-blocked secret. */
 internal object DeviceStage6NotificationSanitizer {
+    fun summary(values: List<NotificationValue>): String =
+        values.joinToString("\n") { "${it.title} ${it.text}" }.takeWholeCodePoints(DeviceAgentLimits.MAX_TOOL_RESULT_CHARS)
+
     fun sanitize(title: CharSequence?, text: CharSequence?): NotificationValue? {
         val safeTitle = bounded(title, MAX_TITLE_CHARS).orEmpty()
         val safeText = bounded(text, MAX_TEXT_CHARS).orEmpty()

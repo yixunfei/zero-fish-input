@@ -1,0 +1,4 @@
+<resources>
+    <string name="ai_history_changed">这条会话已更改或删除。请查看最新记录后再操作。</string>
+    <string name="ai_conversation_changed">会话已在其他窗口更改，本次修改未保存。请从历史记录重新打开。</string>
+</resources>

@@ -41,4 +41,5 @@
     <string name="public_dictionary_wiki">Chinese Wiki dictionaries</string>
     <string name="public_dictionary_qq">QQ Pinyin dictionaries</string>
     <string name="public_dictionary_sogou">Sogou cell dictionaries</string>
+    <string name="public_dictionary_source_not_saved">Dictionary installed. The source could not be saved. You may need to select it again to download another copy.</string>
 </resources>

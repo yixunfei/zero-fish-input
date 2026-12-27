@@ -247,7 +247,7 @@ internal object DeviceAgentProtocolCodec {
     })
 
     private fun responseTools(definitions: List<DeviceActionDefinition>): JSONArray = JSONArray(definitions.map {
-        functionDefinition(it).put("type", "function").put("strict", true)
+        functionDefinition(it).put("type", "function").put("strict", it.parameters.all { parameter -> parameter.required })
     })
 
     private fun anthropicTools(definitions: List<DeviceActionDefinition>): JSONArray = JSONArray(definitions.map {
@@ -276,25 +276,30 @@ internal object DeviceAgentProtocolCodec {
         else -> JSONObject().put("type", "string").put("maxLength", parameter.maxLength)
     }
 
+    // Android JSONObject.getString coerces objects, booleans and numbers.
+    private fun JSONObject.requiredString(key: String): String =
+        get(key) as? String ?: throw AiProviderError.Response("Invalid device response field")
+
     private fun decodeChat(root: JSONObject): DeviceAgentModelResponse {
-        require(!root.has("error"))
+        require(root.isNull("error"))
         val choices = root.getJSONArray("choices")
         require(choices.length() == 1)
         val choice = choices.getJSONObject(0)
-        val reason = choice.getString("finish_reason")
+        val reason = choice.requiredString("finish_reason")
         require(reason in setOf("stop", "tool_calls"))
         val message = choice.getJSONObject("message")
-        require(message.getString("role") == "assistant")
-        require(!message.has("function_call") && message.isNull("refusal"))
-        if (message.has("tool_calls")) require(message.get("tool_calls") is JSONArray)
-        val calls = parseChatCalls(message.optJSONArray("tool_calls"))
+        require(message.requiredString("role") == "assistant")
+        require(message.isNull("function_call") && message.isNull("refusal"))
+        val callsArray = message.optJSONArray("tool_calls")
+        require(message.isNull("tool_calls") || callsArray != null)
+        val calls = parseChatCalls(callsArray)
         require((reason == "tool_calls") == calls.isNotEmpty())
-        val text = if (message.isNull("content")) null else message.getString("content").takeIf(String::isNotBlank)
+        val text = if (message.isNull("content")) null else message.requiredString("content").takeIf(String::isNotBlank)
         return checkedResponse(text, calls)
     }
 
     private fun decodeResponses(root: JSONObject): DeviceAgentModelResponse {
-        require(root.getString("status") == "completed" && root.isNull("error") && root.isNull("incomplete_details"))
+        require(root.requiredString("status") == "completed" && root.isNull("error") && root.isNull("incomplete_details"))
         val output = root.getJSONArray("output")
         require(output.length() in 1..16)
         val calls = mutableListOf<DeviceActionCall>()
@@ -302,17 +307,19 @@ internal object DeviceAgentProtocolCodec {
         val continuation = mutableListOf<DeviceReasoningItem>()
         for (index in 0 until output.length()) {
             val item = output.getJSONObject(index)
-            if (item.has("status")) require(item.getString("status") == "completed")
-            when (item.getString("type")) {
-                "function_call" -> calls += parseCall(item.getString("call_id"), item.getString("name"), item.getString("arguments"))
-                "reasoning" -> continuation += DeviceReasoningItem(item.getString("id"), item.getString("encrypted_content"))
+            if (item.has("status")) require(item.requiredString("status") == "completed")
+            when (item.requiredString("type")) {
+                "function_call" -> calls += parseCall(item.requiredString("call_id"), item.requiredString("name"), item.requiredString("arguments"))
+                "reasoning" -> if (!item.isNull("encrypted_content")) {
+                    continuation += DeviceReasoningItem(item.requiredString("id"), item.requiredString("encrypted_content"))
+                }
                 "message" -> {
-                    require(item.getString("role") == "assistant")
+                    require(item.requiredString("role") == "assistant")
                     val content = item.getJSONArray("content")
                     for (part in 0 until content.length()) {
                         val block = content.getJSONObject(part)
-                        require(block.getString("type") == "output_text")
-                        text.append(block.getString("text"))
+                        require(block.requiredString("type") == "output_text")
+                        text.append(block.requiredString("text"))
                     }
                 }
                 else -> error("Unsupported device output")
@@ -322,8 +329,8 @@ internal object DeviceAgentProtocolCodec {
     }
 
     private fun decodeAnthropic(root: JSONObject): DeviceAgentModelResponse {
-        require(root.getString("type") == "message" && root.getString("role") == "assistant")
-        val reason = root.getString("stop_reason")
+        require(root.requiredString("type") == "message" && root.requiredString("role") == "assistant")
+        val reason = root.requiredString("stop_reason")
         require(reason in setOf("tool_use", "end_turn"))
         val blocks = root.getJSONArray("content")
         require(blocks.length() in 1..16)
@@ -331,9 +338,9 @@ internal object DeviceAgentProtocolCodec {
         val text = StringBuilder()
         for (index in 0 until blocks.length()) {
             val block = blocks.getJSONObject(index)
-            when (block.getString("type")) {
-                "text" -> text.append(block.getString("text"))
-                "tool_use" -> calls += parseArguments(block.getString("id"), block.getString("name"), block.getJSONObject("input"))
+            when (block.requiredString("type")) {
+                "text" -> text.append(block.requiredString("text"))
+                "tool_use" -> calls += parseArguments(block.requiredString("id"), block.requiredString("name"), block.getJSONObject("input"))
                 else -> error("Unsupported device content")
             }
         }
@@ -353,9 +360,9 @@ internal object DeviceAgentProtocolCodec {
         require(values.length() <= DeviceAgentLimits.MAX_ACTIONS_PER_RESPONSE)
         return (0 until values.length()).map { index ->
             val call = values.getJSONObject(index)
-            require(call.getString("type") == "function")
+            require(call.requiredString("type") == "function")
             val function = call.getJSONObject("function")
-            parseCall(call.optString("id"), function.optString("name"), function.optString("arguments"))
+            parseCall(call.requiredString("id"), function.requiredString("name"), function.requiredString("arguments"))
         }.also { calls -> require(calls.map { it.callId }.toSet().size == calls.size) }
     }
 

@@ -171,7 +171,7 @@ class AiComposeActivity : AppCompatActivity() {
 
     private fun confirmImport() {
         if (isFinishing || !confirm.isEnabled || !hasWindowFocus() || !dataCurrent()) return
-        val text = prompt.text.toString().trim()
+        val text = prompt.text.toString()
         if (text.isBlank() && attachments.isEmpty()) {
             prompt.error = getString(dev.zeroinput.ime.ui.R.string.ai_input_required)
             return
@@ -180,7 +180,6 @@ class AiComposeActivity : AppCompatActivity() {
         confirm.isEnabled = false
         inbox.put(AiImportedContent(text.toCharArray(), attachments.toList()))
         attachments.clear() // Ownership moves to the expiring inbox.
-        Handler(Looper.getMainLooper()).postDelayed({ inbox.expire() }, AiContentInbox.LIFETIME_MS)
         Toast.makeText(this, R.string.ai_import_ready, Toast.LENGTH_LONG).show()
         finish()
     }

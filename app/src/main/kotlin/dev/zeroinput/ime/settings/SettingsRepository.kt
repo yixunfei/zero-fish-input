@@ -189,10 +189,19 @@ class SettingsRepository(context: Context) {
         get() = preferences.getBoolean(KEY_PAIRED_SYMBOLS, true)
         set(value) = edit(KEY_PAIRED_SYMBOLS, value)
 
+    @set:Synchronized
     var keyboardAppearance: KeyboardAppearance
         get() = AppearancePreferences(preferences).read()
         set(value) { AppearancePreferences(preferences).write(value) }
 
+    @Synchronized
+    internal fun editKeyboardAppearance(edit: KeyboardAppearance.() -> KeyboardAppearance): KeyboardAppearance {
+        val next = keyboardAppearance.edit().sanitized()
+        keyboardAppearance = next
+        return next
+    }
+
+    @set:Synchronized
     var lastLanguage: InputLanguage
         get() = runCatching {
             InputLanguage.valueOf(preferences.getString(KEY_LANGUAGE, InputLanguage.CHINESE.name).orEmpty())
@@ -204,8 +213,16 @@ class SettingsRepository(context: Context) {
         selectLanguage(language, null)
     }
 
+    @Synchronized
     fun selectLanguage(language: InputLanguage, packKey: String?) {
         preferences.edit().putString(KEY_LANGUAGE, language.name).putString(KEY_LANGUAGE_PACK, packKey).apply()
+    }
+
+    /** Reconcile against the published registry without clearing a concurrent new selection. */
+    @Synchronized
+    internal fun reconcileLanguagePack(supports: (String, InputLanguage) -> Boolean) {
+        val key = lastLanguagePackKey ?: return
+        if (!supports(key, lastLanguage)) lastLanguagePackKey = null
     }
 
     fun keyboardPlacement(landscape: Boolean): KeyboardPlacement {
@@ -230,6 +247,7 @@ class SettingsRepository(context: Context) {
             .putFloat(prefix + "height", state.heightScale).apply()
     }
 
+    @set:Synchronized
     var lastLanguagePackKey: String?
         get() = preferences.getString(KEY_LANGUAGE_PACK, null)
         set(value) {

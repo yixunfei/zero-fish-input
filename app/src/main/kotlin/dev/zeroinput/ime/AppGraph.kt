@@ -35,6 +35,8 @@ import dev.zeroinput.ai.api.DeviceApprovalMode
 import dev.zeroinput.ai.api.DeviceCapabilityScope
 import dev.zeroinput.ime.ai.device.DeviceAgentAccessibilityBroker
 import dev.zeroinput.ime.ai.device.DeviceAgentCoordinator
+import dev.zeroinput.ime.ai.device.DeviceModelMedia
+import dev.zeroinput.ime.ai.device.DeviceCapabilityOverview
 import dev.zeroinput.ime.ai.device.DeviceStage6Controller
 import dev.zeroinput.ime.ai.device.AndroidDeviceStage6Platform
 
@@ -177,6 +179,7 @@ class AppGraph(context: Context) : AutoCloseable {
     /** Direct stage 6 data access remains a separate approval and generation gate. */
     internal val deviceStage6Controller = DeviceStage6Controller(
         executor = deviceAgentStage6Executor,
+        cancellationExecutor = aiCancellationExecutor,
         platform = AndroidDeviceStage6Platform(applicationContext),
         unlocked = {
             !applicationContext.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
@@ -201,6 +204,8 @@ class AppGraph(context: Context) : AutoCloseable {
         },
         text = dev.zeroinput.ime.ai.device.DeviceAgentDescriptions(applicationContext),
         stage6Controller = deviceStage6Controller,
+        modelMedia = { DeviceModelMedia.from(aiConfigurationSnapshot()?.activeProvider()) },
+        sensorAvailable = { DeviceCapabilityOverview.sensorAvailable(applicationContext, it) },
     )
     private val aiImportSettingsObserver = settings.addChangeListener {
         if (taskRuntimeDelegate.isInitialized()) aiTaskRuntime.revoke()
@@ -481,14 +486,9 @@ class AppGraph(context: Context) : AutoCloseable {
             // notification so the UI/IME can retry or fall back deterministically.
             runCatching { languagePackRegistry.refresh() }.onSuccess { installed ->
                 languagePackSnapshot = installed
-                // The scan has now reached a terminal state.  A key can only
-                // be preserved while this first asynchronous scan is still in
-                // flight; once it completes, clear a genuinely missing or
-                // disabled package so the next session uses the base engine.
+                // Replacing a pack can change its language without changing its ID or version.
+                settings.reconcileLanguagePack(languagePackRegistry::supports)
                 languagePackDiscoveryComplete = true
-                if (!languagePackRegistry.contains(settings.lastLanguagePackKey)) {
-                    settings.lastLanguagePackKey = null
-                }
             }
             languagePackListeners.toList()
         }

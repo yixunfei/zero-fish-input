@@ -170,9 +170,11 @@ class DictionaryManagerActivity : AppCompatActivity() {
             .setPositiveButton(R.string.dictionary_redownload) { _, _ ->
                 val progress = downloadProgress()
                 runTask({
-                    if (table != null) downloads.redownloadBuiltIn(table, progress)
-                    else downloads.redownload(requireNotNull(item), progress)
-                }, failure = R.string.public_dictionary_failed) { changed(); showInstalled() }
+                    if (table != null) {
+                        downloads.redownloadBuiltIn(table, progress)
+                        DictionaryDownloads.InstallResult.INSTALLED
+                    } else downloads.redownload(requireNotNull(item), progress)
+                }, failure = R.string.public_dictionary_failed, complete = ::installed)
             }.create())
     }
 
@@ -251,7 +253,13 @@ class DictionaryManagerActivity : AppCompatActivity() {
     private fun install(source: DictionarySource, item: CatalogItem) {
         val progress = downloadProgress()
         runTask({ downloads.install(source, item, progress) }, failure = R.string.public_dictionary_failed,
-            loading = R.string.public_dictionary_importing) { changed(); showInstalled() }
+            loading = R.string.public_dictionary_importing, complete = ::installed)
+    }
+
+    private fun installed(result: DictionaryDownloads.InstallResult) {
+        changed()
+        showInstalled(if (result == DictionaryDownloads.InstallResult.SOURCE_NOT_SAVED)
+            R.string.public_dictionary_source_not_saved else null)
     }
 
     private fun downloadProgress(): (Long, Long) -> Unit {
