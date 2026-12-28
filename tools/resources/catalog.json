@@ -53,16 +53,16 @@
     },
     {
       "id": "wanxiang-lts",
-      "version": "010390b381352733",
+      "version": "e441b2294c36a78a",
       "license": "CC-BY-4.0",
-      "url": "https://github.com/yixunfei/zero-fish-input/releases/download/resources-010390b381352733/wanxiang-lts-010390b381352733.zip",
-      "bytes": 352323465,
-      "sha256": "dfa0c24914e200d0f2f229d4e600d3a32ca5d048fb1f805cf0d667d50ba2239e",
+      "url": "https://github.com/yixunfei/zero-fish-input/releases/download/resources-e441b2294c36a78a/wanxiang-lts-e441b2294c36a78a.zip",
+      "bytes": 340634645,
+      "sha256": "a101bf801ee9af9da33c5f70308169800337023fa6ce82a0451ca8b46f188777",
       "files": [
         {
           "name": "rime/wanxiang-lts-zh-hans.gram",
-          "bytes": 398309420,
-          "sha256": "c330bca73a4102b097fd6b239e6d10097a41995864f13004dec06e8cec98f2cc"
+          "bytes": 383997996,
+          "sha256": "f524299e34277883f36068ec2cd036bac91d16656c39f66279c91408aa0a742b"
         }
       ]
     }
