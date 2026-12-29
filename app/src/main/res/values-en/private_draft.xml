@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="private_draft_default">Use private temporary input by default</string>
-    <string name="private_draft_keep_copy">Keep an encrypted copy when submitting private input</string>
+    <string name="private_draft_guide_title">Enable private temporary input?</string>
+    <string name="private_draft_guide_text">In ordinary text fields, the keyboard will open a private draft and mask your text by default. If you tap “Submit only” or “Save and submit”, the current app can read the original text.\n\nChoose Encrypt to insert only the encrypted text. The keyboard won’t save a copy of the original.\n\nVerifying your identity also enables Secure Clipboard so you can save encrypted drafts on this device. You’ll need to verify again to turn off private input by default.</string>
+    <string name="private_draft_keep_copy">Show “Save and submit” to keep an encrypted copy</string>
     <string name="private_draft_enable">Authenticate to enable private input and the secure clipboard</string>
     <string name="private_draft_disable">Authenticate to turn off private temporary input</string>
     <string name="private_draft_save_failed">Could not save the private draft. Check whether the secure clipboard is enabled or full.</string>
     <string name="private_draft_commit_failed">Could not submit to the current text field</string>
+    <string name="private_draft_commit_uncertain">Your draft may have been inserted. Check the text field first.</string>
+    <string name="private_draft_saved_uncertain">Saved to Secure Clipboard. Check the text field to see whether your draft was inserted.</string>
     <string name="private_draft_saved_only">Saved to the secure clipboard. The current text field did not receive the text.</string>
     <string name="private_draft_unavailable">Unlock your device and open an ordinary text field to use private temporary input.</string>
     <string name="private_draft_length_limit">The draft has reached its length limit. Extra text could not be added.</string>

@@ -9,7 +9,9 @@ import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
+import dev.zeroinput.ime.ui.CipherFormat
 import dev.zeroinput.security.message.MessageCredential
 import dev.zeroinput.security.message.MessageCredentialMode
 import dev.zeroinput.security.message.MessageKdf
@@ -20,6 +22,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
@@ -64,6 +67,78 @@ class StegoKeyFilePlatformTest {
         } finally { assertTrue(file.delete()) }
     }
 
+    @Test fun leavingAfterWriteBeforeDeliveryRetainsJustOneWarningAndNeverRepeatsTheWrite() {
+        val file = File.createTempFile("message-public-export-", ".zikey", Device.context.cacheDir)
+        val handoff = (Device.context.applicationContext as ZeroInputApplication).graph.stegoHandoff
+        try {
+            val provider = PublicProvider(file)
+            val operation = StegoKeyFileWrite()
+            assertEquals(StegoKeyFileWriteResult.WRITTEN, operation.write(ContentResolver.wrap(provider), URI) { true })
+            Device.onMain {
+                handoff.abandonKeyExport(operation)
+                assertTrue(handoff.takeKeyExportWarning())
+                assertFalse(handoff.takeKeyExportWarning())
+                handoff.abandonKeyExport(StegoKeyFileWrite())
+                assertFalse(handoff.takeKeyExportWarning())
+            }
+            assertEquals(1, provider.opens)
+            assertEquals(32L, file.length())
+        } finally { assertTrue(file.delete()) }
+    }
+
+    @Test fun cancellingDoesNotWaitForAProviderStuckInItsCancelCallback() {
+        for (export in listOf(false, true)) {
+            val file = File.createTempFile("message-public-cancel-", ".bin", Device.context.cacheDir)
+            val executor = Executors.newFixedThreadPool(2)
+            val release = CountDownLatch(1)
+            val provider = PublicProvider(file).apply { block = true; cancelWait = release }
+            val read = StegoKeyFileRead()
+            val write = StegoKeyFileWrite()
+            try {
+                val resolver = ContentResolver.wrap(provider)
+                val operation = executor.submit<Boolean> {
+                    if (export) write.write(resolver, URI) { true } == StegoKeyFileWriteResult.NOT_WRITTEN
+                    else read.read(resolver, URI) { true } == null
+                }
+                assertTrue(provider.entered.await(2, TimeUnit.SECONDS))
+                val close = executor.submit { if (export) write.close() else read.close() }
+                assertTrue(provider.cancelled.await(2, TimeUnit.SECONDS))
+                close.get(1, TimeUnit.SECONDS)
+                release.countDown()
+                assertTrue(operation.get(2, TimeUnit.SECONDS))
+                assertFalse(write.hasDispatched)
+            } finally {
+                release.countDown()
+                provider.cancelled.countDown()
+                executor.shutdownNow()
+                assertTrue(executor.awaitTermination(3, TimeUnit.SECONDS))
+                assertTrue(file.delete())
+            }
+        }
+    }
+
+    @Test fun rejectedCancellationStillRevokesAnOpenAndTheIoWorkerClosesTheLateDescriptor() {
+        val file = File.createTempFile("message-public-rejected-", ".bin", Device.context.cacheDir)
+        val provider = PublicProvider(file).apply { block = true }
+        val executor = Executors.newSingleThreadExecutor()
+        val write = StegoKeyFileWrite(StegoFileHandle { throw RejectedExecutionException() })
+        try {
+            val task = executor.submit<StegoKeyFileWriteResult> { write.write(ContentResolver.wrap(provider), URI) { true } }
+            assertTrue(provider.entered.await(2, TimeUnit.SECONDS))
+            write.close()
+            provider.cancelled.countDown()
+            assertEquals(StegoKeyFileWriteResult.NOT_WRITTEN, task.get(2, TimeUnit.SECONDS))
+            assertFalse(write.hasDispatched)
+            assertFalse(requireNotNull(provider.returnedDescriptor).valid())
+            assertEquals(0L, file.length())
+        } finally {
+            provider.cancelled.countDown()
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(3, TimeUnit.SECONDS))
+            assertTrue(file.delete())
+        }
+    }
+
     @Test fun aSlowProviderCanCompleteAfterFiveSecondsWithoutPersistingAccess() {
         val bytes = ByteArray(128) { it.toByte() }
         val file = File.createTempFile("message-public-slow-", ".bin", Device.context.cacheDir)
@@ -83,13 +158,21 @@ class StegoKeyFilePlatformTest {
         try {
             val provider = PublicProvider(publicFile)
             val resolver = ContentResolver.wrap(provider)
+            val enhanced = CipherFileUse(CipherFormat.ENHANCED, MessageCredentialMode.KEY_FILE, decrypt = false)
+            val xianyu = enhanced.copy(format = CipherFormat.XIANYU)
             publicFile.writeBytes(bytes)
             assertArrayEquals(MessageKeyFile.factor(ByteArrayInputStream(bytes)), StegoKeyFileRead().read(resolver, URI) { true })
+            assertArrayEquals(MessageKeyFile.factor(bytes.inputStream()), StegoKeyFileRead(enhanced).read(resolver, URI) { true })
+            assertArrayEquals(java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
+                StegoKeyFileRead(xianyu).read(resolver, URI) { true })
             for (size in listOf(0, 31, 1_048_577)) {
                 publicFile.writeBytes(ByteArray(size))
                 assertNull(StegoKeyFileRead().read(resolver, URI) { true })
+                assertNull(StegoKeyFileRead(xianyu).read(resolver, URI) { true })
             }
             val opens = provider.opens
+            assertNull(StegoKeyFileRead(xianyu.copy(format = CipherFormat.JWE)).read(resolver, URI) { true })
+            assertNull(StegoKeyFileRead(enhanced).read(resolver, URI) { false })
             assertNull(StegoKeyFileRead().read(resolver, Uri.parse("file:///public-fixture")) { true })
             assertNull(StegoKeyFileRead().apply { close() }.read(resolver, URI) { true })
             assertEquals(opens, provider.opens)
@@ -118,6 +201,8 @@ class StegoKeyFilePlatformTest {
     private class PublicProvider(private val file: File) : ContentProvider() {
         var opens = 0
         var block = false
+        var cancelWait: CountDownLatch? = null
+        var returnedDescriptor: java.io.FileDescriptor? = null
         var delayMillis = 0L
         val entered = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
@@ -125,13 +210,16 @@ class StegoKeyFilePlatformTest {
             opens++
             if (delayMillis > 0) android.os.SystemClock.sleep(delayMillis)
             if (block) {
-                signal?.setOnCancelListener { cancelled.countDown() }
+                signal?.setOnCancelListener {
+                    cancelled.countDown()
+                    cancelWait?.await(5, TimeUnit.SECONDS)
+                }
                 entered.countDown()
                 check(cancelled.await(5, TimeUnit.SECONDS))
                 signal?.throwIfCanceled()
             }
             return ParcelFileDescriptor.open(file, if (mode == "rw") ParcelFileDescriptor.MODE_READ_WRITE
-                else ParcelFileDescriptor.MODE_READ_ONLY)
+                else ParcelFileDescriptor.MODE_READ_ONLY).also { returnedDescriptor = it.fileDescriptor }
         }
         override fun openFile(uri: Uri, mode: String) = openFile(uri, mode, null)
         override fun onCreate() = true

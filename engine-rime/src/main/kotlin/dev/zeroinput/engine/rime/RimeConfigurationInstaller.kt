@@ -18,7 +18,13 @@ internal class RimeConfigurationInstaller(
     fun prepare(options: ChineseInputOptions): Pair<String, File> {
         val id = PinyinAlgebra.schemaId(options)
         val file = File(directories.user, "$id.schema.yaml")
-        val expectedVersion = "6.0"
+        val protectInitials = options.experimentalTypoCorrection && options.abbreviatedPinyin &&
+            options.keyboardLayout == ChineseKeyboardLayout.FULL && options.effectiveDoublePinyinScheme == DoublePinyinScheme.OFF
+        val expectedVersion = when {
+            FuzzyPinyinRules.all.any { it.scope == FuzzyPinyinRules.Scope.FINAL && options.isFuzzyEnabled(it.pair) } -> "6.2"
+            protectInitials -> "6.1"
+            else -> "6.0"
+        }
         val current = if (file.isFile) runCatching { JSONObject(file.readText()).getJSONObject("schema").getString("version") }.getOrNull() else null
         if (current != expectedVersion) {
             // JSON is a YAML subset accepted by librime; use a structured parser for edits.
@@ -30,6 +36,7 @@ internal class RimeConfigurationInstaller(
             schema.put("zeroinput", JSONObject()
                 .put("full_pinyin", options.keyboardLayout == ChineseKeyboardLayout.FULL &&
                     options.effectiveDoublePinyinScheme == DoublePinyinScheme.OFF)
+                .put("protect_initials", protectInitials)
                 .put("prefer_exact_spelling", options.effectiveFuzzyPinyinMask != 0 || options.experimentalTypoCorrection))
             schema.getJSONObject("menu").put("page_size", options.candidatePageSize)
             if (options.keyboardLayout == ChineseKeyboardLayout.NINE_KEY) {

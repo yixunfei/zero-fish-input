@@ -7,8 +7,12 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import dev.zeroinput.ime.settings.KeyboardAppearanceActivity
 import dev.zeroinput.ime.ui.KeyboardAppearance
+import dev.zeroinput.ime.ui.ToolbarAction
+import dev.zeroinput.ime.ui.ToolbarLayout
+import dev.zeroinput.ime.ui.ToolbarSpacing
 import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
@@ -18,6 +22,61 @@ import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class AppearanceNavigationTest {
+    @Test fun editingTheToolbarUpdatesThePreviewAndResetsOnlyItsOwnOptions() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
+        val original = settings.keyboardAppearance
+        val latest = KeyboardAppearance(cornerRadius = 17)
+        try {
+            settings.keyboardAppearance = KeyboardAppearance()
+            ActivityScenario.launch(KeyboardAppearanceActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    appearanceButton(activity, R.string.appearance_section_toolbar).performClick()
+                    val views = descendants(optionsScroll(activity))
+                    fun check(action: ToolbarAction) = views.filterIsInstance<MaterialCheckBox>()
+                        .single { it.text == activity.getString(action.label) }
+                    assertFalse(check(ToolbarAction.MORE).isEnabled)
+                    val handwriting = check(ToolbarAction.HANDWRITING)
+                    assertFalse(handwriting.isChecked)
+                    // A concurrent appearance edit must survive a click on the already visible controls.
+                    settings.keyboardAppearance = latest.copy(
+                        toolbar = latest.toolbar.copy(hidden = latest.toolbar.hidden - ToolbarAction.SETTINGS))
+                    handwriting.performClick()
+                    assertTrue(handwriting.isChecked)
+                    assertTrue(check(ToolbarAction.SETTINGS).isChecked)
+                    fun arrow(label: Int) = views.single {
+                        it.contentDescription == activity.getString(label, handwriting.text)
+                    }
+                    assertTrue(arrow(R.string.toolbar_move_up).performLongClick())
+                    assertFalse(arrow(R.string.toolbar_move_up).isEnabled)
+                    arrow(R.string.toolbar_move_down).performClick()
+                    assertEquals(ToolbarAction.HANDWRITING, settings.keyboardAppearance.toolbar.order[1])
+                    arrow(R.string.toolbar_move_up).performClick()
+                    appearanceButton(activity, R.string.toolbar_spacing_relaxed).performClick()
+                }
+                instrumentation.waitForIdleSync()
+                val toolbar = settings.keyboardAppearance.toolbar
+                assertEquals(ToolbarAction.HANDWRITING, toolbar.order.first())
+                assertFalse(ToolbarAction.HANDWRITING in toolbar.hidden)
+                assertEquals(ToolbarSpacing.RELAXED, toolbar.spacing)
+                scenario.recreate()
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertTrue(appearanceButton(activity, R.string.appearance_section_toolbar).isChecked)
+                    assertTrue(appearanceButton(activity, R.string.toolbar_spacing_relaxed).isChecked)
+                    val shortcut = descendants(preview(activity)).single {
+                        it.isShown && it.contentDescription == activity.getString(UiR.string.handwriting_open)
+                    }
+                    assertEquals(0, shortcut.left)
+                    assertTrue(shortcut.getGlobalVisibleRect(android.graphics.Rect()))
+                    assertEquals(latest.copy(toolbar = toolbar), settings.keyboardAppearance)
+                    appearanceButton(activity, R.string.toolbar_restore).performClick()
+                    assertEquals(latest.copy(toolbar = ToolbarLayout()), settings.keyboardAppearance)
+                }
+            }
+        } finally { settings.keyboardAppearance = original }
+    }
+
     @Test fun reselectingCurrentSectionKeepsKeyboardFocusAndCheckedState() {
         ActivityScenario.launch(KeyboardAppearanceActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

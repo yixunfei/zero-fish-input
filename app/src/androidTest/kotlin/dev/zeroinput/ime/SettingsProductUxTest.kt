@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.app.LocaleManager
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
 import android.view.View
@@ -29,6 +28,7 @@ import dev.zeroinput.ime.settings.SettingsDeletion
 import dev.zeroinput.ime.settings.SettingsScreenView
 import dev.zeroinput.ime.settings.UserDictionaryActivity
 import dev.zeroinput.ime.testing.languagePackArchive
+import dev.zeroinput.ime.testing.PickerDocumentFixture
 import dev.zeroinput.languagepack.InstalledLanguagePack
 import dev.zeroinput.userdata.ExpressionException
 import dev.zeroinput.userdata.UserDictionaryException
@@ -247,11 +247,11 @@ class SettingsProductUxTest {
     @Test fun pickerReplacementStaysDisabledUntilTheNewSwitchIsEnabled() {
         val version = "picker-${java.util.UUID.randomUUID()}"
         val original = install(version)
-        val source = File.createTempFile("public-pack-", ".zip", Device.context.cacheDir)
+        val source = PickerDocumentFixture(Device.context.contentResolver, "zip")
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
-                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(source.uri))
             }
         }
         Device.instrumentation.addMonitor(monitor)
@@ -294,7 +294,7 @@ class SettingsProductUxTest {
             }
         } finally {
             Device.instrumentation.removeMonitor(monitor)
-            source.delete()
+            source.close()
             graph.languagePacks.removeByKey(original.key)
             graph.refreshLanguagePacks()
         }

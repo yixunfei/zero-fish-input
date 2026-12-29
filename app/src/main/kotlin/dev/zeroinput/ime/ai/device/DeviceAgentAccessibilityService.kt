@@ -25,9 +25,6 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
@@ -64,8 +61,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
     private var registration: AutoCloseable? = null
     private var invalidation: AutoCloseable? = null
     private var receiverRegistered = false
-    private var overlay: LinearLayout? = null
-    private var approval: ((Boolean) -> Unit)? = null
+    private var overlay: DeviceTaskOverlay? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var connectionGeneration = 0L
     private val windowPackages = LinkedHashMap<Int, String>()
@@ -133,7 +129,6 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
 
     private fun cleanup() {
         connectionGeneration++
-        approval = null
         clearOverlay()
         invalidation?.close()
         invalidation = null
@@ -146,54 +141,22 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
     }
 
     private fun clearOverlay() {
-        approval = null
-        overlay?.let { view -> runCatching { getSystemService(WindowManager::class.java)?.removeView(view) } }
+        overlay?.let { view ->
+            view.onDecision = null
+            runCatching { getSystemService(WindowManager::class.java)?.removeView(view) }
+        }
         overlay = null
-    }
-
-    private fun buildOverlay(title: String, detail: String): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        setBackgroundColor(0xEE202124.toInt())
-        addView(TextView(this@DeviceAgentAccessibilityService).apply {
-            text = title
-            setTextColor(0xffffffff.toInt())
-            textSize = 16f
-        })
-        addView(android.widget.ScrollView(this@DeviceAgentAccessibilityService).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, if (detail.length > 200) dp(160) else -2)
-            addView(TextView(this@DeviceAgentAccessibilityService).apply {
-                text = detail
-                setTextColor(0xffe8eaed.toInt())
-                textSize = 14f
-                isSaveEnabled = false
-            })
-        })
     }
 
     private fun showOverlay(title: String, detail: String, decision: ((Boolean) -> Unit)?) {
         clearOverlay()
-        val view = buildOverlay(title, detail)
-        if (decision != null) {
-            val buttons = LinearLayout(this).apply {
-                gravity = Gravity.END
-                addView(Button(this@DeviceAgentAccessibilityService).apply {
-                    text = getString(dev.zeroinput.ime.R.string.ai_device_agent_decline)
-                    setOnClickListener { val callback = approval; clearOverlay(); callback?.invoke(false) }
-                })
-                addView(Button(this@DeviceAgentAccessibilityService).apply {
-                    text = getString(dev.zeroinput.ime.R.string.ai_device_agent_approve)
-                    setOnClickListener { val callback = approval; clearOverlay(); callback?.invoke(true) }
-                })
+        val view = DeviceTaskOverlay(this, title, detail, approvalRequired = decision != null)
+        view.onDecision = { accepted ->
+            if (decision == null) graph.deviceAgentCoordinator.stop() else {
+                clearOverlay()
+                decision(accepted)
             }
-            view.addView(buttons)
-        } else {
-            view.addView(Button(this@DeviceAgentAccessibilityService).apply {
-                text = getString(dev.zeroinput.ime.R.string.ai_device_agent_stop)
-                setOnClickListener { graph.deviceAgentCoordinator.stop() }
-            })
         }
-        approval = decision
         overlay = view
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -206,8 +169,6 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         try { checkNotNull(getSystemService(WindowManager::class.java)).addView(view, params) }
         catch (failure: RuntimeException) { clearOverlay(); throw failure }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private inner class Port : DeviceAgentAccessibilityPort {
         override fun currentWindow(): DeviceWindowIdentity? = metadataWindow()

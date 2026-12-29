@@ -3,6 +3,7 @@ package dev.zeroinput.ime.expressions
 import android.app.Activity
 import android.content.Intent
 import dev.zeroinput.ime.management.fixtureBackupDocument
+import dev.zeroinput.ime.management.fixtureImportDocument
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
@@ -20,6 +21,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,9 +38,7 @@ class ExpressionExportLifecycleTest {
         try {
             settle(activity)
             val request = startImport(activity)
-            val uri = android.net.Uri.parse("content://fixture/committed")
-            val content = importBytes()
-            shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) { content.inputStream() }
+            val uri = fixtureImportDocument(importBytes())
             assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
             finishWorker(activity)
             assertEquals(2, activity.values().size)
@@ -64,17 +64,16 @@ class ExpressionExportLifecycleTest {
         val observer = graph.observeExpressions { updates.incrementAndGet() }
         try {
             settle(activity)
-            fun deliver(path: String, bytes: ByteArray) {
+            fun deliver(bytes: ByteArray) {
                 val request = startImport(activity)
-                val uri = android.net.Uri.parse("content://fixture/$path")
-                shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
+                val uri = fixtureImportDocument(bytes)
                 assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
                 settle(activity)
             }
-            deliver("broken", byteArrayOf(0))
+            deliver(byteArrayOf(0))
             assertEquals(0, updates.get())
             assertEquals(1, activity.values().size)
-            deliver("fresh", importBytes())
+            deliver(importBytes())
             assertEquals(1, updates.get())
             assertEquals(2, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
             assertEquals(activity.getString(R.string.expression_imported),
@@ -135,12 +134,8 @@ class ExpressionExportLifecycleTest {
                 page.pause().stop()
                 if (beforeResult) activity.clearFixture()
                 page.restart().start()
-                val uri = android.net.Uri.parse("content://fixture/expired")
                 var opens = 0
-                shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
-                    opens++
-                    importBytes().inputStream()
-                }
+                val uri = fixtureImportDocument(importBytes()) { opens++ }
                 assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
                 if (!beforeResult) activity.clearFixture()
                 page.resume()
@@ -158,13 +153,10 @@ class ExpressionExportLifecycleTest {
         try {
             settle(activity)
             val request = startImport(activity)
-            val uri = android.net.Uri.parse("content://fixture/clear-on-open")
-            val content = importBytes()
             var opens = 0
-            shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            val uri = fixtureImportDocument(importBytes()) {
                 opens++
                 activity.clearFixture()
-                content.inputStream()
             }
             assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
             settle(activity)
@@ -187,13 +179,8 @@ class ExpressionExportLifecycleTest {
                 val request = startImport(activity)
                 page.pause().stop().restart().start()
                 if (!beforeResume) page.resume()
-                val uri = android.net.Uri.parse("content://fixture/current")
-                val content = importBytes()
                 var opens = 0
-                shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
-                    opens++
-                    content.inputStream()
-                }
+                val uri = fixtureImportDocument(importBytes()) { opens++ }
                 assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
                 if (beforeResume) page.resume()
                 settle(activity)
@@ -299,6 +286,43 @@ class ExpressionExportLifecycleTest {
         assertEquals(View.GONE, retry.visibility)
         assertEquals(0, recreated.get().encryptions)
         recreated.pause().stop().destroy()
+    }
+
+    @Test fun returningToTheLibraryWhileTheDestinationIsStillOpeningReloadsWithoutRetrying() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val output = java.io.File.createTempFile("public-export", ".zexp", activity.cacheDir)
+        try {
+            settle(activity)
+            launchExport(activity)
+            val request = shadowOf(activity).nextStartedActivityForResult
+            val uri = fixtureBackupDocument(output) {
+                opens.incrementAndGet()
+                entered.countDown()
+                while (release.count != 0L) {
+                    try { check(release.await(10, TimeUnit.SECONDS)) } catch (_: InterruptedException) { }
+                }
+            }
+            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
+                Intent().setData(uri)))
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            page.pause().stop().restart().start().resume()
+            settle(activity)
+            assertEquals(1, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
+            val status = field(activity, "status") as View
+            assertTrue(status.findViewById<TextView>(R.id.management_status_message).text
+                .contains(activity.getString(R.string.expression_export_failed)))
+            assertEquals(1, activity.encryptions)
+            assertEquals(1, opens.get())
+            assertEquals(0L, output.length())
+        } finally {
+            release.countDown()
+            page.pause().stop().destroy()
+            output.delete()
+        }
     }
 
     @Test fun failedDestinationWriteReportsFailureWithoutRetry() {

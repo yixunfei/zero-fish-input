@@ -8,6 +8,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CompositionCursorRoutingTest {
+    @Test fun automaticDraftFinishDoesNotSubstituteRawSpellingForAnUnavailableSelectedSegment() {
+        val engine = Engine().apply { snapshot = snapshot.copy(canUndoSelection = true, composition = "") }
+        val editor = Editor()
+        controller(engine, editor).use { input ->
+            val before = input.state
+            input.finishDraftComposition()
+            assertSame(before, input.state)
+            assertTrue(editor.attempts.isEmpty())
+        }
+    }
+
+    @Test fun repeatingTheCurrentCaretDoesNotRebuildASelectedComposition() {
+        val engine = Engine().apply { snapshot = snapshot.copy(canUndoSelection = true, composition = "查xun") }
+        controller(engine, Editor()).use { input ->
+            val before = input.state
+            input.handle(InputCommand.SelectComposition(CompositionSelection(6), "chaxun"))
+            assertSame(before, input.state)
+            assertEquals(0, engine.selections)
+            input.handle(InputCommand.SelectComposition(CompositionSelection(1, 6), "chaxun"))
+            input.handle(InputCommand.SelectComposition(CompositionSelection(6), "chaxun"))
+            assertEquals(2, engine.selections)
+        }
+    }
+
     @Test fun validSelectionOnlyUpdatesTheEngineAndStaleOrInvalidRequestsAreRejected() {
         val engine = Engine()
         val editor = Editor()

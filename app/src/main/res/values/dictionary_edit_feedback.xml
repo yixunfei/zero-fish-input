@@ -1,0 +1,8 @@
+<resources>
+    <string name="dictionary_word_invalid">请输入有效的词语，去掉不可见的控制字符。</string>
+    <string name="dictionary_reading_invalid">请输入拼音，多个音节用空格分隔。</string>
+    <string name="dictionary_weight_invalid">请输入 0 到 2147483647 之间的整数。</string>
+    <string name="dictionary_restore_incomplete">已恢复内置词库，但未能确认本地修改是否已清除。请重新加载后核对。</string>
+    <string name="dictionary_restore_conflict">词库有新的修改，已取消恢复并保留本地修改。请重新加载后核对。</string>
+    <string name="dictionary_restore_bundled_conflict">已恢复内置词库。检测到新的修改，已保留本地名称和词条修改。请重新加载后核对。</string>
+</resources>

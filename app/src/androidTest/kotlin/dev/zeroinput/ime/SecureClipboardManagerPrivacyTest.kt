@@ -11,11 +11,13 @@ import android.view.inspector.WindowInspector
 import android.widget.EditText
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.textfield.TextInputLayout
 import dev.zeroinput.ime.settings.SecureClipboardManagerActivity
 import dev.zeroinput.ime.settings.SecureClipboardManagerView
 import dev.zeroinput.ime.auth.AuthenticationBroker
 import dev.zeroinput.ime.auth.SecureClipboardUnlockActivity
 import dev.zeroinput.security.AuthenticationGrant
+import dev.zeroinput.userdata.SecureClipboardVault
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,6 +26,40 @@ import org.junit.Test
 class SecureClipboardManagerPrivacyTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val graph get() = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+
+    @Test fun maskedBodyAndLabelRejectTheWholeOverBudgetEditAndClearFeedbackAfterCorrection() =
+        withUnlockedActivity { activity, _ ->
+            onMain {
+                val screen = views(activity.window.decorView).filterIsInstance<SecureClipboardManagerView>().single()
+                screen.onAddRequested()
+                val root = WindowInspector.getGlobalWindowViews().single {
+                    views(it).filterIsInstance<TextInputLayout>().size == 2
+                }
+                val fields = views(root).filterIsInstance<TextInputLayout>()
+                val limits = listOf(SecureClipboardVault.MAX_LABEL_LENGTH, SecureClipboardVault.MAX_VALUE_LENGTH)
+                fields.zip(limits).forEach { (field, limit) ->
+                    val text = checkNotNull(field.editText?.text)
+                    val error = activity.getString(R.string.secure_clipboard_edit_too_long, limit)
+                    text.append("a".repeat(limit - 1))
+                    text.append("bc")
+                    assertEquals(limit - 1, text.length)
+                    assertEquals(error, field.error?.toString())
+                    text.append('d')
+                    assertEquals(limit, text.length)
+                    assertNull(field.error)
+                    text.append('e')
+                    assertEquals(limit, text.length)
+                    assertEquals(error, field.error?.toString())
+                    text.replace(limit - 1, limit, "fg")
+                    assertTrue(text.last() == 'd')
+                    assertEquals(error, field.error?.toString())
+                    text.replace(limit - 1, limit, "h")
+                    assertTrue(text.last() == 'h')
+                    assertNull(field.error)
+                }
+                root.findViewById<View>(android.R.id.button2).performClick()
+            }
+        }
 
     @Test fun privateFieldsDisableCaptureAndClearOnDismiss() = withUnlockedActivity { activity, _ ->
         lateinit var fields: List<EditText>

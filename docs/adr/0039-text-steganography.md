@@ -198,11 +198,12 @@ under More options. No additional persistence or input connection is introduced.
 The user subsequently approved COVER, SECRET and CARRIER long-press private-vault
 paste, with independently configurable sources. Vault paste defaults on, while
 the existing global secure-vault feature still defaults off and every read keeps
-its fresh authentication and foreground confirmation. System paste now defaults
-off and requires explicit Settings > Steganography opt-in, even for the original
-two public fields. The same exact adapter may then serve only these three text
-fields; credentials and key-length fields are excluded. Source menus, worker
-acquisition and publication recheck the source setting; settings changes revoke
+its fresh authentication and foreground confirmation. The 2026-12-01 decision
+enabled the system paste option by default. Users can turn it off independently.
+[ADR 0050](0050-cipher-clipboard.md) shares both switches and the same adapter
+with the plaintext and ciphertext fields of direct encryption. Credentials
+and key-length fields are excluded. Source menus, worker acquisition and
+publication recheck the source setting. Settings changes revoke
 pending handoffs. No listener, write, automatic import or AI path is added.
 
 Secret paste accepts at most 2048 UTF-8 bytes without truncation. Navigation still

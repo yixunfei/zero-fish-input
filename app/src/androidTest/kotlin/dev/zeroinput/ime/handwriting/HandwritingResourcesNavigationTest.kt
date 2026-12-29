@@ -13,11 +13,13 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import dev.zeroinput.ime.BuildConfig
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ZeroInputService
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
 import dev.zeroinput.ime.dictionaries.DictionaryManagerActivity
+import dev.zeroinput.ime.testing.DeviceTouch
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.ZeroInputView
 import dev.zeroinput.languagepack.PublicResourceCatalog
@@ -158,7 +160,17 @@ class HandwritingResourcesNavigationTest {
     private fun checkManagementRow(state: Int) {
         pressKeyboardAction(UiR.string.keyboard_tools)
         pressKeyboardAction(UiR.string.handwriting_open)
-        pressKeyboardAction(UiR.string.handwriting_manage_resources_description)
+        if (!BuildConfig.LITE_RESOURCES) pressKeyboardAction(UiR.string.handwriting_manage_resources_description)
+        val message = Device.context.getString(R.string.feature_setup_handwriting_message)
+        fun prompt() = WindowInspector.getGlobalWindowViews().firstOrNull {
+            it.isShown && it.findViewById<TextView>(android.R.id.message)?.text?.toString() == message
+        }
+        Device.await("Resource navigation must wait for explicit confirmation") {
+            var ready = false
+            Device.onMain { ready = prompt() != null && keyboard()?.isHandwritingOpen == true }
+            ready
+        }
+        DeviceTouch.tapVisible { checkNotNull(prompt()).findViewById<View>(android.R.id.button1) }
         var anchored = false
         Device.await("Handwriting settings did not scroll to the requested resource") {
             Device.onMain {

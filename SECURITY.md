@@ -1,5 +1,17 @@
 # Security policy
 
+The keyboard distinguishes a refused edit from a missing acknowledgement.
+After an uncertain private draft or dictation commit, check the destination
+before typing again. A successful vault save says nothing about whether the
+editor accepted that text. Closing a keyboard copy prompt cannot roll back
+a completed vault write. Changing settings revokes the old request's ability
+to enable the vault.
+
+Dictionary restore checks for intervening edits to the same dictionary
+before replacing a bundled table and again before removing local edits.
+If the table was already replaced when a conflict was detected, the app
+reports that outcome separately and keeps the new edits.
+
 Candidate learning requires a matching editor selection transition. When a
 cursor update omits the previous position, the IME can use the new position for
 later edits. It skips learning from the incomplete transition and does not
@@ -30,10 +42,18 @@ Starting this edit cancels pending learning from an earlier selection,
 even when the editor rejects the combined text.
 Resolve any pending editor commit before starting another recording.
 
+The toolbar layout can change where actions appear. Editor privacy rules
+still determine which actions are available. A setup prompt for disabled AI,
+handwriting resources or lightweight dictation only navigates to the
+designated settings page after confirmation. Opening settings does not
+enable a feature, download a model, request microphone access or record audio.
+
 Private dictionary learning rechecks the session before encrypted publication. Session revocation drops the full private indexes. Deletion expires earlier management saves and both import and export approvals. A failed deletion blocks learning until a successful retry. Closing the worker cancels an unstarted deletion and releases its waiter. Sensitive-editor backspace uses a host key event. General AI configuration reads expose credential presence only.
 
-Stego paste sources are independently configurable. System paste is enabled by default. An explicit foreground paste permits one bounded pure-text item only for public cover, secret
-text or encoded-message fields. Credentials cannot be pasted. Private-vault paste
+Steganography and direct encryption share two independent paste settings.
+System paste is enabled by default. Each explicit foreground paste permits
+one bounded plain-text item only for public cover, secret text or encoded
+message fields. Credentials cannot be pasted. Private-vault paste
 keeps fresh system authentication, foreground confirmation and an expiring one-use
 return to the matching isolated workspace. Neither source automatically collects,
 saves, sends or inserts plaintext into an external editor. Defaults store only
@@ -209,8 +229,10 @@ without retaining context. See ADR 0016/0017 and docs/threat-model.md.
 [GitHub 私密漏洞报告](https://github.com/yixunfei/zero-fish-input/security/advisories/new)。
 请提供使用构造数据的复现步骤、影响版本和预期边界，勿附带真实输入、词库、片段或密钥。
 
-当前 `v0.6.0` 为 Debug 签名测试预发布，优先修复主分支与最新预发布中的安全问题，尚无长期支持版本。
-下载 APK 为 Debug 签名且可调试，仅适合测试；维护者正式签名与真机认证验收尚未完成。
+ZeroInput 在桌面显示为 zero fish input。当前 [v0.8.2](docs/releases/v0.8.2.md) 为 Debug 签名测试预发布，优先修复主分支与最新预发布中的安全问题，尚无长期支持版本。
+下载 APK 为 Debug 签名且可调试，仅适合测试。维护者正式签名与真机认证验收尚未完成。
+测试版和正式版的应用身份及本机密钥独立。请保留原安装，加密导出文件不能跨安装恢复。
+普通输入无需麦克风等权限。听写需要用户下载模型和授权麦克风，仅在本机转写。联网助手和设备代理默认关闭，代理按操作请求权限。
 
 ## 支持边界
 
@@ -435,6 +457,22 @@ AI 面板快捷切换仅能选择当前 Provider 已保存的模型，并清空�
 会话重命名沿用加密格式；上下文逐条选择独立于历史存储，超限不静默截断，过期操作不能恢复已删除数据。
 
 
+## 2026-12-29 audit follow-up
+
+The keyboard shows the attachments selected for the next AI request and
+lets the user remove them before sending. A history preview grants no right
+to insert text. Leaving settings dismisses any pending AI deletion prompt.
+Device tasks require explicit observation consent. Hidden controls cannot
+change the allowed apps, and an executor rejection cannot make a consumed
+approval reusable.
+
+Disabling or removing a language pack drops its active registration even
+if the next scan fails. Cancelling a document operation prevents a late
+result from affecting a new request. If a write has already started, check
+the destination before trying again. The app never retries it automatically.
+A successful foreground clipboard check confirms only that check. Background
+monitoring reports its registration separately.
+
 ## 2026-12-26 audit follow-up
 
 A pending chat save delays user navigation only. Locking the screen, revoking
@@ -454,6 +492,17 @@ revokes that selection across the keyboard and assistant. The import inbox
 schedules cleanup and checks its deadline again at claim time.
 History rename and deletion also check a per-record revision under lock.
 The revision contains no message text and is never persisted.
+Deleting another chat preserves the active reply and pending prompts.
+Workspace reset, lock and data clearing revoke pending history edits.
+Pending chat switches and unresolved history selections block submission.
+An unsuccessful load keeps the draft pending until the user selects a
+destination. Reading an approved SMS uses only the latest inbox message
+from the specified address.
+
+The vault, expression library and personal dictionary block access as soon
+as clearing starts. A second generation change retires operations started
+during deletion. The foreground clipboard import prompt expires on pause
+or a change to the reviewed guard preferences.
 
 Device approval displays the bounded values used for calendar writes.
 Invalid response types and unavailable approval descriptions fail closed.
@@ -498,7 +547,8 @@ the fields. JSON codes and candidates must be strings. Tab-delimited rows
 must have two nonempty leading fields. The 50,000-entry limit counts distinct
 code and candidate pairs across all files. Validation continues beyond that
 limit. Installation and re-enabling require at least one usable entry.
-Failed imports leave the previous pack in place.
+The installer checks cancellation during extraction, hashing and dictionary
+reads and again before publication. Failed imports leave the previous pack in place.
 ZIP64 and multi-disk archives are unsupported. AI context reference rows use short
 previews unless the user explicitly opens full preview; leaving the pane or resetting
 the panel removes that full display. Focus checks release their temporary root node.
@@ -554,7 +604,9 @@ when the snapshot or task ends. Unsupported, oversized or expired captures are
 discarded. Device-agent history is memory-only by default; task text, node text,
 action arguments and tool results are not logged. The AI panel and standalone
 Activity use independent task drafts, and Activity recreation reattaches to the
-in-memory coordinator timeline without starting a second task. The task may
+in-memory coordinator timeline without starting a second task. A late observer
+gets a generic completion status even when delivery of the original answer
+is still queued. The task may
 continue while that Activity is behind the selected target app; changing away
 from the target app revokes it. Android 16 emulator coverage exercises public
 fixture capture/redaction, JPEG limits, one-use approval/click, foreground change,
@@ -591,6 +643,13 @@ remain offline. Downloaded data is bounded and
 parsed before atomic publication. QQ/Sogou user uploads are never bundled.
 Only reviewed, pinned Wanxiang data/model assets enter the APK. Weekly updates
 require a reviewed PR and never merge automatically.
+
+Catalog name conflicts include oversized entries. Installation rejects a
+dictionary if an entry would be read back as a comment. A broken resource
+download requires explicit repair or removal. Language pack tags must parse
+strictly and map to an implemented language. Language pack and personal
+backup imports use cancellable picker reads with a 120-second deadline.
+File providers can delay descriptor release, but late copies cannot publish.
 
 
 ## Optional public model data
@@ -800,6 +859,36 @@ This avoids copying the draft into a string for caret placement or deletion.
 Text displayed or explicitly submitted can still exist in immutable strings.
 See [ADR 0037](docs/adr/0037-isolated-draft-caret.md).
 
+## Direct text encryption
+
+The keyboard can encrypt a local draft and insert the ciphertext once.
+The ordinary private draft submit commands still disclose plaintext to the
+destination app. The encryption command bypasses private draft saving, even
+when saving on submit is enabled. Decryption requires a separate action.
+The keyboard masks the result and never inserts the plaintext into the
+editor. It retains no password, random key or file factor for recovery.
+
+Paste replaces only the plaintext or ciphertext field. The system source
+can change before the read and may remain in clipboard history. A vault
+read clears the old draft, requires authentication and foreground confirmation,
+and returns once to the matching editor's new encryption panel within
+30 seconds. A paired key file and vault entry must both succeed.
+
+Saving a decrypted result to the private vault requires a separate tap,
+fresh authentication and confirmation before the original 30-second result
+deadline. Confirmation also enables the vault if it was off. A saved entry
+remains encrypted until deleted. No command writes a decrypted result to
+the system clipboard. See [ADR 0050](docs/adr/0050-cipher-clipboard.md).
+
+The destination can keep, modify, truncate or replay ciphertext. Observers
+can recognize the format and estimate message size. Authenticated decryption
+cannot establish who sent a message or whether it is new. A weak passphrase
+or predictable key file enables offline guessing. Keep shared secrets separate
+from messages. Master key lengths and layer counts do not measure security
+strength. See [ADR 0049](docs/adr/0049-direct-text-encryption.md) for supported
+profiles, file handling and [the threat model](docs/threat-model.md) for
+remaining exposure.
+
 ## Text steganography, 2026-11-18
 
 Hidden messages use offline authenticated encryption, isolated drafts and
@@ -843,11 +932,11 @@ fallback binds the frozen character mapping and dictionary and verifies the
 complete authentication tag before bounded decompression.
 [Host trial scope and checks](docs/natural-wording-steganography.md#compact-seven-capacity-repair)
 
-Only bounded editor selection, plain-text share/PROCESS_TEXT and newly authenticated
-private-vault reads supply carriers. On 2026-11-19 the user explicitly authorized
-one-shot system Paste through COVER/SECRET/CARRIER long-press source menus only
-while the stego system-paste setting is enabled. The isolated
-adapter rejects non-text, multiple, invalid and oversized items; it never observes,
+Carrier sources include bounded editor selection, plain-text share/PROCESS_TEXT
+and newly authenticated private-vault reads. In the steganography workspace,
+the COVER/SECRET/CARRIER long-press menus also offer one-shot system paste
+when enabled. The adapter rejects non-text, multiple, invalid and oversized
+items. It never observes,
 coerces URIs, writes back, collects automatically or shares with AI. Vault source
 reads retain fresh authentication and foreground confirmation, clear old drafts,
 and return only to a new isolated workspace for the original eligible editor.

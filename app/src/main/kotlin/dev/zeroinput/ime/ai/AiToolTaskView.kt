@@ -2,7 +2,6 @@ package dev.zeroinput.ime.ai
 
 import android.content.Context
 import android.os.Build
-import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -10,6 +9,10 @@ import android.widget.*
 import com.google.android.material.button.MaterialButton
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ui.limitAiDraft
+
+internal fun hasToolCapacity(selected: Int, additional: Int = 1) =
+    selected in 0..AiToolRequest.MAX_TOOLS && additional in 0..(AiToolRequest.MAX_TOOLS - selected)
 
 internal class AiToolTaskView(context: Context) : LinearLayout(context) {
     var onStart: (String) -> Unit = {}
@@ -32,7 +35,15 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
     private var wasRunning = false
     private val setupToggle = button(R.string.ai_tool_setup_hide) { showSetup(!setupExpanded) }
     private val selectionSummary = TextView(context)
+    private val missingTools = TextView(context).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = GONE
+    }
     private val tools = LinearLayout(context).apply { orientation = VERTICAL }
+    private val toolLimit = TextView(context).apply {
+        text = context.getString(R.string.ai_task_tool_limit, AiToolRequest.MAX_TOOLS)
+        visibility = GONE
+    }
     private val files = TextView(context)
     private val contextLabel = TextView(context)
     private val destination = TextView(context)
@@ -51,7 +62,7 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
         id = R.id.ai_tool_prompt; setHint(R.string.ai_tool_prompt)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        isSaveEnabled = false; maxLines = 3; filters = arrayOf(InputFilter.LengthFilter(8_192))
+        isSaveEnabled = false; maxLines = 3; limitAiDraft(AiToolRequest.MAX_INPUT_CHARS)
     }
     private val start = button(R.string.ai_tool_start) { onStart(prompt.text.toString().trim()) }.apply { id = R.id.ai_tool_start }
     private val stop = button(dev.zeroinput.ime.ui.R.string.ai_cancel) { onStop() }
@@ -78,9 +89,10 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
         val pad = (16 * resources.displayMetrics.density).toInt(); setPadding(pad, pad, pad, pad)
         addView(scroll.apply { addView(body) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         body.addView(TextView(context).apply { setText(R.string.ai_tool_title); textSize = 24f })
-        listOf(destination, selectionSummary, status, setupToggle, setup).forEach(body::addView)
+        listOf(destination, selectionSummary, missingTools, status, setupToggle, setup).forEach(body::addView)
         setup.addView(TextView(context).apply { setText(R.string.ai_tool_notice) })
-        listOf(pick, clearFiles, files, connections, tools, contextButton, skills, contextLabel, virtualScreen, notificationMode, backgroundMode).forEach(setup::addView)
+        listOf(pick, clearFiles, files, connections, toolLimit, tools, contextButton, skills, contextLabel,
+            virtualScreen, notificationMode, backgroundMode).forEach(setup::addView)
         body.addView(approvalPreview, LayoutParams(LayoutParams.MATCH_PARENT, (160 * resources.displayMetrics.density).toInt()))
         listOf(approvalActions, timeline, sources).forEach(body::addView)
         approvalActions.addView(approve, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -92,22 +104,47 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
         approvalActions.visibility = GONE
     }
     fun configure(definitions: List<AiToolDefinition>, selected: Set<String>, labels: List<String>, workspace: AiWorkspaceContext,
-        running: Boolean, ready: Boolean, model: String) {
+        running: Boolean, ready: Boolean, model: String, pickingSource: Boolean = false) {
         tools.removeAllViews()
+        val canAdd = hasToolCapacity(selected.size)
+        toolLimit.visibility = if (!running && !canAdd) VISIBLE else GONE
         definitions.forEach { definition -> tools.addView(CheckBox(context).apply {
-            text = title(definition); isChecked = definition.id in selected; isEnabled = !running; isSaveEnabled = false
+            text = title(definition); isChecked = definition.id in selected
+            isEnabled = !running && (isChecked || canAdd); isSaveEnabled = false
             setOnCheckedChangeListener { _, checked -> onSelect(definition.id, checked) }
         }) }
-        files.text = labels.joinToString("\n")
+        files.text = if (pickingSource) (labels + context.getString(R.string.ai_task_file_pending)).joinToString("\n")
+            else labels.joinToString("\n")
         contextLabel.text = context.getString(R.string.ai_tool_context_count, workspace.persona?.name ?: context.getString(R.string.ai_tool_no_role),
             workspace.memories.size, workspace.skills.size, workspace.characterCount)
         destination.text = context.getString(R.string.ai_tool_destination, model)
-        listOf(pick, clearFiles, contextButton, skills, connections, virtualScreen, prompt).forEach { it.isEnabled = !running }
-        pick.isEnabled = !running && labels.size < 8
-        start.isEnabled = !running && ready && selected.isNotEmpty(); stop.isEnabled = running
+        listOf(contextButton, skills, connections, virtualScreen, prompt).forEach { it.isEnabled = !running }
+        pick.isEnabled = !running && !pickingSource && labels.size < 8
+        clearFiles.isEnabled = !running && (pickingSource || labels.isNotEmpty())
+        val byId = definitions.associateBy { it.id }
+        val available = selected.intersect(byId.keys)
+        val missing = workspace.skills.flatMap { it.missingTools(available) }.distinct()
+        renderMissingTools(missing.map { id -> byId[id]?.let(::title) ?: id })
+        start.isEnabled = !running && !pickingSource && ready && selected.size in 1..AiToolRequest.MAX_TOOLS &&
+            available.size == selected.size && missing.isEmpty()
+        stop.isEnabled = running
         selectionSummary.text = context.getString(R.string.ai_tool_selection_summary, selected.size, labels.size, workspace.characterCount)
         if (running && !wasRunning) showSetup(false)
         wasRunning = running
+    }
+    private fun renderMissingTools(names: List<String>) {
+        if (names.isEmpty()) {
+            missingTools.visibility = GONE
+            missingTools.text = ""
+            return
+        }
+        val message = context.getString(R.string.ai_task_missing_tools, names.joinToString(", "))
+        if (missingTools.text == message) return
+        missingTools.text = message
+        missingTools.visibility = VISIBLE
+        missingTools.post {
+            if (missingTools.isShown) scroll.scrollTo(0, missingTools.top)
+        }
     }
     private fun showSetup(expanded: Boolean) {
         setupExpanded = expanded; setup.visibility = if (expanded) VISIBLE else GONE
@@ -172,7 +209,7 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
         timeline.text = listOf(timeline.text.toString(), text).filter(String::isNotBlank)
             .joinToString("\n\n").takeLastWholeCodePoints(100_000)
     }
-    fun clear() { prompt.text?.clear(); clearHistory(); showSetup(true); wasRunning = false }
+    fun clear() { prompt.text?.clear(); clearHistory(); renderMissingTools(emptyList()); showSetup(true); wasRunning = false }
     fun error() { status.setText(R.string.ai_tool_unavailable) }
     fun hasDraft() = prompt.text?.isNotBlank() == true
     fun restoreDraft(text: String) { prompt.setText(text) }

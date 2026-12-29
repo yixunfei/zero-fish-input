@@ -13,14 +13,13 @@ import dev.zeroinput.engine.api.WeightedTerm
 import dev.zeroinput.security.EncryptedFileStore
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.security.SecurityAliases
-import dev.zeroinput.userdata.UserLexiconFormat.MAX_FREQUENCY
-import dev.zeroinput.userdata.UserLexiconFormat.MAX_SHORTCUT_LENGTH
 import dev.zeroinput.userdata.UserLexiconFormat.MAX_TERMS
-import dev.zeroinput.userdata.UserLexiconFormat.MAX_VALUE_LENGTH
+import dev.zeroinput.userdata.UserPhraseLimits.MAX_FREQUENCY
+import dev.zeroinput.userdata.UserPhraseLimits.MAX_SHORTCUT_LENGTH
+import dev.zeroinput.userdata.UserPhraseLimits.MAX_VALUE_LENGTH
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.CopyOnWriteArrayList
 
 const val MAX_LEXICON_BACKUP_BYTES = UserLexiconFormat.MAX_IMPORT_BYTES + dev.zeroinput.security.AES_GCM_MAX_OVERHEAD_BYTES
@@ -38,14 +37,13 @@ class UserLexiconRepository(
     ), KeyStoreExportCipher(SecurityAliases.USER_DATA_EXPORT), readingMatches)
 
     private val lock = Any()
-    private val generation = AtomicLong(0L)
+    private val generation = DeletionGeneration()
     private val session = java.util.concurrent.atomic.AtomicReference<SessionIndexes?>(null)
     private var persistedSize: Int? = null
     private class SessionIndexes { @Volatile var snapshot: Indexes? = null }
     private class Indexes(val terms: List<UserTerm>, val shortcuts: Map<InputLanguage, ShortcutIndex>,
         val frequencies: PersonalFrequencyLookup, val byLanguage: Map<InputLanguage, List<UserTerm>>,
         val sorted: List<UserTerm>)
-    private var deletionPending = false
     private val writeFailureListeners = CopyOnWriteArrayList<(Throwable) -> Unit>()
     @Volatile private var writeFailure: UserDictionaryFailure? = null
 
@@ -57,7 +55,7 @@ class UserLexiconRepository(
         val slot = SessionIndexes()
         session.set(slot)
         try {
-            if (current()) indexes()
+            if (current()) withIndexes { }
         } catch (failure: Throwable) {
             session.compareAndSet(slot, null)
             throw failure
@@ -75,14 +73,13 @@ class UserLexiconRepository(
     override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int): List<PersonalSuggestion> =
         suggestionPage(prefix, language, 0, limit).items
 
-    override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int): PersonalSuggestionPage =
-        synchronized(lock) {
-            require(limit in 0..MAX_SUGGESTION_LIMIT)
-            require(offset in 0..MAX_TERMS)
-            val normalized = prefix.trim().lowercase(Locale.ROOT)
-            if (normalized.isEmpty() || limit == 0) return@synchronized PersonalSuggestionPage()
-            indexes().shortcuts[language]?.page(normalized, offset, limit) ?: PersonalSuggestionPage()
-        }
+    override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int): PersonalSuggestionPage {
+        require(limit in 0..MAX_SUGGESTION_LIMIT)
+        require(offset in 0..MAX_TERMS)
+        val normalized = prefix.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty() || limit == 0) return PersonalSuggestionPage()
+        return withIndexes { it.shortcuts[language]?.page(normalized, offset, limit) ?: PersonalSuggestionPage() }
+    }
 
     /**
      * Exact-value frequency lookup for association reranking.  Like every
@@ -93,12 +90,9 @@ class UserLexiconRepository(
     override fun frequenciesFor(words: List<String>, language: InputLanguage): Map<String, Int> =
         frequencyLookupSnapshot().frequenciesFor(words, language)
 
-    override fun frequencyLookupSnapshot(): PersonalFrequencyLookup = synchronized(lock) {
-        indexes().frequencies
-    }
+    override fun frequencyLookupSnapshot(): PersonalFrequencyLookup = withIndexes { it.frequencies }
 
-    fun list(language: InputLanguage? = null): List<UserTerm> = synchronized(lock) {
-        val index = indexes()
+    fun list(language: InputLanguage? = null): List<UserTerm> = withIndexes { index ->
         if (language != null) index.byLanguage[language].orEmpty() else index.sorted
     }
 
@@ -141,15 +135,18 @@ class UserLexiconRepository(
     fun searchPage(query: String, language: InputLanguage? = null, offset: Int = 0, limit: Int = 50): UserTermPage {
         require(limit in 1..MAX_SUGGESTION_LIMIT && offset in 0..MAX_TERMS)
         require(query.length <= MAX_SHORTCUT_LENGTH)
-        val normalized = query.trim().lowercase(Locale.ROOT)
+        val prefix = query.trim()
+        val normalized = prefix.lowercase(Locale.ROOT)
         val reading = normalized.filterNot { it == ' ' || it == '\'' }
-        return synchronized(lock) {
-            val index = indexes()
+        return withIndexes { index ->
             val source = if (language == null) index.sorted else index.byLanguage[language].orEmpty()
             val page = source.asSequence().filter { term ->
                 if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
-                normalized.isEmpty() || term.shortcut.lowercase(Locale.ROOT).startsWith(normalized) ||
-                    term.value.startsWith(normalized, ignoreCase = true) ||
+                // A prefix can lowercase differently in isolation, for example a final Greek sigma.
+                normalized.isEmpty() || term.shortcut.startsWith(prefix, ignoreCase = true) ||
+                    term.shortcut.lowercase(Locale.ROOT).startsWith(normalized) ||
+                    term.value.startsWith(prefix, ignoreCase = true) ||
+                    term.value.lowercase(Locale.ROOT).startsWith(normalized) ||
                     term.language == InputLanguage.CHINESE && reading.isNotEmpty() && readingMatches(term.value, reading)
             }.drop(offset).take(limit + 1).toList()
             UserTermPage(page.take(limit), page.size > limit)
@@ -256,11 +253,9 @@ class UserLexiconRepository(
 
     override fun clear() {
         // Advance before waiting for an in-flight write so earlier waiting updates cannot revive data.
-        generation.incrementAndGet()
-        synchronized(lock) {
+        generation.clear(lock) {
             releaseSnapshot()
             persistedSize = null
-            deletionPending = true
             var failure: Throwable? = null
             try {
                 store.delete(deleteKey = true)
@@ -272,11 +267,7 @@ class UserLexiconRepository(
             } catch (error: Throwable) {
                 failure = failure?.also { it.addSuppressed(error) } ?: error
             }
-            if (failure != null) {
-                deletionPending = true
-                throw failure
-            }
-            deletionPending = false
+            if (failure != null) throw failure
             writeFailure = null
         }
     }
@@ -339,7 +330,8 @@ class UserLexiconRepository(
 
     private fun ensureTransferCurrent(expected: Long, isCurrent: () -> Boolean) {
         ensureCurrent(expected)
-        check(!deletionPending && !Thread.currentThread().isInterrupted && isCurrent())
+        check(!Thread.currentThread().isInterrupted && isCurrent())
+        ensureCurrent(expected)
     }
 
     private fun mergeImported(imported: List<UserTerm>, replace: Boolean, expected: Long, isCurrent: () -> Boolean): Int {
@@ -360,7 +352,7 @@ class UserLexiconRepository(
     }
 
     private fun loadTerms(): List<UserTerm> {
-        check(!deletionPending) { "User dictionary deletion is incomplete" }
+        check(!generation.blocked) { "User dictionary deletion is incomplete" }
         session.get()?.snapshot?.let { return it.terms }
         val bytes = store.read() ?: return emptyList()
         return try {
@@ -371,7 +363,6 @@ class UserLexiconRepository(
     }
 
     private fun persist(values: List<UserTerm>, expected: Long, isCurrent: () -> Boolean = { true }) {
-        check(!deletionPending) { "User dictionary deletion is incomplete" }
         ensureCurrent(expected)
         val bytes = UserLexiconFormat.serialize(values).toString().toByteArray(StandardCharsets.UTF_8)
         try {
@@ -380,7 +371,7 @@ class UserLexiconRepository(
             check(isCurrent())
             try {
                 store.writeGuarded(bytes) {
-                    if (expected != generation.get() || !isCurrent()) throw java.util.concurrent.CancellationException()
+                    if (!isCurrent() || expected != generation.get()) throw java.util.concurrent.CancellationException()
                 }
             } catch (cancelled: java.util.concurrent.CancellationException) {
                 throw cancelled
@@ -400,6 +391,7 @@ class UserLexiconRepository(
     }
 
     private fun ensureCurrent(expected: Long) {
+        check(!generation.blocked) { "User dictionary deletion is incomplete" }
         check(expected == generation.get()) { "User dictionary operation was cancelled" }
     }
 
@@ -439,10 +431,17 @@ class UserLexiconRepository(
         }
     }
 
-    private fun indexes(): Indexes {
-        check(!deletionPending)
+    private inline fun <T> withIndexes(read: (Indexes) -> T): T = synchronized(lock) {
+        val expected = generation.get()
+        ensureCurrent(expected)
         val slot = session.get()
-        return slot?.snapshot ?: buildIndexes(loadTerms()).also { slot?.snapshot = it }
+        val indexes = slot?.snapshot ?: buildIndexes(loadTerms()).also {
+            ensureCurrent(expected)
+            slot?.snapshot = it
+        }
+        val result = read(indexes)
+        ensureCurrent(expected)
+        result
     }
 
     private fun buildIndexes(values: List<UserTerm>): Indexes {
@@ -458,6 +457,7 @@ class UserLexiconRepository(
     }
 
     private fun buildFrequencyLookup(values: List<UserTerm>): PersonalFrequencyLookup {
+        val expected = generation.get()
         val frequencies = HashMap<InputLanguage, MutableMap<String, Int>>()
         values.forEach { term ->
             val byValue = frequencies.getOrPut(term.language) { HashMap() }
@@ -468,13 +468,14 @@ class UserLexiconRepository(
         }
         val snapshot = frequencies.mapValues { (_, byValue) -> byValue.toMap() }
         return PersonalFrequencyLookup { words, language ->
+            if (expected != generation.get()) return@PersonalFrequencyLookup emptyMap()
             val byValue = snapshot[language].orEmpty()
             val result = HashMap<String, Int>(words.size.coerceAtMost(PersonalFrequencyStore.MAX_LOOKUP))
             words.asSequence().map(String::trim).filter(String::isNotEmpty)
                 .distinct().take(PersonalFrequencyStore.MAX_LOOKUP).forEach { word ->
                     byValue[frequencyKey(word, language)]?.let { result[word] = it }
                 }
-            result
+            if (expected == generation.get()) result else emptyMap()
         }
     }
 

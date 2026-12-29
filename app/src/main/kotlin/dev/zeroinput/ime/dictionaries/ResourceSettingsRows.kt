@@ -10,7 +10,9 @@ import dev.zeroinput.languagepack.PublicResourceCatalog
 import dev.zeroinput.languagepack.PublicResourcePack
 import dev.zeroinput.languagepack.PublicResourceStatus
 import dev.zeroinput.languagepack.PublicResourceStore
-import java.io.File
+
+internal fun PublicResourceStatus.isCurrent(candidate: PublicResourcePack) =
+    available && pack.id == candidate.id && pack.version == candidate.version
 
 /** Settings-only resource operations share the page's cancellable, bounded worker. */
 internal class ResourceSettingsRows(
@@ -30,7 +32,8 @@ internal class ResourceSettingsRows(
         items.forEach { item ->
             val title = title(item.pack.id)
             val state = when {
-                (item.downloaded || item.bundled) && !item.enabled -> R.string.public_resource_disabled
+                item.damaged -> R.string.public_resource_damaged
+                item.available && !item.enabled -> R.string.public_resource_disabled
                 item.downloaded -> R.string.public_resource_downloaded
                 item.bundled -> R.string.public_resource_bundled
                 else -> R.string.public_resource_missing
@@ -45,12 +48,12 @@ internal class ResourceSettingsRows(
             content.addView(heading)
             content.addView(MaterialSwitch(context).apply {
                 setText(R.string.public_dictionary_enable)
-                isChecked = item.enabled && (item.downloaded || item.bundled)
-                isEnabled = item.downloaded || item.bundled
+                isChecked = item.enabled && item.available
+                isEnabled = item.available
                 setOnCheckedChangeListener { _, enabled -> run({ store.setEnabled(item.pack.id, enabled) }, refresh) }
             })
             command(context.getString(R.string.public_resource_check)) { check(item) }
-            if (item.downloaded) command(context.getString(R.string.public_dictionary_remove)) {
+            if (item.downloaded || item.damaged) command(context.getString(R.string.public_dictionary_remove)) {
                 showDialog(MaterialAlertDialogBuilder(context).setMessage(R.string.public_resource_remove_confirm)
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok) { _, _ -> run({ store.remove(item.pack.id) }, refresh) }.create())
@@ -64,34 +67,35 @@ internal class ResourceSettingsRows(
             .setMessage(R.string.public_resource_network_notice).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.public_resource_check) { _, _ ->
                 var available: PublicResourcePack? = null
+                var checked = item
                 run({
-                    val file = File.createTempFile("resource-catalog-", ".json", context.cacheDir)
-                    try {
+                    PublicDownloadFiles.use(context.cacheDir) { file ->
                         transport.download(PublicResourceCatalog.ADDRESS, file, PublicResourceCatalog.MAX_BYTES.toLong())
                         available = PublicResourceCatalog.parse(file.readText()).single { it.id == item.pack.id }
-                    } finally { file.delete() }
-                }, { confirmDownload(requireNotNull(available), item) })
+                        checked = store.status(item.pack.id)
+                    }
+                }, { confirmDownload(requireNotNull(available), checked) })
             }.create())
     }
 
     private fun confirmDownload(pack: PublicResourcePack, previous: PublicResourceStatus) {
-        if (pack.version == previous.pack.version && (previous.downloaded || previous.bundled)) {
+        if (previous.isCurrent(pack)) {
             showDialog(MaterialAlertDialogBuilder(context).setMessage(R.string.public_resource_current)
                 .setPositiveButton(android.R.string.ok, null).create())
             return
         }
         showDialog(MaterialAlertDialogBuilder(context).setTitle(title(pack.id))
-            .setMessage(context.getString(R.string.public_resource_download_notice,
+            .setMessage(context.getString(if (previous.damaged) R.string.public_resource_repair_notice
+                else R.string.public_resource_download_notice,
                 pack.bytes / 1024 / 1024, pack.license))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.public_dictionary_download) { _, _ ->
                 val progress = downloadProgress()
                 run({
-                    val file = File.createTempFile("resource-download-", ".zip", context.cacheDir)
-                    try {
+                    PublicDownloadFiles.use(context.cacheDir) { file ->
                         transport.download(pack.url, file, pack.bytes, timeoutMillis = 1_800_000, progress = progress)
                         store.install(pack, file)
-                    } finally { file.delete() }
+                    }
                 }, refresh)
             }.create())
     }

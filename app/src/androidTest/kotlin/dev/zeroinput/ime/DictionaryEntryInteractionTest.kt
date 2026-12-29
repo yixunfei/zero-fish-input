@@ -26,6 +26,69 @@ class DictionaryEntryInteractionTest {
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
     private val id = "management_interaction_fixture"
 
+    @Test fun restoringABundledTableReenablesItAndClearsBothNameAndEntries() {
+        val bundled = graph.builtInDictionaries
+        val edits = graph.dictionaryEdits
+        val original = bundled.list().single { it.table == "jichu" }
+        check(original.enabled && original.replacement == null)
+        check(edits.read().let { state -> original.id !in state.names && state.entries.none { it.dictionaryId == original.id } })
+        var manager: DictionaryManagerActivity? = null
+        try {
+            bundled.setEnabled(original.table, false)
+            edits.rename(original.id, "Restore fixture")
+            edits.save(DictionaryEdit(original.id, null, DictionaryWord("词", "ci", 1)))
+            manager = instrumentation.startActivitySync(Intent(context, DictionaryManagerActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryManagerActivity
+            clickText("Restore fixture")
+            clickLabel(R.string.dictionary_restore_original)
+            clickLabel(android.R.string.ok)
+            waitFor { visibleText(context.getString(R.string.public_dictionary_pending)) && !visibleText("Restore fixture") }
+            assertTrue(bundled.list().single { it.id == original.id }.enabled)
+            assertTrue(edits.read().let { state ->
+                original.id !in state.names && state.entries.none { it.dictionaryId == original.id }
+            })
+        } finally {
+            instrumentation.runOnMainSync { manager?.finish() }
+            instrumentation.waitForIdleSync()
+            edits.reset(original.id)
+            bundled.restore(original.table)
+        }
+    }
+
+    @Test fun invalidEntryFocusesTheFirstIncorrectFieldAndEditingClearsItsError() {
+        check(graph.publicDictionaries.list().none { it.id == id })
+        graph.publicDictionaries.install(id, "Fixture", "ICE", "fixture",
+            "---\nname: fixture\n...\n公开原词\tgong kai yuan ci\t42\n".byteInputStream(), RimeTextDictionaryParser())
+        val activity = instrumentation.startActivitySync(Intent(context, DictionaryEntryActivity::class.java)
+            .putExtra(DictionaryEntryActivity.EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryEntryActivity
+        try {
+            clickText("公开原词")
+            fun field(hint: Int) = visibleViews().filterIsInstance<EditText>().single { it.hint == context.getString(hint) }
+            fun expectError(hint: Int, correction: String) {
+                clickLabel(R.string.save)
+                instrumentation.runOnMainSync {
+                    val failed = field(hint)
+                    assertTrue(failed.isFocused && !failed.error.isNullOrEmpty())
+                    assertEquals(1, visibleViews().filterIsInstance<EditText>().count { it.error != null })
+                    failed.setText(correction)
+                    assertNull(failed.error)
+                }
+            }
+            fill(R.string.dictionary_word, " ")
+            fill(R.string.dictionary_reading, "")
+            expectError(R.string.dictionary_word, "公开原词")
+            expectError(R.string.dictionary_reading, "invalid!")
+            expectError(R.string.dictionary_reading, "gong kai yuan ci")
+            fill(R.string.dictionary_weight, "2147483648")
+            expectError(R.string.dictionary_weight, "1")
+            assertTrue(localEntries().isEmpty())
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+            graph.publicDictionaries.remove(id)
+        }
+    }
+
     @Test fun changingTheQueryBeforePagingStartsAtTheFirstMatch() {
         check(graph.publicDictionaries.list().none { it.id == id })
         val source = "---\nname: fixture\n...\n👩‍💻\tma\t1\n" + (1..50).joinToString("") { "word$it\tci\t1\n" }
@@ -81,7 +144,15 @@ class DictionaryEntryInteractionTest {
 
             clickText("公开修改词")
             clickLabel(R.string.delete)
-            clickLabel(R.string.delete)
+            instrumentation.runOnMainSync {
+                fun confirmButton(label: Int) = visibleViews().filterIsInstance<TextView>().single {
+                    it.isClickable && it.text.toString() == context.getString(label)
+                }
+                val delete = confirmButton(R.string.delete)
+                val cancel = confirmButton(android.R.string.cancel)
+                delete.performClick()
+                assertFalse(delete.isEnabled || cancel.isEnabled)
+            }
             waitFor { !visibleText("公开修改词") && visibleText("公开原词") }
             assertTrue(localEntries().isEmpty())
 
@@ -108,6 +179,55 @@ class DictionaryEntryInteractionTest {
 
     private fun localEntries() = graph.dictionaryEdits.read().entries.filter { it.dictionaryId == id }
 
+    @Test fun undoOnTheLastPageReturnsToVisibleMatchesAndFreezesCompetingActions() {
+        check(graph.publicDictionaries.list().none { it.id == id })
+        check(localEntries().isEmpty())
+        graph.publicDictionaries.install(id, "Fixture", "ICE", "fixture",
+            "---\nname: fixture\n...\n公开原词\tgong kai yuan ci\t42\n".byteInputStream(), RimeTextDictionaryParser())
+        var activity: DictionaryEntryActivity? = null
+        try {
+            for (index in 1..81) graph.dictionaryEdits.save(DictionaryEdit(id, null, DictionaryWord("row-$index", "ci", 1)))
+            activity = instrumentation.startActivitySync(Intent(context, DictionaryEntryActivity::class.java)
+                .putExtra(DictionaryEntryActivity.EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryEntryActivity
+            waitFor { visibleText("row-1\n") }
+            clickLabel(R.string.dictionary_changes_only)
+            for (last in listOf(81, 41)) {
+                repeat(last / 40) { clickLabel(R.string.dictionary_next) }
+                clickText("row-$last\n")
+                clickAndCheckLocked(R.string.dictionary_undo_entry)
+                waitFor { visibleText("row-1\n") && visibleText("row-40\n") && !hasEditor() }
+                assertEquals(last - 1, localEntries().size)
+                if (last == 81) localEntries().drop(41).forEach { graph.dictionaryEdits.undo(it) }
+            }
+            instrumentation.runOnMainSync {
+                assertFalse(visibleText(context.getString(R.string.dictionary_next)))
+                assertFalse(visibleText(context.getString(R.string.dictionary_previous)))
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity?.finish() }
+            instrumentation.waitForIdleSync()
+            graph.dictionaryEdits.reset(id)
+            graph.publicDictionaries.remove(id)
+        }
+    }
+
+    private fun clickAndCheckLocked(label: Int) {
+        // The worker cannot deliver to the main queue until this interaction returns.
+        instrumentation.runOnMainSync {
+            fun button(resource: Int) = visibleViews().filterIsInstance<TextView>().last {
+                it.text.toString() == context.getString(resource) && it.isClickable
+            }
+            val fields = visibleViews().filterIsInstance<EditText>().filter {
+                it.hint != context.getString(R.string.dictionary_search_hint)
+            }
+            val actions = listOf(R.string.save, R.string.delete, android.R.string.cancel).map(::button)
+            val clicked = button(label)
+            clicked.performClick()
+            assertEquals(3, fields.size)
+            assertTrue((fields + actions + clicked).none { it.isEnabled })
+        }
+    }
+
     @Test fun staleDictionaryNameCannotOverwriteANewerRenameAndReloadAllowsRetry() {
         check(graph.publicDictionaries.list().none { it.id == id })
         check(id !in graph.dictionaryEdits.read().names && localEntries().isEmpty())
@@ -118,6 +238,14 @@ class DictionaryEntryInteractionTest {
         try {
             clickText("Title fixture")
             clickLabel(R.string.dictionary_rename)
+            fill(R.string.dictionary_name, "  ")
+            clickLabel(R.string.save)
+            instrumentation.runOnMainSync {
+                val field = visibleViews().filterIsInstance<EditText>().single { it.hint == context.getString(R.string.dictionary_name) }
+                assertTrue(field.isFocused)
+                assertEquals(context.getString(R.string.dictionary_name_required), field.error.toString())
+                assertEquals("  ", field.text.toString())
+            }
             fill(R.string.dictionary_name, "Old form")
             graph.dictionaryEdits.rename(id, "New title")
             clickLabel(R.string.save)
@@ -150,8 +278,13 @@ class DictionaryEntryInteractionTest {
             fill(R.string.dictionary_weight, "55")
             val original = DictionaryWord("公开原词", "gong kai yuan ci", 42)
             graph.dictionaryEdits.save(DictionaryEdit(id, original, original.copy(weight = 87)))
-            clickLabel(R.string.save)
+            clickAndCheckLocked(R.string.save)
             waitFor { visibleText(context.getString(R.string.management_operation_failed)) || !hasEditor() }
+            instrumentation.runOnMainSync {
+                val field = visibleViews().filterIsInstance<EditText>().single { it.hint == context.getString(R.string.dictionary_weight) }
+                assertTrue(field.isEnabled)
+                assertEquals("55", field.text.toString())
+            }
             assertEquals(87, localEntries().single().replacement?.weight)
             clickLabel(android.R.string.cancel)
             clickLabel(R.string.dictionary_search)

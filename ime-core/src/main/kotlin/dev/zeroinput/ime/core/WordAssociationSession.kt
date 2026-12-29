@@ -53,20 +53,17 @@ internal class WordAssociationSession(
 
     private fun rebuild(language: InputLanguage, normalize: (String) -> String) {
         val view = CharBuffer.wrap(context, 0, length).asReadOnlyBuffer()
-        val offered = try {
+        val offered = recoverable {
             predictor.suggest(language, view, NextWordPredictor.MAX_SUGGESTIONS)
                 .take(NextWordPredictor.MAX_SUGGESTIONS).filter {
-                it.text.length in 1..24 && it.text.all(Char::isLetter) &&
-                    (it.commitText == it.text || it.commitText == " " + it.text)
-            }.map { value ->
-                val word = normalize(value.text)
-                NextWordSuggestion(word, if (value.commitText.startsWith(' ')) " " + word else word)
-            }.filter { it.text.length in 1..24 && it.text.all(Char::isLetter) }.distinctBy { it.text }
-        } catch (cancelled: java.util.concurrent.CancellationException) { throw cancelled
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw interrupted
-        } catch (_: Exception) { emptyList() }
+                    it.text.length in 1..24 && it.text.all(Char::isLetter) &&
+                        (it.commitText == it.text || it.commitText == " " + it.text)
+                }.map { value ->
+                    // The editor already accepted the edit. A failed native conversion drops only this round.
+                    val word = engineOperation { normalize(value.text) }
+                    NextWordSuggestion(word, if (value.commitText.startsWith(' ')) " " + word else word)
+                }.filter { it.text.length in 1..24 && it.text.all(Char::isLetter) }.distinctBy { it.text }
+        }.getOrDefault(emptyList())
         val ranked = rerank(language, offered)
         // A frequency notification can arrive during a press. Compare the exact edits,
         // including the English separator. A new commit has already cleared the old list.

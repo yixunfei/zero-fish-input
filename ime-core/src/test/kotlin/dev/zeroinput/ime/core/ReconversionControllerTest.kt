@@ -8,6 +8,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReconversionControllerTest {
+    @Test fun implicitSelectionBeforeLiteralOrPairCannotReopenTheWordEvenIfTheSymbolIsRejected() {
+        for (command in listOf(InputCommand.LiteralText("!"), InputCommand.PairedText("(", ")"))) {
+            for (outcome in CommitTextResult.entries) {
+                val editor = Editor().apply { symbolResult = outcome }
+                InputSessionController(editor, { Engine() }, Store()).use { controller ->
+                    controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+                    controller.handle(InputCommand.Text("nihao"))
+                    controller.handle(command)
+                    assertEquals(listOf("你好", if (command is InputCommand.PairedText) "()" else "!"), editor.commits)
+                    assertFalse(controller.state.canReconvert)
+                    controller.handle(InputCommand.ReconvertLast)
+                    assertEquals(0, editor.reopens)
+                }
+            }
+        }
+    }
+
+    @Test fun aRestartDuringSymbolCommitRetainsTheNewSessionsReconversion() {
+        val editor = Editor()
+        InputSessionController(editor, { Engine() }, Store()).use { controller ->
+            controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+            controller.handle(InputCommand.Text("nihao"))
+            editor.onSymbol = {
+                controller.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
+                controller.handle(InputCommand.Text("nihso"))
+                controller.handle(InputCommand.SelectCandidate(0))
+            }
+            controller.handle(InputCommand.LiteralText("!"))
+            assertTrue(controller.state.canReconvert)
+            controller.handle(InputCommand.ReconvertLast)
+            assertEquals("nihso", controller.state.snapshot.rawInput)
+        }
+    }
+
     @Test fun nativeRoutePreservesTheTypedCodeEvenWhenTheSameWordHasAPersonalReading() {
         val editor = Editor()
         val store = Store().apply { duplicate = true }
@@ -150,6 +184,8 @@ class ReconversionControllerTest {
     }
 
     private class Editor : EditorConnection, ReconversionEditorConnection {
+        var symbolResult = CommitTextResult.ACCEPTED
+        var onSymbol: () -> Unit = {}
         var allow = true
         var invalidated = false
         var reopens = 0
@@ -159,6 +195,13 @@ class ReconversionControllerTest {
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() = Unit
         override fun commitText(text: String): Boolean { commits += text; return true }
+        override fun commitTextResult(text: String): CommitTextResult {
+            commitText(text)
+            if (text != "!" && text != "()") return CommitTextResult.ACCEPTED
+            onSymbol()
+            return symbolResult
+        }
+        override fun commitPairedTextResult(text: String, cursorOffset: Int) = commitTextResult(text)
         override fun deleteBeforeCursor() = Unit
         override fun performEditorAction(actionId: Int) = false
         override fun sendEnterKey() = Unit

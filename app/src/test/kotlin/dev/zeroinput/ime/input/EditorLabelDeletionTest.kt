@@ -11,6 +11,21 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class EditorLabelDeletionTest {
+    @Test fun aClippedLineFeedDelegatesOneGestureWithoutLeavingAHalfDeletedLineBreak() {
+        for (cursor in listOf(-1, 2)) {
+            val input = Fixture("\n", accepted = false)
+            AndroidEditorConnection(cursor, cursor) { input }.deleteBeforeCursor()
+            assertEquals(listOf(KeyEvent.ACTION_DOWN), input.keys)
+            assertTrue(input.deletes.isEmpty())
+        }
+        for (text in listOf("\r\n", "\n")) {
+            val input = Fixture(text)
+            AndroidEditorConnection(text.length, text.length) { input }.deleteBeforeCursor()
+            assertEquals(listOf(text.length), input.deletes)
+            assertTrue(input.keys.isEmpty())
+        }
+    }
+
     @Test fun conflictingCompositionCannotAuthorizeDirectDeletionEvenIfTheKeyIsRejected() {
         for ((start, end) in listOf(1 to 3, -1 to 3, 1 to -1, 3 to 1, 2 to 2)) {
             val input = Fixture("abc", accepted = false)

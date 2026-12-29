@@ -31,6 +31,29 @@ import java.security.MessageDigest
 class KeyboardSymbolCommitTest {
     @get:Rule val directory = TemporaryFolder()
 
+    @Test fun microsoftSemicolonOnTheLetterPanelOnlyContinuesAnActiveCode() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication
+        val options = ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.MICROSOFT)
+        val context = androidx.appcompat.view.ContextThemeWrapper(app, R.style.Theme_ZeroInput_InputMethod)
+        val panel = KeyboardPanel(context)
+        panel.setLanguage(InputLanguage.CHINESE, false)
+        panel.setDoublePinyinScheme(DoublePinyinScheme.MICROSOFT)
+        var state = InputSessionState()
+        dev.zeroinput.ime.input.LocalDraftInput({ app.graph }, { false }, {}, { _, _, next -> state = next },
+            maxChars = 16).use { input ->
+            input.start(InputLanguage.CHINESE, options)
+            panel.onAction = input::handle
+            panel.hit(";")
+            assertFalse(state.snapshot.isComposing)
+            assertEquals(";", input.committedText())
+            panel.hit("m")
+            panel.hit(";")
+            assertEquals("m;", state.snapshot.rawInput)
+            assertTrue(state.snapshot.candidates.any { it.text == "明" })
+            assertEquals(";明", input.submittedText())
+        }
+    }
+
     @Test
     @Config(shadows = [PackKey::class])
     fun hardwareApostropheKeepsEnglishContractionsComposing() {

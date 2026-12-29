@@ -9,7 +9,8 @@
     <string name="ai_skill_edit">审阅与编辑 Skill</string>
     <string name="ai_skill_manage">管理与导入</string>
     <string name="ai_skill_empty">尚无 Skill。可新建，或导入不超过 16 KiB 的 UTF-8 Markdown 文档。</string>
-    <string name="ai_skill_unsupported">本次上下文未提供这些工具：%1$s。此 Skill 暂不可选择。</string>
+    <string name="ai_skill_requirements">使用此 Skill 需要 %1$s。</string>
+    <string name="ai_skill_unsupported">还缺少 %1$s，暂时无法选择此 Skill。</string>
     <string name="ai_skill_delete">删除这个 Skill？</string>
     <string name="ai_skill_import_failed">无法导入。仅接受有界 UTF-8 文字；元数据支持 name、description 和 allowed-tools 数组，不支持其他字段、多行元数据或脚本包。</string>
     <string name="ai_skill_leave_title">前往 Skill 管理？</string>

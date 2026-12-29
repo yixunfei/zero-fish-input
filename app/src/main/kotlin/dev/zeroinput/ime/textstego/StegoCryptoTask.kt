@@ -161,11 +161,13 @@ internal class StegoCryptoTask(
         }
     }
 
-    private fun reserveHeadroom(): Boolean {
-        val runtime = Runtime.getRuntime()
-        fun sufficient() = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory() >= StegoOptions.requiredMemory(kdf)
-        // Reclaim completed managed KDFs only on this worker, never on a key event.
-        if (!sufficient()) runtime.gc()
-        return operation.current() && sufficient()
-    }
+    private fun reserveHeadroom(): Boolean = operation.reserveHeadroom(kdf)
+}
+
+internal fun StegoCryptoOperation.reserveHeadroom(kdf: MessageKdf): Boolean {
+    val runtime = Runtime.getRuntime()
+    fun sufficient() = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory() >= StegoOptions.requiredMemory(kdf)
+    // Reclaim completed managed KDFs only on this worker, never on a key event.
+    if (!sufficient()) runtime.gc()
+    return current() && sufficient()
 }

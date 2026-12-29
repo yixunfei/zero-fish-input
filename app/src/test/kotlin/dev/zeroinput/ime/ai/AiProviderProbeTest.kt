@@ -66,16 +66,29 @@ class AiProviderProbeTest {
         probe.close()
     }
 
-    @Test fun emptyResponseIsNotReportedAsAvailable() {
+    @Test fun probeRequiresAnAnswerAfterSeparatingReasoning() {
+        for (response in listOf(
+            AiStreamEvent.Completed(" "),
+            AiStreamEvent.Completed("<think>reason</think>"),
+            AiStreamEvent.Completed("<think>reason</think>\n "),
+            AiStreamEvent.Completed("", "reason"),
+            AiStreamEvent.Completed("OK", "x".repeat(AiLimits.MAX_OUTPUT_CHARS + 1)),
+        )) {
+            assertTrue((probeResult(response) as AiProbeState.Failed).error is AiProviderError.Response)
+        }
+        assertEquals(AiProbeState.Available, probeResult(AiStreamEvent.Completed("<think>reason</think>OK")))
+    }
+
+    private fun probeResult(response: AiStreamEvent.Completed): AiProbeState {
         val states = mutableListOf<AiProbeState>()
         val probe = AiProviderProbe({ object : AiProvider {
             override fun stream(request: AiRequest, listener: (AiStreamEvent) -> Unit): AiRequestHandle {
-                listener(AiStreamEvent.Completed(" "))
+                listener(response)
                 return object : AiRequestHandle { override fun cancel() {} }
             }
         } }, { true }, { it(); true }, states::add)
         probe.start(AiConfiguration(enabled = true, networkAllowed = true))
-        assertTrue((states.last() as AiProbeState.Failed).error is AiProviderError.Response)
         probe.close()
+        return states.last()
     }
 }

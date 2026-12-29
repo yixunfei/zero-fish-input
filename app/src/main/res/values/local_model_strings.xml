@@ -4,7 +4,9 @@
     <string name="local_model_intro">安装后即可离线使用。启用本地对话前，请先打开 AI 总开关。</string>
     <string name="local_model_enable_ai">启用离线对话和润笔</string>
     <string name="local_model_enable_dictation">启用键盘听写</string>
-    <string name="local_model_dictation_notice">安装 SenseVoiceSmall 后，长按空格键，等计时开始再说话。松开转写，滑出取消。首次授权后请重新长按。</string>
+    <string name="local_dictation_settings">离线听写与本地模型</string>
+    <string name="local_dictation_not_offered">此版本暂不提供离线听写。</string>
+    <string name="local_model_dictation_notice">听写需下载 SenseVoiceSmall（约 %1$s）并授权使用麦克风。首次授权后请重新长按空格，等计时开始再说话。30 秒内松开转写，滑出取消。超时不转写。</string>
     <string name="local_model_check">检查本地模型</string>
     <string name="local_model_checking">正在检查本地模型…</string>
     <string name="local_model_check_passed">已安装的模型均已通过校验。</string>
@@ -75,9 +77,12 @@
     <string name="local_dictation_hold_again">请重新长按空格键，等计时开始后说话。</string>
     <string name="local_dictation_permission_denied">允许使用麦克风后，可长按空格键听写。</string>
     <string name="local_dictation_no_speech">没有听到清晰的声音，请再试一次。</string>
-    <string name="local_dictation_timed_out">已达到 30 秒。松开后可重新按住听写。</string>
+    <string name="local_dictation_timed_out">已到 30 秒，本次未转写。请重新长按空格。</string>
     <string name="local_dictation_busy">本地模型正在使用，请稍后再按住听写。</string>
     <string name="local_dictation_unavailable">这次听写未能完成，请再试一次。</string>
+    <string name="local_dictation_model_unavailable">听写模型暂时不可用，请检查本地模型设置。</string>
+    <string name="local_dictation_commit_rejected">当前输入框未接收听写文字。</string>
+    <string name="local_dictation_commit_uncertain">无法确认是否已插入听写文字，请先核对输入框。</string>
     <string name="local_dictation_low_memory">设备内存不足，暂时无法听写。</string>
     <string name="local_model_stego_pending">本地模型隐写还在验证中，暂时无法生成或解密。收发双方需要完全匹配的模型和隐写配置，仅安装对话模型还不能使用。</string>
 </resources>

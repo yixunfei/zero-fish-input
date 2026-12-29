@@ -37,6 +37,11 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
     private val reset = panelIconButton(context, R.drawable.ic_expression_close, R.string.shape_reset) {
         if (!dismissDetail()) onReset()
     }
+    private val queryRow = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(status, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        addView(reset, LayoutParams(dp(48), dp(48)))
+    }
     private val list = RecyclerView(context).apply {
         layoutManager = grid
         adapter = candidates
@@ -49,11 +54,7 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         isSaveEnabled = false
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(status, LayoutParams(0, dp(48), 1f))
-            addView(reset, LayoutParams(dp(48), dp(48)))
-        })
+        addView(queryRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         addView(detailPane, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(list, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
@@ -112,14 +113,16 @@ internal class ShapeLookupPanelView(context: Context) : LinearLayout(context) {
         if (appearance == value) return
         appearance = value
         separators.enabled = value.separators
-        updateColumns(width)
+        updateColumns(list.width)
         candidates.notifyItemRangeChanged(0, candidates.itemCount)
         list.invalidateItemDecorations()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        updateColumns(w)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val inline = MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED &&
+            MeasureSpec.getSize(heightMeasureSpec) < dp(48) + dp(PanelSizePolicy.LOOKUP_ROW_DP)
+        updateColumns(arrangeLookup(MeasureSpec.getSize(widthMeasureSpec), inline, queryRow, list, detailPane))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun updateColumns(width: Int) {

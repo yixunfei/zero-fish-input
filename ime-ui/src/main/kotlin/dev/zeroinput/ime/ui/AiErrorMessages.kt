@@ -8,6 +8,7 @@ fun aiErrorMessage(error: AiProviderError): Int = when (error) {
     is AiProviderError.Storage -> R.string.ai_storage_failed
     is AiProviderError.LowMemory -> R.string.ai_local_low_memory
     is AiProviderError.LocalInputLimit -> R.string.ai_local_input_limit
+    is AiProviderError.LocalOutputLimit -> R.string.ai_local_output_limit
     is AiProviderError.LocalTimeout -> R.string.ai_local_generation_timeout
     is AiProviderError.Configuration -> R.string.ai_configuration_invalid
     is AiProviderError.Response -> when (error.reason) {

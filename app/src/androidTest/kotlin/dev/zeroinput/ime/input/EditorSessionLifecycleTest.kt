@@ -93,11 +93,11 @@ class EditorSessionLifecycleTest {
                 val raw = if (language == InputLanguage.CHINESE) "ni" else "Hel"
                 raw.forEach { input.handle(InputCommand.Text(it.toString())) }
                 val before = input.state.snapshot
-                assertFalse(input.commitLocalDictation("听写"))
+                assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("听写"))
                 assertTrue(before == input.state.snapshot)
                 assertTrue(editor.text.toString() == "前缀${raw}选中词后缀")
                 assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
-                assertTrue(input.commitLocalDictation("听写"))
+                assertEquals(CommitTextResult.ACCEPTED, input.commitLocalDictation("听写"))
                 assertTrue(editor.text.toString() == "前缀${raw}听写选中词后缀")
                 assertEquals(2, attempts)
                 assertEquals(4 + raw.length, editor.selectionStart)
@@ -128,7 +128,8 @@ class EditorSessionLifecycleTest {
                     val raw = if (language == InputLanguage.CHINESE) "ni" else "Hel"
                     raw.forEach { input.handle(InputCommand.Text(it.toString())) }
                     refresh = input::refreshPersonalization
-                    assertEquals(!loseReply, input.commitLocalDictation("听写"))
+                    assertEquals(if (loseReply) CommitTextResult.UNKNOWN else CommitTextResult.ACCEPTED,
+                        input.commitLocalDictation("听写"))
                     input.handle(InputCommand.Text("m"))
                     assertTrue(editor.text.toString() == "前缀${raw}听写m选中词后缀")
                     assertEquals(4 + raw.length, BaseInputConnection.getComposingSpanStart(editor.text))

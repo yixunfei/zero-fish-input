@@ -60,15 +60,11 @@ internal object LanguagePackParser {
         require(IDENTIFIER.matches(it)) { "Invalid language pack $field" }
     }
 
-    private fun validateLanguageTag(value: String): String = value.trim().also {
-        require(LANGUAGE_TAG.matches(it)) { "Invalid language tag" }
-        require(LanguagePackLanguage.fromTag(it) != null) {
-            "Unsupported language tag: $it"
-        }
+    private fun validateLanguageTag(value: String): String = value.also {
+        require(LanguagePackLanguage.fromTag(it) != null) { "Invalid or unsupported language tag" }
     }
 
     private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-    private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
     private val SHA_256 = Regex("[a-f0-9]{64}")
     private const val MANIFEST_PATH = "manifest.json"
     private const val SUPPORTED_FORMAT = 1

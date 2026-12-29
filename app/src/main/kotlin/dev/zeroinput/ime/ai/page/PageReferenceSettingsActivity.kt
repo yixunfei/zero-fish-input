@@ -23,6 +23,7 @@ class PageReferenceSettingsActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private var rendering = false
     private var dialog: AlertDialog? = null
+    private var connectionObserver: AutoCloseable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,12 +65,21 @@ class PageReferenceSettingsActivity : AppCompatActivity() {
         })
     }
 
+    override fun onStart() {
+        super.onStart()
+        connectionObserver = graph.pageReferences.observeConnection(::renderConnection)
+    }
+
     override fun onResume() { super.onResume(); render() }
 
     private fun render() {
         rendering = true
         enabled.isChecked = graph.settings.aiPageReferencesEnabled
         rendering = false
+        renderConnection()
+    }
+
+    private fun renderConnection() {
         status.setText(if (graph.pageReferences.connected) R.string.ai_page_authorized else R.string.ai_page_not_authorized)
     }
 
@@ -86,5 +96,11 @@ class PageReferenceSettingsActivity : AppCompatActivity() {
 
     override fun onDestroy() { dialog?.dismiss(); dialog = null; super.onDestroy() }
 
-    override fun onStop() { dialog?.dismiss(); dialog = null; super.onStop() }
+    override fun onStop() {
+        connectionObserver?.close()
+        connectionObserver = null
+        dialog?.dismiss()
+        dialog = null
+        super.onStop()
+    }
 }

@@ -4,6 +4,10 @@ import android.app.Application
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.input.AndroidEditorConnection
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -24,6 +28,22 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [28], application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class LocalImeDictationTest {
+    @Test fun lostEditorReplyNeverRequestsAnotherRecordingOrModelSetup() {
+        var attempts = 0
+        val platform = object : BaseInputConnection(View(RuntimeEnvironment.getApplication()), false) {
+            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+                attempts++
+                error("Missing editor reply")
+            }
+        }
+        val editor = AndroidEditorConnection { platform }
+        val reply = editor.commitPanelTextResult("fixture")
+        assertEquals(LocalImeDictation.State.COMMIT_UNCERTAIN, LocalImeDictation.State.afterCommit(reply))
+        assertEquals(1, attempts)
+        assertEquals(LocalImeDictation.State.COMMIT_REJECTED, LocalImeDictation.State.afterCommit(CommitTextResult.REJECTED))
+        assertEquals(LocalImeDictation.State.IDLE, LocalImeDictation.State.afterCommit(CommitTextResult.ACCEPTED))
+    }
+
     @Test fun fatalRecognitionFailureDeliversUnavailableAndReleasesTheSlotBeforePropagating() {
         val failure = AssertionError("Public recognition fixture")
         val escaped = CountDownLatch(1)
@@ -43,7 +63,7 @@ class LocalImeDictationTest {
                 assertSame(Looper.getMainLooper(), Looper.myLooper())
                 states.add(state)
             }, openMicrophone = { error("Capture must not start") })
-            dictation.begin({ true }) { commits++; true }
+            dictation.begin({ true }) { commits++; CommitTextResult.ACCEPTED }
 
             assertTrue(escaped.await(5, TimeUnit.SECONDS))
             ShadowLooper.idleMainLooper()

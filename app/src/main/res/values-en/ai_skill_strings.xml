@@ -9,7 +9,8 @@
     <string name="ai_skill_edit">Review and edit Skill</string>
     <string name="ai_skill_manage">Manage and import</string>
     <string name="ai_skill_empty">No Skills yet. Create one or import a UTF-8 Markdown document up to 16 KiB.</string>
-    <string name="ai_skill_unsupported">These tools are unavailable in this context: %1$s. This Skill cannot be selected yet.</string>
+    <string name="ai_skill_requirements">This Skill requires %1$s.</string>
+    <string name="ai_skill_unsupported">You need %1$s to select this Skill.</string>
     <string name="ai_skill_delete">Delete this Skill?</string>
     <string name="ai_skill_import_failed">Cannot import. Only bounded UTF-8 text is accepted. Metadata supports name, description and an allowed-tools array; other fields, multiline metadata and script bundles are unsupported.</string>
     <string name="ai_skill_leave_title">Open Skill management?</string>

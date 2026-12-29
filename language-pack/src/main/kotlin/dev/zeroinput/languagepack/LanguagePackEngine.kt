@@ -16,11 +16,16 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 /** A data-only engine for installed language packs. */
-class LanguagePackEngineFactory(
+class LanguagePackEngineFactory internal constructor(
     val pack: InstalledLanguagePack,
+    checkActive: () -> Unit,
 ) : InputEngineFactory {
+    constructor(pack: InstalledLanguagePack) : this(pack, ::checkPackScanActive)
+
     private val dictionary by lazy {
-        PackPrefixCandidates(LanguagePackDictionaryLoader.load(pack).map { it.shortcut to it.value })
+        val entries = LanguagePackDictionaryLoader.load(pack, checkActive)
+        checkActive()
+        PackPrefixCandidates(entries.map { it.shortcut to it.value })
     }
     private val baseLanguage = LanguagePackLanguage.fromTag(pack.manifest.languageTag)
 
@@ -145,14 +150,14 @@ private object LanguagePackDictionaryLoader {
     private const val MAX_TEXT_FILE_BYTES = 16L * 1024 * 1024
     private const val MAX_TOTAL_TEXT_BYTES = 32L * 1024 * 1024
 
-    fun load(pack: InstalledLanguagePack): List<PackDictionaryEntry> {
+    fun load(pack: InstalledLanguagePack, checkActive: () -> Unit): List<PackDictionaryEntry> {
         val result = LinkedHashSet<PackDictionaryEntry>()
         var remainingBytes = MAX_TOTAL_TEXT_BYTES
         pack.manifest.files.forEach { declared ->
             if (declared.size !in 1..MAX_TEXT_FILE_BYTES || declared.size > remainingBytes) return emptyList()
             val file = recoverable { PackPathPolicy.resolveInside(pack.directory, declared.path) }.getOrNull()
                 ?: return emptyList()
-            if (!readVerified(file, declared, result)) return emptyList()
+            if (!readVerified(file, declared, result, checkActive)) return emptyList()
             remainingBytes -= declared.size
         }
         return result.toList()
@@ -160,17 +165,22 @@ private object LanguagePackDictionaryLoader {
 
     /** Verify the bytes actually parsed, including files beyond the candidate budget. */
     private fun readVerified(file: File, declared: LanguagePackFile,
-        result: MutableSet<PackDictionaryEntry>): Boolean = recoverable {
+        result: MutableSet<PackDictionaryEntry>, checkActive: () -> Unit): Boolean = recoverable {
         require(file.isFile && file.length() == declared.size)
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
         file.inputStream().buffered().use { source ->
             val bounded = object : java.io.FilterInputStream(source) {
-                override fun read(): Int = `in`.read().also { if (it >= 0) { total++; require(total <= declared.size) } }
-                override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
-                    `in`.read(bytes, offset, minOf(length.toLong(), declared.size - total + 1).toInt()).also {
+                override fun read(): Int {
+                    checkActive()
+                    return `in`.read().also { if (it >= 0) { total++; require(total <= declared.size) } }
+                }
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                    checkActive()
+                    return `in`.read(bytes, offset, minOf(length.toLong(), declared.size - total + 1).toInt()).also {
                         if (it > 0) { total += it; require(total <= declared.size) }
                     }
+                }
             }
             val decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)

@@ -107,6 +107,11 @@ class FullReviewBoundaryPlatformTest {
                 putInt(AccessibilityNodeInfoCompat.ACTION_ARGUMENT_SELECTION_START_INT, displayOffset)
                 putInt(AccessibilityNodeInfoCompat.ACTION_ARGUMENT_SELECTION_END_INT, displayOffset)
             }
+            selected = null
+            assertFalse(body.performAccessibilityAction(AccessibilityNodeInfoCompat.ACTION_SET_SELECTION, arguments))
+            assertNull(selected)
+            strip.render(snapshot.copy(selection = CompositionSelection(if (rawOffset == 0) 1 else 0)))
+            layout(strip)
             assertTrue(body.performAccessibilityAction(AccessibilityNodeInfoCompat.ACTION_SET_SELECTION, arguments))
             assertEquals(CompositionSelection(rawOffset), selected)
         }

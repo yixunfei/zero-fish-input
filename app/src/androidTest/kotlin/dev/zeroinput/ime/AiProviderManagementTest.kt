@@ -35,13 +35,18 @@ class AiProviderManagementTest {
         var value = AiConfiguration(enabled = true, networkAllowed = true, providers = listOf(profile), selectedProviderId = profile.id)
         val callbacks = mutableListOf<(AiProbeState) -> Unit>()
         var closes = 0
+        fun assertTargetShown(model: String) {
+            val notice = context.getString(R.string.ai_test_notice, profile.name, model)
+            assertTrue(topTexts().any { it.isShown && it.text.toString() == "$notice\n${profile.endpoint}" })
+        }
         val editor = onMain { AiProviderSettingsDialog(activity, { value }, { next, done -> value = next; done(true) },
             { _, callback -> callbacks += callback; callback(AiProbeState.Running); AutoCloseable { closes++ } }) }
         try {
             onMain { editor.show() }
             tap { it.text.toString() == context.getString(R.string.ai_test_model) && it is com.google.android.material.button.MaterialButton }
             onMain {
-                assertTrue(topTexts().any { it.text == context.getString(R.string.ai_test_running) })
+                assertTargetShown("text")
+                assertTrue(topTexts().any { it.isShown && it.text == context.getString(R.string.ai_test_running) })
                 assertFalse(topTexts().first { it.id == android.R.id.button1 }.isEnabled)
                 callbacks.last()(AiProbeState.Failed(AiProviderError.Network("Public fixture",
                     reason = AiNetworkFailure.AUTHENTICATION)))
@@ -52,7 +57,7 @@ class AiProviderManagementTest {
             onMain {
                 assertEquals(2, callbacks.size)
                 assertEquals(1, closes)
-                assertTrue(topTexts().any { it.text.toString().contains("Fixture · vision") })
+                assertTargetShown("vision")
                 callbacks.first()(AiProbeState.Available)
                 assertTrue(topTexts().any { it.text == context.getString(R.string.ai_test_running) })
                 editor.cancelTests()

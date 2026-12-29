@@ -12,6 +12,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -53,6 +54,7 @@ class StegoSourceActivity : AppCompatActivity() {
     private val enableGuide = dev.zeroinput.ime.clipboard.ClipboardEnableGuide()
     private var enabling = false
     private var initialVaultList = false
+    private var vaultWork = false
     private val active = AtomicBoolean(true)
     @Volatile private var operation = 0L
     private var generation = 0L
@@ -94,12 +96,16 @@ class StegoSourceActivity : AppCompatActivity() {
         resetDeadline(120_000)
         when (request?.kind) {
             StegoHandoff.Kind.CARRIER, StegoHandoff.Kind.LOCAL_NOTE -> launchWorkspace()
-            StegoHandoff.Kind.FILE -> showAction(R.string.stego_file_warning, R.string.stego_select_file, ::pickFile)
+            StegoHandoff.Kind.FILE -> showAction(
+                if (request?.cipherFile == null) R.string.stego_file_warning else R.string.cipher_file_intro,
+                R.string.stego_select_file, ::pickFile)
             StegoHandoff.Kind.EXPORT_KEY_FILE -> if (StegoWordingCodec.available) {
                 showAction(R.string.stego_export_key_intro, R.string.stego_export_key_location, ::pickKeyDestination)
             } else discard()
             StegoHandoff.Kind.VAULT -> showAction(R.string.stego_read_start, dev.zeroinput.ime.ui.R.string.stego_vault, ::listVault)
-            StegoHandoff.Kind.SAVE -> showAction(R.string.stego_save_start, dev.zeroinput.ime.ui.R.string.stego_save) { authenticate(save = true) }
+            StegoHandoff.Kind.SAVE -> showAction(
+                if (request?.cipherSaveDeadline != null) R.string.cipher_vault_save_start else R.string.stego_save_start,
+                dev.zeroinput.ime.ui.R.string.stego_save) { authenticate(save = true) }
             null -> discard()
         }
     }
@@ -112,7 +118,7 @@ class StegoSourceActivity : AppCompatActivity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) showAuthorizedAction()
+        if (hasFocus) showAuthorizedAction() else if (vaultWork) discard()
     }
     override fun onPause() {
         resumed = false
@@ -131,7 +137,7 @@ class StegoSourceActivity : AppCompatActivity() {
         authentication?.close(); authentication = null; grant = null
         selectedUri = null
         closeFile()
-        request?.close(); request = null
+        closeRequest(); request = null
         settingsObserver?.close(); settingsObserver = null
         runCatching { unregisterReceiver(screenOff) }
         super.onDestroy()
@@ -143,10 +149,18 @@ class StegoSourceActivity : AppCompatActivity() {
     private fun current(): Boolean = deviceReady() && resumed &&
         generation == graph.secureClipboard.captureGeneration()
 
-    private fun resetDeadline(duration: Long, message: Int = R.string.stego_expired) {
-        timeoutMessage = message
-        deadline = SystemClock.elapsedRealtime() + duration
-        main.removeCallbacks(expire); main.postDelayed(expire, duration)
+    private fun resetDeadline(duration: Long, message: Int? = null) {
+        // A jump to authentication must never extend a decrypted result's original lifetime.
+        val now = SystemClock.elapsedRealtime()
+        val saveDeadline = request?.cipherSaveDeadline
+        timeoutMessage = when {
+            saveDeadline != null -> R.string.cipher_vault_save_expired
+            message != null -> message
+            request?.cipherFile != null -> R.string.cipher_file_expired
+            else -> R.string.stego_expired
+        }
+        deadline = minOf(now + duration, saveDeadline ?: Long.MAX_VALUE)
+        main.removeCallbacks(expire); main.postDelayed(expire, (deadline - now).coerceAtLeast(0L))
     }
 
     private fun launchWorkspace(file: ByteArray? = null) {
@@ -251,7 +265,10 @@ class StegoSourceActivity : AppCompatActivity() {
     }
 
     private fun startAuthentication(save: Boolean) {
-        if (!current()) return
+        if (!current() || detour || grant != null) return
+        val source = request ?: return
+        if ((source.cipherSaveDeadline != null || source.cipherPaste != null || source.cipherFile != null) &&
+            !graph.stegoHandoff.ownsSource(source)) return discard()
         resetDeadline(30_000, R.string.stego_authentication_expired)
         detour = true
         workspace?.close(); keyboard?.closeAuxiliaryInput()
@@ -279,20 +296,43 @@ class StegoSourceActivity : AppCompatActivity() {
         if (!current() || !hasWindowFocus()) return
         authorizedSave = null
         detour = false
-        showAction(if (save) R.string.stego_save_confirm else R.string.stego_read_confirm,
-            if (save) R.string.stego_confirm_save else R.string.stego_confirm_read) { useGrant(save) }
+        val explanation = when {
+            request?.cipherSaveDeadline != null -> R.string.cipher_vault_save_confirm
+            request?.cipherFile != null -> R.string.cipher_vault_file_confirm
+            request?.cipherPaste != null -> R.string.cipher_vault_read_confirm
+            save -> R.string.stego_save_confirm
+            else -> R.string.stego_read_confirm
+        }
+        showAction(explanation, if (save) R.string.stego_confirm_save else R.string.stego_confirm_read) { useGrant(save) }
     }
 
     private fun useGrant(save: Boolean) {
-        if (!current()) return
+        if (!current() || !hasWindowFocus() || vaultWork) return
+        val source = request ?: return
+        val handoff = graph.stegoHandoff
+        val isCipher = source.cipherPaste != null || source.cipherFile != null || source.cipherSaveDeadline != null
+        if (isCipher && !handoff.ownsSource(source)) return discard()
+        if (!save && (!graph.settings.secureClipboardEnabled || !graph.settings.stegoDefaults.vaultPaste)) return discard()
+        val uri = selectedUri
+        if ((source.cipherFile != null) != (uri != null)) return discard()
         val authorization = grant ?: return
         grant = null
         val id = selectedId
-        val addition = if (save) request?.takeAddition() else null
+        val addition = if (save) source.takeAddition() else null
         if (save && addition == null || !save && id == null) { discard(); return }
+        selectedUri = null
+        val read = if (uri != null) StegoKeyFileRead(source.cipherFile).also { fileRead.set(it) } else null
         if (save && !graph.settings.secureClipboardEnabled) {
-            enabling = true; graph.settings.secureClipboardEnabled = true; enabling = false
+            enabling = true
+            try {
+                if (!isCipher) graph.settings.secureClipboardEnabled = true
+                else if (!handoff.enableForConfirmedSave(source)) {
+                    addition?.close()
+                    return discard()
+                }
+            } finally { enabling = false }
         }
+        vaultWork = true
         val expected = ++operation
         showBusy()
         val vault = graph.secureClipboard
@@ -305,29 +345,56 @@ class StegoSourceActivity : AppCompatActivity() {
         val handler = main
         if (!enqueue {
             var value: CharArray? = null
+            var factor: ByteArray? = null
             val valid = { alive.get() && SystemClock.elapsedRealtime() < expectedDeadline &&
                 expectedGeneration == vault.captureGeneration() && settings.secureClipboardEnabled &&
+                (!isCipher || handoff.ownsSource(source)) &&
                 (save || settings.stegoDefaults.vaultPaste) && isPrivateDraftDeviceAvailable(context) }
             val success = try {
                 if (!valid()) false
                 else if (save) {
                     requireNotNull(addition).consume { vault.add("", it, authorization, expectedGeneration, valid) }; true
                 } else {
-                    value = vault.read(requireNotNull(id), authorization, expectedGeneration, valid)?.toCharArray()
+                    // A selected URI is opened only after explicit confirmation. Neither input crosses authentication.
+                    if (read != null) factor = read.read(context.contentResolver, requireNotNull(uri), valid)
+                    if ((read == null || factor != null) && valid()) {
+                        value = vault.read(requireNotNull(id), authorization, expectedGeneration, valid)?.toCharArray()
+                    }
                     value != null
                 }
             } catch (_: Exception) { false }
             finally { addition?.close() }
             val delivered = value
+            val paired = factor
             if (!valid() || !handler.post {
                 val activity = owner.get()
-                if (activity == null) delivered?.fill('\u0000') else activity.completeGrant(expected, success, save, delivered)
-            }) delivered?.fill('\u0000')
+                if (activity == null) {
+                    paired?.fill(0)
+                    delivered?.fill('\u0000')
+                } else activity.completeGrant(expected, success, save, delivered, paired)
+            }) {
+                paired?.fill(0)
+                delivered?.fill('\u0000')
+            }
         }) addition?.close()
     }
 
-    private fun completeGrant(expected: Long, success: Boolean, save: Boolean, value: CharArray?) {
-        if (!current() || expected != operation) { value?.fill('\u0000'); return }
+    private fun completeGrant(expected: Long, success: Boolean, save: Boolean, value: CharArray?, factor: ByteArray?) {
+        if (!current() || !hasWindowFocus() || expected != operation) {
+            factor?.fill(0); value?.fill('\u0000'); return
+        }
+        vaultWork = false
+        val source = request
+        if (source != null && (source.cipherPaste != null || source.cipherFile != null)) {
+            val accepted = try {
+                if (success && value != null) graph.stegoHandoff.offerCipherPaste(source, value, factor)
+                else { value?.fill('\u0000'); false }
+            } finally { factor?.fill(0) }
+            message(if (accepted) R.string.cipher_vault_return else R.string.stego_paste_failed)
+            discard()
+            return
+        }
+        factor?.fill(0)
         if (success && !save && value != null) {
             if (!graph.settings.secureClipboardEnabled || !graph.settings.stegoDefaults.vaultPaste ||
                 !StegoPastePolicy.accepts(vaultTarget, java.nio.CharBuffer.wrap(value))) {
@@ -349,12 +416,15 @@ class StegoSourceActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun pickFile() {
-        if (!current()) return
+        if (!current() || detour) return
+        val source = request ?: return
+        if (source.cipherFile != null && (!hasWindowFocus() || !graph.stegoHandoff.readingFile(source))) return discard()
         detour = true
         workspace?.close(); keyboard?.closeAuxiliaryInput()
         resetDeadline(120_000)
         try {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .apply { if (source.cipherFile != null) putExtra(Intent.EXTRA_LOCAL_ONLY, true) }
                 .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), FILE_REQUEST)
         } catch (_: RuntimeException) { discard() }
     }
@@ -383,16 +453,39 @@ class StegoSourceActivity : AppCompatActivity() {
         detour = false
         val uri = data?.data
         if (uri?.scheme != "content" || data.clipData?.itemCount?.let { it != 1 } == true) { discard(); return }
+        if (request?.cipherFile != null && (uri.authority.isNullOrBlank() ||
+                data.clipData?.getItemAt(0)?.let { it.uri != uri || it.intent != null || it.text != null } == true)) {
+            discard(); return
+        }
         if (exporting && !DocumentsContract.isDocumentUri(this, uri)) { discard(); return }
         selectedUri = uri
         resetDeadline(30_000)
         if (exporting) showAction(R.string.stego_export_key_confirm, R.string.stego_export_key_write, ::writeKeyFile)
-        else showAction(R.string.stego_confirm_file, android.R.string.ok, ::readFile)
+        else showFileConfirmation()
+    }
+
+    private fun showFileConfirmation() {
+        val use = request?.cipherFile
+        if (use == null || !graph.settings.secureClipboardEnabled || !graph.settings.stegoDefaults.vaultPaste) {
+            return showAction(R.string.stego_confirm_file, android.R.string.ok, ::readFile)
+        }
+        showActions(R.string.cipher_vault_file_choice, android.R.string.ok, ::readFile) {
+            val owner = request ?: return@showActions
+            if (!current() || !hasWindowFocus() || selectedUri == null || !graph.stegoHandoff.readingFile(owner)) {
+                discard()
+                return@showActions
+            }
+            vaultTarget = use.pasteUse().target
+            listVault()
+        }
     }
 
     private fun readFile() {
-        if (!current()) return
+        if (!current() || !hasWindowFocus()) return
         val uri = selectedUri ?: return
+        val source = request?.takeIf { it.kind == StegoHandoff.Kind.FILE && it.editor != null }
+        val handoff = graph.stegoHandoff
+        if (source != null && !handoff.readingFile(source)) return discard()
         selectedUri = null
         val expected = ++operation
         resetDeadline(120_000, R.string.stego_file_timeout)
@@ -401,12 +494,13 @@ class StegoSourceActivity : AppCompatActivity() {
         val alive = active
         val context = applicationContext
         val resolver = context.contentResolver
-        val read = StegoKeyFileRead()
+        val read = StegoKeyFileRead(source?.cipherFile)
         fileRead.getAndSet(read)?.close()
         val owner = WeakReference(this)
         val handler = main
         enqueue {
-            val valid = { alive.get() && SystemClock.elapsedRealtime() < importDeadline && isPrivateDraftDeviceAvailable(context) }
+            val valid = { alive.get() && SystemClock.elapsedRealtime() < importDeadline &&
+                (source == null || handoff.readingFile(source)) && isPrivateDraftDeviceAvailable(context) }
             val factor = read.read(resolver, uri, valid)
             if (!valid() || !handler.post {
                 val activity = owner.get()
@@ -416,12 +510,20 @@ class StegoSourceActivity : AppCompatActivity() {
     }
 
     private fun completeFile(expected: Long, factor: ByteArray?) {
-        if (!current() || expected != operation || factor == null) { factor?.fill(0); message(R.string.stego_failed); discard(); return }
+        if (expected != operation) { factor?.fill(0); return }
+        val source = request
+        val failure = if (source?.cipherFile == null) R.string.stego_failed else R.string.cipher_file_failed
+        if (!current() || !hasWindowFocus() || factor == null || source == null) {
+            factor?.fill(0); message(failure); discard(); return
+        }
         try {
-            val editor = request?.editor
-            if (request?.kind == StegoHandoff.Kind.FILE && editor != null) {
-                graph.stegoHandoff.offerFile(factor, editor, fileUse)
-                message(R.string.stego_file_imported); discard()
+            if (source.kind == StegoHandoff.Kind.FILE && source.editor != null) {
+                message(when {
+                    !graph.stegoHandoff.offerFile(source, factor) -> failure
+                    source.cipherFile != null -> R.string.cipher_file_imported
+                    else -> R.string.stego_file_imported
+                })
+                discard()
             } else { launchWorkspace(factor); message(R.string.stego_file_imported) }
         } finally { factor.fill(0) }
     }
@@ -452,7 +554,9 @@ class StegoSourceActivity : AppCompatActivity() {
     }
 
     private fun completeKeyFileExport(expected: Long, outcome: StegoKeyFileWriteResult) {
-        if (!current() || expected != operation) return
+        if (expected != operation) return
+        if (!current() || !hasWindowFocus()) return discard()
+        fileWrite.set(null)
         message(when (outcome) {
             StegoKeyFileWriteResult.WRITTEN -> R.string.stego_export_key_done
             StegoKeyFileWriteResult.NOT_WRITTEN -> R.string.stego_export_key_not_written
@@ -463,25 +567,42 @@ class StegoSourceActivity : AppCompatActivity() {
 
     private fun closeFile() {
         fileRead.getAndSet(null)?.close()
-        fileWrite.getAndSet(null)?.close()
+        fileWrite.getAndSet(null)?.let { graph.stegoHandoff.abandonKeyExport(it) }
+    }
+
+    private fun closeRequest() {
+        request?.let {
+            graph.stegoHandoff.cancelSource(it)
+            it.close()
+        }
     }
 
     private fun showBusy() { showAction(R.string.stego_busy, null) {} }
-    private fun showAction(message: Int, action: Int?, click: () -> Unit) {
+    private fun showAction(message: Int, action: Int?, click: () -> Unit) = showActions(message, action, click, null)
+    private fun showActions(message: Int, action: Int?, click: () -> Unit, withVault: (() -> Unit)?) {
         dialog?.close()
-        setContentView(LinearLayout(this).apply {
+        val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             addView(TextView(context).apply { setText(message); textSize = 17f; setPadding(24, 24, 24, 24) })
-            if (action != null) addView(MaterialButton(context).apply {
-                setText(action); minHeight = (48 * resources.displayMetrics.density).toInt()
-                filterTouchesWhenObscured = true; setOnClickListener { if (current()) click() }
+            fun button(label: Int, onClick: () -> Unit) = addView(MaterialButton(context).apply {
+                setText(label); minHeight = (48 * resources.displayMetrics.density).toInt()
+                filterTouchesWhenObscured = true
+                setOnClickListener { if (isAttachedToWindow && current()) onClick() }
             })
-            protectInsets(this)
-        })
+            if (action != null) button(action, click)
+            if (withVault != null) button(R.string.cipher_vault_with_file, withVault)
+        }
+        val root = ScrollView(this).apply {
+            isFillViewport = true
+            isSaveEnabled = false
+            addView(controls)
+        }
+        protectInsets(root)
+        setContentView(root)
     }
 
     private fun protectInsets(view: View) {
@@ -496,9 +617,10 @@ class StegoSourceActivity : AppCompatActivity() {
     } catch (_: RejectedExecutionException) { message(R.string.stego_worker_busy); discard(); false }
     private fun message(id: Int) { Toast.makeText(this, id, Toast.LENGTH_LONG).show() }
     private fun discard() {
+        main.removeCallbacks(expire)
         enableGuide.close()
         active.set(false); operation++; grant = null; authorizedSave = null; selectedUri = null
-        workspace?.close(); dialog?.close(); request?.close(); closeFile()
+        workspace?.close(); dialog?.close(); closeRequest(); closeFile()
         finish()
     }
 

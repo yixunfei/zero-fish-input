@@ -33,11 +33,18 @@ internal object MappingCatalog {
 
     private fun names(context: Context) = context.resources.getStringArray(R.array.stego_mapping_names).toList()
 
+    fun nameAvailable(context: Context, name: String, custom: List<NamedMapping>, editingIndex: Int): Boolean =
+        name !in names(context) && custom.indices.none { it != editingIndex && custom[it].name == name }
+
+    // A saved name may match a preset after a locale change. Keep the label out of persisted names.
+    class Choice(val name: String, val codec: LanguageMapping)
+
     fun choices(context: Context, custom: List<NamedMapping>) =
-        names(context).zip(expandedPresets).map { (name, symbols) -> NamedMapping(name, symbols, 2) } + custom
+        names(context).zip(expandedPresets) { name, symbols -> Choice(name, LanguageMapping(symbols, 2)) } +
+            custom.map { Choice(context.getString(R.string.stego_mapping_custom, it.name), it.codec) }
 
     fun dictionaries(context: Context, custom: List<NamedMapping>) =
-        (choices(context, custom).map(NamedMapping::codec) +
+        (choices(context, custom).map(Choice::codec) +
             names(context).zip(legacyPresets).map { (_, symbols) -> LanguageMapping(symbols) })
             .distinctBy { it.formatVersion to it.tokens }
 

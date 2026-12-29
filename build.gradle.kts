@@ -21,8 +21,10 @@ fun systemClipboardViolation(path: String, text: String): String? {
         return "Automatic clipboard capture and captured-part writes have been removed"
     if (production && path !in setOf(foregroundReader, foregroundPage) &&
         Regex("""\bForegroundClipboardImportReader\b""").containsMatchIn(text)) return "Foreground imports are page-owned"
-    if (production && path != stegoPaste && path != stegoPaste.replace("StegoSystemPaste", "StegoWorkspace") &&
-        Regex("""\bStegoSystemPaste\b""").containsMatchIn(text)) return "Stego system paste is workspace-only"
+    val textWorkspaces = setOf(stegoPaste, stegoPaste.replace("StegoSystemPaste", "StegoWorkspace"),
+        stegoPaste.replace("StegoSystemPaste", "CipherWorkspace"))
+    if (production && path !in textWorkspaces && Regex("""\bStegoSystemPaste\b""").containsMatchIn(text))
+        return "System paste is restricted to the two protected text workspaces"
     if (path in setOf(foregroundReader, stegoPaste) &&
         Regex("""\bprimaryClip\s*=(?!=)|\b(?:setText|getText|coerceToText|coerceToStyledText|OnPrimaryClipChangedListener|(?:add|remove)PrimaryClipChangedListener|(?:clear|set)PrimaryClip)\b""")
             .containsMatchIn(text)) return "Payload adapters may only read direct text"
@@ -515,6 +517,13 @@ tasks.register("testPrivacyBoundary") {
                 check(systemClipboardViolation(foregroundReader, operation) != null)
             check(systemClipboardViolation(prototype, read) == null)
             val paste = "app/src/main/kotlin/dev/zeroinput/ime/textstego/StegoSystemPaste.kt"
+            for (owner in listOf("StegoWorkspace", "CipherWorkspace")) {
+                val workspace = paste.replace("StegoSystemPaste", owner)
+                check(systemClipboardViolation(workspace, "StegoSystemPaste.enqueue()") == null)
+                check(systemClipboardViolation(workspace, read) != null)
+                check(systemClipboardViolation("other/$workspace", "StegoSystemPaste.enqueue()") != null)
+            }
+            check(systemClipboardViolation(paste.replace("StegoSystemPaste", "CipherCryptoTask"), "StegoSystemPaste.enqueue()") != null)
             check(systemClipboardViolation(paste, read) == null)
             check(systemClipboardViolation("other/$paste", read) != null)
             for (forbidden in listOf("addPrimaryClipChangedListener", "setPrimaryClip", "clearPrimaryClip"))

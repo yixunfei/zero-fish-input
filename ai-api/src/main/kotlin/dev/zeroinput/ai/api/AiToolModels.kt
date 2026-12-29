@@ -48,10 +48,14 @@ class AiToolTurn(val call: AiToolCall, val result: AiToolResult, continuation: L
 
 class AiToolRequest(val input: String, tools: List<AiToolDefinition>,
     val workspace: AiWorkspaceContext = AiWorkspaceContext(), turns: List<AiToolTurn> = emptyList(), val model: String? = null) {
+    companion object {
+        const val MAX_TOOLS = 32
+        const val MAX_INPUT_CHARS = 8_192
+    }
     val tools: List<AiToolDefinition> = Collections.unmodifiableList(tools.toList())
     val turns: List<AiToolTurn> = Collections.unmodifiableList(turns.toList())
     init {
-        require(input.isNotBlank() && input.length <= 8_192 && tools.size in 1..32 && turns.size <= 40)
+        require(input.isNotBlank() && input.length <= MAX_INPUT_CHARS && tools.size in 1..MAX_TOOLS && turns.size <= 40)
         require(input.none { it.isISOControl() && it !in "\n\r\t" })
         require(tools.map { it.id }.distinct().size == tools.size && tools.map { it.name }.distinct().size == tools.size)
         require(turns.map { it.call.id }.distinct().size == turns.size && turns.all { turn -> tools.any { it.name == turn.call.name } })

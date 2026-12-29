@@ -21,7 +21,9 @@ import dev.zeroinput.ime.auth.AuthenticationBroker
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.clipboard.PendingClipboardAddition
 import dev.zeroinput.security.AuthenticationGrant
+import dev.zeroinput.userdata.ClipboardFullException
 import dev.zeroinput.userdata.SecureClipboardMetadata
+import dev.zeroinput.userdata.SecureClipboardVault
 import java.util.concurrent.RejectedExecutionException
 
 class SecureClipboardManagerActivity : AppCompatActivity() {
@@ -231,8 +233,10 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
     private fun showAddDialog() {
         if (busy) return
         val generation = checkList() ?: return
-        val label = secureField(R.string.secure_item_label, MAX_LABEL_LENGTH, multiline = false, concealed = false)
-        val value = secureField(R.string.secure_item_value, MAX_VALUE_LENGTH, multiline = true, concealed = true)
+        val label = secureField(R.string.secure_item_label, SecureClipboardVault.MAX_LABEL_LENGTH,
+            multiline = false, concealed = false)
+        val value = secureField(R.string.secure_item_value, SecureClipboardVault.MAX_VALUE_LENGTH,
+            multiline = true, concealed = true)
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isSaveEnabled = false
@@ -302,7 +306,6 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
                 if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             if (!multiline) imeOptions = imeOptions or EditorInfo.IME_ACTION_NEXT
-            filters = arrayOf(InputFilter.LengthFilter(maxLength))
             maxLines = if (multiline) 6 else 1
             filterTouchesWhenObscured = true
         }
@@ -310,6 +313,16 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
             setHint(hint)
             if (concealed) endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
             addView(field)
+            field.filters = arrayOf(InputFilter { _, start, end, destination, from, to ->
+                if (end - start <= maxLength - (destination.length - (to - from))) {
+                    error = null
+                    null
+                } else {
+                    error = context.getString(R.string.secure_clipboard_edit_too_long, maxLength)
+                    // Reject a replacement without deleting its selected range.
+                    destination.subSequence(from, to)
+                }
+            })
         }
     }
 
@@ -326,7 +339,7 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
             },
             onRejected = { releaseAddition(draft) },
             onSuccess = { added ->
-                metadata = listOf(added) + metadata
+                metadata = (metadata + added).sortedWith(SecureClipboardMetadata.DISPLAY_ORDER)
                 screen.renderEntries(metadata)
             },
         )
@@ -437,7 +450,7 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed || ticket != authenticationGeneration || checkList() != expected) return@runOnUiThread
                     setBusy(false)
-                    result.onSuccess(onSuccess).onFailure { showOperationFailure(listRead) }
+                    result.onSuccess(onSuccess).onFailure { showOperationFailure(listRead, it) }
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -452,18 +465,17 @@ class SecureClipboardManagerActivity : AppCompatActivity() {
         screen.setActionsEnabled(!value)
     }
 
-    private fun showOperationFailure(listRead: Boolean) {
+    private fun showOperationFailure(listRead: Boolean, failure: Throwable? = null) {
         listGeneration = null
         metadata = emptyList()
-        val message = if (listRead) R.string.secure_clipboard_load_failed else R.string.secure_clipboard_operation_failed
+        val message = when {
+            failure is ClipboardFullException -> R.string.secure_clipboard_full_manage
+            listRead -> R.string.secure_clipboard_load_failed
+            else -> R.string.secure_clipboard_operation_failed
+        }
         screen.renderFailure(message)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private companion object {
-        const val MAX_LABEL_LENGTH = 64
-        const val MAX_VALUE_LENGTH = 8_192
-    }
 }

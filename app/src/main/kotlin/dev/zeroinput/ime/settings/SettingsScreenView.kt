@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.setPadding
+import androidx.core.view.isVisible
 import androidx.core.content.withStyledAttributes
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -62,6 +63,7 @@ data class LanguagePackScreenState(
 )
 
 class SettingsScreenView(context: Context) : LinearLayout(context) {
+    internal var onAboutRequested: () -> Unit = {}
     var onEnableRequested: () -> Unit = {}
     var onSwitchRequested: () -> Unit = {}
     var onLearningChanged: (Boolean) -> Unit = {}
@@ -94,6 +96,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     var onAiNetworkChanged: (Boolean) -> Unit = {}
     var onAiThinkingVisibleChanged: (Boolean) -> Unit = {}
     var onAiSettingsRequested: () -> Unit = {}
+    internal var onAiRetryRequested: () -> Unit = {}
     var onLocalModelSettingsRequested: () -> Unit = {}
     var onAiAssistantRequested: () -> Unit = {}
     var onAiDataClearRequested: () -> Unit = {}
@@ -177,11 +180,20 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     private val chineseSettings = ChineseSettingsView(context).apply {
         onOptionsChanged = { onChineseOptionsChanged(it) }
     }
+    internal fun bindChineseOptions(current: () -> ChineseInputOptions) {
+        chineseSettings.currentOptions = current
+    }
     private val stegoSettings = dev.zeroinput.ime.textstego.StegoSettingsView(context).apply {
         onChanged = { onStegoDefaultsChanged(it) }
     }
 
     fun showFuzzySettings() { navigateTo(SettingsCategory.INPUT); chineseSettings.showFuzzySettings() }
+
+    fun showAiSwitch() {
+        if (category != SettingsCategory.AI) positions[category] = scroll.scrollY
+        positions.remove(SettingsCategory.AI)
+        showCategory(SettingsCategory.AI)
+    }
 
     fun closeKeyboardPractice() {
         keyboardPractice.close()
@@ -204,10 +216,21 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     }
 
     /** Prevents a second AI mutation from racing the encrypted settings write. */
-    fun setAiControlsEnabled(enabled: Boolean) {
+    fun setAiControlsEnabled(enabled: Boolean, failed: Boolean = false) {
         aiControlsEnabled = enabled
         aiEnabledSwitch.isEnabled = enabled
         aiNetworkSwitch.isEnabled = enabled && aiEnabledSwitch.isChecked
+        aiSettingsButton.isEnabled = enabled
+        aiRetryButton.isVisible = !enabled && failed
+        renderAiStatus()
+    }
+
+    private fun renderAiStatus() {
+        aiStatus.text = when {
+            aiControlsEnabled -> loadedAiStatus
+            aiRetryButton.isVisible -> context.getString(R.string.ai_configuration_unavailable)
+            else -> context.getString(R.string.ai_configuration_loading)
+        }
     }
 
     private val languagePackContent = LinearLayout(context).apply {
@@ -235,6 +258,9 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     private val aiNetworkSwitch = settingSwitch(context.getString(R.string.ai_network)) { onAiNetworkChanged(it) }
     private val aiThinkingSwitch = settingSwitch(context.getString(dev.zeroinput.ime.ui.R.string.ai_show_thinking)) { onAiThinkingVisibleChanged(it) }
     private val aiStatus = valueText()
+    private var loadedAiStatus = ""
+    private lateinit var aiSettingsButton: MaterialButton
+    private lateinit var aiRetryButton: MaterialButton
     private val interfaceLanguage = com.google.android.material.button.MaterialButtonToggleGroup(context).apply {
         isSingleSelection = true
         isSelectionRequired = true
@@ -280,12 +306,13 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         engineStatus.text = state.engineStatus
         promotionThreshold.text = context.getString(R.string.user_dictionary_threshold_value, state.personalPromotionThreshold)
         promotionThreshold.contentDescription = promotionThreshold.text
-        aiStatus.text = when {
+        loadedAiStatus = when {
             !state.aiEnabled -> context.getString(R.string.ai_disabled)
             !state.aiNetworkAllowed -> context.getString(R.string.ai_network_disabled)
             !state.aiKeyConfigured -> context.getString(R.string.ai_key_missing)
             else -> listOf(state.aiProviderName, state.aiModel).filter(String::isNotBlank).joinToString(" · ")
         }
+        renderAiStatus()
         chineseSettings.render(state.chineseOptions, state.engineCapabilities)
         renderLanguagePacks(state.languagePacks)
         suppressSwitchCallbacks = true
@@ -321,7 +348,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     private fun buildContent() {
         buildHome()
         page(SettingsCategory.GENERAL)
-        command(context.getString(R.string.trust_about)) { showAboutDialog(context) }
+        command(context.getString(R.string.trust_about)) { onAboutRequested() }
         section(context.getString(R.string.section_input_method))
         content.addView(TextView(context).apply {
             setText(R.string.interface_language)
@@ -364,7 +391,12 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         content.addView(aiThinkingSwitch)
         content.addView(valueText().apply { setText(R.string.ai_privacy_notice) })
         statusRow(context.getString(R.string.ai_configuration), aiStatus)
-        command(context.getString(R.string.ai_settings)) { onAiSettingsRequested() }
+        aiRetryButton = command(context.getString(R.string.ai_library_retry)) {
+            if (!aiControlsEnabled && aiRetryButton.isVisible) onAiRetryRequested()
+        }.apply { visibility = GONE }
+        aiSettingsButton = command(context.getString(R.string.ai_settings)) {
+            if (aiControlsEnabled) onAiSettingsRequested()
+        }
         command(context.getString(R.string.local_model_settings)) { onLocalModelSettingsRequested() }
         command(context.getString(R.string.ai_assistant_open)) { onAiAssistantRequested() }
         command(context.getString(R.string.ai_page_access_title)) { onAiPageSettingsRequested() }
@@ -382,6 +414,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
 
         page(SettingsCategory.INPUT)
         section(context.getString(R.string.section_input))
+        command(context.getString(R.string.local_dictation_settings)) { onLocalModelSettingsRequested() }
         content.addView(hapticsSwitch)
         content.addView(soundEffectsSwitch)
         content.addView(associationSwitch)

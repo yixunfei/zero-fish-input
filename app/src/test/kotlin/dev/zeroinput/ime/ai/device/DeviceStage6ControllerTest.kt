@@ -200,7 +200,7 @@ class DeviceStage6ControllerTest {
     }
 
     @Test
-    fun rejectedExecutorReleasesTaskOwnershipAndApproval() {
+    fun rejectedExecutorReleasesOperationSlotForAFreshApprovalInTheSameTask() {
         var reject = true
         val platform = FakePlatform()
         val executor = Executor {
@@ -239,6 +239,56 @@ class DeviceStage6ControllerTest {
         assertEquals(DeviceStage6ResultStatus.REJECTED, results[1].status)
         assertEquals(0, platform.calls)
         controller.close()
+    }
+
+    @Test fun repeatedQueueRejectionsRetireOnlyTheEndedTaskAndNeverReviveItsApprovals() {
+        var reject = true
+        val platform = FakePlatform()
+        controller(Executor { if (reject) throw RejectedExecutionException() else it.run() }, platform).use { controller ->
+            val results = mutableListOf<DeviceStage6Result>()
+            fun submit(id: String, generation: Long, expected: DeviceStage6ResultStatus) {
+                results.clear()
+                controller.execute(policy, grant(generation = generation, taskId = id), request(generation, id),
+                    "same-call", approved = true, deliver = results::add)
+                assertEquals(expected, results.single().status)
+            }
+            repeat(100) { index ->
+                val id = "task-$index"
+                val generation = controller.currentGeneration
+                submit(id, generation, DeviceStage6ResultStatus.UNAVAILABLE)
+                controller.endTask("unrelated")
+                submit(id, generation, DeviceStage6ResultStatus.REJECTED)
+                controller.endTask(id)
+                controller.endTask(id)
+                assertEquals(generation + 1, controller.currentGeneration)
+                submit(id, generation, DeviceStage6ResultStatus.EXPIRED)
+            }
+            assertEquals(0, platform.calls)
+            reject = false
+            submit("final", controller.currentGeneration, DeviceStage6ResultStatus.SUCCESS)
+            controller.endTask("task-99")
+            submit("final", controller.currentGeneration, DeviceStage6ResultStatus.REJECTED)
+            assertEquals(1, platform.calls)
+        }
+    }
+
+    @Test fun policyDenialsConsumeTheApprovalBudgetOnlyUntilTheTaskEnds() {
+        val platform = FakePlatform()
+        controller(Executor { it.run() }, platform).use { controller ->
+            val results = mutableListOf<DeviceStage6ResultStatus>()
+            repeat(DeviceAgentLimits.MAX_ACTIONS) { index ->
+                controller.execute(policy, grant(), request(), "spent-$index", false) { results += it.status }
+            }
+            controller.execute(policy, grant(), request(), "fresh", true) { results += it.status }
+            assertEquals(DeviceAgentLimits.MAX_ACTIONS + 1, results.size)
+            assertTrue(results.all { it == DeviceStage6ResultStatus.REJECTED })
+            assertEquals(0, platform.calls)
+            controller.endTask("task-1")
+            val generation = controller.currentGeneration
+            controller.execute(policy, grant(generation = generation), request(generation), "fresh", true) { results += it.status }
+            assertEquals(DeviceStage6ResultStatus.SUCCESS, results.last())
+            assertEquals(1, platform.calls)
+        }
     }
 
     @Test
@@ -314,8 +364,8 @@ class DeviceStage6ControllerTest {
         foregroundPackage = { "com.example.target" },
     )
 
-    private fun grant(targetId: String = target.id, generation: Long = 1) = DeviceStage6Grant(
-        taskId = "task-1",
+    private fun grant(targetId: String = target.id, generation: Long = 1, taskId: String = "task-1") = DeviceStage6Grant(
+        taskId = taskId,
         generation = generation,
         taskTargetPackage = "com.example.target",
         capability = DeviceStage6Capability.CONTACTS,
@@ -324,8 +374,8 @@ class DeviceStage6ControllerTest {
         expiresAtElapsedMillis = 5_000,
     )
 
-    private fun request(generation: Long = 1) = DeviceStage6OperationRequest(
-        taskId = "task-1",
+    private fun request(generation: Long = 1, taskId: String = "task-1") = DeviceStage6OperationRequest(
+        taskId = taskId,
         generation = generation,
         taskTargetPackage = "com.example.target",
         capability = DeviceStage6Capability.CONTACTS,

@@ -10,6 +10,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ime.testing.AiImeFixtureConfiguration
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -25,12 +26,15 @@ class AiScreenCaptureWindowTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test fun aiDraftAndActionsRemainCapturableUntilIncognitoIsEnabled() {
-        val settings = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.settings
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val settings = graph.settings
+        val config = AiImeFixtureConfiguration(graph)
         val originalMethod = shell("settings get secure default_input_method").trim()
         val originalLearning = settings.learningEnabled
         val originalIncognito = settings.incognitoMode
         var fixture: InputFixtureActivity? = null
         try {
+            config.setEnabled(true)
             onMain { settings.learningEnabled = true; settings.incognitoMode = false }
             val method = "${instrumentation.targetContext.packageName}/dev.zeroinput.ime.ZeroInputService"
             shell("ime enable $method")
@@ -73,7 +77,9 @@ class AiScreenCaptureWindowTest {
         } finally {
             fixture?.let { onMain { it.finish() } }
             onMain { settings.learningEnabled = originalLearning; settings.incognitoMode = originalIncognito }
-            if (originalMethod.isNotBlank() && originalMethod != "null") shell("ime set $originalMethod")
+            try { config.close() } finally {
+                if (originalMethod.isNotBlank() && originalMethod != "null") shell("ime set $originalMethod")
+            }
         }
     }
 

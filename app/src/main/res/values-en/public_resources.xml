@@ -7,6 +7,8 @@
     <string name="public_resource_bundled">Bundled</string>
     <string name="public_resource_downloaded">Downloaded</string>
     <string name="public_resource_missing">Not installed</string>
+    <string name="public_resource_damaged">Files missing or damaged. Download again to repair.</string>
+    <string name="public_resource_repair_notice">Some files are missing or damaged. Download about %1$d MiB again to repair them? License: %2$s.</string>
     <string name="public_resource_disabled">Disabled</string>
     <string name="public_resource_item">%1$s · %2$s · Installed size %3$d MiB</string>
     <string name="public_resource_check">Check updates or download</string>

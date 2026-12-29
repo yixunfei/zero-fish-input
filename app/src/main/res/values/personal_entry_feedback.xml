@@ -1,0 +1,7 @@
+<resources>
+    <plurals name="personal_entry_too_long">
+        <item quantity="other">最多输入 %1$d 个字符，本次修改未生效。</item>
+    </plurals>
+    <string name="expression_catalog_failed">内置表情加载失败，请重新加载后再保存。</string>
+    <string name="expression_catalog_retry">重新加载表情</string>
+</resources>

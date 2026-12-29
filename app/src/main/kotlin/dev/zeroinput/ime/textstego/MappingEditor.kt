@@ -54,7 +54,7 @@ internal class MappingEditor(private val context: Context) {
         editor.setOnShowListener { editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val name = fields.first().text.toString().trim()
             val entry = try {
-                require(values.filterIndexed { i, _ -> i != index }.none { it.name == name })
+                require(MappingCatalog.nameAvailable(context, name, values, index))
                 NamedMapping(name, fields.drop(1).map { it.text.toString() })
             } catch (_: IllegalArgumentException) {
                 fields.first().error = context.getString(R.string.stego_mapping_invalid)

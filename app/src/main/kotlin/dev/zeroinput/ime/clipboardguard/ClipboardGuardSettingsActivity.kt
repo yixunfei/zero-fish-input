@@ -26,7 +26,7 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
     private var foreground = AtomicBoolean(false)
     private var focused = AtomicBoolean(false)
     private var automaticChecked = false
-    private var checking = false
+    private var checking: AtomicBoolean? = null
     private var approval: AlertDialog? = null
     private var displayedRevision = -1L
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { render() }
@@ -70,9 +70,13 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        focused.set(false)
-        focused = AtomicBoolean(hasFocus && foreground.get())
-        if (hasFocus) protectCurrentIfAutomatic()
+        if (!hasFocus || !foreground.get()) {
+            focused.set(false)
+            automaticChecked = false
+            return
+        }
+        if (!focused.get()) focused = AtomicBoolean(true)
+        protectCurrentIfAutomatic()
     }
 
     override fun onDestroy() {
@@ -144,21 +148,35 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
     }
 
     private fun inspectCurrent() {
-        if (checking || !foreground.get() || !window.decorView.hasWindowFocus()) return
-        checking = true
+        if (checking === focused || !focused.get() || !foreground.get() || !window.decorView.hasWindowFocus()) return
         val active = focused
+        checking = active
         val owner = WeakReference(this)
-        graph.clipboardGuard.inspectCurrent(active::get, { state ->
+        graph.clipboardGuard.inspectCurrent(active::get, { result ->
             owner.get()?.let { activity ->
-                activity.checking = false
-                if (active.get() && activity.window.decorView.hasWindowFocus()) {
-                    if (state.ticket != null) {
-                        activity.startActivity(Intent(activity, ClipboardClearActivity::class.java)
-                            .putExtra(ClipboardClearActivity.EXTRA_TICKET, state.ticket.id))
-                    } else Toast.makeText(activity, state.statusText(), Toast.LENGTH_LONG).show()
+                if (activity.checking !== active) return@let
+                activity.checking = null
+                if (active.get() && activity.window.decorView.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed) {
+                    activity.showInspection(result)
                 }
             }
         })
+    }
+
+    private fun showInspection(result: ClipboardInspection) {
+        val message = when (result) {
+            ClipboardInspection.Busy -> R.string.clipboard_guard_inspection_busy
+            ClipboardInspection.Expired -> R.string.clipboard_guard_expired
+            is ClipboardInspection.Completed -> {
+                result.state.ticket?.let { ticket ->
+                    startActivity(Intent(this, ClipboardClearActivity::class.java)
+                        .putExtra(ClipboardClearActivity.EXTRA_TICKET, ticket.id))
+                    return
+                }
+                result.state.statusText()
+            }
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun applyOptions(next: ClipboardGuardOptions, expected: Long) {
@@ -189,12 +207,11 @@ class ClipboardGuardSettingsActivity : AppCompatActivity() {
     }
 
     private fun protectCurrentIfAutomatic() {
-        if (!foreground.get() || !focused.get() || checking || automaticChecked || isFinishing) return
+        if (!foreground.get() || !focused.get() || checking === focused || automaticChecked || isFinishing) return
         val options = graph.clipboardGuardPreferences.options
         if (!options.listening || options.clearMode != ClipboardClearMode.AUTOMATIC ||
             graph.clipboardGuard.state.options != options) return
-        automaticChecked = true
         val active = focused
-        graph.clipboardGuard.inspectCurrent(active::get, {}, automatic = true)
+        automaticChecked = graph.clipboardGuard.inspectCurrent(active::get, {}, automatic = true)
     }
 }

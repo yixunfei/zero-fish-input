@@ -6,6 +6,9 @@ import dev.zeroinput.ime.R
 import java.text.DateFormat
 import java.util.Date
 
+internal fun deviceScreenshotsSupported(sdk: Int = android.os.Build.VERSION.SDK_INT): Boolean =
+    sdk >= android.os.Build.VERSION_CODES.R
+
 /** Resource-backed descriptions also used by the accessibility approval surface. */
 internal class DeviceAgentDescriptions(private val context: Context? = null) {
     private fun string(id: Int, fallback: String, vararg args: Any): String = context?.getString(id, *args) ?: fallback
@@ -47,11 +50,21 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
         R.string.ai_device_agent_task_review_detail,
         "Target: $target\n$task\nAt most 5 minutes / 24 decisions. Clicks and text still need approval.",
         target, task, policy.allowedCategories.joinToString { category(it) },
-        if (policy.allowScreenshots) string(R.string.ai_device_agent_yes, "Yes") else string(R.string.ai_device_agent_no, "No"),
+        if (policy.allowScreenshots && deviceScreenshotsSupported()) string(R.string.ai_device_agent_yes, "Yes")
+        else string(R.string.ai_device_agent_no, "No"),
         (attachments.map(AiAttachment::displayName) + selectedTargets).joinToString()
             .ifEmpty { string(R.string.ai_device_agent_no, "None") },
-        DeviceStage6Catalog.describe(policy.stage6Capabilities).ifEmpty { string(R.string.ai_device_agent_no, "None") },
+        stage6Summary(policy.stage6Capabilities),
     )
+
+    private fun stage6Summary(selected: Set<DeviceStage6Capability>): String =
+        DeviceStage6Catalog.availableCapabilities(selected).sortedBy { it.ordinal }.joinToString("\n") { capability ->
+            val name = stage6Capability(capability)
+            val actions = DeviceStage6Catalog.operations.getValue(capability).joinToString {
+                stage6Operation(capability, it)
+            }
+            string(R.string.ai_capability_row, "$name · $actions", name, actions)
+        }.ifEmpty { string(R.string.ai_device_agent_no, "None") }
 
     fun action(call: DeviceActionCall, snapshot: DeviceScreenSnapshot, selectedAttachmentName: String? = null): String {
         DeviceStage6ToolCatalog.find(call.toolName)?.let { entry ->

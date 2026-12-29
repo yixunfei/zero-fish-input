@@ -230,6 +230,45 @@ class ClipboardGuardSessionTest {
         assertEquals(0, fixture.port.clears)
     }
 
+    @Test
+    fun successfulReadAfterDenialRetiresTheErrorWithoutReissuingOldTickets() {
+        for (initial in listOf(null, 1L)) for (next in listOf(null, 1L, 2L)) {
+            val fixture = Fixture()
+            fixture.port.stamp = initial
+            fixture.policy.start(ClipboardGuardOptions(listening = true, clearMode = ClipboardClearMode.CONFIRM))
+            fixture.port.onRead = { throw ClipboardAccessException(ClipboardAccessIssue.DEVICE_LOCKED) }
+            fixture.policy.changed()
+            assertEquals(ClipboardAccessIssue.DEVICE_LOCKED, fixture.policy.state.accessIssue)
+
+            fixture.port.onRead = {}
+            fixture.port.stamp = next
+            fixture.policy.changed()
+            val changed = next != null && next != initial
+            val recovered = fixture.policy.state
+            assertNull(recovered.accessIssue)
+            assertEquals(if (changed) ClipboardGuardStatus.CHANGED else ClipboardGuardStatus.WAITING, recovered.status)
+            assertEquals(changed, recovered.ticket != null)
+            fixture.policy.changed()
+            assertEquals(recovered, fixture.policy.state)
+            assertEquals(0, fixture.port.clears)
+        }
+    }
+
+    @Test
+    fun recoveringTheSameItemDoesNotRestoreAnExpiredConfirmation() {
+        val fixture = prepared()
+        val ticket = checkNotNull(fixture.policy.state.ticket)
+        fixture.port.onRead = { throw ClipboardAccessException(ClipboardAccessIssue.READ_DENIED) }
+        fixture.policy.changed()
+        fixture.port.onRead = {}
+        fixture.policy.changed()
+        assertNull(fixture.policy.state.ticket)
+        assertNull(fixture.policy.state.accessIssue)
+        assertEquals(ClipboardGuardStatus.WAITING, fixture.policy.state.status)
+        assertEquals(ClipboardClearResult.EXPIRED, fixture.policy.clear(ticket.id))
+        assertEquals(0, fixture.port.clears)
+    }
+
     private fun prepared() = Fixture().apply {
         policy.start(ClipboardGuardOptions(listening = true, clearMode = ClipboardClearMode.CONFIRM))
         port.stamp = 1

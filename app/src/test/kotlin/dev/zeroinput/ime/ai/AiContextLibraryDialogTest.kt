@@ -15,6 +15,7 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.AiContextLibraryRepository
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,9 +57,142 @@ class AiContextLibraryDialogTest {
             assertEquals(repo.read().personas.single().id, repo.read().memories.single().personaId)
             assertTrue(applied.isEmpty())
             descendants(main.findViewById(android.R.id.content)!!).filterIsInstance<CheckBox>().single().performClick()
+            find(main, "Public role").performClick()
             main.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             assertEquals("Public fact", applied.single().memories.single().text)
         } finally { review.close(); host.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
+    }
+
+    @Test fun changingRolesDoesNotCarryPrivateMemoriesToTheOtherRole() {
+        val role = AiPersona("role", "Role", "", "Concise")
+        val fact = AiMemory("fact", role.id, "Public fact")
+        val repo = repository()
+        repo.write(0, AiContextLibrary(personas = listOf(role), memories = listOf(fact))) { true }
+        val selected = AiContextState(workspace = AiWorkspaceContext(role, listOf(fact)))
+        withReview(repo, selected) { main, applied ->
+            find(main, main.context.getString(R.string.ai_library_default)).performClick()
+            main.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertNull(applied.single().persona)
+            assertTrue(applied.single().memories.isEmpty())
+        }
+    }
+
+    @Test fun previewAndApplyIncludeTheRealOverflowAndRecoverAtTheLimit() {
+        val memories = List(10) { AiMemory("m$it", null, "x".repeat(2048)) }
+        val repo = repository()
+        repo.write(0, AiContextLibrary(memories = memories)) { true }
+        withReview(repo) { main, _ ->
+            val checks = descendants(main.findViewById(android.R.id.content)!!).filterIsInstance<CheckBox>()
+            val preview = find(main, main.context.getString(R.string.ai_library_preview))
+            val apply = main.getButton(AlertDialog.BUTTON_POSITIVE)
+            checks.take(8).forEach { it.performClick() }
+            assertTrue(preview.isEnabled && apply.isEnabled)
+            for (index in 8..9) {
+                checks[index].performClick()
+                val count = (index + 1) * 2048
+                find(main, main.context.getString(R.string.ai_library_budget, count, AiReference.MAX_CONTEXT_CHARS))
+                val excess = count - AiReference.MAX_CONTEXT_CHARS
+                find(main, main.context.resources.getQuantityString(R.plurals.ai_library_over_budget, excess, excess))
+                assertFalse(preview.isEnabled)
+                assertFalse(apply.isEnabled)
+            }
+            checks.takeLast(2).forEach { it.performClick() }
+            assertTrue(preview.isEnabled && apply.isEnabled)
+        }
+    }
+
+    @Test fun rejectedAndPendingSavesKeepTheDraftUntilConfirmedAndNeverSubmitTwice() {
+        val repo = repository()
+        var reject = false
+        val pending = ArrayDeque<Runnable>()
+        val worker = Executor {
+            if (reject) throw RejectedExecutionException()
+            if (repo.read().revision == 0L) it.run() else pending.addLast(it)
+        }
+        withReview(repo, worker = worker) { main, _ ->
+            find(main, main.context.getString(R.string.ai_library_new_role)).performClick()
+            val editor = ShadowDialog.getLatestDialog() as AlertDialog
+            val inputs = descendants(editor.findViewById(android.R.id.content)!!).filterIsInstance<EditText>()
+            inputs[0].setText("Role")
+            inputs[2].setText("Concise")
+            val save = editor.getButton(AlertDialog.BUTTON_POSITIVE)
+            reject = true
+            save.performClick()
+            assertTrue(editor.isShowing && save.isEnabled && inputs.all { it.isEnabled })
+            assertTrue(inputs[2].text.toString() == "Concise")
+            find(editor, main.context.getString(R.string.ai_library_not_saved))
+            reject = false
+            save.performClick()
+            assertFalse(editor.isShowing)
+            find(main, "Role").performClick()
+            find(main, main.context.getString(R.string.ai_library_new_memory)).performClick()
+            val memory = ShadowDialog.getLatestDialog() as AlertDialog
+            val views = descendants(memory.findViewById(android.R.id.content)!!)
+            val text = views.filterIsInstance<EditText>().single()
+            val shared = views.filterIsInstance<CheckBox>().single()
+            text.setText("Public fact")
+            val commit = memory.getButton(AlertDialog.BUTTON_POSITIVE)
+            commit.performClick()
+            assertTrue(memory.isShowing)
+            assertFalse(text.isEnabled || shared.isEnabled || commit.isEnabled)
+            assertEquals(main.context.getString(R.string.management_editor_saving), commit.text.toString())
+            memory.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(memory.isShowing)
+            commit.performClick()
+            pending.removeFirst().run()
+            assertTrue(pending.isEmpty())
+            assertFalse(memory.isShowing)
+            assertEquals(1, repo.read().memories.size)
+        }
+    }
+
+    @Test fun conflictingRoleChangesRequireReloadAndKeepTheDraftReadOnlyUntilClosed() {
+        val repo = repository()
+        withReview(repo) { main, _ ->
+            find(main, main.context.getString(R.string.ai_library_new_role)).performClick()
+            val editor = ShadowDialog.getLatestDialog() as AlertDialog
+            val inputs = descendants(editor.findViewById(android.R.id.content)!!).filterIsInstance<EditText>()
+            inputs[0].setText("Role")
+            inputs[2].setText("Draft")
+            val other = AiPersona("other", "Other", "", "Public")
+            repo.write(0, AiContextLibrary(personas = listOf(other))) { true }
+            val save = editor.getButton(AlertDialog.BUTTON_POSITIVE)
+            save.performClick()
+            assertTrue(editor.isShowing && !save.isEnabled && inputs.none { it.isEnabled })
+            assertTrue(inputs[2].text.toString() == "Draft")
+            find(editor, main.context.getString(R.string.ai_library_save_conflict))
+            save.performClick()
+            editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(inputs.all { it.text.isEmpty() })
+            find(main, main.context.getString(R.string.ai_library_retry)).performClick()
+            find(main, "Other")
+            assertEquals(1L, repo.read().revision)
+        }
+    }
+
+    private fun withReview(
+        repo: AiContextLibraryRepository,
+        initial: AiContextState = AiContextState(),
+        worker: Executor = Executor { it.run() },
+        block: (AlertDialog, List<AiWorkspaceContext>) -> Unit,
+    ) {
+        val host = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val activity = host.get()
+        activity.setTheme(R.style.Theme_ZeroInput)
+        host.setup()
+        val applied = mutableListOf<AiWorkspaceContext>()
+        val review = AiContextLibraryDialog(activity, repo, worker, AiDataGeneration(),
+            { it(); true }, initial, { true }, {}, { applied += it; true })
+        try {
+            review.show()
+            block(ShadowDialog.getLatestDialog() as AlertDialog, applied)
+        } finally {
+            review.close()
+            host.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
     }
 
     private fun find(dialog: AlertDialog, text: String): View = descendants(dialog.findViewById(android.R.id.content)!!)

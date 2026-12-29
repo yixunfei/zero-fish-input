@@ -144,6 +144,27 @@ class MessageEnvelopeTest {
         assertThrows(IOException::class.java) { MessageKeyFile.factor(object : InputStream() { override fun read(): Int = throw IOException("fixture") }) }
     }
 
+    @Test fun `Xianyu uses the exact SHA-256 of the same bounded cancellable stream`() {
+        for (size in listOf(32, 8193, MessageLimits.KEY_FILE_BYTES)) {
+            val bytes = ByteArray(size) { it.toByte() }
+            val digest = MessageKeyFile.sha256(bytes.inputStream(), size.toLong())
+            assertArrayEquals(java.security.MessageDigest.getInstance("SHA-256").digest(bytes), digest)
+            assertFalse(digest.contentEquals(MessageKeyFile.factor(bytes.inputStream())))
+        }
+        for (size in listOf(0, 31, MessageLimits.KEY_FILE_BYTES + 1)) {
+            assertThrows(MessageFailure::class.java) { MessageKeyFile.sha256(ByteArray(size).inputStream()) }
+        }
+        val bytes = ByteArray(8193)
+        assertThrows(MessageFailure::class.java) { MessageKeyFile.sha256(bytes.inputStream(), 8192) }
+        var reads = 0
+        assertThrows(MessageFailure::class.java) { MessageKeyFile.sha256(bytes.inputStream()) { ++reads < 2 } }
+        val truncated = object : InputStream() {
+            override fun read(): Int = -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+        }
+        assertThrows(MessageFailure::class.java) { MessageKeyFile.sha256(truncated) }
+    }
+
     @Test fun `maximum six layer message matches revision two size and fresh randomness`() {
         val crypto = MessageEnvelope()
         credential().use { key ->

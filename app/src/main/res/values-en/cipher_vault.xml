@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_vault_save_start">Verify your identity and confirm before the decrypted text expires. Saving will also turn on the secure clipboard if needed.</string>
+    <string name="cipher_vault_save_confirm">Save the decrypted text to the secure clipboard on this device?</string>
+    <string name="cipher_vault_save_expired">The decrypted text expired. Decrypt it again to save it.</string>
+    <string name="cipher_vault_read_confirm">Read the selected entry for encrypted input? The text will stay in the keyboard until you choose what to do.</string>
+    <string name="cipher_vault_file_choice">Tap OK to read just the key file. You can also choose a secure clipboard entry and confirm both after verifying your identity.</string>
+    <string name="cipher_vault_with_file">Also paste from secure clipboard</string>
+    <string name="cipher_vault_file_confirm">Read both the key file and the selected secure clipboard entry for this operation?</string>
+    <string name="cipher_vault_return">Return to the original field and open encrypted input within 30 seconds to continue.</string>
+</resources>

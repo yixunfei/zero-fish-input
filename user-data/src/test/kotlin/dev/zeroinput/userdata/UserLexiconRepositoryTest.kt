@@ -11,10 +11,56 @@ import org.junit.Test
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CancellationException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28], manifest = org.robolectric.annotation.Config.NONE)
 class UserLexiconRepositoryTest {
+    @Test fun clearingBlocksReentrantManagementAndSuggestionReadsUntilANewGenerationIsPublished() {
+        val repo = UserLexiconRepository(MemoryStore(), TrackingExportCipher())
+        repo.addPhrase("test", "sample", InputLanguage.ENGLISH)
+        repo.warmUp { true }
+        val lookup = repo.frequencyLookupSnapshot()
+        val old = repo.generation()
+        var pending = -1L
+        val clear = FutureTask { repo.clear() }
+        try {
+            repo.warmUp {
+                thread { clear.run() }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (repo.generation() == old && System.nanoTime() < deadline) Thread.yield()
+                pending = repo.generation()
+                assertTrue(pending != old)
+                assertThrows(IllegalStateException::class.java) { repo.list() }
+                assertThrows(IllegalStateException::class.java) { repo.search("tes") }
+                assertThrows(IllegalStateException::class.java) { repo.suggestions("tes", 8) }
+                assertThrows(IllegalStateException::class.java) { repo.frequencyLookupSnapshot() }
+                false
+            }
+        } finally {
+            clear.get(5, TimeUnit.SECONDS)
+        }
+        assertTrue(pending != repo.generation())
+        assertTrue(lookup.frequenciesFor(listOf("sample"), InputLanguage.ENGLISH).isEmpty())
+        assertThrows(IllegalStateException::class.java) {
+            repo.addPhrase("late", "entry", InputLanguage.ENGLISH, expected = pending)
+        }
+        assertTrue(repo.list().isEmpty())
+    }
+
+    @Test fun clearDuringReadingMatchRetiresTheEntireSearchPage() {
+        lateinit var repo: UserLexiconRepository
+        repo = UserLexiconRepository(MemoryStore(), TrackingExportCipher()) { _, _ ->
+            repo.clear()
+            true
+        }
+        repo.addPhrase("word", "示例", InputLanguage.CHINESE)
+        assertThrows(IllegalStateException::class.java) { repo.search("shi") }
+        assertTrue(repo.search("").isEmpty())
+    }
+
     @Test fun cancelledOrInterruptedDecryptionDoesNotReportAnInvalidFile() {
         for (cause in listOf(CancellationException(), InterruptedException())) {
             val cipher = object : EncryptedExportCipher by TrackingExportCipher() {
@@ -386,6 +432,25 @@ class UserLexiconRepositoryTest {
         assertEquals(phrase.id, repository.searchPage("hello world").items.single().id)
         val apostrophe = repository.addPhrase("cant", "Can't wait", InputLanguage.ENGLISH)
         assertEquals(apostrophe.id, repository.searchPage("can't").items.single().id)
+    }
+
+    @Test fun managementSearchFindsShortcutPrefixesWhoseLowercaseChangesAtTheWordBoundary() {
+        val repository = UserLexiconRepository(MemoryStore())
+        val phrase = repository.addPhrase("ΟΣΑ", "fixture", InputLanguage.ENGLISH)
+        for (prefix in listOf("ΟΣΑ", "ΟΣ", "οσ", "ος", "οΣ")) {
+            assertEquals(phrase.id, repository.searchPage(prefix, InputLanguage.ENGLISH).items.single().id)
+        }
+        assertTrue(repository.searchPage("ΟΣ", InputLanguage.CHINESE).items.isEmpty())
+        assertTrue(repository.searchPage("ΟΣΒ").items.isEmpty())
+    }
+
+    @Test fun managementSearchNormalizesBothSidesOfExpandingCaseMappings() {
+        val repository = UserLexiconRepository(MemoryStore())
+        val phrase = repository.addPhrase("city", "İstanbul", InputLanguage.ENGLISH)
+        for (query in listOf("İstanbul", "İst", "i\u0307stan", "I\u0307STANBUL", "istanbul", "CITY")) {
+            assertEquals(phrase.id, repository.searchPage(query).items.single().id)
+        }
+        assertTrue(repository.searchPage("i\u0307z").items.isEmpty())
     }
 
     @Test fun `invalid edit duplicate or removed target never changes stored values`() {

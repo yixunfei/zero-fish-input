@@ -15,7 +15,7 @@
     <string name="dictionary_reading">Pinyin (separate syllables with spaces)</string>
     <string name="dictionary_weight">Weight (0–2147483647)</string>
     <string name="dictionary_undo_entry">Undo local change to this entry</string>
-    <string name="dictionary_invalid_entry">Enter a valid word, pinyin and nonnegative integer weight</string>
+    <string name="dictionary_name_required">Enter a dictionary name.</string>
     <string name="dictionary_delete_entry_confirm">Delete this entry? You can undo it under Local changes only.</string>
     <string name="dictionary_required">Base characters · Always enabled</string>
     <string name="dictionary_deleted">Deleted · Offline restore available</string>
@@ -26,6 +26,8 @@
     <string name="dictionary_rename">Rename</string>
     <string name="dictionary_redownload">Download again</string>
     <string name="dictionary_offline_restore">Restore bundled dictionary offline</string>
+    <string name="dictionary_offline_restore_confirm">Restore and enable the bundled dictionary? This removes any downloaded replacement and keeps your local changes.</string>
+    <string name="dictionary_comment_entry">Entries starting with # cannot be saved. Installation stopped and your existing dictionaries are unchanged.</string>
     <string name="dictionary_restore_original">Restore original and clear changes</string>
     <string name="dictionary_restore_original_confirm">This clears the local name, entry and weight changes for this dictionary. A bundled dictionary will be re-enabled. This cannot be undone.</string>
     <string name="dictionary_remove_notice">Delete and disable this dictionary? Local changes are kept for reinstallation. Bundled originals remain in the app and can be restored offline. Reclaimable deployment copies are cleaned after switching dictionaries.</string>

@@ -25,6 +25,11 @@ internal enum class AiToolRunFailure { UNAVAILABLE, INVALID_CALL, LIMIT, MODEL, 
 internal class AiToolRunEvent(val state: AiToolRunState, val message: String = "",
     val approval: String? = null, val call: AiToolCall? = null, val tool: AiToolDefinition? = null,
     val result: AiToolResult? = null, val failure: AiToolRunFailure? = null, val networkFailure: AiNetworkFailure? = null) {
+    val interruption: AiTaskInterruption? get() = when (failure) {
+        AiToolRunFailure.UNCERTAIN -> AiTaskInterruption.UNCERTAIN
+        AiToolRunFailure.REMOTE_UNCERTAIN -> AiTaskInterruption.REMOTE_UNCERTAIN
+        else -> AiTaskInterruption.STOPPED.takeIf { state == AiToolRunState.STOPPED }
+    }
     override fun toString() = "AiToolRunEvent(state=$state)"
 }
 
@@ -41,11 +46,11 @@ internal class AiToolRun(
     private val generation = AtomicLong()
     private var active: Task? = null
     private var closed = false
-    private var terminalPending = false
-    val running get() = synchronized(lock) { active != null || terminalPending }
+    private var pendingTerminal: AiToolRunEvent? = null
+    val running get() = synchronized(lock) { active != null || pendingTerminal != null }
 
     fun start(request: AiToolRequest, executors: Map<String, AiToolExecutor>): Boolean = synchronized(lock) {
-        if (closed || active != null || terminalPending || !allowed() || request.turns.isNotEmpty() ||
+        if (closed || active != null || pendingTerminal != null || !allowed() || request.turns.isNotEmpty() ||
             request.tools.any { it.name !in executors }) return false
         val schemas = runCatching { request.tools.associate { it.name to AiToolJson.schema(it.schema) } }.getOrNull() ?: return false
         val task = Task(generation.incrementAndGet(), request, executors.toMap(), schemas)
@@ -66,7 +71,7 @@ internal class AiToolRun(
         if (!task.current()) { task.fail(AiToolRunFailure.UNAVAILABLE); return false }
         task.approve(token, accepted)
     }
-    fun interruption(): AiTaskInterruption? = synchronized(lock) { active?.interruption() }
+    fun interruption(): AiTaskInterruption? = synchronized(lock) { active?.interruption() ?: pendingTerminal?.interruption }
 
     fun stop(report: Boolean = true): AiTaskInterruption? = stopTask(report, closing = false)
     override fun close() { stopTask(report = false, closing = true) }
@@ -77,17 +82,35 @@ internal class AiToolRun(
             if (closing) closed = true
             val task = active ?: run {
                 // Ordinary stop must not revoke a completed turn awaiting its owner callback.
-                if (!report) {
-                    terminalPending = false
-                    generation.incrementAndGet()
-                }
-                return null
+                if (report) return null
+                val interruption = pendingTerminal?.interruption
+                pendingTerminal = null
+                generation.incrementAndGet()
+                return interruption
             }
             outcome = task.interruption()
             task.detach(outcome.event(), report)
         }
         runCatching { detached?.cancel() }
         return outcome
+    }
+
+    // Queue only a generation. Revoking delivery can release the private answer immediately.
+    private fun postTerminal(event: AiToolRunEvent, token: Long) {
+        pendingTerminal = event
+        val accepted = post {
+            synchronized(lock) {
+                if (generation.get() == token && !closed) {
+                    val terminal = pendingTerminal
+                    pendingTerminal = null
+                    if (terminal != null) changed(terminal)
+                }
+            }
+        }
+        if (!accepted && generation.get() == token && pendingTerminal != null) {
+            pendingTerminal = null
+            terminalRejected()
+        }
     }
 
     private inner class Task(val token: Long, private var request: AiToolRequest?,
@@ -240,21 +263,7 @@ internal class AiToolRun(
             pending = null; pendingTool = null; continuation = emptyList(); approval = null; used.clear()
             // Invalidate executors via active/serial before cancellation can deliver a callback.
             val endedGeneration = generation.incrementAndGet()
-            if (report) {
-                terminalPending = true
-                val accepted = post {
-                    synchronized(lock) {
-                        if (terminalPending && generation.get() == endedGeneration && !closed) {
-                            terminalPending = false
-                            changed(event)
-                        }
-                    }
-                }
-                if (!accepted && generation.get() == endedGeneration && terminalPending) {
-                    terminalPending = false
-                    terminalRejected()
-                }
-            }
+            if (report) postTerminal(event, endedGeneration)
             return oldHandle
         }
     }

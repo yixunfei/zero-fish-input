@@ -60,12 +60,22 @@ class SplitSpans : public PhraseSyllabifier {
 };
 
 bool AddSyllable(SyllableGraph* graph, Prism& prism, const string& spelling,
-                 size_t start, size_t end, SpellingType type) {
+                 size_t start, size_t end, SpellingType type, Dictionary* initials = nullptr) {
   SyllableId key;
   if (!prism.GetValue(spelling, &key)) return false;
   auto& edges = graph->edges[start][end];
+  size_t visited = 0;
   for (auto mapping = prism.QuerySpelling(key); !mapping.exhausted(); mapping.Next()) {
+    if (initials && ++visited > 128) return false;
     if (mapping.properties().type != type) continue;
+    // Abbreviations also derive from typo variants. Only admit a canonical initial.
+    if (initials) {
+      Code code;
+      code.push_back(mapping.syllable_id());
+      vector<string> decoded;
+      if (!initials->Decode(code, &decoded) || decoded.size() != 1 ||
+          decoded.front().empty() || decoded.front().front() != spelling.front()) continue;
+    }
     EdgeProperties properties(mapping.properties());
     properties.end_pos = end;
     auto& edge = edges.emplace(mapping.syllable_id(), properties).first->second;
@@ -129,6 +139,7 @@ class PinyinTranslator : public ScriptTranslator {
     if (id.rfind("zeroinput_pinyin_", 0) == 0) {
       config->GetBool("zeroinput/full_pinyin", &full_pinyin_);
       config->GetBool("zeroinput/prefer_exact_spelling", &prefer_exact_);
+      config->GetBool("zeroinput/protect_initials", &protect_initials_);
     }
   }
 
@@ -157,7 +168,9 @@ class PinyinTranslator : public ScriptTranslator {
         return ExactSpelling(*candidate, segment);
       });
       auto first = head.empty() ? nullptr : head.front();
-      mixed = MixedInitialPhrases(input, segment, first);
+      if (protect_initials_ && (!first || !ExactSpelling(*first, segment)))
+        mixed = InitialPhrases(input, segment);
+      if (mixed.empty()) mixed = MixedInitialPhrases(input, segment, first);
       if (mixed.empty()) alternate = Alternative(input, segment, first);
     }
     if (alternate) {
@@ -172,6 +185,39 @@ class PinyinTranslator : public ScriptTranslator {
   }
 
  private:
+  // Typo syllables outrank initials in librime. Recover whole dictionary
+  // phrases without changing the prism used for full spellings and corrections.
+  CandidateList InitialPhrases(const string& input, const Segment& segment) {
+    if (input.size() < 2 || input.size() > 4 || segment.start != 0 ||
+        segment.end != engine_->context()->input().size() ||
+        input.find_first_of("aeiouv'") != string::npos || !dict() || !dict()->loaded())
+      return {};
+    SyllableGraph graph;
+    graph.input_length = graph.interpreted_length = input.size();
+    string spelling;
+    for (size_t i = 0; i < input.size(); ++i) {
+      if (!AddSyllable(&graph, *dict()->prism(), input.substr(i, 1), i, i + 1,
+                       kAbbreviation, dict())) return {};
+      if (i) spelling.push_back('\'');
+      spelling.push_back(input[i]);
+    }
+    auto entries = dict()->Lookup(graph, 0);
+    if (!entries) return {};
+    auto whole = entries->find(input.size());
+    if (whole == entries->end()) return {};
+    CandidateList candidates;
+    auto& words = whole->second;
+    for (size_t i = 0; i < kRankingWindow && !words.exhausted(); ++i, words.Next()) {
+      auto entry = words.Peek();
+      if (!entry || entry->code.size() != input.size()) continue;
+      entry->comment = Spell(entry->code);
+      auto phrase = New<Phrase>(language(), "phrase", 0, segment.end, entry);
+      phrase->set_quality(std::exp(entry->weight) + initial_quality() - 1);
+      candidates.push_back(Project(*phrase, spelling, segment.end));
+    }
+    return candidates;
+  }
+
   CandidateList MixedInitialPhrases(const string& input, const Segment& segment,
                                     const an<Candidate>& first) {
     // Literal interjections (n/m) can prune the abbreviated edges for the
@@ -263,6 +309,7 @@ class PinyinTranslator : public ScriptTranslator {
 
   bool full_pinyin_ = false;
   bool prefer_exact_ = false;
+  bool protect_initials_ = false;
 };
 }  // namespace
 

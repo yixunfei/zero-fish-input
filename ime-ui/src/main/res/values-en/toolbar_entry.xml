@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_entry_disabled">AI is off. Tap to go to settings</string>
+</resources>

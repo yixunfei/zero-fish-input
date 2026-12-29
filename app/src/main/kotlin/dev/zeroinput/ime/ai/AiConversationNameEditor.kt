@@ -7,14 +7,13 @@ import dev.zeroinput.ai.api.AiConversationSummary
 internal class AiConversationNameEditor(
     private val draftText: () -> String?,
     private val replaceDraft: (String) -> Boolean,
-    private val stopRequest: () -> Unit,
     private val renameConversation: (AiConversationSummary, String) -> Unit,
     private val render: (Boolean) -> Unit,
     private val rejected: () -> Unit,
 ) {
     private var row: AiConversationSummary? = null
     private var question: String? = null
-    // Stopping output and rendering can synchronously reset the keyboard session.
+    // Finishing composition and rendering can synchronously reset the keyboard session.
     private var revision = 0L
     val active: Boolean get() = row != null
 
@@ -22,8 +21,6 @@ internal class AiConversationNameEditor(
         if (active && !finish(restore = true)) return
         val current = ++revision
         val previous = draftText() ?: return
-        if (revision != current) return
-        stopRequest()
         if (revision != current) return
         if (!replaceDraft(target.title) || revision != current) return
         question = previous

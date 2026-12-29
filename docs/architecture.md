@@ -1,6 +1,9 @@
 # Architecture
 
 An eligible input session owns the prepared private lexicon indexes. Revocation detaches their holder without waiting for the storage worker. Standalone management reads use operation-local indexes. The English seed prefix index is immutable and shared across editors and local drafts. A worker prepares it while literal typing is available immediately.
+The index stores the first three characters of each prefix path. Longer keys
+filter at most sixteen ordered entries. Crowded prefixes retain their full
+index. The original typed spelling and its Space behavior are unchanged.
 
 The personalization queue checks the session generation and frequency
 revision again after an in-memory lookup. It also rechecks a cached page's
@@ -74,6 +77,64 @@ language-pack -> engine-dictionary
 业务层不引用 librime 类型。升级、替换或移除 librime 时，变化限制在 `engine-rime` 模块和语言数据部署器内。
 
 ## Runtime boundaries
+
+### Drafts, publishing edits and task handoff (2026-12-29)
+
+An isolated draft can finish a composition with its confirmed prefix and
+the remaining code. Explicit Enter keeps its raw-code semantics. Dictation
+clears the ranking context before writing to the editor. Its transcript
+never enters ranking. Private drafts and dictation both propagate the
+editor's three outcomes through the app layer.
+
+Dictionary management reads the displayed name, deletion generation and
+per-dictionary revision under one repository lock. The revision is an
+in-memory token. A save, rename or undo retires it at the publication
+boundary. Restore checks it before replacing the bundled table, then
+claims the reset generation under the lock only if that token is current.
+The encrypted format is unchanged.
+
+The copy prompt and its dispatched save have separate lifetimes. Only a
+content-free receipt can report success after dismissal. Clipboard guard
+keeps a failed unregistration handle until it can release the old listener.
+A foreground check has its own result and cannot reuse an earlier status.
+
+Library editors freeze the submitted values until the worker settles.
+An uncertain write gets one read to compare the revision and content.
+Opening a context selector pauses the chat queue. Dismissing it without
+changing the selection leaves the questions available for manual recovery.
+Switching to a device draft waits for an idle save state and retires the
+page capture before replacing the draft. Connection observers see the
+published service port and refresh only visible screens.
+
+AppCompat stores a manually selected interface language on Android 12L
+and earlier. Its disabled, private metadata service opts the settings
+activities into locale storage. Android 13 and later use platform locales.
+
+### Input, settings and task state (2026-12-29)
+
+Shift redraws reuse the physical key layout. A held letter keeps the action
+captured at press time. A punctuation key whose meaning changes cancels its
+press. Starting a glide closes the expanded toolbar. Isolated candidate
+strips offer only a next-page action, and only while another page exists.
+
+Native dictionary filtering uses a candidate's syllable boundaries on the
+first page and subsequent pages. Learning still uses the compact spelling.
+The bounded suggestion cache counts shared immutable filters once and only
+announces a page that it retained. A failed conversion in the association
+step cannot replay the accepted editor commit.
+
+Language pack disable and removal discard the matching registry entry under
+the installer lock. The application owns the mutation worker. A failed
+rescan preserves unrelated registrations and leaves discovery retryable.
+Chinese settings read the latest options for each edit, including changes
+made in the practice keyboard.
+
+The chat queue checks the selected route before interruption. The keyboard
+tracks history previews separately from live output and insertion eligibility.
+The tool runtime holds the terminal event until delivery and queues only its
+generation. Revoking delivery drops the event and can return a generic
+interruption to the original task UI. Device timeline rows belong to one
+task at a time.
 
 ### Input and settings consistency
 
@@ -377,11 +438,10 @@ measurement remains bounded by the parent's supplied height. Very short wide
 windows reserve editor space and compress rows only when their preferred height
 cannot fit. Docked and one-hand surfaces consume the window's supplied bottom
 edge directly; only floating and expanded full-window panels reserve system-bar safety
-insets. The idle toolbar measures the visible shortcuts through More against
-the width left after insets and fixed controls. When they do not fit, More
-and AI move to the front of the scrollable row. The other shortcuts keep
-their relative order. Widening the keyboard restores the standard order.
-The expanded tools row keeps its selection and AI shortcuts first.
+insets. With the default shortcuts, a narrow toolbar prioritizes More, enabled
+AI and direct encryption. A custom order takes precedence over that automatic
+reordering. The row scrolls horizontally. More exposes hidden actions when
+eligible. Closing the keyboard remains a separate fixed action.
 Candidate viewports retain browsing width by moving secondary actions
 to the left tools entry, with a direct expand/collapse control on the right.
 Expanded candidates pack consecutive words by measured text width and share the
@@ -721,11 +781,11 @@ switch. Sensitive/password/PIN/unknown, incognito and privacy-tightened sessions
 NO_SUGGESTIONS in ordinary text allows an independent AI draft without granting
 AI personal-data access; combined identifier, no-learning or user privacy restrictions still block AI.
 ADR 0038's separate Chinese conversion permission does not expand AI access.
-The idle candidate header and the leading toolbar expose an AI icon without scrolling.
-During composition the existing candidate capacity is preserved; Tools exposes AI.
-In restricted editors it remains a dimmed explanation action, never a workbench
-entry. A tap refreshes session privacy before opening; it does not enable AI or
-networking, read editor content or submit a request.
+An enabled AI shortcut uses the configured toolbar position. With AI disabled
+the shortcut moves to the end and dims without rewriting the preference.
+An eligible tap offers a confirmation to open AI settings. Editor restrictions
+take precedence over both the saved layout and this setup route. A shortcut
+cannot enable AI or networking, read editor content or submit a request.
 Streaming results remain in the panel; only a separate user tap can commit a result to the
 current `InputConnection`. AI text is composed in a separate memory-only draft session, so the
 question never becomes external editor composition. Request generations, session tokens and an
@@ -964,6 +1024,12 @@ is introduced. See [ADR 0006](adr/0006-private-text-import.md).
 Automatic clipboard capture and replacement were withdrawn under [ADR 0047](adr/0047-opt-in-clipboard-capture.md). The production app has no clipboard-content observer, bait writer or capture batch. A user who needs text from a copy-only source opens the unlocked foreground import page and taps once to read the bounded current plain-text item under [ADR 0046](adr/0046-foreground-vault-import.md). Multi-part content is assembled from separately saved encrypted entries with per-item authentication. This path can operate on the current item only and cannot erase manufacturer, keyboard or cloud clipboard history.
 
 ## Security storage primitives
+
+`DeletionGeneration` publishes the clear request and read barrier together for
+the private clipboard, personal expressions and user lexicon. Completion advances
+the generation again under the store lock. Reads remain blocked until all clears
+finish and the last deletion succeeds. The clipboard loader checks the generation
+on both cached and asynchronous display. Vault observers run outside the lock.
 
 `security/AesGcmEnvelope` owns the internal format 1 framing and standard JCE
 AES-GCM operations; `AesGcmKeyStore` owns Android key access. Reads require an
@@ -1350,12 +1416,25 @@ EXIF parsing or blur occurs in the UI. Background opacity blends onto the opaque
 palette surface, leaving text opacity and the IME touch region unchanged.
 `app/settings/AppearancePreferences` persists nonsensitive choices and an image UUID,
 preserving existing palette/height keys with defaults for the additional fields.
+`ToolbarLayout` stores ordered action names, hidden actions and a spacing
+choice. Normalization drops duplicate entries, restores missing actions and
+keeps More available. The compact, standard and relaxed options allocate
+48, 52 and 56 dp per shortcut. Resetting the toolbar preserves other appearance
+values. The theme preview and keyboard use the same layout model.
+
+Setup prompts only navigate after confirmation. The IME routes an unavailable
+handwriting resource to its entry in the dictionary manager. In the lightweight
+bundle a long press on Space can also open the local model settings prompt
+when dictation is off or the model is unavailable. These actions do not
+download resources, grant microphone access or begin recording.
+
 `KeyboardBackgroundStore` owns a bounded serial worker, the system-granted image
 import, and a dedicated AES-GCM file/key under noBackupFilesDir. It normalizes and
 re-encodes bounded PNG/JPEG/WebP rasters, strips metadata and atomically writes an
 independent revision before publishing its identifier. No URI permission is retained.
 Superseding an image change releases the previous page's busy state once on
-the main thread. Closing the owning page withdraws that callback. A superseded
+the main thread. Closing the owning page or starting another change on the
+same page withdraws that callback. A superseded
 import cannot publish an image, and queued removal still runs on the serial worker.
 Appearance controls submit field edits. On commit the settings repository
 applies each edit to the latest saved appearance. This keeps a delayed slider
@@ -1546,6 +1625,9 @@ unused files, and active leases still protect their files. A damaged registry
 disables packs until an explicit enable or verified reinstall. Recovery skips
 collection until a later operation reads a valid registry. Interrupted language-pack
 replacements recover the previous version under the installer lock.
+The resource list validates the files behind each registered download on a
+worker. A missing or damaged download takes precedence over a bundled copy
+until removal or verified repair. Handwriting checks only its own resource.
 Full bundles Mini only; LTS and handwriting are download-only in both APK
 bundles. Reviewed Emoji artwork remains bundled in mobile APKs alongside the
 catalog and text insertion path. Native libraries stay
@@ -1635,6 +1717,11 @@ a second edit. The controller checks the edit revision after dispatch.
 Refreshing candidates leaves that revision intact. A new edit or session
 advances it and keeps the earlier cleanup from resetting the new input.
 
+Dictation ticks use the elapsed clock at microphone startup. The toolbar
+announces the final five seconds once and leaves Space in place. The input
+settings shortcut opens the existing model page without starting a download
+or requesting a permission.
+
 The shared executor distinguishes chat, dictation and carrier reservations.
 Only a new chat request may queue behind a cancelled chat. The standalone
 public carrier harness exercises the reservation and operation gate without
@@ -1664,9 +1751,22 @@ The search offset budget includes public rows and retained local edits.
 Language pack text files give tab columns priority, then parse assignments
 before whitespace pairs. Closing the registry retires publication under a short
 lock independent of the scan. A late scan cannot repopulate the registry.
-Recursive public catalogs omit ambiguous short names. The installed registry
+Recursive public catalogs count short names before filtering by size and omit
+ambiguous entries. The normalized text-first dictionary format reserves a
+leading `#` for comments. An unrepresentable entry rejects the entire update.
+The installed registry
 is the commit point. A failed source receipt produces a warning and a reload
 of the installed list without retrying the download or changing identifiers.
+
+`ImportDocument` owns one temporary picker read for language packs, user
+phrases or personal expressions. The page worker waits up to 120 seconds for
+opening, copying and closing the source. Cancellation interrupts the wait and
+dispatches descriptor cancellation or stream closure to a separate bounded
+pool. The reader pool has two threads. A language pack uses a unique temporary
+archive and takes the installation lock only after the source is closed.
+The installer checks both thread interruption and the original request during
+ZIP directory checks, chunked extraction, dictionary reads and any cold scan
+of installed payloads. It checks once more before replacing the directory.
 
 Public sources can contain rows outside the private edit format. The entry
 browser skips those rows before counting matches. A page offset belongs to
@@ -1775,12 +1875,24 @@ deletion expires when the list closes or the reviewed row changes. Appends use
 the title in the last committed snapshot, including a rename whose UI callback
 is still queued. History loading has its own request counter.
 
-New chat, history selection and confirmed deletion share one pending action
-while a completed answer is being saved. Both hosts defer queue or draft
-cleanup until the save succeeds. Deletion still uses the reviewed revision.
-A storage failure leaves the answer visible and offers explicit discard. Privacy
-revocation still cancels pending work immediately. The standalone assistant
-disables rename while sending or holding queued prompts.
+While a completed answer is being saved, the first new chat, history selection
+or confirmed deletion occupies one pending slot. Both panels disable further
+row actions until the save succeeds and close the list only for an accepted
+selection. A failed save cancels the pending action, leaves the answer visible
+and offers explicit discard. Both hosts block rename during generation and
+until the answer is saved. The assistant also blocks it for queued prompts.
+Title edits refresh the list and preserve the current answer and insertion state.
+Pending renames are tracked per conversation. A second rename of the same
+row reports a conflict. A pending transition blocks submission in the
+controller and both hosts. Selecting a chat binds its ID before reading.
+The draft remains editable during that read. Only successful loading or an
+explicit new chat enables sending after a failed selection. Editing the next
+turn's context can discard queued prompts without cancelling a finished save.
+
+Only deletion of the selected or loading chat runs the host cleanup callback
+and stops that turn. An unrelated deletion checks the reviewed row revision
+and has its own generation so the next queued prompt can proceed independently.
+Resetting the workspace or revoking access invalidates pending history edits.
 The encrypted format is unchanged. The standalone transcript shows completed
 turns separately from the question currently being answered. Rejected context
 edits restore their checkbox. Local inference has no reasoning selector.
@@ -1913,6 +2025,12 @@ also enforces bounded model rounds, action count, tool results and five-minute
 wall time. Unknown tools, unknown/duplicate arguments, stale snapshots and
 sensitive editable nodes fail closed before an Android action is attempted.
 
+The task listener receives its own final outcome even if a second task starts
+before main-thread delivery. The IME checks the request handle and draft session
+before updating the panel. Timeline observers replay bounded status history
+at registration and receive only subsequent events from the current owner.
+Completed tasks replay a generic status without the answer.
+
 Idle accessibility events update only the bounded window-to-package metadata
 needed for a later task. Event handling queries the focused window when a task
 owns a lease. Task start resolves the live window independently and publishes a
@@ -2006,7 +2124,7 @@ explicit page navigation and horizontal swipe cancellation. In the four-row
 layout, short pages spread symbols across the first two rows in reading order
 so both rows accept touch. Shift in the Chinese full keyboard renders and
 commits half-width punctuation through the literal command; unshifted punctuation
-retains the engine route. The first toolbar control reuses explicit private
+retains the engine route. The selection shortcut reuses explicit private
 selection import, including its existing session, sensitivity and authentication
 checks. Android/host text-menu ordering is outside the IME's control.
 
@@ -2135,6 +2253,42 @@ leave the caret with the host until a usable selection update arrives.
 If placement fails, only the original edit can lose its cursor prediction.
 A selection or edit reported synchronously during placement remains available
 for the next Backspace or reconversion. The accepted pair is never replayed.
+
+## Direct text encryption (2026-12-28)
+
+The toolbar and private draft both open `ime-ui/CipherPanelView`. The private
+route finishes pending composition and checks the UTF-8 budget before leaving
+the source draft. A successful transfer borrows a character array during
+the synchronous panel transition. It bypasses the private save and submit
+commands, so the vault preference cannot create a copy.
+
+`app/textstego/KeyboardMessageWorkspace` routes keyboard events to exactly one
+of `CipherWorkspace` and `StegoWorkspace`. They share the protected window,
+editor eligibility checks, bounded selection reader, operation gate semantics
+and single crypto worker. Each owns its drafts and callbacks. Ciphertext
+selection is an explicit decrypt action. The credential field consumes literal
+keys independently of conversion. `CipherCryptoTask` receives transient
+buffers and configuration. Only the foreground owner can consume a successful
+encryption and attempt a single commit to the original editor. Decryption has
+no editor commit action.
+
+`security/message` owns the three [ADR 0049](adr/0049-direct-text-encryption.md)
+codecs. The private file picker returns one bounded factor through
+`StegoHandoff`, with a separate purpose for direct input carrying the format,
+credential mode and direction. Only an opaque token crosses the internal
+launch Intent. The private host keeps the system picker's URI temporary.
+The IME does not persist operation settings or message keys.
+
+[ADR 0050](adr/0050-cipher-clipboard.md) adds explicit field replacement
+and saving a decrypted result. `CipherWorkspace` uses the shared system and
+vault paste switches. A source choice applies only to the plaintext or
+ciphertext field. `StegoSystemPaste` reads a single bounded plain-text item
+on the source worker. `StegoSourceActivity` requires authentication followed
+by foreground confirmation for each vault read or save. It can pair one
+authorized vault read with the selected key file and return both together.
+`StegoHandoff` limits the result to one direct-panel opening for the original
+editor within 30 seconds. Explicit save passes the original decryption result
+deadline to the source host. The vault uses its existing encrypted format.
 
 ## Offline text steganography (2026-11-18)
 
@@ -2321,11 +2475,11 @@ plaintext insertion, and authenticated private-save coordination is unchanged.
 
 ## Explicit stego paste and master material lengths (2026-11-19)
 
-The later Settings > Steganography defaults persist only public cipher/width
+The shared steganography and direct encryption settings persist only public cipher/width
 descriptors, random master length and independent vault/system paste switches in
 the existing settings repository. `StegoPreferences` validates the complete
 ordered cascade and length before saving and restores safe defaults for malformed
-configuration; system paste never defaults on. `StegoSettingsView` emits complete
+configuration. Both paste switches default on. `StegoSettingsView` emits complete
 configuration updates; a new workspace copies defaults without persisting its
 temporary edits. Decrypt parameters remain carrier-owned.
 
@@ -2334,10 +2488,10 @@ The approved paste targets now include SECRET as well as COVER/CARRIER.
 publication, handoff and isolated field replacement. The source host's existing
 authentication/foreground-confirmation workflow returns only a one-use result to
 the requested field of a new editor-bound workspace; secret display stays masked.
-System acquisition also rechecks its default-off setting before and after reads.
+System acquisition rechecks the user's setting before and after reads.
 
 Long press on COVER/SECRET/CARRIER emits a source intention, without an Android editor
-or native selection menu. StegoSystemPaste is the sole payload adapter: one explicit
+or native selection menu. `StegoSystemPaste` handles field paste through one explicit
 menu click, one plain-text item, no URI/Intent coercion, no listener/write/cache.
 Reads run on the bounded source worker. Workspace lease/current editor, lock,
 settings, deletion generation and completion checks reject revoked delivery.
@@ -2347,8 +2501,9 @@ to the crypto worker. The inspection returns only public credential and cost
 hints for the current workspace. A separate Start decryption click verifies
 the selected profile and authenticates the envelope.
 The IME's protected dialogs leave input focus with the editor. A choice or
-confirmation is bound to the interaction that opened the dialog. Outside
-edits, closing the dialog and real editor changes revoke the action.
+confirmation is bound to the interaction that opened the dialog. The shared
+keyboard route dismisses the dialog and consumes the editing press, including
+repeats. Closing the dialog or changing the editor revokes the action.
 COVER is limited to 512 UTF-16 units / 1536 UTF-8 bytes, SECRET to 2048 units /
 2048 bytes, and CARRIER to 8192 units / 16384 bytes; malformed Unicode/NUL fails.
 Vault navigation clears drafts and retains only the public target/editor
@@ -2386,3 +2541,16 @@ The workspace selects one of six local 16-token theme alphabets or a four-token 
 ### AI entry and enablement (2026-12-10)
 
 The existing AI launcher component starts disabled. AppGraph synchronizes its visibility on the serial AI persistence worker after configuration reads and control operations. No extra APK or exported component is created. Basic AI capability information is shown until the separately disclosed device agent is enabled. Each agent enable action requires fresh unchecked acknowledgement in a scrollable dialog, with configuration, generation and lifecycle checks at confirmation.
+
+## Initials with experimental correction
+
+Only full pinyin with both abbreviations and experimental correction enabled
+sets `protect_initials` in generated schema 6.1 or 6.2. Schema 6.2 is used
+when nasal-final fuzzy rules are enabled. The native rules and fallback
+matcher compare complete finals so each pair remains independent. If the leading spelling is
+not exact, a whole segment of two to four consonants can query the current
+public dictionary through abbreviation edges. Each edge must decode to the
+original initial. A lookup declines beyond 128 mappings per position and
+examines at most 16 whole entries. Projected phrases use the existing spelling,
+span and selection path. Nine-key, double pinyin and default full pinyin keep
+their original behavior.

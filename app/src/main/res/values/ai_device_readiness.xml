@@ -1,0 +1,5 @@
+<resources>
+    <string name="ai_device_target_not_allowed">当前任务不能操作这个应用，请重新选择已允许的应用。</string>
+    <string name="ai_device_observation_required">请在设备代理设置中勾选“观察与等待”，才能开始任务。</string>
+    <string name="ai_device_screenshots_unsupported">此版本的 Android 仅支持读取界面结构和文字，无法发送截图。截图需要 Android 11 或更高版本。</string>
+</resources>

@@ -7,15 +7,19 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.TextView
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.engine.api.PageDirection
+import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.ui.CandidateStripView
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.KeyboardLayoutHost
 import dev.zeroinput.ime.ui.ZeroInputView
+import dev.zeroinput.ime.ui.R as UiR
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +58,70 @@ class InputExperienceRegressionTest {
         touch(first, MotionEvent.ACTION_UP)
         touch(second, MotionEvent.ACTION_UP)
         assertEquals(listOf(KeyboardAction.Text("Q"), KeyboardAction.Text("W")), actions)
+    }
+
+    @Test fun oneShotShiftKeepsHeldLettersButCancelsReboundPunctuation() = onMain {
+        for (mark in listOf(",", ".")) for (letterFirst in listOf(true, false)) {
+            val panel = KeyboardPanel(context)
+            measure(panel)
+            descendants(panel).first { it.contentDescription == context.getString(UiR.string.key_shift) }.performClick()
+            measure(panel)
+            val keys = descendants(panel).filterIsInstance<TextView>()
+            val letter = keys.first { it.text == "Q" }
+            val punctuation = keys.first { it.text == mark }
+            val actions = mutableListOf<KeyboardAction>()
+            panel.onAction = { actions += it }
+            val first = if (letterFirst) letter else punctuation
+            val second = if (letterFirst) punctuation else letter
+            touch(first, MotionEvent.ACTION_DOWN)
+            touch(second, MotionEvent.ACTION_DOWN)
+            touch(first, MotionEvent.ACTION_UP)
+            touch(second, MotionEvent.ACTION_UP)
+            val expected = if (letterFirst) listOf(KeyboardAction.Text("Q"))
+                else listOf(KeyboardAction.LiteralText(mark), KeyboardAction.Text("Q"))
+            assertEquals(expected, actions)
+            assertSame(punctuation, descendants(panel).first { it.contentDescription == punctuation.contentDescription })
+            punctuation.performClick()
+            assertEquals(KeyboardAction.Text(mark), actions.last())
+        }
+    }
+
+    @Test fun isolatedCandidatesOfferOnlyTheNextPageAndRetireItOnTheLastPage() = onMain {
+        val snapshot = EngineSnapshot("ni", "ni", List(12) { Candidate("fixture:$it", "候选$it") })
+        for (open in listOf(ZeroInputView::openPrivateDraft, ZeroInputView::openTextStego, ZeroInputView::openCipher)) {
+            val panel = ZeroInputView(context)
+            try {
+                val requests = mutableListOf<PageDirection>()
+                panel.onCandidatePageChanged = { requests += it }
+                fun visible(id: Int) = descendants(panel).filter {
+                    it.contentDescription == context.getString(id) && visibleWithin(it, panel)
+                }
+                fun render(more: Boolean) {
+                    val state = InputSessionState(snapshot = snapshot.copy(hasNextPage = more))
+                    if (panel.isPrivateDraftOpen) panel.renderPrivateDraft("", true, state, busy = false, showFull = false)
+                    else panel.renderTextStegoInput(state)
+                    measure(panel)
+                    assertTrue(visible(UiR.string.expand_candidates).isEmpty())
+                }
+                panel.renderSession(InputSessionState(snapshot = snapshot))
+                open(panel)
+                render(false)
+                assertTrue(visible(UiR.string.load_more_candidates).isEmpty())
+                render(true)
+                val next = visible(UiR.string.load_more_candidates).single()
+                assertTrue(next.performAccessibilityAction(AccessibilityActionCompat.ACTION_CLICK.id, null))
+                assertEquals(listOf(PageDirection.NEXT), requests)
+                render(false)
+                assertTrue(visible(UiR.string.load_more_candidates).isEmpty())
+                next.performClick()
+                assertEquals(listOf(PageDirection.NEXT), requests)
+                panel.closeAuxiliaryInput()
+                measure(panel)
+                assertEquals(1, visible(UiR.string.expand_candidates).size)
+            } finally {
+                panel.release()
+            }
+        }
     }
 
     @Test fun refreshingSameCompositionKeepsCandidateBrowsingPosition() = onMain {

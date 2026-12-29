@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_open">加密输入</string>
+    <string name="cipher_short">密</string>
+    <string name="private_draft_encrypt">加密</string>
+</resources>

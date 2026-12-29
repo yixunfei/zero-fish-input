@@ -24,8 +24,13 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ui.KeyboardAppearance
 import dev.zeroinput.ime.ui.ZeroInputView
 import dev.zeroinput.engine.api.Candidate
+import dev.zeroinput.engine.api.EngineCapability
+import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.EngineSnapshot
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.core.privacy.PrivacyReason
+import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.ui.R as UiR
 
 class KeyboardAppearanceActivity : AppCompatActivity() {
@@ -51,19 +56,28 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
                 Candidate("preview:$index", text)
             }))
     }
+    private val toolbarPreview by lazy {
+        InputSessionState(
+            privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE),
+            engineDescriptor = EngineDescriptor(
+                id = "preview", displayName = "Preview", version = "1", languages = setOf(InputLanguage.CHINESE),
+                capabilities = setOf(EngineCapability.CHINESE_SCRIPT, EngineCapability.NINE_KEY_PINYIN, EngineCapability.FUZZY_PINYIN),
+            ),
+        )
+    }
     private val picker = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
         override fun createIntent(context: android.content.Context, input: Array<String>): Intent =
             super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
     }) { uri ->
         if (uri != null) {
-            setBusy(true)
+            beginOperation()
             operation = graph.keyboardBackgrounds.import(uri, ::operationReplaced) { success ->
                 operation = null
                 setBusy(false)
                 if (!success) message(UiR.string.appearance_image_failed)
                 refreshOptions()
             }
-        }
+        } else if (operation == null) refreshOptions()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -167,6 +181,7 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
             })
             addView(AppearanceOptionsView(context, selected, ::select, ::chooseImage,
                 { confirmReset(false) }, { confirmReset(true) }, selectedSection, ::showDialog) { section ->
+                    if (selectedSection == AppearanceSection.TOOLBAR) keyboard?.returnToKeyboard()
                     selectedSection = section
                     updatePreview()
                     options.post { options.scrollTo(0, 0) }
@@ -191,7 +206,8 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
     private fun updatePreview() {
         if (!visible) return
         val workPanel = selectedSection == AppearanceSection.WORK_PANELS
-        candidatePreviewSwitch?.visibility = if (workPanel) View.GONE else View.VISIBLE
+        val toolbar = selectedSection == AppearanceSection.TOOLBAR
+        candidatePreviewSwitch?.visibility = if (workPanel || toolbar) View.GONE else View.VISIBLE
         if (keyboard == null || previewTheme != selected.theme) {
             keyboard?.release()
             preview.removeAllViews()
@@ -202,7 +218,12 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
             previewTheme = selected.theme
         }
         keyboard?.let { view ->
-            if (workPanel) {
+            view.renderCopySelectionAvailable(toolbar)
+            view.renderAiFeatureEnabled(graph.aiConfigurationSnapshot()?.enabled == true)
+            if (toolbar) {
+                view.returnToKeyboard()
+                view.renderSession(toolbarPreview)
+            } else if (workPanel) {
                 if (!view.isPrivateDraftOpen) view.openPrivateDraft()
                 view.renderPrivateDraft("••••", hasInput = true, previewSession, busy = false, showFull = false)
             } else {
@@ -219,7 +240,10 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
     }
 
     private fun chooseImage() {
-        launchSystemPage(showError = { message(UiR.string.appearance_image_failed) }) {
+        launchSystemPage(showError = {
+            refreshOptions()
+            message(UiR.string.appearance_image_failed)
+        }) {
             picker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
         }
     }
@@ -232,7 +256,7 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 if (all) settings.keyboardAppearance = KeyboardAppearance()
                 binding.close()
-                setBusy(true)
+                beginOperation()
                 operation = graph.keyboardBackgrounds.remove(::operationReplaced) { success ->
                     operation = null
                     setBusy(false)
@@ -246,6 +270,12 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
         dialog?.dismiss()
         dialog = value
         value.show()
+    }
+
+    private fun beginOperation() {
+        // Withdraw this page's old callbacks before a new request can take over its busy state.
+        operation?.close()
+        setBusy(true)
     }
 
     private fun operationReplaced() {

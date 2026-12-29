@@ -12,11 +12,15 @@ internal object HandwritingDecoder {
         val inside = DoubleArray(CLASS_COUNT)
         val after = DoubleArray(CLASS_COUNT)
         try {
-            val blank = score(probabilities, steps, inside, after) ?: return emptyList()
+            var bestOther = score(probabilities, steps, inside, after) ?: return emptyList()
             val ranked = ArrayList<Int>(limit)
             for (index in 1 until CLASS_COUNT) {
                 inside[index] += after[index]
-                if (inside[index] <= 0.0 || !isHan(characters[index])) continue
+                if (inside[index] <= 0.0) continue
+                if (!isHan(characters[index])) {
+                    bestOther = maxOf(bestOther, inside[index])
+                    continue
+                }
                 val position = ranked.indexOfFirst { inside[index] > inside[it] }
                     .let { if (it < 0) ranked.size else it }
                 if (position < limit) ranked.add(position, index)
@@ -24,7 +28,7 @@ internal object HandwritingDecoder {
             }
             // An empty/non-Han result must not be turned into arbitrary Han alternatives.
             val bestHan = ranked.firstOrNull() ?: return emptyList()
-            if (inside[bestHan] <= blank) return emptyList()
+            if (inside[bestHan] <= bestOther) return emptyList()
             return ranked.map { characters[it] }.distinct()
         } finally {
             inside.fill(0.0)

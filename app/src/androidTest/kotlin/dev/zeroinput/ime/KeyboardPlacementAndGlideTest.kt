@@ -445,6 +445,38 @@ class KeyboardPlacementAndGlideTest {
         return views(this).single { it.isShown && it.contentDescription == description }
     }
 
+    @Test fun glideFromMoreShowsProgressChoicesAndErrorsUntilCancelled() = withActivity { activity ->
+        onMain {
+            with(activity.keyboard) {
+                val word = GlideCandidate("hello", "hello", 0.9f)
+                renderSession(InputSessionState(language = InputLanguage.ENGLISH))
+                configureGlide(true)
+                fun hasText(text: String) = views(this).filterIsInstance<TextView>().any { it.isShown && it.text == text }
+                fun openTools() {
+                    views(this).first { it.isShown && it.contentDescription == context.getString(imeUiR.string.keyboard_tools) }
+                        .performClick()
+                    assertTrue(canNavigateBack)
+                }
+                for (failed in listOf(false, true)) {
+                    openTools()
+                    beginGlideRecognition()
+                    assertFalse(canNavigateBack)
+                    assertTrue(hasText(context.getString(imeUiR.string.glide_recognizing)))
+                    val cancel = glideButton(cancel = true)
+                    renderGlideCandidates(if (failed) emptyList() else listOf(word), failed)
+                    val result = if (failed) context.getString(imeUiR.string.glide_unavailable) else word.displayText
+                    assertTrue(hasText(result))
+                    cancel.performClick()
+                    assertFalse(cancel.isShown)
+                    assertFalse(hasText(result))
+                    openTools()
+                    assertTrue(navigateBack())
+                    assertFalse(hasText(result))
+                }
+            }
+        }
+    }
+
     @Test fun oldGlideButtonsCannotAffectReplacementResults() = withActivity { activity ->
         onMain {
             with(activity.keyboard) {

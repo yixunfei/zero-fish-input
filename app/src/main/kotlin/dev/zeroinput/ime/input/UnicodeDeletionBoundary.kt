@@ -26,6 +26,8 @@ internal object UnicodeDeletionBoundary {
         // a complete trailing grapheme does not affect deletion of that grapheme.
         val start = size - length
         if (length !in 1..size || text[start].isLowSurrogate()) return null
+        // A window starting at LF can omit the CR of a single line break.
+        if (start == 0 && cursor != size && text[0] == '\n') return null
         val missingBase = (start == 0 && cursor != size) || (start == 1 && text[0].isLowSurrogate())
         if (missingBase && continuesCluster(text.codePointAt(start))) return null
         if (cursor != size && followsClippedJoiner(text, start)) return null

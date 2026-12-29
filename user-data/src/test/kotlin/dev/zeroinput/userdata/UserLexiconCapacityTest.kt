@@ -14,7 +14,7 @@ class UserLexiconCapacityTest {
     @Test fun serializedCapacityFailureDoesNotBecomeAStorageFailureOrOverwriteData() {
         val terms = List(12_000) { index ->
             UserTerm("00000000-0000-0000-0000-${index.toString().padStart(12, '0')}",
-                "fixture$index", "界".repeat(UserLexiconFormat.MAX_VALUE_LENGTH), InputLanguage.CHINESE, 1, 1L)
+                "fixture$index", "界".repeat(UserPhraseLimits.MAX_VALUE_LENGTH), InputLanguage.CHINESE, 1, 1L)
         }
         val original = UserLexiconFormat.serialize(terms).toString().toByteArray()
         assertTrue(original.size > UserLexiconFormat.MAX_IMPORT_BYTES)

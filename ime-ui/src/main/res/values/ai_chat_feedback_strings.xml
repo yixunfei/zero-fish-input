@@ -1,4 +1,5 @@
 <resources>
+    <string name="ai_chat_load_failed">无法加载这段会话。请重新选择会话，或新建会话后发送。</string>
     <string name="ai_save_first_short">保存后新建</string>
     <string name="ai_saving_short">保存中</string>
     <string name="ai_discard_short">放弃并新建</string>
@@ -6,5 +7,6 @@
     <string name="ai_rename_after_queue">待发消息处理完后可改名</string>
     <string name="ai_new_after_save">保存后新建</string>
     <string name="ai_waiting_to_start">正在保存会话，请稍候</string>
+    <string name="ai_history_unsaved">回答尚未保存，暂时无法切换、改名或删除会话。</string>
     <string name="ai_discard_and_start">放弃未保存的回答并新建</string>
 </resources>

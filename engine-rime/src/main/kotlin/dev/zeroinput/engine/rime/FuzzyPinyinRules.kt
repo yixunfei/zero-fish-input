@@ -6,6 +6,16 @@ import dev.zeroinput.engine.api.FuzzyPinyinPair
 internal object FuzzyPinyinRules {
     enum class Scope { INITIAL, FINAL, EXACT }
 
+    // Only an initial (possibly empty) may precede a complete final. In particular,
+    // the i in ian and the u in uan must not be treated as part of the initial.
+    private val initial = Regex("([zcs]h|[bpmfdtnlgkhjqxrzcsyw]?)")
+
+    fun replaceFinal(syllable: String, from: String, to: String): String? {
+        if (!syllable.endsWith(from)) return null
+        val prefix = syllable.dropLast(from.length)
+        return if (initial.matches(prefix)) prefix + to else null
+    }
+
     data class Rule(
         val pair: FuzzyPinyinPair,
         val left: String,
@@ -48,8 +58,8 @@ internal object FuzzyPinyinRules {
             )
         }
         Scope.FINAL -> listOf(
-            "fuzz/${rule.left}\u0024/${rule.right}/",
-            "fuzz/${rule.right}\u0024/${rule.left}/",
+            "fuzz/^${initial.pattern}${rule.left}\u0024/\u00241${rule.right}/",
+            "fuzz/^${initial.pattern}${rule.right}\u0024/\u00241${rule.left}/",
         )
         Scope.EXACT -> listOf(
             "fuzz/^${rule.left}\u0024/${rule.right}/",

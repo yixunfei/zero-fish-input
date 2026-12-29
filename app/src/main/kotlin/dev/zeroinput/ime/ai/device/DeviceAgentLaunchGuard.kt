@@ -12,8 +12,10 @@ internal class DeviceAgentLaunchGuard(
 ) {
     private var consumed = false
 
+    fun timedOut(now: Long): Boolean = now - createdAt >= LIFETIME_MS
+
     fun current(now: Long, generation: Long, config: AiConfiguration?, currentPolicy: DeviceAgentPolicy): Boolean =
-        !consumed && now - createdAt in 0 until LIFETIME_MS && dataGeneration == generation &&
+        !consumed && now >= createdAt && !timedOut(now) && dataGeneration == generation &&
             configuration == config && policy.sameLaunchPolicy(currentPolicy)
 
     fun consume(now: Long, generation: Long, config: AiConfiguration?, currentPolicy: DeviceAgentPolicy): Boolean {

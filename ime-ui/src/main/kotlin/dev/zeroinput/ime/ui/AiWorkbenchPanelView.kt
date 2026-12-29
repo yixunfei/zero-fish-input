@@ -12,13 +12,17 @@ import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.HorizontalScrollView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ListPopupWindow
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
+import androidx.core.view.doOnLayout
 import com.google.android.material.button.MaterialButton
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ai.api.*
@@ -41,7 +45,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     var onCandidatePageChanged: (dev.zeroinput.engine.api.PageDirection) -> Unit = {}
     var onCandidatesExpanded: () -> Unit = {}
     var onReasoningModeChanged: (AiReasoningMode) -> Unit = {}
-    var onConversationSelected: (String) -> Unit = {}
+    var onConversationSelected: (String) -> Boolean = { false }
     var onConversationDeleted: (AiConversationSummary) -> Unit = {}
     var onNewConversation: () -> Unit = {}
     var onConversationsRequested: () -> Unit = {}
@@ -84,55 +88,70 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     var editing = false
         private set
     val isDeviceAgentMode: Boolean get() = deviceAgentMode
-    val editingHeightDp: Int get() = 248 + (if (attachmentRow.isNotEmpty()) 48 else 0) +
+    val editingHeightDp: Int get() = 216 + (if (showAttachments) 48 else 0) +
         (if (hasCandidates) 48 else 0)
 
     internal var workPanelDensity = WorkPanelDensity.STANDARD
     private var inputHost: WorkPanelInputView? = null
-    private val showDockedInputStatus: Boolean get() =
-        workPanelDensity == WorkPanelDensity.STANDARD || streaming || renaming || deviceAgentMode
     internal val keyboardControlsHeightDp: Int get() =
-        (if (deviceAgentMode) 48 else 144 + if (attachmentRow.isNotEmpty()) 48 else 0) +
-            (if (showDockedInputStatus) 32 else 0)
+        if (deviceAgentMode) 48 else 144 + if (showAttachments) 48 else 0
 
-    private val inputStatus = textView().apply { textSize = 12f; gravity = Gravity.CENTER_VERTICAL }
+    private val inputStatus = textView().apply {
+        textSize = 12f
+        setPadding(dp(12), dp(3), dp(12), 0)
+        setTextColor(resolveColor(com.google.android.material.R.attr.colorPrimary, currentTextColor))
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    }
     private val model: MaterialButton = button(R.string.ai_switch_model) { modelMenu.show() }.apply {
         id = R.id.ai_model_button
     }
     private val modelMenu: AiModelMenu = AiModelMenu(model, { onModelSelected(it); setEditing(true) }, { onSettings() },
         { onModelModeSelected(it); setEditing(true) }, { onLocalModelSettings() })
-    private var waitingForSave = false
+    private var saveState = AiConversationSaveState.IDLE
+    private val savingAnswer get() = saveState == AiConversationSaveState.SAVING ||
+        saveState == AiConversationSaveState.WAITING
+    private var loadState = AiConversationLoadState.IDLE
     private val newConversation = button(R.string.ai_new_conversation) {
         onNewConversation()
-        if (!waitingForSave) setEditing(true)
+        if (saveState != AiConversationSaveState.WAITING) setEditing(true)
     }
 
     private val draft = DraftTextView(context).apply {
-        textSize = 15f
-        setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurface, Color.BLACK))
-        setPadding(dp(8), dp(4), dp(8), dp(4))
+        styleWorkPanelInput()
+        setPadding(dp(12), dp(4), dp(12), dp(4))
         onCaretRequested = { if (!streaming && !renaming) onDraftCaretRequested(it) }
         id = R.id.ai_draft_text
         maxLines = Int.MAX_VALUE
-        minHeight = dp(72)
-        hint = context.getString(R.string.ai_input_hint)
+        minHeight = dp(48)
         isClickable = true
         isFocusable = true
         contentDescription = context.getString(R.string.ai_edit)
         setOnClickListener { setEditing(true) }
-        background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = dp(4).toFloat()
-            setColor(resolveColor(com.google.android.material.R.attr.colorSurfaceContainer, Color.TRANSPARENT))
-            setStroke(dp(1), resolveColor(com.google.android.material.R.attr.colorOutline, Color.GRAY))
-        }
     }
     private val draftViewport = ScrollView(context).apply {
         isFillViewport = true
         isVerticalScrollBarEnabled = true
         overScrollMode = View.OVER_SCROLL_NEVER
-        background = draft.background
-        draft.background = null
         addView(draft, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+    private val editingBackground = workPanelFieldBackground(true)
+    private val readingBackground = workPanelFieldBackground(false)
+    private val draftBox = object : LinearLayout(context) {
+        init {
+            orientation = VERTICAL
+            addView(inputStatus, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(draftViewport, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // A candidate row can shrink this box. Always leave a full line for the draft.
+            val showStatus = inputHost == null || workPanelDensity == WorkPanelDensity.STANDARD ||
+                streaming || renaming || deviceAgentMode
+            inputStatus.isVisible = showStatus && MeasureSpec.getSize(heightMeasureSpec) >=
+                dp(48) + inputStatus.lineHeight + inputStatus.paddingTop
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
     }
     private val candidates = AiCandidateSuggestionsView(context).apply {
         onCandidateSelected = { index, id -> this@AiWorkbenchPanelView.onCandidateSelected(index, id) }
@@ -152,7 +171,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         onSelectionChanged = { refreshInsertEnabled() }
     }
     private val conversationRows = AiConversationListView(context).apply {
-        onSelect = { onConversationSelected(it); showDetail(DetailMode.RESULT) }
+        onSelect = { if (onConversationSelected(it)) showDetail(DetailMode.RESULT) }
         onDelete = { onConversationDeleted(it) }
         onRename = { onConversationRename(it) }
         onRefresh = { onConversationsRequested() }
@@ -214,9 +233,14 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         setPadding(dp(4), 0, dp(4), 0)
         insetTop = 0
         insetBottom = 0
+        backgroundTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(resolveColor(com.google.android.material.R.attr.colorPrimary, Color.BLACK), Color.TRANSPARENT),
+        )
     }
     private val sectionMode = button(R.string.ai_select_result_sections) {
-        if (completedResult) {
+        if (completedResult && !deviceAgentMode && detailMode != DetailMode.PAGE) {
+            showDetail(DetailMode.RESULT)
             showingSections = !showingSections
             if (showingSections) resultSections.prepare(result.text)
             detail.scrollTo(0, 0)
@@ -245,16 +269,21 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     private val settings = button(R.string.ai_settings) { onSettings() }
     private val assistant = button(R.string.ai_assistant_fullscreen) { onOpenAssistant() }
     private val deviceAgent = button(R.string.ai_device_agent_open_task) {
-        if (!modelMenu.local && !deviceAgentMode) onDeviceAgent()
+        if (!modelMenu.local && !deviceAgentMode && !savingAnswer) onDeviceAgent()
     }
     private val addContent = button(R.string.ai_add_content) { onAddContent() }
     private val importContent = button(R.string.ai_import_content) { onImportContent() }
     private val more = panelIconButton(context, R.drawable.ic_keyboard_tools, R.string.ai_more) { showMore() }
+    private var moreMenu: ListPopupWindow? = null
     private val attachmentRow = LinearLayout(context).apply { orientation = HORIZONTAL }
+    private val showAttachments get() = !deviceAgentMode && !modelMenu.local && attachmentRow.isNotEmpty()
     private val actions = AiAction.entries.associateWith { value ->
         button(actionLabel(value)) {
             action = value
             updateActionStyles()
+            if (value == AiAction.TRANSLATE) target.doOnLayout {
+                if (it.isShown) it.requestRectangleOnScreen(android.graphics.Rect(0, 0, it.width, it.height), true)
+            }
         }
     }
     private lateinit var headerRow: LinearLayout
@@ -279,11 +308,10 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
             addView(thinking, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)))
         }
         controls.addView(headerRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
-        controlsRow = scrollRow(listOf(pageButton, contextButton, conversationsButton, answerButton, deviceAgent, renameCancel, sectionMode) +
-            actions.values + target + reasoning)
+        controlsRow = scrollRow(listOf(renameCancel, sectionMode, contextButton) + actions.values + listOf(target,
+            conversationsButton, answerButton, pageButton, reasoning, deviceAgent))
         controls.addView(controlsRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
-        controls.addView(inputStatus, LayoutParams(LayoutParams.MATCH_PARENT, dp(32)))
-        controls.addView(draftViewport, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
+        controls.addView(draftBox, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
         controls.addView(candidates, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         attachmentViewport = HorizontalScrollView(context).apply { addView(attachmentRow) }
         controls.addView(attachmentViewport)
@@ -336,16 +364,13 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         if (deviceAgentMode == value) return
         deviceAgentMode = value
         if (value) {
-            detailMode = DetailMode.RESULT
-            updateDetailVisibility()
-            draft.hint = context.getString(R.string.ai_device_agent_target_hint)
+            showDetail(DetailMode.RESULT)
             cancel.setText(R.string.ai_device_agent_cancel)
             cancel.visibility = VISIBLE
             cancel.isEnabled = true
             deviceCancel.visibility = VISIBLE
             setEditing(true)
         } else {
-            draft.hint = context.getString(R.string.ai_input_hint)
             cancel.setText(R.string.ai_cancel)
             cancel.visibility = GONE
             cancel.isEnabled = false
@@ -373,31 +398,29 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         if (previous === host) return
         inputHost = host
         if (previous == null) {
-            controls.removeView(draftViewport)
+            controls.removeView(draftBox)
             controls.removeView(candidates)
         } else {
-            previous.draft.removeView(draftViewport)
+            previous.draft.removeView(draftBox)
             previous.candidates.removeView(candidates)
         }
         if (host == null) {
             val index = controls.indexOfChild(attachmentViewport)
-            controls.addView(draftViewport, index, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
+            controls.addView(draftBox, index, LayoutParams(LayoutParams.MATCH_PARENT, dp(72)))
             controls.addView(candidates, index + 1, LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
             controlsViewport.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         } else {
-            host.draft.addView(draftViewport, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            host.draft.addView(draftBox, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             host.candidates.addView(candidates, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
             // Keep the main actions visible while supplementary controls can scroll.
             controlsViewport.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
-            draftViewport.visibility = VISIBLE
+            draftBox.visibility = VISIBLE
         }
-        draft.minHeight = dp(if (host == null) 72 else 48)
         draft.renderCaret(draftCaret, (draft.length() - committedDraftLength).coerceAtLeast(0))
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         if (inputHost != null) {
-            inputStatus.visibility = if (showDockedInputStatus) VISIBLE else GONE
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             return
         }
@@ -406,13 +429,13 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
             MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && MeasureSpec.getSize(heightMeasureSpec) < dp(320))
         val compactEditing = editing && MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED &&
             MeasureSpec.getSize(heightMeasureSpec) < dp(editingHeightDp)
-        draftViewport.visibility = if (compactReading) GONE else VISIBLE
-        inputStatus.visibility = if (compactReading || compactEditing) GONE else VISIBLE
-        draftViewport.layoutParams.height = if (compactEditing) dp(32) else dp(72)
+        draftBox.visibility = if (compactReading) GONE else VISIBLE
+        draftBox.layoutParams.height = if (compactEditing) dp(48) else dp(72)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     fun renderImportedContent(available: Boolean, names: List<String>) {
+        if (available != importContent.isVisible) dismissMoreMenu()
         importContent.visibility = if (available) VISIBLE else GONE
         attachmentRow.removeAllViews()
         names.forEachIndexed { index, name ->
@@ -420,6 +443,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 onRemoveAttachment(index)
             })
         }
+        attachmentViewport.isVisible = showAttachments
     }
 
     fun setEditing(value: Boolean) {
@@ -442,8 +466,21 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     fun renderConversations(values: List<AiConversationSummary>) { conversationRows.render(values) }
 
     fun renderSaveState(state: AiConversationSaveState) {
-        waitingForSave = state == AiConversationSaveState.WAITING
+        saveState = state
+        conversationRows.actions(state)
         newConversation.renderNewChatAction(state, compact = true)
+        refreshCommands()
+    }
+
+    fun renderLoadState(state: AiConversationLoadState) {
+        loadState = state
+        if (state != AiConversationLoadState.IDLE) {
+            result.setText(if (state == AiConversationLoadState.LOADING) R.string.ai_conversations_loading
+                else R.string.ai_chat_load_failed)
+            hasDisplayedResult = true
+            updateResultPresentation()
+        }
+        refreshCommands()
     }
 
     fun renderHistoryStatus(saving: Boolean, loading: Boolean, failed: Boolean) {
@@ -458,6 +495,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun renderPage(texts: List<String>?, incomplete: Boolean, loading: Boolean) {
+        if (deviceAgentMode) return
         pageRows.render(texts, incomplete, loading)
         showDetail(DetailMode.PAGE)
     }
@@ -469,8 +507,9 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun renderRenaming(value: Boolean) {
         renaming = value
+        updateDraftHint()
         refreshCommands()
-        renameCancel.visibility = if (value) VISIBLE else GONE
+        renameCancel.isVisible = value && !deviceAgentMode
         pageButton.isEnabled = !value
         contextButton.isEnabled = !value
         conversationsButton.isEnabled = !value
@@ -539,6 +578,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun renderLocalModelMode(local: Boolean) {
         if (modelMenu.local != local) {
+            dismissMoreMenu()
             reasoningMode = AiReasoningMode.DEFAULT
             reasoning.setText(R.string.ai_reasoning_default)
         }
@@ -548,6 +588,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     private fun updateModelControls() {
         val local = modelMenu.local
+        attachmentViewport.isVisible = showAttachments
         pageButton.isVisible = !deviceAgentMode && !local
         reasoning.isVisible = !deviceAgentMode && !local
         deviceAgent.isVisible = !deviceAgentMode && !local
@@ -573,7 +614,6 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 resultSections.clear()
                 showDetail(DetailMode.RESULT)
                 detail.scrollTo(0, 0)
-                submit.isEnabled = false
                 cancel.isEnabled = true
                 cancel.visibility = VISIBLE
                 renderInputStatus()
@@ -603,7 +643,6 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 showingSections = false
                 resultSections.clear()
                 detail.scrollTo(0, 0)
-                submit.isEnabled = draft.text.isNotBlank()
                 cancel.isEnabled = false
                 cancel.visibility = GONE
                 renderInputStatus()
@@ -619,7 +658,6 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 result.setText(aiErrorMessage(event.error))
                 thinkingTextValue.setLength(0)
                 thinkingText.text = ""
-                submit.isEnabled = draft.text.isNotBlank()
                 cancel.isEnabled = false
                 cancel.visibility = GONE
                 renderInputStatus()
@@ -634,13 +672,13 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 result.text = ""
                 thinkingTextValue.setLength(0)
                 thinkingText.text = ""
-                submit.isEnabled = draft.text.isNotBlank()
                 cancel.isEnabled = false
                 cancel.visibility = GONE
                 renderInputStatus()
                 insert.isEnabled = false
             }
         }
+        conversationRows.actions(streaming = streaming)
         updateResultPresentation()
         refreshCommands()
     }
@@ -652,18 +690,43 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         else inputStatus.text = context.getString(if (editing) R.string.ai_draft_mode else R.string.ai_result_mode,
             context.getString(if (inputLanguage == InputLanguage.CHINESE) R.string.ai_input_chinese else R.string.ai_input_english))
         draft.isSelected = editing
+        draftBox.background = if (editing) editingBackground else readingBackground
     }
 
     private fun showMore() {
-        val menu = androidx.appcompat.widget.PopupMenu(context, more)
+        if (dismissMoreMenu() || !more.isShown || more.windowToken == null) return
         val commands = if (modelMenu.local) listOf(assistant, settings)
         else listOf(assistant, importContent, addContent, settings).filter { it !== importContent || importContent.isVisible }
-        commands.forEachIndexed { index, button -> menu.menu.add(0, index, index, button.text) }
-        menu.setOnMenuItemClickListener { commands[it.itemId].performClick(); true }
+        // A focusable popup can take focus from the host editor and end the IME session on dismissal.
+        val menu = ListPopupWindow(context).apply {
+            anchorView = more
+            isModal = false
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            setDropDownGravity(Gravity.END)
+            width = minOf(dp(260), rootView.width)
+            setAdapter(ArrayAdapter(context, android.R.layout.simple_list_item_1, commands.map { it.text }))
+        }
+        menu.setOnDismissListener { if (moreMenu === menu) moreMenu = null }
+        menu.setOnItemClickListener { _, _, index, _ ->
+            if (moreMenu === menu && menu.isShowing && more.isShown) {
+                dismissMoreMenu()
+                commands[index].performClick()
+            }
+        }
+        moreMenu = menu
         menu.show()
     }
 
+    internal fun dismissMoreMenu(): Boolean {
+        val menu = moreMenu ?: return false
+        moreMenu = null
+        menu.dismiss()
+        return true
+    }
+
     fun reset() {
+        dismissMoreMenu()
+        renderLoadState(AiConversationLoadState.IDLE)
         renderSaveState(AiConversationSaveState.IDLE)
         contextRows.closePreview()
         renderRenaming(false)
@@ -692,7 +755,6 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         reasoning.setText(R.string.ai_reasoning_default)
         action = AiAction.ASK
         deviceAgentMode = false
-        draft.hint = context.getString(R.string.ai_input_hint)
         cancel.setText(R.string.ai_cancel)
         cancel.visibility = GONE
         cancel.isEnabled = false
@@ -705,6 +767,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        dismissMoreMenu()
         modelMenu.dismiss()
         super.onDetachedFromWindow()
     }
@@ -730,7 +793,10 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         sectionMode.setText(if (showingSections) R.string.ai_show_result else R.string.ai_select_result_sections)
         insert.setText(if (showingSections) R.string.ai_insert_selected else R.string.ai_insert_all)
         deviceCancel.visibility = if (deviceAgentMode) VISIBLE else GONE
-        submit.isEnabled = if (selecting) pageRows.selection.isNotEmpty() else !streaming && draft.text.isNotBlank()
+        deviceAgent.isEnabled = !savingAnswer
+        submit.isEnabled = if (selecting) pageRows.selection.isNotEmpty() else
+            !streaming && draft.text.isNotBlank() && (deviceAgentMode || renaming ||
+                loadState == AiConversationLoadState.IDLE && !savingAnswer)
         refreshInsertEnabled()
     }
 
@@ -738,18 +804,19 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         val ordinary = !deviceAgentMode
         headerRow.visibility = if (ordinary) VISIBLE else GONE
         controlsRow.visibility = if (ordinary) VISIBLE else GONE
-        attachmentViewport.visibility = if (ordinary && attachmentRow.isNotEmpty()) VISIBLE else GONE
         detail.visibility = if (ordinary && !editing) VISIBLE else GONE
-        listOf(contextButton, conversationsButton, answerButton,
-            renameCancel, target, edit, sectionMode, insert, more).forEach {
+        renameCancel.isVisible = ordinary && renaming
+        target.isVisible = ordinary && action == AiAction.TRANSLATE
+        listOf(contextButton, conversationsButton, answerButton, edit, sectionMode, insert, more).forEach {
             it.visibility = if (ordinary) VISIBLE else GONE
         }
         updateModelControls()
         deviceCancel.visibility = if (deviceAgentMode) VISIBLE else GONE
+        updateDraftHint()
     }
 
     private fun refreshInsertEnabled() {
-        insert.isEnabled = completedResult && !streaming && (!showingSections || resultSections.selection.isNotEmpty())
+        insert.isEnabled = completedResult && !renaming && !streaming && (!showingSections || resultSections.selection.isNotEmpty())
     }
 
     private fun updateResultPresentation() {
@@ -837,6 +904,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     private fun updateActionStyles() {
+        updateDraftHint()
         actions.forEach { (value, view) ->
             view.isSelected = value == action
             view.isCheckable = true
@@ -848,8 +916,22 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
             view.setTextColor(resolveColor(if (selected) com.google.android.material.R.attr.colorOnPrimaryContainer
                 else com.google.android.material.R.attr.colorOnSurface, Color.BLACK))
         }
-        target.visibility = if (action == AiAction.TRANSLATE) VISIBLE else GONE
+        target.isVisible = !deviceAgentMode && action == AiAction.TRANSLATE
         target.text = resources.getStringArray(R.array.ai_target_languages)[languageIndex]
+    }
+
+    private fun updateDraftHint() {
+        draft.setHint(when {
+            deviceAgentMode -> R.string.ai_device_agent_target_hint
+            renaming -> R.string.ai_rename_hint
+            else -> when (action) {
+                AiAction.ASK -> R.string.ai_input_hint
+                AiAction.PLAN -> R.string.ai_plan_hint
+                AiAction.POLISH -> R.string.ai_polish_hint
+                AiAction.REWRITE -> R.string.ai_rewrite_hint
+                AiAction.TRANSLATE -> R.string.ai_translate_hint
+            }
+        })
     }
 
     private fun scrollRow(views: Collection<View>) = HorizontalScrollView(context).apply {
@@ -883,10 +965,14 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         text = label
         isAllCaps = false
         letterSpacing = 0f
-        cornerRadius = dp(4)
-        if (!primary) styleWorkPanelCommand()
-        minWidth = 0
-        minimumWidth = 0
+        cornerRadius = dp(8)
+        if (!primary) {
+            textSize = 13f
+            insetTop = dp(5)
+            insetBottom = dp(5)
+        }
+        minWidth = dp(48)
+        minimumWidth = dp(48)
         setPadding(dp(8), paddingTop, dp(8), paddingBottom)
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END

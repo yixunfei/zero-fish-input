@@ -13,6 +13,7 @@ dependencies {
 }
 
 tasks.test {
+    inputs.file(rootProject.file("engine-dictionary/src/main/resources/word-associations.tsv"))
     useJUnit()
 }
 

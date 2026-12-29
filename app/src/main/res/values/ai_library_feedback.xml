@@ -1,0 +1,7 @@
+<resources>
+    <string name="ai_library_not_saved">未能保存。你的修改仍在，可以重试。</string>
+    <string name="ai_library_save_conflict">无法确认是否已保存。请关闭编辑窗口，重新读取后核对。</string>
+    <plurals name="ai_library_over_budget">
+        <item quantity="other">已超出 %1$d 个字符。请少选几条记忆或缩短上下文，再预览并应用。</item>
+    </plurals>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_timeline_details_collapsed">Details collapsed</string>
+    <string name="ai_timeline_details_expanded">Details expanded</string>
+</resources>

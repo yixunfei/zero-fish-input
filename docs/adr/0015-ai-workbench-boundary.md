@@ -56,8 +56,9 @@ macOS implementation and permissions are not copied into the Android input metho
 - Saved conversations are optional, limited, encrypted with a dedicated Keystore
   alias under `noBackupFilesDir`, and managed through background operations. The
   UI first receives bounded summaries; selecting a row loads its history. Selection,
-  deletion, editor changes, settings changes, service destruction and data clearing
-  revoke request and persistence generations.
+  deletion of the bound conversation, editor changes, settings changes, service
+  destruction and data clearing revoke request and persistence generations.
+  Deleting another history row leaves the current reply and queued prompts intact.
 - Selecting a saved conversation is an explicit request to continue it: the bounded
   recent turns are selected as context by default, with per-message review available
   before a request. Transcript/context views start collapsed. A failed delete keeps

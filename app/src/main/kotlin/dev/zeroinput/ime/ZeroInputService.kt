@@ -45,10 +45,7 @@ import dev.zeroinput.ime.expressions.KaomojiCandidateIndex
 import dev.zeroinput.ime.handwriting.HandwritingCoordinator
 import dev.zeroinput.ime.handwriting.HandwritingResult
 import dev.zeroinput.ime.handwriting.OnnxHandwritingRecognizer
-import dev.zeroinput.ime.dictionaries.DictionaryManagerActivity
 import dev.zeroinput.ime.localmodel.DictationPermissionActivity
-import dev.zeroinput.ime.localmodel.LocalImeDictation
-import dev.zeroinput.ime.localmodel.LocalModelCatalog
 import dev.zeroinput.languagepack.PublicResourceCatalog
 import dev.zeroinput.model.OfflineHandwritingRecognizer
 import java.util.concurrent.Future
@@ -58,6 +55,7 @@ import dev.zeroinput.ai.api.AiStreamEvent
 
 class ZeroInputService : InputMethodService() {
     private var clipboardGuardObserver: AutoCloseable? = null
+    private var clipboardDeletionObserver: AutoCloseable? = null
     private var expressionObserver: AutoCloseable? = null
     private val expressionCache = ExpressionPanelCache(
         libraryRevision = { graph.expressions.revision() },
@@ -118,11 +116,10 @@ class ZeroInputService : InputMethodService() {
             },
             onAuthenticated = ::bindCopyConfirmation,
             onAuthenticationFailed = { Toast.makeText(this, R.string.authentication_failed, Toast.LENGTH_SHORT).show() },
-            onSaved = { success, enable ->
+            onSaved = { outcome, enable ->
                 if (enable) graph.settings.secureClipboardEnabled = true
                 inputView?.let(::renderLocalPanels)
-                Toast.makeText(this, if (success) R.string.clipboard_import_saved else R.string.operation_failed,
-                    Toast.LENGTH_SHORT).show()
+                if (isDeviceUnlocked()) Toast.makeText(this, outcome.message, Toast.LENGTH_LONG).show()
             },
         )
     }
@@ -142,6 +139,7 @@ class ZeroInputService : InputMethodService() {
                     SecureClipboardItemUi(item.id, getString(R.string.secure_clipboard_ordinal, index + 1))
                 }
         },
+        generation = { graph.secureClipboard.captureGeneration() },
         render = { enabled, items, failed, loading -> inputView?.renderSecureClipboard(enabled, items, failed, loading) },
     )
     @Volatile
@@ -165,12 +163,13 @@ class ZeroInputService : InputMethodService() {
         }
     }
     private var privateDraftDefault = false
-    private var textStego: dev.zeroinput.ime.textstego.StegoWorkspace? = null
+    private var messages: dev.zeroinput.ime.textstego.KeyboardMessageWorkspace? = null
     private var privateDraftToggle: dev.zeroinput.ime.auth.AuthenticationBroker.RequestHandle? = null
     private var screenOffRegistered = false
     private val screenOff = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                features.prompts.close()
                 cancelLocalDictation()
                 editorConnection?.cancelPendingEditorWork()
                 val privateOpen = inputView?.let { it.isPrivateDraftOpen || it.isTextStegoOpen } == true
@@ -190,8 +189,15 @@ class ZeroInputService : InputMethodService() {
     private var settingsObserver: AutoCloseable? = null
     private var localModelObserver: AutoCloseable? = null
     private val editorPrivacy = EditorPrivacyPolicy()
-    private val dictationDelegate = lazy { LocalImeDictation(this, graph.localModels, mainHandler, ::renderDictation) }
-    private val dictation by dictationDelegate
+    private val features = KeyboardFeatureAccess({ graph }, mainHandler, { inputView }, ::boundDraftSession,
+        { interactionSequence }, ::isDeviceUnlocked, ::dictationEligible, ::showAiFeedback) { destination ->
+        registerInteraction()
+        inputView?.closeHandwriting()
+        requestHideSelf(0)
+        try { startActivity(destination) } catch (_: android.content.ActivityNotFoundException) {
+            showAiFeedback(R.string.operation_failed)
+        }
+    }
     private var aiThinkingObserver: AutoCloseable? = null
     private var personalizationObserver: AutoCloseable? = null
     private var personalCandidatesObserver: AutoCloseable? = null
@@ -215,7 +221,7 @@ class ZeroInputService : InputMethodService() {
     )
     private val aiDraftInput = dev.zeroinput.ime.ai.AiDraftInputBinding(
         aiDraft, deviceAgentDraft, syncPrivacy = { syncSessionPrivacy() },
-        allowed = { it === inputView && aiAllowed() }, stopChat = { aiWorkbench.stop() },
+        allowed = { it === inputView && aiAllowed() }, stopChat = { if (!aiNameEditor.active) aiWorkbench.stopForEdit() },
     )
     private var deviceAgentRequestHandle: dev.zeroinput.ai.api.AiRequestHandle? = null
     private val searchDraft = dev.zeroinput.ime.input.LocalDraftInput(
@@ -227,6 +233,7 @@ class ZeroInputService : InputMethodService() {
         renderCaret = { inputView?.renderSearchDraftCaret(it) },
     )
     private var aiObserver: AutoCloseable? = null
+    private var aiAvailabilityObserver: AutoCloseable? = null
     private val aiAttachments = mutableListOf<dev.zeroinput.ai.api.AiAttachment>()
     private val aiWorkbench by lazy {
         dev.zeroinput.ime.ai.AiWorkbenchController(
@@ -246,6 +253,7 @@ class ZeroInputService : InputMethodService() {
             storageFailed = { showAiFeedback(dev.zeroinput.ime.ui.R.string.ai_storage_failed) },
             listConflict = { showAiFeedback(R.string.ai_history_changed) },
             renderSaveState = { inputView?.renderAiSaveState(it) },
+            renderLoadState = { inputView?.renderAiLoadState(it) },
             conversationConflict = { inputView?.discardAiConversationHistory(); showAiFeedback(R.string.ai_conversation_changed) },
             localModels = graph.localModels, localConversations = graph.localAiConversations,
             localEnabled = { graph.settings.localAiEnabled },
@@ -255,7 +263,7 @@ class ZeroInputService : InputMethodService() {
     private val aiNameEditor by lazy {
         dev.zeroinput.ime.ai.AiConversationNameEditor(
             draftText = aiDraft::submittedText, replaceDraft = aiDraft::replaceCommittedText,
-            stopRequest = aiWorkbench::stop, renameConversation = aiWorkbench::renameConversation,
+            renameConversation = aiWorkbench::renameConversation,
             render = { inputView?.renderAiRenaming(it) },
             rejected = { showAiFeedback(dev.zeroinput.ime.ui.R.string.ai_rename_invalid) },
         )
@@ -329,6 +337,14 @@ class ZeroInputService : InputMethodService() {
             android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffRegistered = true
         pasteConsentObserver = graph.securePaste.observe { bindPasteConsent(authenticationFinished = true) }
+        clipboardDeletionObserver = graph.secureClipboard.observeDeletion {
+            mainHandler.post {
+                if (!destroying) {
+                    clipboardIndex.clear()
+                    inputView?.let { refreshClipboardIndex(it) }
+                }
+            }
+        }
         expressionObserver = graph.observeExpressions {
             mainHandler.post {
                 expressionCache.clearLibrary()
@@ -374,9 +390,17 @@ class ZeroInputService : InputMethodService() {
                 reconcileLanguagePackSession(session)
             }
         }
-        aiObserver = graph.observeAiConfiguration { postForSession { invalidateAiRequest() } }
+        aiAvailabilityObserver = graph.observeAiAvailability {
+            postForSession { inputView?.let(features::renderAi) }
+        }
+        aiObserver = graph.observeAiConfiguration {
+            postForSession {
+                invalidateAiRequest()
+                inputView?.let(features::renderAi)
+            }
+        }
         localModelObserver = graph.localModels.observe { mainHandler.post {
-            inputView?.let(::renderDictationAvailability)
+            inputView?.let(features::renderDictation)
             if (inputView?.isAiOpen == true) aiWorkbench.refreshModels()
         } }
         settingsObserver = graph.settings.addChangeListener(::handleSettingsChange)
@@ -424,9 +448,9 @@ class ZeroInputService : InputMethodService() {
         val token = activeSession?.token
         keyboardPaste.cancel()
         val previousPrivacy = configuredPrivacy
-        clipboardCopy.cancel()
+        clipboardCopy.settingsChanged()
         privateDraft.invalidate()
-        textStego?.invalidate()
+        messages?.invalidate()
         refreshConfiguredSettings()
         val privateDefaultChanged = privateDraftDefault != graph.settings.privateDraftEnabled
         privateDraftDefault = graph.settings.privateDraftEnabled
@@ -453,7 +477,7 @@ class ZeroInputService : InputMethodService() {
             invalidateAiRequest()
             inputView?.clearExpressionSession()
             registerInteraction()
-            inputView?.let(::renderDictationAvailability)
+            inputView?.let(features::renderDictation)
             inputView?.cancelPendingGestures()
             inputView?.clearHandwriting()
             controller?.clearModelRanking()
@@ -475,6 +499,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        features.prompts.close()
         keyboardPaste.cancel()
         sentenceCase.cancel()
         hardwareKeys.cancel()
@@ -696,11 +721,12 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        features.prompts.close()
         cancelSecureClipboardRequest()
         cancelLocalDictation()
         clipboardGuide.close()
         editorConnection?.cancelPendingEditorWork()
-        textStego?.close()
+        messages?.close()
         graph.stegoHandoff.leavePasteEditor()
         cancelDeviceAgentTask()
         appearanceBinding.close()
@@ -742,18 +768,21 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        features.prompts.close()
         destroying = true
+        clipboardDeletionObserver?.close()
+        clipboardDeletionObserver = null
         cancelLocalDictation()
         localModelObserver?.close()
         localModelObserver = null
         clipboardGuide.close()
         graph.stegoHandoff.cancelPaste()
-        clipboardCopy.cancel()
+        clipboardCopy.close()
         inputView?.closeAuxiliaryInput()
         shapeLookup.close()
         privateDraft.close()
-        textStego?.close()
-        textStego = null
+        messages?.close()
+        messages = null
         privateDraftToggle?.close()
         privateDraftToggle = null
         if (screenOffRegistered) unregisterReceiver(screenOff)
@@ -767,6 +796,8 @@ class ZeroInputService : InputMethodService() {
         keyboardWindow.close()
         aiObserver?.close()
         aiObserver = null
+        aiAvailabilityObserver?.close()
+        aiAvailabilityObserver = null
         aiDraft.close()
         deviceAgentDraft.close()
         pasteConsentObserver?.close()
@@ -828,7 +859,7 @@ class ZeroInputService : InputMethodService() {
         val visible = view != null && isInputViewShown
         val isolated = view.hasIsolatedHardwareTarget
         val bound = (!isolated || visible) && activeSession?.connectionBinding?.resolve(currentInputConnection) != null
-        return hardwareKeys.down(event, bound, isolated, visible && view?.canNavigateBack == true) ||
+        return hardwareKeys.down(event, bound, isolated, visible && (features.prompts.isShowing || view?.canNavigateBack == true)) ||
             super.onKeyDown(keyCode, event)
     }
 
@@ -856,7 +887,8 @@ class ZeroInputService : InputMethodService() {
             HardwareKeyRouter.Release.CONSUME -> return true
             HardwareKeyRouter.Release.BACK -> {
                 if (!inputViewActive || !isInputViewShown) return true
-                if (inputView?.isTextStegoOpen == true && textStego?.dismissOptions() == true) return true
+                if (features.prompts.dismissShowing()) return true
+                if (inputView?.isTextStegoOpen == true && messages?.dismissOptions() == true) return true
                 inputView?.navigateBack()
                 return true
             }
@@ -888,8 +920,8 @@ class ZeroInputService : InputMethodService() {
             }
             if (inputView?.isPrivateDraftOpen == true) registerInteraction()
             if (inputView?.isTextStegoOpen == true) {
-                Toast.makeText(this, R.string.stego_selection_cleared, Toast.LENGTH_LONG).show()
-                textStego?.close()
+                Toast.makeText(this, if (inputView?.isCipherOpen == true) R.string.cipher_cursor_moved else R.string.stego_selection_cleared, Toast.LENGTH_LONG).show()
+                messages?.close()
                 inputView?.closeAuxiliaryInput()
                 updateScreenCapturePolicy()
             }
@@ -1014,23 +1046,10 @@ class ZeroInputService : InputMethodService() {
                 modelRanking.invalidate()
                 controller?.finishCompositionForCursorMove()
                 if (canUseHandwriting(view)) handwriting().checkResources {
-                    graph.publicResources.list().any { status ->
-                        status.pack.id == PublicResourceCatalog.HANDWRITING_ID && status.enabled &&
-                            (status.downloaded || status.bundled)
-                    }
+                    graph.publicResources.status(PublicResourceCatalog.HANDWRITING_ID).let { it.enabled && it.available }
                 }
             }
             updateScreenCapturePolicy()
-        }
-        view.onHandwritingResourcesRequested = {
-            if (canUseHandwriting(view) && isDeviceUnlocked()) {
-                registerInteraction()
-                view.closeHandwriting()
-                requestHideSelf(0)
-                startActivity(Intent(this, DictionaryManagerActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(DictionaryManagerActivity.EXTRA_HANDWRITING_RESOURCE, true))
-            }
         }
     }
 
@@ -1050,7 +1069,8 @@ class ZeroInputService : InputMethodService() {
         view.onUserInteraction = { modelRanking.invalidate(); registerInteraction(); syncSessionPrivacy() }
         view.onToolsNavigation = {
             modelRanking.invalidate()
-            registerInteraction(preserveReconversion = true)
+            val hidden = currentAppearance?.toolbar?.hidden.orEmpty()
+            registerInteraction(preserveReconversion = true, preserveStegoPaste = graph.stegoHandoff.needsMore(hidden))
             syncSessionPrivacy()
         }
         view.onKeyboardAction = ::handleKeyboardAction
@@ -1069,7 +1089,7 @@ class ZeroInputService : InputMethodService() {
         }
         view.onClearCompositionRequested = clearComposition@{
             if (view !== inputView || !inputViewActive) return@clearComposition true
-            if (view.isTextStegoOpen) return@clearComposition textStego?.clearComposition() == true
+            if (view.isTextStegoOpen) return@clearComposition messages?.clearComposition() == true
             if (view.isPrivateDraftOpen) return@clearComposition privateDraft.clearComposition()
             if (view.isShapeLookupOpen) return@clearComposition false
             if (view.isSearchEditing) return@clearComposition searchDraft.clearComposition()
@@ -1126,12 +1146,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun bindLocalPanelActions(view: ZeroInputView) {
-        view.onDictationPress = { if (inputView === view) beginLocalDictation(view) }
-        view.onDictationRelease = { released ->
-            if (inputView === view && dictationDelegate.isInitialized()) {
-                if (released) dictation.release() else dictation.cancel()
-            }
-        }
+        features.bind(view) { beginLocalDictation(view) }
         view.renderPrivateDraftSetting(graph.settings.privateDraftEnabled)
         bindTextStego(view)
         view.onPrivateDraftRequested = { enabled -> requestPrivateDraft(view, enabled) }
@@ -1195,10 +1210,8 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun bindAiView(view: ZeroInputView) {
-        view.onAiSubmit = { action, input, target -> submitAiRequest(action, input, target) }
-        view.onAiUseDraftSelection = { source, start, end ->
-            useSelectedAiDraftText(source, start, end)
-        }
+        view.onAiSubmit = ::submitAiRequest
+        view.onAiUseDraftSelection = ::useSelectedAiDraftText
         aiDraftInput.bind(view)
         bindAiContextView(view)
         view.onAiCancel = {
@@ -1209,22 +1222,8 @@ class ZeroInputService : InputMethodService() {
         view.onAiThinkingVisibilityChanged = { graph.settings.aiThinkingVisible = it }
         view.setAiThinkingVisible(graph.settings.aiThinkingVisible)
         view.onAiReasoningModeChanged = aiWorkbench::setReasoningMode
-        view.onAiConversationsRequested = { aiWorkbench.refreshConversations() }
-        view.onAiConversationSelected = {
-            aiWorkbench.selectConversation(it) {
-                aiNameEditor.reset(); aiPages.invalidate()
-                clearAiAttachments(); aiDraft.clear()
-            }
-        }
-        view.onAiConversationDeleted = {
-            aiWorkbench.deleteConversation(it) { aiNameEditor.cancel(); aiPages.invalidate() }
-        }
-        view.onAiNewConversation = {
-            syncSessionPrivacy()
-            if (aiAllowed()) aiWorkbench.newConversation {
-                aiNameEditor.reset(); aiPages.invalidate(); clearAiAttachments(); aiDraft.clear(); inputView?.startAiChatDraft()
-            }
-        }
+        aiDraftInput.bindHistory(view, aiWorkbench, aiNameEditor,
+            invalidatePages = { aiPages.invalidate() }, clearAttachments = ::clearAiAttachments)
         view.onAiModelSelected = { model ->
             syncSessionPrivacy()
             if (aiWorkbench.selectModel(model)) {
@@ -1250,7 +1249,7 @@ class ZeroInputService : InputMethodService() {
         view.onAiImportContentRequested = ::importAiContent
         view.onAiRemoveAttachment = { index ->
             if (aiAllowed() && index in aiAttachments.indices) {
-                aiWorkbench.stop()
+                aiWorkbench.stopForEdit()
                 aiAttachments.removeAt(index).bytes.fill(0)
                 renderAiContent()
             }
@@ -1338,7 +1337,7 @@ class ZeroInputService : InputMethodService() {
         view.onAiPageCancelled = aiPages::cancelReview
         view.onAiConversationRename = { target ->
             syncSessionPrivacy()
-            if (aiAllowed()) { aiPages.cancelReview(); aiNameEditor.start(target) }
+            if (aiAllowed() && aiWorkbench.canRenameConversation) { aiPages.cancelReview(); aiNameEditor.start(target) }
         }
         view.onAiRenameCancelled = aiNameEditor::cancel
     }
@@ -1361,7 +1360,7 @@ class ZeroInputService : InputMethodService() {
             if (view != null && canUseHandwriting(view)) {
                 when (result) {
                     is HandwritingResult.Candidates -> view.renderHandwritingCandidates(result.values)
-                    HandwritingResult.ResourceUnavailable -> view.renderHandwritingFailure(resourceUnavailable = true)
+                    HandwritingResult.ResourceUnavailable -> features.handwritingMissing(view)
                     HandwritingResult.Retry -> view.renderHandwritingFailure(resourceUnavailable = false)
                 }
             }
@@ -1435,41 +1434,34 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun bindTextStego(view: ZeroInputView) {
-        textStego?.close()
-        val workspace = dev.zeroinput.ime.textstego.StegoWorkspace({ graph }, mainHandler, view,
+        messages?.close()
+        val workspace = dev.zeroinput.ime.textstego.KeyboardMessageWorkspace({ graph }, mainHandler, view,
             canUse = { textStegoRestriction(view) == null },
             commitTarget = { textStegoCommitTarget(view) },
             notifyUser = { Toast.makeText(this, it, Toast.LENGTH_LONG).show() },
-            onSource = { action ->
-                if (action == dev.zeroinput.ime.ui.StegoAction.SELECTION) readStegoSelection(view)
-                else {
-                    val kind = if (action == dev.zeroinput.ime.ui.StegoAction.KEY_FILE)
-                        dev.zeroinput.ime.textstego.StegoHandoff.Kind.FILE else dev.zeroinput.ime.textstego.StegoHandoff.Kind.VAULT
-                    launchStegoSource(dev.zeroinput.ime.textstego.StegoHandoff.Request(kind, editor = pasteEditorIdentity(),
-                        target = when (action) {
-                            dev.zeroinput.ime.ui.StegoAction.VAULT_COVER -> dev.zeroinput.ime.ui.StegoField.COVER
-                            dev.zeroinput.ime.ui.StegoAction.VAULT_SECRET -> dev.zeroinput.ime.ui.StegoField.SECRET
-                            else -> dev.zeroinput.ime.ui.StegoField.CARRIER
-                        },
-                        carrier = if (action == dev.zeroinput.ime.ui.StegoAction.VAULT_COVER) workspaceDetachedCarrier() else null,
-                        wording = textStego?.wordingProfile,
-                        fileUse = if (kind == dev.zeroinput.ime.textstego.StegoHandoff.Kind.FILE) textStego?.wordingFileUse() else null))
-                }
-            }, onSave = { value -> launchStegoSource(dev.zeroinput.ime.textstego.StegoHandoff.Request(
-                dev.zeroinput.ime.textstego.StegoHandoff.Kind.SAVE, value)) },
-            openLocalNote = { carrier -> launchStegoSource(dev.zeroinput.ime.textstego.StegoHandoff.Request(
-                dev.zeroinput.ime.textstego.StegoHandoff.Kind.LOCAL_NOTE, carrier)) })
-        textStego = workspace
-        view.onTextStegoRequested = request@{
-            val session = activeSession
-            syncSessionPrivacy()
-            if (session !== activeSession || view !== inputView) return@request
+            readSelection = { readStegoSelection(view) },
+            editor = { pasteEditorIdentity() }, launch = ::launchStegoSource)
+        messages = workspace
+        fun request(cipher: Boolean, transfer: Boolean) {
+            val session = activeSession ?: return
+            if (view !== inputView || messages !== workspace || view.isTextStegoOpen ||
+                !syncSessionPrivacy() || session !== activeSession) return
             val restriction = textStegoRestriction(view)
-            if (restriction == null) {
+            if (restriction != null) {
+                Toast.makeText(this, if (cipher) R.string.cipher_unavailable else restriction, Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (cipher && view.isPrivateDraftOpen != transfer) return
+            val text = if (transfer) privateDraft.copyForEncryption() ?: return else null
+            try {
+                if (session !== boundDraftSession(view) || messages !== workspace || transfer && !canUsePrivateDraft(view)) return
                 registerInteraction(preserveStegoPaste = true)
-                view.openTextStego()
-            } else Toast.makeText(this, restriction, Toast.LENGTH_SHORT).show()
+                if (session !== boundDraftSession(view) || textStegoRestriction(view) != null) return
+                if (cipher) workspace.showCipher(text) else view.openTextStego()
+            } finally { text?.fill('\u0000') }
         }
+        view.onCipherRequested = { transfer -> request(true, transfer) }
+        view.onTextStegoRequested = { request(false, false) }
         view.onTextStegoVisibilityChanged = visibility@{ visible ->
             updateScreenCapturePolicy()
             if (visible) {
@@ -1478,20 +1470,10 @@ class ZeroInputService : InputMethodService() {
                     if (session.controller.state.snapshot.isComposing) session.controller.reset()
                 }
                 if (!ready || boundDraftSession(view) !== session) return@visibility
-                val file = graph.stegoHandoff.takeFile(pasteEditorIdentity())
-                val paste = graph.stegoHandoff.takePaste(pasteEditorIdentity())
-                try {
-                    val carrier = paste?.let { if (it.target == dev.zeroinput.ime.ui.StegoField.CARRIER) it.text else it.carrier }?.let(::String)
-                    workspace.open(session.controller.state.language, sessionChineseOptions, carrier, file?.factor,
-                        wording = paste?.wording, fileUse = file?.use)
-                    if (paste != null && paste.target != dev.zeroinput.ime.ui.StegoField.CARRIER)
-                        paste.text?.let { workspace.pasteText(paste.target, String(it)) }
-                } finally { file?.close(); paste?.close() }
+                workspace.open(session.controller.state.language, sessionChineseOptions)
             } else workspace.close()
         }
     }
-
-    private fun workspaceDetachedCarrier(): CharArray? = textStego?.detachedCarrierForPaste()
 
     private fun textStegoCommitTarget(view: ZeroInputView): ((String) -> Boolean)? {
         if (!view.isTextStegoOpen || textStegoRestriction(view) != null) return null
@@ -1505,7 +1487,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun readStegoSelection(view: ZeroInputView) {
         if (!view.isTextStegoOpen || textStegoRestriction(view) != null) return
-        val workspace = textStego ?: return
+        val workspace = messages ?: return
         val authorized = workspace.selectionAuthorization() ?: return
         val session = activeSession ?: return
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return
@@ -1514,10 +1496,10 @@ class ZeroInputService : InputMethodService() {
         selectionReader.read(length, { connection.getSelectedText(0) }, {
             view === inputView && view.isTextStegoOpen && isSessionActive(session, connection) &&
                 interactionSequence == interaction && textStegoRestriction(view) == null &&
-                editorConnection?.selectedLength() == length && textStego === workspace && authorized()
+                editorConnection?.selectedLength() == length && messages === workspace && authorized()
         }, naturalWording = workspace.acceptsUnmarkedCarrier) { draft ->
             val chars = draft?.takeForStego()
-            if (chars == null) Toast.makeText(this, R.string.stego_import_selection_failed, Toast.LENGTH_SHORT).show()
+            if (chars == null) Toast.makeText(this, if (view.isCipherOpen) R.string.cipher_invalid else R.string.stego_import_selection_failed, Toast.LENGTH_SHORT).show()
             else try { workspace.importCarrier(String(chars)) } finally { chars.fill('\u0000') }
         }
     }
@@ -1542,7 +1524,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun openDefaultPrivateDraft() {
         val view = inputView ?: return
-        if (graph.settings.privateDraftEnabled && !graph.securePaste.inProgress && !graph.stegoHandoff.hasPaste() &&
+        if (graph.settings.privateDraftEnabled && !graph.securePaste.inProgress && !graph.stegoHandoff.hasPaste() && !graph.stegoHandoff.hasCipherFile() &&
             !view.isPrivateDraftOpen && !view.isSecureClipboardOpen &&
             eligibleForPrivateDraft(view) && isDeviceUnlocked()) {
             updateScreenCapturePolicy()
@@ -1566,7 +1548,7 @@ class ZeroInputService : InputMethodService() {
         if (enabled && !graph.settings.secureClipboardEnabled) {
             val session = activeSession
             val interaction = interactionSequence
-            clipboardGuide.show(view, attachedToIme = true) {
+            clipboardGuide.showPrivateDraft(view, attachedToIme = true) {
                 if (activeSession === session && interaction == interactionSequence && eligibleForPrivateDraft(view) &&
                     isDeviceUnlocked() && !graph.settings.privateDraftEnabled) authenticatePrivateDraft(true)
             }
@@ -1583,14 +1565,16 @@ class ZeroInputService : InputMethodService() {
         }
     }
 
-    private fun privateDraftCommitTarget(view: ZeroInputView): ((String) -> Boolean)? {
+    private fun privateDraftCommitTarget(view: ZeroInputView): ((String) -> CommitTextResult)? {
         val session = activeSession ?: return null
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return null
         if (!canUsePrivateDraft(view) || !isDeviceUnlocked()) return null
         val interaction = interactionSequence
         return { value ->
-            canUsePrivateDraft(view) && isDeviceUnlocked() && interaction == interactionSequence && isSessionActive(session, connection) &&
-                editorConnection?.commitPanelText(value) == true
+            if (canUsePrivateDraft(view) && isDeviceUnlocked() && interaction == interactionSequence &&
+                isSessionActive(session, connection)) {
+                editorConnection?.commitPanelTextResult(value) ?: CommitTextResult.REJECTED
+            } else CommitTextResult.REJECTED
         }
     }
 
@@ -1605,13 +1589,15 @@ class ZeroInputService : InputMethodService() {
         syncSessionPrivacy()
         if (!aiAllowed()) return
         if (aiNameEditor.active) { aiNameEditor.save(); return }
-        if (!aiPages.ensureCurrent()) return
-        aiPages.cancelReview()
+        if (!aiWorkbench.canSubmit || aiWorkbench.savingAnswer) return
         val submitted = aiDraft.submittedText()?.trim() ?: return
+        if (!aiPages.prepareSubmission()) return
+        aiPages.cancelReview()
         aiWorkbench.submit(action, submitted, targetLanguage, aiAttachments)
     }
 
     private fun enterDeviceAgentTaskMode() {
+        if (aiWorkbench.savingAnswer) return
         val target = currentInputEditorInfo?.packageName?.takeIf { it.isNotBlank() }
         if (target == null || target == packageName) {
             showAiFeedback(dev.zeroinput.ime.R.string.ai_device_agent_not_authorized)
@@ -1622,6 +1608,7 @@ class ZeroInputService : InputMethodService() {
             launchActivity(dev.zeroinput.ime.ai.device.DeviceAgentSettingsActivity::class.java)
             return
         }
+        aiPages.invalidate()
         aiWorkbench.stop()
         // Retire both the visible draft and any question held while editing a title.
         aiNameEditor.reset()
@@ -1648,6 +1635,7 @@ class ZeroInputService : InputMethodService() {
             showAiFeedback(dev.zeroinput.ime.R.string.ai_device_agent_task_busy)
             return
         }
+        val draftSession = deviceAgentDraft.sessionRevision ?: return
         val value = deviceAgentDraft.submittedText()?.trim() ?: return
         if (value.isBlank()) {
             showAiFeedback(dev.zeroinput.ime.R.string.ai_device_agent_task_hint)
@@ -1663,10 +1651,19 @@ class ZeroInputService : InputMethodService() {
             launchActivity(dev.zeroinput.ime.ai.device.DeviceAgentSettingsActivity::class.java)
             return
         }
+        fun finishDeviceAgentUi(message: Int, detail: String) {
+            deviceAgentRequestHandle = null
+            if (deviceAgentDraft.sessionRevision != draftSession || inputView?.isAiDeviceAgentMode != true || !aiAllowed()) return
+            android.widget.Toast.makeText(this, getString(message, detail), android.widget.Toast.LENGTH_LONG).show()
+            exitDeviceAgentTaskMode()
+        }
         // The keyboard task surface has no separate screenshot confirmation;
         // keep its request strictly structural. The standalone task activity
         // provides the explicit per-task screenshot opt-in.
-        deviceAgentRequestHandle = graph.deviceAgentCoordinator.start(value, target, policy.copy(allowScreenshots = false)) { event ->
+        lateinit var request: dev.zeroinput.ai.api.AiRequestHandle
+        request = graph.deviceAgentCoordinator.start(value, target, policy.copy(allowScreenshots = false)) { event ->
+            // The main queue can deliver the outcome after this keyboard session has cancelled its request.
+            if (deviceAgentRequestHandle !== request) return@start
             when (event) {
                 is dev.zeroinput.ai.api.DeviceAgentEvent.Completed -> finishDeviceAgentUi(
                     dev.zeroinput.ime.R.string.ai_device_agent_task_completed, event.message,
@@ -1683,13 +1680,8 @@ class ZeroInputService : InputMethodService() {
                 else -> Unit
             }
         }
+        deviceAgentRequestHandle = request
         showAiFeedback(dev.zeroinput.ime.R.string.ai_device_agent_task_started)
-    }
-
-    private fun finishDeviceAgentUi(message: Int, detail: String) {
-        deviceAgentRequestHandle = null
-        android.widget.Toast.makeText(this, getString(message, detail), android.widget.Toast.LENGTH_LONG).show()
-        exitDeviceAgentTaskMode()
     }
 
     private fun cancelDeviceAgentTask() {
@@ -1708,7 +1700,7 @@ class ZeroInputService : InputMethodService() {
             return
         }
         aiPages.cancelReview()
-        aiWorkbench.stop()
+        aiWorkbench.stopForEdit()
         if (!aiDraft.replaceCommittedText(selected)) showAiContextRejected()
     }
 
@@ -1789,7 +1781,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun handleKeyboardAction(action: KeyboardAction) {
-        if (inputView?.isTextStegoOpen == true) { textStego?.type(action); return }
+        if (inputView?.isTextStegoOpen == true) { messages?.type(action); return }
         if (inputView?.isPrivateDraftOpen == true) {
             privateDraft.type(action)
             return
@@ -1847,7 +1839,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun handleControllerCommand(command: InputCommand) {
-        if (inputView?.isTextStegoOpen == true) { textStego?.command(command); return }
+        if (inputView?.isTextStegoOpen == true) { messages?.command(command); return }
         if (inputView?.isPrivateDraftOpen == true) {
             privateDraft.command(command)
             return
@@ -2136,7 +2128,8 @@ class ZeroInputService : InputMethodService() {
 
     private fun renderLocalPanels(view: ZeroInputView) {
         view.setAiThinkingVisible(graph.settings.aiThinkingVisible)
-        renderDictationAvailability(view)
+        features.renderAi(view)
+        features.renderDictation(view)
         val session = activeSession
         val personalizationAllowed = inputViewActive && session?.controller?.state?.privacy?.personalizationAllowed == true
         view.renderImportAvailable(graph.clipboardGuardPreferences.options.foregroundImport && eligibleForClipboardImport(view))
@@ -2147,23 +2140,16 @@ class ZeroInputService : InputMethodService() {
         refreshClipboardIndex(view)
     }
 
-    private fun localDictationAllowed(): Boolean {
+    private fun dictationEligible(): Boolean {
         val editor = currentInputEditorInfo ?: return false
-        return graph.settings.localDictationEnabled && graph.localModels.isInstalled(LocalModelCatalog.DICTATION_ID) &&
-            inputViewActive && editorPrivacy.allowsLocalDictation(editor, graph.settings.privacyConfiguration())
-    }
-
-    private fun renderDictationAvailability(view: ZeroInputView) {
-        val allowed = localDictationAllowed()
-        if (!allowed) cancelLocalDictation()
-        view.renderDictationAvailability(allowed)
+        return inputViewActive && editorPrivacy.allowsLocalDictation(editor, graph.settings.privacyConfiguration())
     }
 
     private fun beginLocalDictation(view: ZeroInputView) {
         val session = activeSession ?: return
         if (session.controller.state.commitFailure != null) return
         val connection = session.connectionBinding.resolve(currentInputConnection) ?: return
-        if (!localDictationAllowed() || !view.dictationSurfaceAvailable || !isDeviceUnlocked() ||
+        if (!features.dictationAllowed || !view.dictationSurfaceAvailable || !isDeviceUnlocked() ||
             !isSessionActive(session, connection)) return
         registerInteraction()
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -2172,31 +2158,17 @@ class ZeroInputService : InputMethodService() {
         }
         val interaction = interactionSequence
         fun current() = inputView === view && interactionSequence == interaction && isSessionActive(session, connection) &&
-            isDeviceUnlocked() && session.controller.state.commitFailure == null && localDictationAllowed() && view.dictationSurfaceAvailable &&
+            isDeviceUnlocked() && session.controller.state.commitFailure == null && features.dictationAllowed && view.dictationSurfaceAvailable &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        dictation.begin(::current) { text ->
-            if (!current()) return@begin false
+        features.begin(view, ::current) { text ->
+            if (!current()) return@begin CommitTextResult.REJECTED
             registerInteraction()
-            isSessionActive(session, connection) && session.controller.commitLocalDictation(text)
+            if (!isSessionActive(session, connection)) return@begin CommitTextResult.REJECTED
+            session.commitLocalDictation(text, modelRanking)
         }
     }
 
-    private fun renderDictation(state: LocalImeDictation.State, seconds: Int) {
-        inputView?.renderDictationProgress(seconds.takeIf { state == LocalImeDictation.State.RECORDING },
-            transcribing = state == LocalImeDictation.State.TRANSCRIBING,
-            preparing = state == LocalImeDictation.State.PREPARING,
-            loading = state == LocalImeDictation.State.LOADING)
-        when (state) {
-            LocalImeDictation.State.NO_SPEECH -> showAiFeedback(R.string.local_dictation_no_speech)
-            LocalImeDictation.State.TOO_LONG -> showAiFeedback(R.string.local_dictation_timed_out)
-            LocalImeDictation.State.BUSY -> showAiFeedback(R.string.local_dictation_busy)
-            LocalImeDictation.State.UNAVAILABLE -> showAiFeedback(R.string.local_dictation_unavailable)
-            LocalImeDictation.State.LOW_MEMORY -> showAiFeedback(R.string.local_dictation_low_memory)
-            else -> Unit
-        }
-    }
-
-    private fun cancelLocalDictation() { if (dictationDelegate.isInitialized()) dictation.cancel() }
+    private fun cancelLocalDictation() = features.cancel()
 
     private fun refreshClipboardIndex(view: ZeroInputView, retry: Boolean = false) {
         val session = activeSession
@@ -2283,11 +2255,12 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun endInputSession(reset: Boolean): Boolean {
+        features.prompts.close()
         val ending = activeSession
         hardwareKeys.cancel()
         cancelLocalDictation()
         hardwareEngineDemand = false
-        textStego?.close()
+        messages?.close()
         graph.stegoHandoff.leavePasteEditor()
         inputView?.closeAuxiliaryInput()
         cancelDeviceAgentTask()
@@ -2462,6 +2435,7 @@ class ZeroInputService : InputMethodService() {
         if (!preserveWordAssociations) controller?.invalidateWordAssociations()
         modelRanking.interaction()
         interactionSequence++
+        features.prompts.close()
         if (!preservePasteConsent) cancelPasteConsent()
         clipboardGuide.close()
         if (!preserveCopyConfirmation) clipboardCopy.cancel()

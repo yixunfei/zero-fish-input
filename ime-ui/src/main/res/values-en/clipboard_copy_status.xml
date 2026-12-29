@@ -1,0 +1,4 @@
+<resources>
+    <string name="secure_clipboard_copy_close">Close</string>
+    <string name="secure_clipboard_copy_verify">The save may still finish after you close this panel. Check the secure clipboard before copying again.</string>
+</resources>

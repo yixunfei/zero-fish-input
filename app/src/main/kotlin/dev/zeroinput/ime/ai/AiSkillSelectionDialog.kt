@@ -65,11 +65,11 @@ internal class AiSkillSelectionDialog(
                 applying = false
                 val choices = value.skills.filter { it.id in selected }
                 if (library.revision == value.revision && choices.size == selected.size &&
-                    choices.all { it.supportedBy(availableTools) } && apply(choices)) { close(); return@fold }
+                    choices.all(::selectable) && apply(choices)) { close(); return@fold }
                 library = value; selected.clear(); render(); status.setText(R.string.ai_library_expired)
             } else {
                 library = value
-                selected.retainAll(value.skills.filter { it.supportedBy(availableTools) }.map { it.id }.toSet())
+                selected.retainAll(value.skills.filter(::selectable).map { it.id }.toSet())
                 render()
             }
         }, {
@@ -77,19 +77,20 @@ internal class AiSkillSelectionDialog(
             rows.addView(button(R.string.ai_library_retry) { load() })
         })
     }
+    private fun selectable(skill: AiSkill) = skill.supportedBy(availableTools) && skill.excessContextChars == 0
+
     private fun render() {
         rows.removeAllViews(); rows.addView(status)
         rows.addView(TextView(context).apply { setText(R.string.ai_skill_notice) })
         rows.addView(button(R.string.ai_skill_manage) { if (allowed()) { close(); manage() } })
         if (library.skills.isEmpty()) rows.addView(TextView(context).apply { setText(R.string.ai_skill_empty) })
         library.skills.forEach { skill ->
-            val supported = skill.supportedBy(availableTools)
             val details = TextView(context).apply {
                 text = skill.instructions; setTextIsSelectable(true)
                 visibility = if (skill.id in selected) View.VISIBLE else View.GONE
             }
             rows.addView(CheckBox(context).apply {
-                text = skill.name; isChecked = skill.id in selected; isEnabled = supported; isSaveEnabled = false
+                text = skill.name; isChecked = skill.id in selected; isEnabled = selectable(skill); isSaveEnabled = false
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selected += skill.id else selected -= skill.id
                     details.visibility = if (checked) View.VISIBLE else View.GONE
@@ -97,7 +98,13 @@ internal class AiSkillSelectionDialog(
                 }
             })
             rows.addView(TextView(context).apply { text = skill.description })
-            if (!supported) rows.addView(TextView(context).apply { text = context.getString(R.string.ai_skill_unsupported, skill.requiredTools.joinToString(", ")) })
+            val missing = skill.missingTools(availableTools)
+            if (missing.isNotEmpty()) rows.addView(TextView(context).apply {
+                text = context.getString(R.string.ai_skill_unsupported, missing.joinToString(", "))
+            })
+            if (skill.excessContextChars > 0) rows.addView(TextView(context).apply {
+                text = context.skillLengthMessage(skill.excessContextChars)
+            })
             rows.addView(details)
         }
         updateBudget()

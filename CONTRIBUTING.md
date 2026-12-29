@@ -67,6 +67,67 @@ to make a build pass. Follow the runtime network and clipboard boundaries in
 [AGENTS.md](AGENTS.md). Keep transient verification evidence in the ignored
 `.tmp-evidence/` directory.
 
+### Offline typing quality
+
+Run `:engine-english:test` after preparing the toolchain. Inspect the
+`quality_en`, `quality_messages` and `quality_cost` lines in
+`engine-english/build/test-results/test/TEST-*.xml`. The SHA-256 checks in
+[EnglishQualityTest](engine-english/src/test/kotlin/dev/zeroinput/engine/english/EnglishQualityTest.kt)
+pin the project's public association table, its 224 English continuations
+and the 691-word reference. After warm-up, three keys must preserve the
+literal and expose at least 202 targets in the next seven slots, including
+all 112 reference hits. The [100 original messages](engine-english/src/test/resources/english-messages.tsv)
+must complete on both engines with fewer actions overall and no group cost
+increase. JVM allocations and timings are diagnostic only.
+
+Use a disposable offline device and Python 3.10 or newer. Run twice on the
+same ABI and public resources. Keep both reports and the fingerprint of
+[the resource lock](tools/dictionaries/sources.lock.json). This PowerShell
+example saves only numeric fixture results and runner status.
+
+```powershell
+$device = 'emulator-5554'  # Replace with the dedicated test serial.
+$classes = 'MatchingQualityTest','TypingTasksTest','TypingSurfaceTest' |
+    ForEach-Object { "dev.zeroinput.ime.$_" }
+New-Item -ItemType Directory -Force .tmp-evidence | Out-Null
+Get-FileHash tools/dictionaries/sources.lock.json
+foreach ($i in 1,2) {
+    $file = ".tmp-evidence/typing-$i.txt"
+    $run = ./tools/test-input-experience.ps1 -Serial $device -TestClass ($classes -join ',') -Verbose 4>&1
+    $run | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } |
+        ForEach-Object { $_.Message -split "`n" } |
+        Where-Object { $_ -match '^(INSTRUMENTATION_STATUS: (quality_|road_|visible_)|INSTRUMENTATION_STATUS_CODE: |OK \(|FAILURES!!!)' } |
+        Set-Content -Encoding utf8 $file
+    $run | Where-Object { $_ -like 'Device test report:*' }
+    foreach ($split in 'dev','check') {
+        python tools/typing-quality.py $split $file
+        if ($LASTEXITCODE) { throw "Invalid $split run" }
+    }
+}
+```
+
+[MatchingQualityTest](app/src/androidTest/kotlin/dev/zeroinput/ime/MatchingQualityTest.kt)
+requires native Rime, all 16 protected spellings in first place with correction
+off and on, and at least 4 and 8 of the 8 typos in the top five respectively.
+With correction on, at least 5 typos must rank first. Its second test feeds
+incomplete and degraded rankings to the same checks.
+
+[TypingTasksTest](app/src/androidTest/kotlin/dev/zeroinput/ime/TypingTasksTest.kt)
+checks the digest of [600 authored tasks](app/src/androidTest/assets/typing-tasks.tsv).
+IDs divisible by five are reserved for acceptance. A first-page target can
+still fail if input remains pending. Each task allows up to three pages per
+attempt and one scripted typo repair. Mixed tasks must commit both parts.
+Nine-key has one configuration. All other groups run with correction off
+and on. Counts include page changes, language changes and individual deletes.
+
+To evaluate the initials change against a saved run from before that fix,
+append `--before path/to/reference.txt` to the Python command for each split.
+The comparison pairs identical completed IDs, reports gains and losses and
+rejects a lost completion, increased paired cost, a lost full-spelling first
+choice or no net gain for initials with correction enabled. For two repeats
+of the same build, compare the counts without this improvement requirement.
+Keep input text and personal data out of reports.
+
 ## Assets and third-party code
 
 The original project artwork is `logo.jpg`. Regenerate the Android launcher

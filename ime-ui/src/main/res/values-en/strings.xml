@@ -130,6 +130,11 @@
     <string name="ai_entry_unavailable">AI unavailable. Tap for details</string>
     <string name="ai_entry_privacy_blocked">AI is blocked by this field or your privacy settings.</string>
     <string name="ai_input_hint">Enter a question or text</string>
+    <string name="ai_plan_hint">Describe your goal and timeline</string>
+    <string name="ai_polish_hint">Enter text to polish</string>
+    <string name="ai_rewrite_hint">Enter text and how to rewrite it</string>
+    <string name="ai_translate_hint">Enter text to translate</string>
+    <string name="ai_rename_hint">Enter a new chat name</string>
     <string name="ai_device_agent_open_task">Device agent</string>
     <string name="ai_device_agent_running">Device agent task</string>
     <string name="ai_device_agent_target_hint">Describe the device task to complete</string>
@@ -266,6 +271,7 @@
     <string name="commit_end_wait">End wait</string>
     <string name="dictation_hold">Space, hold to dictate</string>
     <string name="dictation_preparing">Keep holding. Speak when the timer starts.</string>
+    <string name="dictation_release_now">Under 5 s left. Release to transcribe.</string>
     <string name="dictation_elapsed_description">Recording · %1$d s  Release to transcribe, slide off to cancel.</string>
     <string name="dictation_loading">Loading dictation model…</string>
     <string name="dictation_processing">Transcribing on this device…</string>

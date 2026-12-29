@@ -9,7 +9,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputLayout
@@ -83,7 +82,7 @@ internal class AiLocalProgramView(context: Context) : ScrollView(context) {
         run.setOnClickListener { onSubmit(LocalProgram.Mode.RUN) }
         stop.setOnClickListener { onStop() }
         for (field in listOf(source, parameters)) {
-            field.doAfterTextChanged { onEdit() }
+            field.onContentChange(onEdit)
             field.onLimit = {
                 onEdit()
                 show(R.string.ai_local_input_size)

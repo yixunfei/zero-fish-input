@@ -1,0 +1,4 @@
+<resources>
+    <string name="secure_clipboard_copy_close">关闭</string>
+    <string name="secure_clipboard_copy_verify">关闭后仍可能保存成功。再次复制前，请先查看安全剪贴板。</string>
+</resources>

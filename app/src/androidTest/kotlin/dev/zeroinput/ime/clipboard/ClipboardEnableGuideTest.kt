@@ -19,6 +19,40 @@ class ClipboardEnableGuideTest {
     private val context get() = Device.context
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
 
+    @Test fun settingsShowSeparateGuidesForPrivateInputAndSecureClipboard() {
+        assumeTrue(!graph.settings.privateDraftEnabled)
+        val initial = graph.settings.secureClipboardEnabled
+        Device.onMain { graph.settings.secureClipboardEnabled = false }
+        val activity = Device.instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val monitor = Device.instrumentation.addMonitor(SecureClipboardUnlockActivity::class.java.name, null, false)
+        try {
+            Device.onMain {
+                assertTrue(activity.window.decorView.findViewWithTag<View>(R.string.settings_privacy).performClick())
+            }
+            val next = context.getString(R.string.clipboard_guide_continue)
+            Device.await { Device.findText(context.getString(R.string.settings_privacy)) != null }
+            tapSetting(activity, R.string.private_draft_default)
+            Device.await { Device.findText(next)?.window?.isFocused == true }
+            assertTrue(Device.findText(context.getString(R.string.private_draft_guide_title))?.window?.isFocused == true)
+            click(R.string.cancel)
+            Device.await { activity.hasWindowFocus() }
+            tapSetting(activity, R.string.secure_clipboard_enable_setting)
+            Device.await { Device.findText(next)?.window?.isFocused == true }
+            assertNull(Device.findText(context.getString(R.string.private_draft_guide_title)))
+            assertTrue(Device.findText(next)?.window?.root
+                ?.findAccessibilityNodeInfosByText(context.getString(R.string.clipboard_guide_title))?.isNotEmpty() == true)
+            click(R.string.cancel)
+            Device.await { activity.hasWindowFocus() }
+            assertEquals(0, monitor.hits)
+            assertFalse(graph.settings.privateDraftEnabled)
+            assertFalse(graph.settings.secureClipboardEnabled)
+        } finally {
+            Device.instrumentation.removeMonitor(monitor)
+            Device.onMain { activity.finish(); graph.settings.secureClipboardEnabled = initial }
+        }
+    }
+
     @Test fun settingsGuideScrollsCancelsAndRequiresSystemAuthentication() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("clipboardTestPin") == "2468")
         val initial = graph.settings.secureClipboardEnabled

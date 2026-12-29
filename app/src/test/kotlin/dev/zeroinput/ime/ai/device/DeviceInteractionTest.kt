@@ -1,7 +1,11 @@
 package dev.zeroinput.ime.ai.device
 
 import android.app.Application
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.core.view.ViewCompat
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 import org.junit.Assert.*
@@ -47,6 +51,47 @@ class DeviceInteractionTest {
         assertEquals(DeviceAgentLimits.MAX_EVENT_HISTORY, view.childCount)
         view.clear()
         assertEquals(0, view.childCount)
+    }
+
+    @Test fun statusRowsHaveNoActionAndDetailButtonsExposeTheirCurrentState() {
+        val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_ZeroInput)
+        val view = DeviceTaskTimelineView(context)
+        for (state in listOf(DeviceAgentState.OBSERVING, DeviceAgentState.COMPLETED)) {
+            view.append(DeviceAgentEvent.State(state, "Public state"))
+            val row = view.getChildAt(view.childCount - 1) as ViewGroup
+            assertEquals(1, row.childCount)
+            val title = row.getChildAt(0) as TextView
+            assertTrue(title.text.isNotBlank())
+            assertFalse(title.isClickable)
+            assertNull(title.contentDescription)
+            assertNull(ViewCompat.getStateDescription(title))
+        }
+        view.append(DeviceAgentEvent.Completed("Public result"))
+        val row = view.getChildAt(view.childCount - 1) as ViewGroup
+        val button = row.getChildAt(0)
+        val detail = row.getChildAt(1)
+        val collapsed = context.getString(R.string.ai_timeline_details_collapsed)
+        assertEquals(collapsed, ViewCompat.getStateDescription(button))
+        assertEquals(View.GONE, detail.visibility)
+        assertTrue(button.performClick())
+        assertEquals(context.getString(R.string.ai_timeline_details_expanded), ViewCompat.getStateDescription(button))
+        assertEquals(View.VISIBLE, detail.visibility)
+        assertTrue(button.performClick())
+        assertEquals(collapsed, ViewCompat.getStateDescription(button))
+        assertEquals(View.GONE, detail.visibility)
+    }
+
+    @Test fun identicalStateInANewTaskReplacesAllPreviousRowsBeforeDeduplication() {
+        val view = DeviceTaskTimelineView(ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_ZeroInput))
+        val state = DeviceAgentEvent.State(DeviceAgentState.OBSERVING, "Public state")
+        view.append(DeviceAgentEvent.TaskApprovalRequired("review", "Public task"))
+        view.append(state)
+        assertEquals(2, view.childCount)
+        val previous = view.getChildAt(1)
+        view.append(state, newTask = true)
+        view.append(state)
+        assertEquals(1, view.childCount)
+        assertNotSame(previous, view.getChildAt(0))
     }
 
     @Test fun replayAndPendingDeliveryOfSameOutcomeProduceOneRow() {

@@ -8,6 +8,62 @@ import java.net.URI
 class DictionaryCatalogTest {
     private val catalog = DictionaryCatalog(File("unused"), DictionaryDownloadTransport())
 
+    @Test fun backAfterAnUnsuccessfulInstallRestoresTheCurrentDownloadPageBeforeItsParent() {
+        val source = DictionarySource.QQ
+        val rows = (1..90).map { CatalogItem("$it", "Word $it", "detail/$it", category = false) }
+        val parent = CatalogPage(source, null, emptyList(), listOf(
+            CatalogItem("category", "Category", "list/1", category = true)), navigation = true)
+        for (child in listOf(false, true)) {
+            val navigation = DictionaryCatalogNavigation()
+            if (child) {
+                navigation.display(parent)
+                assertTrue(navigation.begin(source, "list/1", 250))
+            }
+            val page = CatalogPage(source, if (child) "list/1" else null, rows, emptyList(), navigation = false, offset = 64)
+            navigation.display(page)
+            assertTrue(navigation.beginInstall(source, rows.last(), 350))
+            assertFalse(navigation.beginInstall(source, rows.last(), 0))
+            val previous = checkNotNull(navigation.back())
+            assertEquals(page.copy(scrollY = 350), previous)
+            navigation.display(previous)
+            assertEquals(if (child) parent.copy(scrollY = 250) else null, navigation.back())
+            assertTrue(navigation.beginInstall(source, rows.last(), 100))
+            navigation.clear()
+            assertNull(navigation.back())
+        }
+    }
+
+    @Test fun returningFromAFailedChildKeepsThePreviousCategoryPageAndScrollPosition() {
+        val navigation = DictionaryCatalogNavigation()
+        val source = DictionarySource.QQ
+        val links = (1..90).map { CatalogItem("$it", "Category $it", "list/$it", category = true) }
+        val parent = CatalogPage(source, null, emptyList(), links, navigation = true, offset = 64)
+        assertTrue(navigation.begin(source, null, 0))
+        navigation.display(parent)
+        assertFalse(navigation.begin(source, null, 200))
+        assertTrue(navigation.begin(source, links.last().address, 300))
+        // A failed fetch never calls display. Back still has the local parent.
+        val previous = checkNotNull(navigation.back())
+        assertEquals(parent.copy(scrollY = 300), previous)
+        navigation.display(previous)
+        assertNull(navigation.back())
+    }
+
+    @Test fun changingWhichDuplicateFitsTheLimitDoesNotTransferItsInstalledIdentity() {
+        val limit = DictionarySource.WANXIANG.downloadLimit
+        for (other in listOf(limit + 1, limit, null)) {
+            for ((a, b) in listOf(other to 40L, 40L to other)) {
+                val tree = org.json.JSONArray()
+                for ((name, size) in listOf("a/common" to a, "b/common" to b, "unique" to limit)) {
+                    tree.put(org.json.JSONObject().put("path", "dicts/$name.dict.yaml").put("type", "blob").put("size", size))
+                }
+                val result = catalog.parseGithubTree(org.json.JSONObject().put("tree", tree),
+                    "amzxyz/rime-wanxiang", "dicts/", "a".repeat(40))
+                assertEquals(listOf("unique"), result.map { it.id })
+            }
+        }
+    }
+
     @Test fun qqRetainsCategoryPaginationAndDetailsWithoutExternalLinks() {
         val rows = catalog.parseWebsite(DictionarySource.QQ, "https://cdict.qq.pinyin.cn/list?cate_id=167", """
             <a href="/list?cate_id=167&page=2">2</a>

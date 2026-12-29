@@ -1,4 +1,5 @@
 <resources>
+    <string name="ai_chat_load_failed">Couldn’t load this chat. Choose a chat or start a new one before sending.</string>
     <string name="ai_save_first_short">Save first</string>
     <string name="ai_saving_short">Saving</string>
     <string name="ai_discard_short">Discard</string>
@@ -6,5 +7,6 @@
     <string name="ai_rename_after_queue">Finish queued messages to rename</string>
     <string name="ai_new_after_save">New chat after saving</string>
     <string name="ai_waiting_to_start">Saving conversation, please wait</string>
+    <string name="ai_history_unsaved">You can’t switch, rename or delete chats while this reply is unsaved.</string>
     <string name="ai_discard_and_start">Discard unsaved reply and start a new chat</string>
 </resources>

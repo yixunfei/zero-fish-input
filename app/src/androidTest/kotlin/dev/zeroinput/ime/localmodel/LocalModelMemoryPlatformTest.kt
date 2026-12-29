@@ -11,6 +11,7 @@ import dev.zeroinput.ai.api.AiAction
 import dev.zeroinput.ai.api.AiProviderError
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ai.api.LocalTextRequest
+import dev.zeroinput.ime.core.CommitTextResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -181,7 +182,7 @@ class LocalModelMemoryPlatformTest {
             }
         }, openMicrophone = open)
         try {
-            instrumentation.runOnMainSync { dictation.begin({ true }) { inserted.set(true); true } }
+            instrumentation.runOnMainSync { dictation.begin({ true }) { inserted.set(true); CommitTextResult.ACCEPTED } }
             beforeResult(dictation)
             assertEquals(LocalImeDictation.State.LOW_MEMORY, states.poll(15, TimeUnit.SECONDS))
             assertFalse(inserted.get())

@@ -212,6 +212,36 @@ class WordAssociationControllerTest {
         assertEquals(listOf("hello", "again"), f.editor.commits)
     }
 
+    @Test fun `native conversion failure drops the round without replaying the accepted edit`() {
+        var fail = true
+        val f = Fixture(language = InputLanguage.CHINESE) {
+            object : InputEngine by MemoryEngine(), CandidateTextNormalizer {
+                override fun normalizeCandidateText(text: String): String {
+                    if (fail) throw UnsatisfiedLinkError()
+                    return text
+                }
+            }
+        }
+        f.controller.use { controller ->
+            f.commit("你")
+            assertEquals(listOf("你"), f.editor.commits)
+            assertEquals(1, f.queries)
+            assertEquals(1, f.learning)
+            assertFalse(controller.state.snapshot.isComposing)
+            assertTrue(controller.state.snapshot.candidates.isEmpty())
+
+            fail = false
+            f.commit("好")
+            val id = controller.state.snapshot.candidates.single().id
+            fail = true
+            controller.refreshPersonalization()
+            assertTrue(controller.state.snapshot.candidates.isEmpty())
+            controller.handle(InputCommand.SelectCandidate(0, id))
+            assertEquals(listOf("你", "好"), f.editor.commits)
+            assertEquals(2, f.learning)
+        }
+    }
+
     @Test fun `unconsumed literal key breaks context before the next successful word`() {
         val f = Fixture(declinePunctuation = true)
         f.commit("hello")
@@ -221,13 +251,19 @@ class WordAssociationControllerTest {
         assertEquals(listOf("hello", "!", "again"), f.editor.commits)
     }
 
-    private class Fixture(editorInfo: EditorInfo = editor(), var failLookup: Boolean = false, declinePunctuation: Boolean = false) {
+    private class Fixture(
+        editorInfo: EditorInfo = editor(),
+        var failLookup: Boolean = false,
+        declinePunctuation: Boolean = false,
+        language: InputLanguage = InputLanguage.ENGLISH,
+        engineProvider: (InputLanguage) -> InputEngine = { MemoryEngine(declinePunctuation) },
+    ) {
         val editor = RecordingEditor()
         var enabled = true
         var learning = 0
         var queries = 0
         val contexts = mutableListOf<String>()
-        val controller = InputSessionController(editor, { MemoryEngine(declinePunctuation) }, object : PersonalizationStore {
+        val controller = InputSessionController(editor, engineProvider, object : PersonalizationStore {
             override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
             override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) { learning++ }
             override fun recordUse(id: String, learningAllowed: Boolean) = Unit
@@ -237,7 +273,7 @@ class WordAssociationControllerTest {
             if (failLookup) error("Fixture failure")
             listOf(NextWordSuggestion("world", " world"))
         }, wordAssociationsEnabled = { enabled }).apply {
-            start(editorInfo, InputLanguage.ENGLISH, PrivacyConfiguration())
+            start(editorInfo, language, PrivacyConfiguration())
         }
         fun commit(text: String) {
             controller.handle(InputCommand.Text(text))

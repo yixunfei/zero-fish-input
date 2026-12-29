@@ -248,7 +248,7 @@ class RejectedCommitRecoveryTest {
         val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
         val draft = LocalDraftInput({ application.graph }, { false }, {}, { _, _, _ -> }, maxChars = 3)
         val editor = AiConversationNameEditor(draft::submittedText, draft::replaceCommittedText,
-            stopRequest = {}, renameConversation = { _, _ -> fail() }, render = {}, rejected = {})
+            renameConversation = { _, _ -> fail() }, render = {}, rejected = {})
         draft.use {
             draft.start(InputLanguage.ENGLISH)
             assertTrue(draft.replaceCommittedText("ABC"))

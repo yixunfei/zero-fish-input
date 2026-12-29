@@ -296,9 +296,17 @@ class KeyboardEditorIntegrationTest {
                 key(activity.keyboard, "Q").performClick()
                 key(activity.keyboard, "W").performClick()
                 assertEquals(listOf(KeyboardAction.Text("Q"), KeyboardAction.Text("W")), actions)
-                shift.performClick()
-                touch(shift, MotionEvent.ACTION_DOWN)
-                touch(shift, MotionEvent.ACTION_CANCEL)
+                // Shift also changes Chinese punctuation, which can replace the key row.
+                assertTrue(key(activity.keyboard, activity.getString(UiR.string.key_shift)).performClick())
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                val current = key(activity.keyboard, activity.getString(UiR.string.key_shift))
+                assertTrue(current.isEnabled && current.width > 0)
+                touch(current, MotionEvent.ACTION_DOWN)
+                assertTrue(current.isPressed)
+                touch(current, MotionEvent.ACTION_CANCEL)
+                assertTrue(!current.isPressed)
             }
             SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 150L)
             onMain { assertNotNull(key(activity.keyboard, "q")) }

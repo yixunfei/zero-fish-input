@@ -25,6 +25,32 @@ import dev.zeroinput.ime.ui.R as UiR
 class DictationGestureTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun finalFiveSecondsGiveOneStableWarningWithoutMovingSpace() = withKeyboard {
+        hold()
+        for (second in listOf(24, 25, 29)) {
+            main { panel.renderDictationProgress(second) }
+            instrumentation.waitForIdleSync()
+            main {
+                val expected = if (second == 24) panel.context.getString(UiR.string.dictation_elapsed_description, 24)
+                    else panel.context.getString(UiR.string.dictation_release_now)
+                val label = panel.descendants.filterIsInstance<android.widget.TextView>().single {
+                    it.isShown && it.text == expected
+                }
+                val region = if (second == 24) android.view.View.ACCESSIBILITY_LIVE_REGION_NONE
+                    else android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+                assertEquals(region, label.accessibilityLiveRegion)
+                assertTrue(label.layout.getLineEnd(label.lineCount - 1) == expected.length)
+                assertTrue(label.layout.height <= label.height)
+                val bounds = Rect().also { key.getDrawingRect(it); panel.offsetDescendantRectToMyCoords(key, it) }
+                assertEquals(space, bounds)
+            }
+        }
+        main {
+            up()
+            assertEquals(listOf(true), endings)
+        }
+    }
+
     @Test fun touchingTheRecordingHeaderCancelsSpaceBeforeEitherFingerLifts() = withKeyboard {
         hold()
         main {

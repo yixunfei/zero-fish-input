@@ -7,6 +7,8 @@
     <string name="public_resource_bundled">随应用内置</string>
     <string name="public_resource_downloaded">已下载</string>
     <string name="public_resource_missing">未安装</string>
+    <string name="public_resource_damaged">文件缺失或损坏，请重新下载</string>
+    <string name="public_resource_repair_notice">本地资源文件缺失或损坏。重新下载约 %1$d MiB 并修复？许可为 %2$s。</string>
     <string name="public_resource_disabled">已停用</string>
     <string name="public_resource_item">%1$s · %2$s · 安装所需 %3$d MiB</string>
     <string name="public_resource_check">检查更新或下载</string>

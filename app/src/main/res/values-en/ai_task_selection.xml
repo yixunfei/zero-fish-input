@@ -1,0 +1,5 @@
+<resources>
+    <string name="ai_task_tool_limit">The tool limit for this task is %1$d. Deselect one to choose another.</string>
+    <string name="ai_task_file_pending">Reading the file name…</string>
+    <string name="ai_task_file_failed">Couldn’t add the file. Please choose it again.</string>
+</resources>

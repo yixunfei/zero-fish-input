@@ -126,12 +126,12 @@ class ClipboardGuardRuntimeTest {
         fixture.port.stamp = 42
         fixture.configure(ClipboardGuardOptions(listening = true))
         await { fixture.runtime.state.status == ClipboardGuardStatus.NOT_DEFAULT }
-        val inspected = AtomicReference<ClipboardGuardState>()
+        val inspected = AtomicReference<ClipboardInspection>()
         fixture.runtime.inspectCurrent({ true }, inspected::set)
-        await { inspected.get()?.ticket != null }
+        await { inspected.get() != null }
         assertEquals(null, fixture.port.listener.get())
         val outcome = AtomicReference<ClipboardClearResult>()
-        fixture.runtime.clear(checkNotNull(inspected.get().ticket).id, null, { true }, outcome::set)
+        fixture.runtime.clear(checkNotNull(inspected.completed().ticket).id, null, { true }, outcome::set)
         await { outcome.get() != null }
         assertEquals(ClipboardClearResult.CLEARED, outcome.get())
         assertEquals(1, fixture.port.clears.get())
@@ -144,10 +144,10 @@ class ClipboardGuardRuntimeTest {
         fixture.port.stamp = 42
         fixture.configure(ClipboardGuardOptions(listening = true, clearMode = ClipboardClearMode.AUTOMATIC))
         await { fixture.runtime.state.status == ClipboardGuardStatus.NOT_DEFAULT }
-        val inspected = AtomicReference<ClipboardGuardState>()
+        val inspected = AtomicReference<ClipboardInspection>()
         fixture.runtime.inspectCurrent({ true }, inspected::set, automatic = true)
         await { inspected.get() != null }
-        assertEquals(ClipboardGuardStatus.CLEARED, inspected.get().status)
+        assertEquals(ClipboardGuardStatus.CLEARED, inspected.completed().status)
         assertEquals(1, fixture.port.clears.get())
         assertEquals(null, fixture.port.listener.get())
     }
@@ -243,10 +243,10 @@ class ClipboardGuardRuntimeTest {
         fixture.port.stamp = 42
         fixture.configure(ClipboardGuardOptions(listening = true, clearMode = ClipboardClearMode.AUTOMATIC))
         await { fixture.runtime.state.status == ClipboardGuardStatus.UNAVAILABLE }
-        val inspected = AtomicReference<ClipboardGuardState>()
+        val inspected = AtomicReference<ClipboardInspection>()
         fixture.runtime.inspectCurrent({ true }, inspected::set)
         await { inspected.get() != null }
-        val ticket = checkNotNull(inspected.get().ticket)
+        val ticket = checkNotNull(inspected.completed().ticket)
         assertTrue(ticket.userRequested)
         assertEquals(0, fixture.port.clears.get())
         assertEquals(null, fixture.port.listener.get())
@@ -261,18 +261,19 @@ class ClipboardGuardRuntimeTest {
         fixture.configure(ClipboardGuardOptions(listening = true))
         await { fixture.runtime.state.status == ClipboardGuardStatus.UNAVAILABLE }
         fixture.failCreation.set(true)
-        val inspected = AtomicReference<ClipboardGuardState>()
+        val inspected = AtomicReference<ClipboardInspection>()
         fixture.runtime.inspectCurrent({ true }, inspected::set)
         await { inspected.get() != null && fixture.runtime.state.status == ClipboardGuardStatus.FAILED }
-        assertEquals(ClipboardGuardStatus.FAILED, inspected.get().status)
-        assertEquals(null, inspected.get().ticket)
+        assertEquals(ClipboardGuardStatus.FAILED, inspected.completed().status)
+        assertEquals(null, inspected.completed().ticket)
         fixture.failCreation.set(false)
         fixture.runtime.retryMonitoring()
         await { fixture.runtime.state.status == ClipboardGuardStatus.UNAVAILABLE }
         fixture.port.stamp = 42
         inspected.set(null)
         fixture.runtime.inspectCurrent({ true }, inspected::set)
-        await { inspected.get()?.ticket != null }
+        await { inspected.get() != null }
+        assertTrue(inspected.completed().ticket != null)
         assertEquals(0, fixture.port.clears.get())
     }
 
@@ -315,16 +316,18 @@ class ClipboardGuardRuntimeTest {
         val active = AtomicBoolean(true)
         val block = ReadBlock()
         fixture.port.block.set(block)
-        val inspected = AtomicReference<ClipboardGuardState>()
+        val inspected = AtomicReference<ClipboardInspection>()
         fixture.runtime.inspectCurrent(active::get, inspected::set)
         assertTrue(block.entered.await(5, TimeUnit.SECONDS))
         active.set(false)
         block.release.countDown()
         await { inspected.get() != null }
-        assertEquals(null, inspected.get().ticket)
+        assertEquals(ClipboardInspection.Expired, inspected.get())
         assertEquals(null, fixture.runtime.state.ticket)
         assertEquals(0, fixture.port.clears.get())
     }
+
+    private fun AtomicReference<ClipboardInspection>.completed() = (get() as ClipboardInspection.Completed).state
 
     private fun withFixture(test: (Fixture) -> Unit) {
         val fixture = Fixture()

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -37,13 +38,19 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
     private lateinit var screenshots: MaterialSwitch
     private lateinit var scope: Spinner
     private lateinit var approval: Spinner
+    private lateinit var allowlistSection: LinearLayout
     private lateinit var allowlist: EditText
+    private lateinit var savePackages: MaterialButton
+    private lateinit var observationHint: TextView
     private lateinit var status: TextView
     private val categoryChecks = linkedMapOf<DeviceActionCategory, MaterialCheckBox>()
     private val stage6Checks = linkedMapOf<DeviceStage6Capability, MaterialCheckBox>()
-    private val stage6PermissionButtons = linkedMapOf<Stage6RuntimePermission, MaterialButton>()
+    private val stage6PermissionButtons = mutableListOf<Pair<DeviceStage6Capability, MaterialButton>>()
     private var disclosureDialog: AlertDialog? = null
     private var permissionDialog: AlertDialog? = null
+    private var configurationObserver: AutoCloseable? = null
+    private var availabilityObserver: AutoCloseable? = null
+    private var connectionObserver: AutoCloseable? = null
     private val stage6RuntimePermissions = listOf(
         Stage6RuntimePermission(DeviceStage6Capability.CAMERA, R.string.ai_device_agent_stage6_capture, android.Manifest.permission.CAMERA),
         Stage6RuntimePermission(DeviceStage6Capability.MICROPHONE, R.string.ai_device_agent_stage6_capture, android.Manifest.permission.RECORD_AUDIO),
@@ -64,11 +71,11 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             else R.string.ai_device_agent_stage6_permission_denied)
     }
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val density = resources.displayMetrics.density
-        fun dp(value: Int) = (value * density).toInt()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(32))
@@ -121,6 +128,24 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         content.addView(disclosure)
         status = TextView(this).apply { textSize = 14f; setPadding(0, 0, 0, dp(8)) }
         content.addView(status)
+        addPolicyControls(content)
+        addStage6Controls(content)
+        addCommands(content)
+        setContentView(ScrollView(this).apply {
+            addView(content)
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        })
+        val refresh = { runOnUiThread { if (!isFinishing && !isDestroyed) render() } }
+        configurationObserver = graph.observeAiConfiguration(refresh)
+        availabilityObserver = graph.observeAiAvailability(refresh)
+        render()
+    }
+
+    private fun addPolicyControls(content: LinearLayout) {
         content.addView(TextView(this).apply {
             setText(R.string.ai_device_agent_scope)
             textSize = 14f
@@ -133,7 +158,9 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
                 getString(R.string.ai_device_agent_scope_full),
             ), dp(52), content, isScope = true,
         )
-        content.addView(TextView(this).apply {
+        allowlistSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(allowlistSection)
+        allowlistSection.addView(TextView(this).apply {
             setText(R.string.ai_device_agent_allowlist)
             textSize = 14f
             setPadding(0, dp(8), 0, dp(2))
@@ -145,11 +172,12 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             maxLines = 3
             inputType = android.text.InputType.TYPE_CLASS_TEXT
         }
-        content.addView(allowlist)
-        content.addView(MaterialButton(this).apply {
+        allowlistSection.addView(allowlist)
+        savePackages = MaterialButton(this).apply {
             setText(R.string.ai_device_agent_allowlist_save)
             setOnClickListener { saveAllowlist() }
-        })
+        }
+        allowlistSection.addView(savePackages)
         content.addView(TextView(this).apply {
             setText(R.string.ai_device_agent_approval)
             textSize = 14f
@@ -167,15 +195,16 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             textSize = 14f
             setPadding(0, dp(12), 0, dp(2))
         })
+        observationHint = TextView(this).apply { setText(R.string.ai_device_observation_required) }
+        content.addView(observationHint)
         DeviceActionCategory.entries.forEach { category ->
             val check = MaterialCheckBox(this).apply {
                 text = categoryLabel(category)
                 minHeight = dp(48)
                 setOnCheckedChangeListener { _, checked ->
-                    if (!rendering && category != DeviceActionCategory.OBSERVE) {
+                    if (!rendering && agentEnabled()) {
                         val selected = graph.settings.deviceAgentAllowedCategories.toMutableSet()
                         if (checked) selected += category else selected -= category
-                        selected += DeviceActionCategory.OBSERVE
                         graph.settings.deviceAgentAllowedCategories = selected
                         render()
                     }
@@ -187,10 +216,21 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         screenshots = MaterialSwitch(this).apply {
             setText(R.string.ai_device_agent_screenshots)
             minHeight = dp(52)
-            setOnCheckedChangeListener { _, checked -> if (!rendering) graph.settings.deviceAgentAllowScreenshots = checked }
+            setOnCheckedChangeListener { _, checked ->
+                if (!rendering && agentEnabled() && deviceScreenshotsSupported()) {
+                    graph.settings.deviceAgentAllowScreenshots = checked
+                }
+            }
         }
         content.addView(screenshots)
-        content.addView(TextView(this).apply { setText(R.string.ai_device_agent_screenshots_help); textSize = 13f })
+        content.addView(TextView(this).apply {
+            setText(if (deviceScreenshotsSupported()) R.string.ai_device_agent_screenshots_help
+                else R.string.ai_device_screenshots_unsupported)
+            textSize = 13f
+        })
+    }
+
+    private fun addStage6Controls(content: LinearLayout) {
         content.addView(TextView(this).apply {
             setText(R.string.ai_device_agent_stage6_title)
             textSize = 18f
@@ -234,26 +274,26 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             stage6Checks[capability] = check
             content.addView(check)
         }
-        content.addView(MaterialButton(this).apply {
-            setText(R.string.ai_device_agent_stage6_notification_access)
-            setOnClickListener { openNotificationAccessSettings() }
-        })
-        stage6RuntimePermissions.forEach { request ->
+        fun permissionButton(capability: DeviceStage6Capability, text: String, action: () -> Unit) {
             val button = MaterialButton(this).apply {
-                text = getString(
-                    R.string.ai_device_agent_stage6_request_permission,
-                    stage6Label(request.capability),
-                    getString(request.operationLabel),
-                )
-                setOnClickListener { confirmStage6Permission(request) }
+                this.text = text
+                setOnClickListener { action() }
             }
-            stage6PermissionButtons[request] = button
+            stage6PermissionButtons += capability to button
             content.addView(button)
         }
-        content.addView(MaterialButton(this).apply {
-            setText(R.string.ai_device_agent_stage6_system_settings_access)
-            setOnClickListener { openSystemWriteSettings() }
-        })
+        permissionButton(DeviceStage6Capability.NOTIFICATIONS,
+            getString(R.string.ai_device_agent_stage6_notification_access), ::openNotificationAccessSettings)
+        stage6RuntimePermissions.forEach { request ->
+            val label = getString(R.string.ai_device_agent_stage6_request_permission, stage6Label(request.capability),
+                getString(request.operationLabel))
+            permissionButton(request.capability, label) { confirmStage6Permission(request) }
+        }
+        permissionButton(DeviceStage6Capability.SYSTEM_SETTINGS,
+            getString(R.string.ai_device_agent_stage6_system_settings_access), ::openSystemWriteSettings)
+    }
+
+    private fun addCommands(content: LinearLayout) {
         content.addView(MaterialButton(this).apply {
             setText(R.string.ai_device_agent_authorize)
             setOnClickListener { explainAndOpenSettings() }
@@ -266,15 +306,17 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
             setText(R.string.cancel)
             setOnClickListener { finish() }
         })
-        setContentView(ScrollView(this).apply {
-            addView(content)
-            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
-                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-            }
-        })
-        render()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        connectionObserver = graph.deviceAgentBroker.observeConnection(::renderConnection)
+    }
+
+    override fun onStop() {
+        connectionObserver?.close()
+        connectionObserver = null
+        super.onStop()
     }
 
     override fun onResume() {
@@ -315,38 +357,52 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         enabled.isChecked = graph.settings.deviceAgentEnabled
         disclosure.isChecked = graph.settings.deviceAgentDisclosureAccepted
         stage6Disclosure.isChecked = graph.settings.deviceAgentStage6DisclosureAccepted
-        screenshots.isChecked = graph.settings.deviceAgentAllowScreenshots
+        screenshots.isChecked = deviceScreenshotsSupported() && graph.settings.deviceAgentAllowScreenshots
         scope.setSelection(graph.settings.deviceAgentScope.ordinal)
         approval.setSelection(graph.settings.deviceAgentApprovalMode.ordinal)
+        val active = agentEnabled()
         val categories = graph.settings.deviceAgentAllowedCategories
+        observationHint.isVisible = active && DeviceActionCategory.OBSERVE !in categories
         categoryChecks.forEach { (category, check) ->
-            check.isChecked = category in categories || category == DeviceActionCategory.OBSERVE
-            check.isEnabled = category != DeviceActionCategory.OBSERVE && graph.settings.deviceAgentEnabled &&
-                graph.settings.deviceAgentDisclosureAccepted
+            check.isChecked = category in categories
+            check.isEnabled = active
         }
         val stage6Capabilities = graph.settings.deviceAgentStage6Capabilities
         stage6Checks.forEach { (capability, check) ->
             check.isChecked = capability in stage6Capabilities
-            check.isEnabled = graph.settings.deviceAgentEnabled && graph.settings.deviceAgentDisclosureAccepted &&
-                graph.settings.deviceAgentStage6DisclosureAccepted
+            check.isEnabled = active && graph.settings.deviceAgentStage6DisclosureAccepted
         }
+        val aiEnabled = graph.aiConfigurationSnapshot()?.enabled == true
+        val policy = if (aiEnabled) graph.deviceAgentPolicySnapshot() else null
         stage6PermissionButtons.forEach { (capability, button) ->
-            button.visibility = if (stage6Ready(capability.capability)) android.view.View.VISIBLE else android.view.View.GONE
+            button.isVisible = policy?.permitsStage6(capability) == true
         }
-        if (!allowlist.hasFocus()) allowlist.setText(graph.settings.deviceAgentAllowedPackages.sorted().joinToString("\n"))
-        enabled.isEnabled = graph.aiConfigurationSnapshot()?.enabled == true || graph.settings.deviceAgentEnabled
+        enabled.isEnabled = aiEnabled || graph.settings.deviceAgentEnabled
         disclosure.isEnabled = enabled.isEnabled
-        scope.isEnabled = graph.settings.deviceAgentEnabled && graph.settings.deviceAgentDisclosureAccepted
-        allowlist.isEnabled = scope.isEnabled && graph.settings.deviceAgentScope == DeviceCapabilityScope.ALLOWLIST
-        allowlist.visibility = if (graph.settings.deviceAgentScope == DeviceCapabilityScope.ALLOWLIST) android.view.View.VISIBLE else android.view.View.GONE
-        approval.isEnabled = scope.isEnabled
-        screenshots.isEnabled = scope.isEnabled
-        stage6Disclosure.isEnabled = graph.settings.deviceAgentEnabled && graph.settings.deviceAgentDisclosureAccepted
+        scope.isEnabled = active
+        val showPackages = active && graph.settings.deviceAgentScope == DeviceCapabilityScope.ALLOWLIST
+        allowlistSection.isVisible = showPackages
+        allowlist.isEnabled = showPackages
+        savePackages.isEnabled = showPackages
+        if (!showPackages) {
+            allowlist.clearFocus()
+            allowlist.error = null
+        }
+        if (!showPackages || !allowlist.hasFocus()) {
+            allowlist.setText(graph.settings.deviceAgentAllowedPackages.sorted().joinToString("\n"))
+        }
+        approval.isEnabled = active
+        screenshots.isEnabled = active && deviceScreenshotsSupported()
+        stage6Disclosure.isEnabled = active
+        renderConnection()
+        rendering = false
+    }
+
+    private fun renderConnection() {
         status.setText(
             if (graph.deviceAgentBroker.connected) R.string.ai_device_agent_authorized
             else R.string.ai_device_agent_not_authorized,
         )
-        rendering = false
     }
 
     private fun categoryLabel(category: DeviceActionCategory): String = when (category) {
@@ -369,7 +425,12 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         DeviceStage6Capability.CALENDAR -> getString(R.string.ai_device_agent_stage6_calendar)
     }
 
+    private fun agentEnabled() = graph.settings.deviceAgentEnabled && graph.settings.deviceAgentDisclosureAccepted
+
     private fun saveAllowlist() {
+        val required = DeviceCapabilityScope.ALLOWLIST
+        if (!allowlistSection.isVisible || !agentEnabled() || scope.selectedItemPosition != required.ordinal ||
+            graph.settings.deviceAgentScope != required) return
         val packages = allowlist.text.toString().split(',', '\n', '\r', ' ', '\t')
             .map(String::trim).filter(String::isNotEmpty).toSet()
         val valid = packages.size <= dev.zeroinput.ai.api.DeviceAgentLimits.MAX_ALLOWLIST_PACKAGES &&
@@ -497,6 +558,10 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        configurationObserver?.close()
+        availabilityObserver?.close()
+        configurationObserver = null
+        availabilityObserver = null
         disclosureDialog?.dismiss()
         disclosureDialog = null
         super.onDestroy()

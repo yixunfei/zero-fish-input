@@ -1,9 +1,12 @@
 package dev.zeroinput.ime.textstego
 
 import android.content.Context
+import android.content.res.Configuration
+import dev.zeroinput.ime.R
 import dev.zeroinput.ime.settings.SettingsRepository
 import dev.zeroinput.ime.ui.StegoField
 import dev.zeroinput.security.message.*
+import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -52,6 +55,26 @@ class StegoDefaultsTest {
         assertEquals(8, MappingCatalog.choices(context, saved).size)
         preferences.edit().putString("stego.language-mappings", "[[]]").commit()
         assertTrue(settings.stegoDefaults.mappings.isEmpty())
+    }
+
+    @Test fun presetNamesAreReservedAndChangingLocaleKeepsCustomChoicesDistinct() {
+        fun localized(locale: Locale) = context.createConfigurationContext(
+            Configuration(context.resources.configuration).apply { setLocale(locale) })
+        val chinese = localized(Locale.SIMPLIFIED_CHINESE)
+        val english = localized(Locale.ENGLISH)
+        for ((before, after) in listOf(english to chinese, chinese to english)) {
+            val name = after.resources.getStringArray(R.array.stego_mapping_names).first()
+            val custom = NamedMapping(name, listOf("a", "b", "c", "d"))
+            assertTrue(MappingCatalog.nameAvailable(before, name, emptyList(), 0))
+            assertFalse(MappingCatalog.nameAvailable(after, name, emptyList(), 0))
+            assertFalse(MappingCatalog.nameAvailable(before, name, listOf(custom), 1))
+            assertTrue(MappingCatalog.nameAvailable(before, name, listOf(custom), 0))
+            val choices = MappingCatalog.choices(after, listOf(custom))
+            assertEquals(choices.size, choices.distinctBy { it.name }.size)
+            assertEquals(name, choices.first().name)
+            assertEquals(after.getString(R.string.stego_mapping_custom, name), choices.last().name)
+            assertSame(custom.codec, choices.last().codec)
+        }
     }
 
     @Test fun everyPresetAuthenticatesTheOriginalCoverAndRejectsAnEditedCover() {

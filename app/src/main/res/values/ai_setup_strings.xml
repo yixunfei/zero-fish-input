@@ -3,7 +3,7 @@
     <string name="ai_endpoint_example">填写服务商提供的地址，例如 https://example.com/v1。</string>
     <string name="ai_key_new">填写此服务商的 API key。</string>
     <string name="ai_key_keep">留空保留已保存的密钥；填写新值可替换。</string>
-    <string name="ai_models_help">获取后勾选模型，或手动填写模型 ID，用逗号或换行分隔。</string>
+    <string name="ai_models_help">获取后勾选模型，或手填 ID，用逗号或换行分隔。ID 含逗号或英文双引号时，用英文双引号括起来，内部双引号写两次。</string>
     <string name="ai_models_empty">尚未选择模型。获取可用模型或在上方手动填写后，即可选择默认模型。</string>
     <string name="ai_settings_saving">正在保存设置…</string>
     <string name="ai_setup_network_required">请打开“启用 AI 功能”和“允许 AI 联网请求”后，再获取模型或测试连接。</string>
@@ -12,7 +12,7 @@
     <string name="ai_test_draft">测试当前配置连接</string>
     <string name="ai_draft_test_notice">测试使用上方填写的地址、密钥和所选模型，仅发送固定短文本，可能产生少量费用。测试成功不会自动保存。</string>
     <string name="ai_key_invalid">请输入有效的 API key，密钥中不能包含空格或换行。</string>
-    <string name="ai_models_invalid">请选择或手动输入 1 至 32 个模型，每个模型 ID 最多 128 个字符。</string>
+    <string name="ai_models_invalid">请检查引号和模型 ID。可选 1 至 32 个模型，每个 ID 最多 128 个字符。</string>
     <string name="ai_name_invalid">请输入 Provider 名称，不含换行或控制字符。</string>
     <string name="ai_provider_limit">最多保存 16 个 Provider，请先删除不再使用的配置。</string>
     <string name="ai_http_failure">%1$s（HTTP %2$d）</string>

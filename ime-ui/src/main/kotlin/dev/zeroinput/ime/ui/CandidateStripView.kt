@@ -43,8 +43,12 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         onPageChanged = { this@CandidateStripView.onPageChanged(it) }
         addView(candidates)
     }
-    private val expand = panelIconButton(context, R.drawable.ic_panel_expand, R.string.expand_candidates) { onExpandRequested() }
-        .apply { rotation = 180f }
+    private val expand = panelIconButton(context, R.drawable.ic_panel_expand, R.string.expand_candidates) {
+        if (!privateDraftMode) onExpandRequested()
+    }.apply { rotation = 180f }
+    private val loadMore = panelIconButton(context, R.drawable.ic_panel_expand, R.string.load_more_candidates) {
+        if (privateDraftMode && previousSnapshot?.hasNextPage == true) onPageChanged(PageDirection.NEXT)
+    }.apply { rotation = 90f }
     private var fillAllowed = true
     private var restoringScroll = false
     private val tools = panelIconButton(context, R.drawable.ic_keyboard_tools, R.string.keyboard_tools) { onToolsRequested() }
@@ -78,6 +82,7 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         addView(ai, LayoutParams(dp(48), dp(48)))
         addView(scroll, LayoutParams(0, dp(48), 1f))
         addView(retry, LayoutParams(dp(48), dp(48)))
+        addView(loadMore, LayoutParams(dp(48), dp(48)))
         addView(expand, LayoutParams(dp(48), dp(48)))
     }
 
@@ -172,12 +177,17 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         expanded = value
         scroll.resetPaging()
         expand.rotation = if (value) 0f else 180f
-        expand.contentDescription = context.getString(if (value) R.string.collapse_candidates else R.string.expand_candidates)
+        expand.setActionLabel(if (value) R.string.collapse_candidates else R.string.expand_candidates)
     }
 
-    fun renderAiEntry(available: Boolean, visible: Boolean) {
+    fun renderAiEntry(available: Boolean, visible: Boolean, enabled: Boolean = true) {
         aiEntryVisible = visible
-        ai.renderAiEntryAvailability(available)
+        ai.renderAiEntryAvailability(available, enabled)
+        val position = if (enabled) actionRow.indexOfChild(reconvert) + 1 else actionRow.childCount - 1
+        if (actionRow.indexOfChild(ai) != position) {
+            actionRow.removeView(ai)
+            actionRow.addView(ai, position)
+        }
         updateActionVisibility()
     }
 
@@ -226,7 +236,8 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         reconvert.visibility = if (!hasCandidates && !compact && reconversionAvailable) VISIBLE else GONE
         ai.visibility = if (!hasCandidates && aiEntryVisible) VISIBLE else GONE
         retry.visibility = if (canRetry && !privateDraftMode) VISIBLE else GONE
-        expand.visibility = if (canExpand) VISIBLE else GONE
+        expand.isVisible = canExpand && !privateDraftMode
+        loadMore.isVisible = privateDraftMode && snapshot?.hasNextPage == true && !associations
     }
 
     private fun updateStatusVisibility() {

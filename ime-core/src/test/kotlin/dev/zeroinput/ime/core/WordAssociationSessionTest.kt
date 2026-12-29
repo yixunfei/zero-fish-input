@@ -107,6 +107,22 @@ class WordAssociationSessionTest {
         assertEquals("快樂", session.selection(session.candidates.single().id)?.commitText)
     }
 
+    @Test fun `normalization failure discards partial results and only recovers engine failures`() {
+        val session = WordAssociationSession(NextWordPredictor { _, _, _ ->
+            listOf(NextWordSuggestion("朋友"), NextWordSuggestion("世界"))
+        })
+        session.committed("你好", InputLanguage.CHINESE) {
+            if (it == "世界") throw UnsatisfiedLinkError()
+            it
+        }
+        assertTrue(session.candidates.isEmpty())
+        for (failure in listOf(java.util.concurrent.CancellationException(), AssertionError())) {
+            assertThrows(failure.javaClass) { session.committed("好", InputLanguage.CHINESE) { throw failure } }
+        }
+        val failedLookup = WordAssociationSession(NextWordPredictor { _, _, _ -> throw UnsatisfiedLinkError() })
+        assertThrows(UnsatisfiedLinkError::class.java) { failedLookup.committed("好", InputLanguage.CHINESE) }
+    }
+
     @Test fun `frequency readiness never reranks the visible round and applies on the next commit`() {
         var ready = false
         val session = WordAssociationSession(

@@ -31,5 +31,6 @@ dependencies {
     implementation(libs.bcprov)
     implementation(libs.tink) { isTransitive = false }
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 }
 

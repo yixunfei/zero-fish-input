@@ -4,6 +4,13 @@ internal enum class PanelExpansion { COMPACT, EXPANDED, FULLSCREEN }
 
 /** Pixel budgets from the current parent constraints, never the previous window size. */
 internal object PanelSizePolicy {
+    // The default shape result includes a character, its reading and vertical padding.
+    const val LOOKUP_ROW_DP = 80
+
+    /** Inline lookup controls share the result row. Leave at least half a tiny window for typing. */
+    fun lookupHeight(body: Int, keyboard: Int, resultRow: Int): Int =
+        maxOf(body - keyboard, minOf(resultRow, body / 2))
+
     fun bodyHeight(expansion: PanelExpansion, available: Int, header: Int, compact: Int, extra: Int = 0): Int {
         val bodyLimit = (available - header).coerceAtLeast(0)
         val desired = when (expansion) {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appearance_section_toolbar">Toolbar</string>
+    <string name="toolbar_spacing">Button spacing</string>
+    <string name="toolbar_spacing_compact">Compact</string>
+    <string name="toolbar_spacing_standard">Standard</string>
+    <string name="toolbar_spacing_relaxed">Relaxed</string>
+    <string name="toolbar_restore">Reset toolbar</string>
+    <string name="toolbar_shortcuts">Toolbar buttons</string>
+    <string name="toolbar_shortcuts_hint">Check the buttons you want on the toolbar. Find the rest in More. Tap an arrow to reorder, or hold to move to the first or last position.\n\nSome buttons depend on the text field or language. When AI is off, its button is dimmed and moved to the end. Turning it on restores its position.</string>
+    <string name="toolbar_move_up">Move %1$s up. Hold to move to the top.</string>
+    <string name="toolbar_move_down">Move %1$s down. Hold to move to the bottom.</string>
+</resources>

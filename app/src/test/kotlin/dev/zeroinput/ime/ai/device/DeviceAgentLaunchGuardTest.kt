@@ -22,6 +22,8 @@ class DeviceAgentLaunchGuardTest {
     }
 
     @Test fun elapsedDeadlineRejectsLaunchEvenBeforeTimerCallbackRuns() {
+        assertFalse(guard().timedOut(10_999))
+        assertTrue(guard().timedOut(11_000))
         assertTrue(guard().consume(10_999, 7, config, policy))
         assertFalse(guard().consume(11_000, 7, config, policy))
         assertFalse(guard().consume(20_000, 7, config, policy))

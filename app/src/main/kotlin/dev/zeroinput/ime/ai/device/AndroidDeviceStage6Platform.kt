@@ -180,8 +180,9 @@ internal class AndroidDeviceStage6Platform(private val context: Context) : Devic
                 if (!stillValid()) return expired()
                 if (!hasPermission(Manifest.permission.READ_SMS)) return rejected("SMS read permission is unavailable")
                 val address = request.target.id.takeIf(String::isNotBlank) ?: return rejected("SMS phone number is required")
-                val result = queries.query(Telephony.Sms.CONTENT_URI, SMS_PROJECTION,
-                    "${Telephony.Sms.ADDRESS}=?", arrayOf(address), "${Telephony.Sms.DATE} DESC")?.use { cursor ->
+                val result = queries.query(Telephony.Sms.Inbox.CONTENT_URI, SMS_PROJECTION,
+                    "${Telephony.Sms.ADDRESS}=?", arrayOf(address),
+                    "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC")?.use { cursor ->
                     if (!cursor.moveToFirst()) return failed("SMS is unavailable")
                     success("SMS ${cursor.getString(1).orEmpty()}: ${cursor.getString(2).orEmpty()}"
                         .takeWholeCodePoints(DeviceStage6ResultLimit))

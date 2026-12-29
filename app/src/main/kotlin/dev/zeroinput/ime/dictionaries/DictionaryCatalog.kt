@@ -112,18 +112,21 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
         require(!response.optBoolean("truncated"))
         val entries = response.getJSONArray("tree")
         val output = ArrayList<CatalogItem>()
+        val counts = mutableMapOf<String, Int>()
         for (index in 0 until entries.length()) {
             val entry = entries.getJSONObject(index)
             val path = entry.getString("path")
             if (!path.startsWith(prefix) || !path.endsWith(".dict.yaml") || entry.getString("type") != "blob") continue
+            // An over-limit file can become downloadable in the next revision under the same short name.
+            val id = path.substringAfterLast('/').removeSuffix(".dict.yaml")
+            counts[id] = (counts[id] ?: 0) + 1
+            require(counts.size <= MAX_ITEMS)
             if (entry.optLong("size", -1) > DictionarySource.WANXIANG.downloadLimit) continue
             require(output.size < MAX_ITEMS)
             require(path.matches(Regex("[a-zA-Z0-9_./-]+")) && !path.contains(".."))
-            output += CatalogItem(path.substringAfterLast('/').removeSuffix(".dict.yaml"), path.substringAfterLast('/'),
+            output += CatalogItem(id, path.substringAfterLast('/'),
                 validatedAddress("https://raw.githubusercontent.com/$repo/$commit/$path"), version = commit)
         }
-        // Installed edits are keyed by source and short name. Never pick a winner by traversal order.
-        val counts = output.groupingBy(CatalogItem::id).eachCount()
         return output.filter { counts[it.id] == 1 }
     }
 
@@ -147,13 +150,9 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
         return output
     }
 
-    private fun read(address: String): String {
-        cache.mkdirs()
-        val file = File.createTempFile("catalog-", ".tmp", cache)
-        return try {
-            transport.download(address, file, 4 * 1024 * 1024, timeoutMillis = 30_000)
-            file.readText(Charsets.UTF_8)
-        } finally { file.delete() }
+    private fun read(address: String): String = PublicDownloadFiles.use(cache) { file ->
+        transport.download(address, file, 4 * 1024 * 1024, timeoutMillis = 30_000)
+        file.readText(Charsets.UTF_8)
     }
 
     private fun secureResolve(base: String, href: String): String {

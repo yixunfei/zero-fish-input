@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.SystemClock
 import dev.zeroinput.ai.api.AiRequestHandle
+import dev.zeroinput.ime.core.CommitTextResult
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -20,7 +22,7 @@ internal class LocalImeDictation(
     private var nextToken = 0L
     private val current = AtomicReference<Recording?>()
 
-    fun begin(active: () -> Boolean, commit: (String) -> Boolean) {
+    fun begin(active: () -> Boolean, commit: (String) -> CommitTextResult) {
         cancel()
         if (!active() || !models.isInstalled(LocalModelCatalog.DICTATION_ID)) return
         val token = ++nextToken
@@ -76,7 +78,7 @@ internal class LocalImeDictation(
             if (task.cancelled) return Outcome.Failed(State.IDLE)
             if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
             val lease = models.acquireForInference(LocalModelCatalog.DICTATION_ID, task)
-                ?: return Outcome.Failed(State.UNAVAILABLE)
+                ?: return Outcome.Failed(State.MODEL_UNAVAILABLE)
             lease.use {
                 if (task.cancelled || hold.stopped() != null) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
@@ -90,10 +92,13 @@ internal class LocalImeDictation(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             Outcome.Failed(State.IDLE)
+        } catch (_: CompletionException) {
+            // The background model loader failed before recognition could begin.
+            Outcome.Failed(State.MODEL_UNAVAILABLE)
         } catch (_: Exception) {
             Outcome.Failed(State.UNAVAILABLE)
         } catch (_: LinkageError) {
-            Outcome.Failed(State.UNAVAILABLE)
+            Outcome.Failed(State.MODEL_UNAVAILABLE)
         } catch (error: Error) {
             // Let the executor's terminal callback clear the UI state before preserving
             // the process-level failure on its worker thread.
@@ -149,7 +154,7 @@ internal class LocalImeDictation(
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
                 // Keep cancellation able to wipe PCM during both waits, until the decoder takes over.
                 val recognizer = task.registerCancellation { audio.close() }.use {
-                    val prepared = warmup.awaitReady() ?: return Outcome.Failed(State.UNAVAILABLE)
+                    val prepared = warmup.awaitReady() ?: return Outcome.Failed(State.MODEL_UNAVAILABLE)
                     if (task.cancelled) return Outcome.Failed(State.IDLE)
                     if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
                     if (!checkRecording(token, task, released = true)) return Outcome.Failed(State.IDLE)
@@ -170,7 +175,7 @@ internal class LocalImeDictation(
         when (outcome) {
             is Outcome.Failed -> render(outcome.state, 0)
             is Outcome.Fatal -> render(State.UNAVAILABLE, 0)
-            is Outcome.Transcript -> render(if (recording.commit(outcome.text)) State.IDLE else State.UNAVAILABLE, 0)
+            is Outcome.Transcript -> render(State.afterCommit(recording.commit(outcome.text)), 0)
         }
     }
 
@@ -194,13 +199,13 @@ internal class LocalImeDictation(
         if (!recording.active()) return cancel()
         if (recording.hold.stopped() != null) return
         val start = recording.started ?: return
-        val seconds = ((SystemClock.elapsedRealtime() - start) / 1_000).toInt().coerceIn(0, 30)
-        render(State.RECORDING, seconds)
-        if (!main.postDelayed(timer, 1_000)) cancel()
+        val progress = recordingTick(start, SystemClock.elapsedRealtime()) ?: return
+        render(State.RECORDING, progress.seconds)
+        if (!main.postDelayed(timer, progress.delayMillis)) cancel()
     }
 
     private class Recording(val token: Long, val hold: DictationHold, val handle: AiRequestHandle,
-        val active: () -> Boolean, val commit: (String) -> Boolean, var started: Long? = null) {
+        val active: () -> Boolean, val commit: (String) -> CommitTextResult, var started: Long? = null) {
         var loading: () -> Boolean = { false }
         var waitingForModel = false
     }
@@ -211,5 +216,16 @@ internal class LocalImeDictation(
         class Fatal(val error: Error) : Outcome
     }
 
-    enum class State { IDLE, PREPARING, RECORDING, LOADING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE, LOW_MEMORY }
+    enum class State {
+        IDLE, PREPARING, RECORDING, LOADING, TRANSCRIBING, NO_SPEECH, TOO_LONG, BUSY, UNAVAILABLE,
+        LOW_MEMORY, MODEL_UNAVAILABLE, COMMIT_REJECTED, COMMIT_UNCERTAIN;
+
+        companion object {
+            fun afterCommit(result: CommitTextResult) = when (result) {
+                CommitTextResult.ACCEPTED -> IDLE
+                CommitTextResult.REJECTED -> COMMIT_REJECTED
+                CommitTextResult.UNKNOWN -> COMMIT_UNCERTAIN
+            }
+        }
+    }
 }

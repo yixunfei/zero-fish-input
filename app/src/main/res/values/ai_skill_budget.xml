@@ -1,0 +1,5 @@
+<resources>
+    <plurals name="ai_skill_shorten">
+        <item quantity="other">请缩短名称、描述或正文，合计至少减少 %1$d 个字符。</item>
+    </plurals>
+</resources>

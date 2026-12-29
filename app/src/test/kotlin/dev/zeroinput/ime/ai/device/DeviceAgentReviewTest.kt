@@ -15,6 +15,27 @@ import java.util.Locale
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class DeviceAgentReviewTest {
+    @Test fun taskApprovalUsesLocalizedNamesForEachEnabledCapabilityAndItsActions() {
+        val selected = setOf(DeviceStage6Capability.CALENDAR, DeviceStage6Capability.TELEPHONY)
+        val policy = DeviceAgentPolicy(enabled = true, disclosureAccepted = true, stage6DisclosureAccepted = true,
+            scope = DeviceCapabilityScope.FULL_SUPPORT, stage6Capabilities = selected)
+        val app = RuntimeEnvironment.getApplication()
+        for (locale in listOf(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
+            val config = Configuration(app.resources.configuration).apply { setLocale(locale) }
+            val labels = DeviceAgentDescriptions(app.createConfigurationContext(config))
+            val detail = labels.task("Fixture", "public.fixture", policy)
+            for (capability in selected) {
+                assertTrue(labels.stage6Capability(capability) in detail)
+                assertFalse(capability.name in detail)
+                for (operation in DeviceStage6Catalog.operations.getValue(capability)) {
+                    assertTrue(labels.stage6Operation(capability, operation) in detail)
+                    assertFalse(operation.name in detail)
+                }
+            }
+            assertFalse(labels.stage6Capability(DeviceStage6Capability.CAMERA) in detail)
+        }
+    }
+
     @Test fun contactAndCalendarTargetsAreAddressableBeforeApproval() {
         fun valid(name: String, vararg args: Pair<String, String>) =
             DeviceActionArguments.valid(DeviceActionCatalog.require(name), mapOf(*args))

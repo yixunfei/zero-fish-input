@@ -1,0 +1,3 @@
+<resources>
+    <string name="ai_local_output_limit">The local model reached its length limit before finishing the reply. Ask for a shorter answer or split the task into smaller parts.</string>
+</resources>

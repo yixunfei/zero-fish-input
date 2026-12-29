@@ -13,12 +13,18 @@ internal class ClipboardEnableGuide {
     private var showing: AlertDialog? = null
     val isShowing: Boolean get() = showing != null
 
-    fun show(owner: View, attachedToIme: Boolean = false, onContinue: (() -> Unit)? = null) {
+    fun show(owner: View, attachedToIme: Boolean = false, onContinue: (() -> Unit)? = null) =
+        showGuide(owner, attachedToIme, onContinue, privateDraft = false)
+
+    fun showPrivateDraft(owner: View, attachedToIme: Boolean = false, onContinue: () -> Unit) =
+        showGuide(owner, attachedToIme, onContinue, privateDraft = true)
+
+    private fun showGuide(owner: View, attachedToIme: Boolean, onContinue: (() -> Unit)?, privateDraft: Boolean) {
         if (showing != null || !owner.isAttachedToWindow) return
         val context = owner.context
         val builder = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.clipboard_guide_title)
-            .setMessage(R.string.clipboard_guide_text)
+            .setTitle(if (privateDraft) R.string.private_draft_guide_title else R.string.clipboard_guide_title)
+            .setMessage(if (privateDraft) R.string.private_draft_guide_text else R.string.clipboard_guide_text)
         if (onContinue == null) builder.setPositiveButton(android.R.string.ok, null)
         else builder.setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.clipboard_guide_continue, null)
@@ -39,10 +45,12 @@ internal class ClipboardEnableGuide {
             showing = null
             return
         }
-        val resources = context.resources
-        val widthDp = minOf(720, resources.configuration.screenWidthDp)
-        dialog.window?.setLayout((widthDp * resources.displayMetrics.density).roundToInt(),
-            WindowManager.LayoutParams.MATCH_PARENT)
+        if (!privateDraft) {
+            val resources = context.resources
+            val widthDp = minOf(720, resources.configuration.screenWidthDp)
+            dialog.window?.setLayout((widthDp * resources.displayMetrics.density).roundToInt(),
+                WindowManager.LayoutParams.MATCH_PARENT)
+        }
         val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         positive.isAllCaps = false
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.filterTouchesWhenObscured = true

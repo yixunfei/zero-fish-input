@@ -16,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionController
 import dev.zeroinput.ime.core.privacy.PrivacyConfiguration
@@ -105,7 +106,7 @@ class LocalImeDictationPlatformTest {
                     dictation.begin({ valid }) { text ->
                         commits++
                         matched = text == "开放时间早上9点至下午5点。"
-                        true
+                        CommitTextResult.ACCEPTED
                     }
                 }
                 assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
@@ -174,7 +175,7 @@ class LocalImeDictationPlatformTest {
             }, { microphone })
             models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
                 try {
-                    onMain { dictation.begin({ valid }) { commits++; true } }
+                    onMain { dictation.begin({ valid }) { commits++; CommitTextResult.ACCEPTED } }
                     assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
                     onMain {
                         assertEquals(LocalImeDictation.State.RECORDING, states.last())
@@ -221,7 +222,7 @@ class LocalImeDictationPlatformTest {
         val dictation = LocalImeDictation(app, models, main, { state, _ -> states.add(state) }, { microphone })
         models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
             try {
-                onMain { dictation.begin({ valid }) { commits++; true } }
+                onMain { dictation.begin({ valid }) { commits++; CommitTextResult.ACCEPTED } }
                 assertTrue(idle.await(15, TimeUnit.SECONDS))
                 onMain {
                     valid = true
@@ -261,7 +262,7 @@ class LocalImeDictationPlatformTest {
         val dictation = LocalImeDictation(app, models, main, { next, _ -> state = next }, { microphone })
         models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
             try {
-                instrumentation.runOnMainSync { dictation.begin({ true }) { commits++; true } }
+                instrumentation.runOnMainSync { dictation.begin({ true }) { commits++; CommitTextResult.ACCEPTED } }
                 assertTrue(microphone.consumed.await(15, TimeUnit.SECONDS))
                 instrumentation.runOnMainSync {
                     assertEquals(LocalImeDictation.State.RECORDING, state)
@@ -401,7 +402,7 @@ class LocalImeDictationPlatformTest {
                             committed = SystemClock.elapsedRealtimeNanos()
                             commits++
                             matched = text == "开放时间早上9点至下午5点。"
-                            true
+                            CommitTextResult.ACCEPTED
                         }
                     }
                     check(microphone.consumed.await(25, TimeUnit.SECONDS))
@@ -443,7 +444,7 @@ class LocalImeDictationPlatformTest {
                 assertTrue(idle.await(15, TimeUnit.SECONDS))
                 instrumentation.waitForIdleSync()
                 assertEquals(0, opens)
-                val final = if (earlyRelease || invalidate) LocalImeDictation.State.IDLE else LocalImeDictation.State.UNAVAILABLE
+                val final = if (earlyRelease || invalidate) LocalImeDictation.State.IDLE else LocalImeDictation.State.MODEL_UNAVAILABLE
                 assertEquals(listOf(LocalImeDictation.State.PREPARING, final), states)
             } finally { instrumentation.runOnMainSync(dictation::cancel) }
         }

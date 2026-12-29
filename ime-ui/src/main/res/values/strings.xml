@@ -30,6 +30,11 @@
     <string name="ai_entry_unavailable">AI 暂不可用，点按查看原因</string>
     <string name="ai_entry_privacy_blocked">当前输入框或隐私设置禁止 AI，请检查隐身、学习和个性化设置。</string>
     <string name="ai_input_hint">输入问题或文字</string>
+    <string name="ai_plan_hint">描述你的目标和时间安排</string>
+    <string name="ai_polish_hint">输入要润色的文字</string>
+    <string name="ai_rewrite_hint">输入原文和改写要求</string>
+    <string name="ai_translate_hint">输入要翻译的文字</string>
+    <string name="ai_rename_hint">输入新的会话名称</string>
     <string name="ai_device_agent_open_task">设备代理</string>
     <string name="ai_device_agent_running">设备代理任务</string>
     <string name="ai_device_agent_target_hint">描述要完成的设备任务</string>
@@ -268,6 +273,7 @@
     <string name="commit_end_wait">结束等待</string>
     <string name="dictation_hold">空格，长按听写</string>
     <string name="dictation_preparing">正在准备，请继续按住，等计时开始再说话</string>
+    <string name="dictation_release_now">还剩不到 5 秒，请松开转写</string>
     <string name="dictation_elapsed_description">正在录音 · %1$d 秒　松开转写，滑出取消</string>
     <string name="dictation_loading">正在加载听写模型…</string>
     <string name="dictation_processing">正在本机转写…</string>

@@ -21,6 +21,43 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class AiTaskDocumentPickerTest {
+    @Test fun clearingASelectionRetiresItsQueryAndTimerWithoutCancellingASubsequentTask() {
+        val host = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val activity = host.get(); activity.setTheme(R.style.Theme_ZeroInput)
+        host.create()
+        val worker = ArrayDeque<Runnable>()
+        val main = shadowOf(Looper.getMainLooper())
+        var selected = 0; var revoked = 0; var failed = 0
+        val picker = AiTaskDocumentPicker(activity, Executor { worker.add(it) }, Executor { it.run() },
+            AiDataGeneration(), Handler(Looper.getMainLooper()), { true }, { revoked++ })
+        host.start().resume().visible()
+        fun choose() {
+            picker.select(failed = { failed++ }) { _, _ -> selected++ }
+            val request = shadowOf(activity).nextStartedActivityForResult
+            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://fixture/public"))))
+            main.idle()
+            assertFalse(picker.external)
+            assertTrue(picker.hasPendingSource)
+        }
+        try {
+            choose()
+            picker.cancelSource()
+            assertFalse(picker.hasPendingSource)
+            main.idleFor(Duration.ofSeconds(31))
+            worker.removeFirst().run(); main.idle()
+            assertEquals(0, failed)
+            assertEquals(0, selected)
+            choose()
+            main.idleFor(Duration.ofSeconds(31))
+            assertFalse(picker.hasPendingSource)
+            worker.removeFirst().run(); main.idle()
+            assertEquals(1, failed)
+            assertEquals(0, selected)
+            assertEquals(0, revoked)
+        } finally { picker.close(); host.pause().stop().destroy() }
+    }
+
     @Test fun expiredPickerCannotGrantFilesAndOldMetadataCannotCancelANewSelection() {
         val host = Robolectric.buildActivity(AppCompatActivity::class.java)
         val activity = host.get(); activity.setTheme(R.style.Theme_ZeroInput)

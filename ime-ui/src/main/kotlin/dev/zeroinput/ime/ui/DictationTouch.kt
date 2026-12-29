@@ -72,14 +72,19 @@ internal class DictationStatus(context: Context) : LinearLayout(context) {
         val pending = transcribing || loading
         if (awaitingResult && !pending) retireCancelButton()
         awaitingResult = pending
+        val urgent = seconds != null && seconds >= 25
         val message = when {
             preparing -> context.getString(R.string.dictation_preparing)
+            urgent -> context.getString(R.string.dictation_release_now)
             seconds != null -> context.getString(R.string.dictation_elapsed_description, seconds)
             loading -> context.getString(R.string.dictation_loading)
             transcribing -> context.getString(R.string.dictation_processing)
             else -> { visibility = GONE; return }
         }
-        label.text = message
+        // Announce state transitions, not every elapsed second.
+        label.accessibilityLiveRegion = if (seconds == null || seconds == 0 || urgent)
+            ACCESSIBILITY_LIVE_REGION_POLITE else ACCESSIBILITY_LIVE_REGION_NONE
+        if (label.text != message) label.text = message
         mic.isVisible = seconds != null
         progress.isVisible = seconds == null
         stop.isVisible = pending

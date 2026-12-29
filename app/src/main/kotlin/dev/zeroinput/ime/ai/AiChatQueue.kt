@@ -2,6 +2,7 @@ package dev.zeroinput.ime.ai
 
 import dev.zeroinput.ai.api.AiAction
 import dev.zeroinput.ai.api.AiLimits
+import dev.zeroinput.ai.api.LocalTextRequest
 
 /** Owner-thread, memory-only queue. Cancellation revokes posted drains before cancelling I/O. */
 internal class AiChatQueue(
@@ -22,8 +23,10 @@ internal class AiChatQueue(
     private var scheduled = false
     val busy get() = running || scheduled
 
-    fun send(message: Message, interrupt: Boolean = false): Boolean {
+    fun send(message: Message, interrupt: Boolean = false, localMode: Boolean = false): Boolean {
         if (!ready() || message.text.isBlank() || message.text.length > AiLimits.MAX_INPUT_CHARS) return false
+        if (localMode && (message.action !in LocalTextRequest.SUPPORTED_ACTIONS ||
+                message.text.length > LocalTextRequest.MAX_DRAFT_CHARS || '\u0000' in message.text)) return false
         if (interrupt) reset()
         // Keep at most one active prompt plus the original four-message queue budget.
         if (paused && (pending.size >= 5 || pending.sumOf { it.text.length } + message.text.length >
@@ -83,9 +86,19 @@ internal class AiChatQueue(
         publish()
     }
 
-    fun reset() {
+    /** Opening a review revokes the scheduled send. Only an explicit retry can dispatch a paused item. */
+    fun pauseForReview() {
+        if (busy) failed()
+    }
+
+    /** Discard prompts that were reviewed with the old context without stopping a completed save. */
+    fun clear() {
         pending.clear()
         failed(recoverActive = false)
+    }
+
+    fun reset() {
+        clear()
         cancel()
     }
 

@@ -5,18 +5,28 @@ import dev.zeroinput.security.EncryptedFileStore
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.security.SecurityAliases
 import java.util.concurrent.CancellationException
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Worker-only, serialized edits. No plaintext file or repository-level plaintext cache. */
 class DictionaryEditRepository(private val store: EncryptedStore) {
     constructor(context: Context) : this(EncryptedFileStore(context, "dictionary-edits.bin", SecurityAliases.DICTIONARY_EDITS))
     private val lock = Any()
-    private val generation = AtomicLong()
-    // Revocation precedes lock acquisition. A new generation is usable only once
+    /** Identity distinguishes two operations that both expected to claim the next generation. */
+    class Revision internal constructor(
+        val generation: Long,
+        internal val id: String? = null,
+        internal val version: Any? = null,
+    )
+    class Displayed internal constructor(val name: String?, val generation: Long, val resetTarget: Revision)
+    class ContentChanged : IllegalStateException("Dictionary changed")
+    private val versions = mutableMapOf<String, Any>()
+    private val revocations = AtomicReference(Revision(0))
+    // Clear revokes before waiting for the lock. A new generation is usable only once
     // every requested reset or clear has finished, even if they ran out of order.
     private var completedRevocations = 0L
     private var deletionPending = false
-    fun generation(): Long = generation.get()
+    fun revision(): Revision = revocations.get()
+    fun generation(): Long = revision().generation
     var onPublished: () -> Unit = {}
 
     fun read(): DictionaryEdits = synchronized(lock) {
@@ -25,13 +35,30 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         load().also { ensureCurrent(expected) }
     }
 
+    /** Capture names and per-table reset authority together. No names or entries stay in the repository. */
+    fun displayed(installedIds: Collection<String>): Map<String, Displayed> = synchronized(lock) {
+        val names = read().names
+        val visible = installedIds.toSet()
+        versions.keys.retainAll(visible)
+        visible.associateWith { id ->
+            val version = versions.getOrPut(id) { Any() }
+            Displayed(names[id], completedRevocations, Revision(completedRevocations + 1, id, version))
+        }
+    }
+
+    fun checkResetTarget(id: String, target: Revision) = synchronized(lock) {
+        ensureCurrent(target.generation - 1)
+        if (completedRevocations != target.generation - 1) throw CancellationException()
+        if (target.id != id || versions[id] !== target.version) throw ContentChanged()
+    }
+
     fun rename(
         id: String, name: String, expected: Long = generation(), displayedName: String? = null,
         isCurrent: () -> Boolean = { true },
     ) {
         DictionaryEditLimits.id(id)
         DictionaryEditLimits.text(name, 160)
-        update(expected, isCurrent) {
+        update(id, expected, isCurrent) {
             check(it.names[id] == displayedName) { "Dictionary name changed" }
             it.copy(names = it.names + (id to name))
         }
@@ -43,7 +70,7 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         isCurrent: () -> Boolean = { true },
     ) {
         require(displayed == null || (entry.dictionaryId == displayed.dictionaryId && entry.original == displayed.original))
-        update(expected, isCurrent) { current ->
+        update(entry.dictionaryId, expected, isCurrent) { current ->
             val retained = if (displayed == null) current.entries else current.without(displayed)
             // The format rejects duplicate original and replacement keys before encryption.
             current.copy(entries = retained + entry)
@@ -51,7 +78,7 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
     }
 
     fun undo(displayed: DictionaryEdit, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
-        update(expected, isCurrent) { current ->
+        update(displayed.dictionaryId, expected, isCurrent) { current ->
             current.copy(entries = current.without(displayed))
         }
     }
@@ -62,10 +89,22 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         return retained
     }
 
-    fun reset(id: String, isCurrent: () -> Boolean = { true }) {
+    fun reset(id: String, target: Revision = Revision(generation() + 1), isCurrent: () -> Boolean = { true }) {
         DictionaryEditLimits.id(id)
         if (!isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException()
-        revoke { expected ->
+        fun claim() {
+            val previous = revision()
+            if (target.generation != previous.generation + 1 || !revocations.compareAndSet(previous, target)) {
+                throw CancellationException()
+            }
+        }
+        // A confirmed restore must claim the generation while the displayed version is still current.
+        if (target.id == null) claim() else synchronized(lock) {
+            checkResetTarget(id, target)
+            if (!isCurrent()) throw CancellationException()
+            claim()
+        }
+        revoke(target) { expected ->
             if (completedRevocations != expected - 1) throw CancellationException()
             write(expected, isCurrent) {
                 it.copy(names = it.names - id, entries = it.entries.filterNot { row -> row.dictionaryId == id })
@@ -73,16 +112,16 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         }
     }
 
-    fun clear() = revoke {
+    fun clear() = revoke(revocations.updateAndGet { Revision(it.generation + 1) }) {
         deletionPending = true
+        versions.clear()
         store.delete(deleteKey = true)
         deletionPending = false
     }
 
-    private fun revoke(operation: (Long) -> Unit) {
-        val expected = generation.incrementAndGet()
+    private fun revoke(target: Revision, operation: (Long) -> Unit) {
         synchronized(lock) {
-            try { operation(expected) } finally { completedRevocations++ }
+            try { operation(target.generation) } finally { completedRevocations++ }
         }
         onPublished()
     }
@@ -93,20 +132,27 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         return try { DictionaryEditFormat.decode(bytes) } finally { bytes.fill(0) }
     }
 
-    private fun update(expected: Long, isCurrent: () -> Boolean, transform: (DictionaryEdits) -> DictionaryEdits) {
+    private fun update(id: String, expected: Long, isCurrent: () -> Boolean, transform: (DictionaryEdits) -> DictionaryEdits) {
         synchronized(lock) {
             if (expected != completedRevocations) throw CancellationException()
-            write(expected, isCurrent, transform)
+            write(expected, isCurrent, id, transform)
         }
         onPublished()
     }
 
-    private fun write(expected: Long, isCurrent: () -> Boolean, transform: (DictionaryEdits) -> DictionaryEdits) {
+    private fun write(
+        expected: Long, isCurrent: () -> Boolean, changedId: String? = null,
+        transform: (DictionaryEdits) -> DictionaryEdits,
+    ) {
         ensureCurrent(expected, isCurrent)
         val bytes = DictionaryEditFormat.encode(transform(load()))
         try {
             ensureCurrent(expected, isCurrent)
-            store.writeGuarded(bytes) { ensureCurrent(expected, isCurrent) }
+            store.writeGuarded(bytes) {
+                ensureCurrent(expected, isCurrent)
+                // Publication can succeed even if the store fails to acknowledge it.
+                if (changedId != null) versions.remove(changedId)
+            }
         } finally { bytes.fill(0) }
     }
 

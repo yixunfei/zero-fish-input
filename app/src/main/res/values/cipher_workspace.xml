@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_unavailable">请在设备解锁后，回到允许加密输入的普通文本框。</string>
+    <string name="cipher_cursor_moved">输入框的光标已移动，加密面板已关闭。</string>
+    <string name="cipher_draft_too_long">每次最多加密 2,048 个 UTF-8 字节。请缩短正文后再试。</string>
+    <string name="cipher_expired">加密输入已超时，草稿和密钥已清除。</string>
+    <string name="cipher_key_limit">密钥或口令须为有效文本，最多 1,024 个 UTF-8 字节。按退格撤销这次输入，或清空重输。</string>
+    <string name="cipher_invalid">请核对所选格式和完整密文，密文最多 8,192 个字符。</string>
+    <string name="cipher_missing_key">请先输入口令或密钥。</string>
+    <string name="cipher_algorithms_title">选择加密算法或组合</string>
+    <string name="cipher_credential_changed">已按密文调整密钥方式，请重新提供对应的凭据。</string>
+    <string name="cipher_local_result">明文不会填入应用，30 秒后清除。如需保留，请验证身份后存入安全剪贴板。</string>
+    <string name="cipher_paste_unavailable">请在「隐写与加密输入」中允许粘贴来源。使用安全剪贴板还需先开启它。</string>
+    <string name="cipher_paste_replaces_draft">打开安全剪贴板会清除当前草稿和密钥。验证身份并确认读取后，请回到原输入框点「密」。继续吗？</string>
+    <string name="cipher_paste_with_file">同时使用密钥文件和安全剪贴板时，请先导入密钥文件，在确认读取时选择从安全剪贴板粘贴。</string>
+    <string name="cipher_blank_result">安全剪贴板无法保存只有空白字符的内容。</string>
+    <string name="cipher_random_help">请输入无填充的 Base64url 密钥。请在加密前记下密钥，关闭面板后无法找回。</string>
+    <string name="cipher_help">只填入密文，不会发送或保存草稿。使用密钥文件请先选文件。离开或闲置 2 分钟后清除草稿。</string>
+    <string name="cipher_open_help">粘贴或输入完整密文，也可先在原输入框选中密文，再点「导入选区」。</string>
+</resources>

@@ -6,6 +6,7 @@ import dev.zeroinput.ime.EngineWarmupCoordinator
 import dev.zeroinput.ime.EngineWarmupRequest
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.InputSessionState
+import dev.zeroinput.ime.ui.DraftCaretUi
 import dev.zeroinput.ime.ui.KeyboardAction
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -21,6 +22,40 @@ import org.robolectric.annotation.Config
 class LocalDraftReentryTest {
     private var onRender: (() -> Unit)? = null
     private var preedit = ""
+
+    @Test fun automaticCompletionKeepsTheSelectedPrefixButEnterStillCommitsTheSpelling() {
+        val app = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        var state = InputSessionState()
+        var caret = DraftCaretUi(0, 0)
+        LocalDraftInput({ app.graph }, { false }, {}, { _, _, next -> state = next },
+            maxChars = 8, renderCaret = { caret = it }).use { input ->
+            fun selectPrefix(prefix: String = "") {
+                input.start(InputLanguage.CHINESE)
+                assertTrue(input.replaceCommittedText(prefix))
+                "niv".forEach { input.handle(KeyboardAction.Text(it.toString())) }
+                val index = state.snapshot.candidates.indexOfFirst { it.text == "呢" }
+                assertTrue(index >= 0)
+                input.command(InputCommand.SelectCandidate(index))
+                assertTrue(state.snapshot.canUndoSelection)
+                assertTrue(state.snapshot.candidates.isEmpty())
+            }
+            selectPrefix()
+            assertEquals("呢v", input.submittedText())
+            selectPrefix("A")
+            input.handle(KeyboardAction.MoveDraftCaret(0, caret.revision))
+            assertEquals(0, caret.offset)
+            input.handle(KeyboardAction.LiteralText("B"))
+            assertEquals("BA呢v", input.submittedText())
+            selectPrefix()
+            input.handle(KeyboardAction.Enter)
+            assertEquals("niv", input.committedText())
+            selectPrefix("A".repeat(7))
+            assertNull(input.submittedChars())
+            assertEquals("A".repeat(7), input.committedText())
+            assertTrue(state.snapshot.canUndoSelection)
+            assertEquals("呢v", state.snapshot.composition)
+        }
+    }
 
     private fun draft(): LocalDraftInput {
         val app = RuntimeEnvironment.getApplication() as ZeroInputApplication

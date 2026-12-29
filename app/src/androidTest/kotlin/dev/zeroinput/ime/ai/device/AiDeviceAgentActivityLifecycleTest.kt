@@ -2,6 +2,8 @@ package dev.zeroinput.ime.ai.device
 
 import android.content.Intent
 import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import com.google.android.material.button.MaterialButton
@@ -26,7 +28,7 @@ class AiDeviceAgentActivityLifecycleTest {
     private val context get() = instrumentation.targetContext
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
 
-    @Test fun newlyOpenedPanelCanStopATaskWithoutAnActivityOwnedHandle() {
+    @Test fun newlyOpenedPanelCanStopAnExternalTaskAndSeparateTheNextTimeline() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         // Hold the device worker before admission so no provider or platform operation can run.
@@ -44,11 +46,33 @@ class AiDeviceAgentActivityLifecycleTest {
                 stop.performClick()
             }
             assertTrue(!graph.deviceAgentCoordinator.hasActiveTask)
+            val firstRow = onlyTimelineRow(activity)
+            // A second caller can start a task while this Activity retains its subscription.
+            // Cancelling both before admission gives them identical status labels.
+            graph.deviceAgentCoordinator.start("Next queued task", "public.fixture", DeviceAgentPolicy()) {}.cancel()
+            assertNotSame(firstRow, onlyTimelineRow(activity))
         } finally {
             handle.cancel()
             release.countDown()
             activity?.let { owner -> instrumentation.runOnMainSync { owner.finish() } }
         }
+    }
+
+    private fun onlyTimelineRow(activity: AiDeviceAgentActivity): View {
+        fun find(view: View): DeviceTaskTimelineView? {
+            if (view is DeviceTaskTimelineView) return view
+            if (view is ViewGroup) for (i in 0 until view.childCount) {
+                find(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        var row: View? = null
+        instrumentation.runOnMainSync {
+            val timeline = checkNotNull(find(activity.window.decorView))
+            assertEquals(1, timeline.childCount)
+            row = timeline.getChildAt(0)
+        }
+        return checkNotNull(row)
     }
 
     @Test

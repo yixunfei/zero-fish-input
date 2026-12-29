@@ -1,7 +1,6 @@
 package dev.zeroinput.languagepack
 
 import android.content.Context
-import android.net.Uri
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -26,37 +25,52 @@ class LanguagePackInstaller(
     private val context: Context,
 ) {
     private val lock = Any()
-    private val archiveLock = Any()
     private val installedRoot = File(context.noBackupFilesDir, "language-packs/installed")
     private val stagingRoot = File(context.noBackupFilesDir, "language-packs/.staging")
-    private val archiveRoot by lazy { File(context.cacheDir, "language-pack-import") }
+    private val archiveRoot by lazy {
+        File(context.cacheDir, "language-pack-import").apply {
+            // Clean process leftovers once. Later copies may still be using their own temporary file.
+            listFiles().orEmpty().filter { it.name.matches(Regex("pack-[0-9]+\\.zip")) }.forEach { it.delete() }
+        }
+    }
     private val stateFile = File(context.noBackupFilesDir, "language-packs/enabled.json")
     /** Last verified filesystem scan; null means discovery has not completed. */
     @Volatile
     private var installedCache: List<InstalledLanguagePack>? = null
     private val enabledState = LanguagePackEnabledState(stateFile, ::installedKeys)
+    private val revocations = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
 
-    fun install(uri: Uri): InstalledLanguagePack = installArchive { archive ->
-        val source = context.contentResolver.openInputStream(uri)
-            ?: error("Unable to open language pack")
-        // A provider can signal failure on close. Finish it before touching the installed pack.
-        source.use { copyArchive(it, archive) }
+    /** Called under the installer lock. Only discard in-memory registrations here. */
+    internal fun observeRevocations(revoke: (String) -> Unit): AutoCloseable {
+        revocations += revoke
+        return AutoCloseable { revocations -= revoke }
     }
 
     /** The caller retains ownership of the supplied stream. */
-    fun install(input: InputStream): InstalledLanguagePack = installArchive { copyArchive(input, it) }
+    fun install(input: InputStream): InstalledLanguagePack = installFromDocument({ true }) { copy -> copy(input) }
 
-    private fun installArchive(copy: (File) -> Unit): InstalledLanguagePack = synchronized(archiveLock) {
-        checkImportActive()
-        archiveRoot.listFiles().orEmpty().filter { it.name.matches(Regex("pack-[0-9]+\\.zip")) }
-            .forEach { it.delete() }
+    /** The picker owner must close its source before returning. No shared lock spans a provider call. */
+    fun installFromDocument(current: () -> Boolean, read: ((InputStream) -> Unit) -> Unit): InstalledLanguagePack {
+        fun checkActive() {
+            checkPackScanActive()
+            if (!current()) throw CancellationException()
+        }
+        checkActive()
         val archive = File.createTempFile("pack-", ".zip", archiveRoot.apply(File::mkdirs))
-        try {
-            copy(archive)
+        return try {
+            FileOutputStream(archive).use { destination ->
+                var copied = false
+                read { source ->
+                    check(!copied)
+                    copied = true
+                    copyArchive(source, destination, ::checkActive)
+                }
+                check(copied)
+            }
             synchronized(lock) {
-                checkImportActive()
-                ZipEntryTypePolicy.validate(archive, MAX_ZIP_ENTRIES)
-                validateAndInstall(archive)
+                checkActive()
+                ZipEntryTypePolicy.validate(archive, MAX_ZIP_ENTRIES, ::checkActive)
+                validateAndInstall(archive, ::checkActive)
             }
         } finally {
             archive.delete()
@@ -93,12 +107,12 @@ class LanguagePackInstaller(
     private fun installedParents() = installedRoot.packEntries(allowMissing = true)
         .filter { it.isDirectory && IDENTIFIER.matches(it.name) }
 
-    private fun readInstalledPacks(): List<InstalledLanguagePack> {
+    private fun readInstalledPacks(checkActive: () -> Unit = ::checkPackScanActive): List<InstalledLanguagePack> {
         val enabled = readEnabledState()
         return installedParents()
             .flatMap { idDirectory ->
                 idDirectory.packEntries().filter { it.isDirectory && IDENTIFIER.matches(it.name) }.mapNotNull { versionDirectory ->
-                    readInstalled(versionDirectory, enabled)
+                    readInstalled(versionDirectory, enabled, checkActive)
                 }
             }
             .sortedWith(compareBy({ it.manifest.displayName }, { it.manifest.id }, { it.manifest.version }))
@@ -143,6 +157,7 @@ class LanguagePackInstaller(
             }
             state[key(id, version)] = enabled
             writeEnabledState(state)
+            if (!enabled) revocations.forEach { it(key(id, version)) }
             val saved = readEnabledState()
             installedCache = installedCache?.map { installed ->
                 installed.copy(enabled = saved[installed.key] ?: !enabledState.invalid)
@@ -180,39 +195,35 @@ class LanguagePackInstaller(
                 writeEnabledState(state)
             }
             installedCache = installedCache?.filterNot { it.key == packKey }
+            revocations.forEach { it(packKey) }
             true
         }
     }.getOrDefault(false)
 
-    private fun copyArchive(input: InputStream, output: File) {
+    private fun copyArchive(input: InputStream, output: FileOutputStream, checkActive: () -> Unit) {
         var total = 0L
-        FileOutputStream(output).use { destination ->
-            val buffer = ByteArray(BUFFER_SIZE)
-            while (true) {
-                val count = readImportChunk(input, buffer)
-                if (count < 0) break
-                total += count
-                require(total <= MAX_ARCHIVE_BYTES) { "Language pack archive is too large" }
-                destination.write(buffer, 0, count)
-            }
+        val buffer = ByteArray(BUFFER_SIZE)
+        while (true) {
+            val count = readImportChunk(input, buffer, checkActive)
+            if (count < 0) break
+            total += count
+            require(total <= MAX_ARCHIVE_BYTES) { "Language pack archive is too large" }
+            output.write(buffer, 0, count)
         }
     }
 
-    private fun checkImportActive() {
-        if (Thread.currentThread().isInterrupted) throw CancellationException()
-    }
-
-    private fun readImportChunk(source: InputStream, buffer: ByteArray): Int {
-        checkImportActive()
+    private fun readImportChunk(source: InputStream, buffer: ByteArray, checkActive: () -> Unit): Int {
+        checkActive()
         val count = source.read(buffer)
-        checkImportActive()
+        checkActive()
         if (count != -1 && count !in 1..buffer.size) throw IOException("Invalid language pack read")
         return count
     }
 
-    private fun validateAndInstall(archive: File): InstalledLanguagePack {
+    private fun validateAndInstall(archive: File, checkActive: () -> Unit): InstalledLanguagePack {
+        checkActive()
         val blocked = recoverInterruptedInstallations()
-        checkImportActive()
+        checkActive()
         var staging: File? = null
         var failure: Throwable? = null
         try {
@@ -222,21 +233,24 @@ class LanguagePackInstaller(
                 check(key(manifest.id, manifest.version) !in blocked) { "Unable to retire the previous language pack" }
                 validateArchiveEntries(zip, manifest)
                 val directory = createStagingDirectory(manifest).also { staging = it }
-                extractVerifiedFiles(zip, manifest, directory)
+                extractVerifiedFiles(zip, manifest, directory, checkActive)
+                checkActive()
                 File(directory, MANIFEST_PATH).writeText(manifestJson, StandardCharsets.UTF_8)
                 InstalledLanguagePack(manifest, directory)
             }
-            checkImportActive()
-            require(LanguagePackEngineFactory(staged).isAvailable()) {
+            checkActive()
+            val available = LanguagePackEngineFactory(staged, checkActive).isAvailable()
+            checkActive()
+            require(available) {
                 "Language pack does not contain a supported dictionary"
             }
             val installed = staged.copy(directory = destinationFor(staged.manifest),
                 enabled = readEnabledState()[staged.key] ?: !enabledState.invalid)
-            val current = installedCache ?: readInstalledPacks()
+            val current = installedCache ?: readInstalledPacks(checkActive)
             val next = (current.filterNot { it.key == installed.key } + installed)
                 .sortedWith(compareBy({ it.manifest.displayName }, { it.manifest.id }, { it.manifest.version }))
             // Finish all reads and prepare the snapshot before the irreversible rename.
-            checkImportActive()
+            checkActive()
             LanguagePackDirectoryReplacement.replace(staged.directory, installed.directory)
             staging = null
             installedCache = next
@@ -279,8 +293,9 @@ class LanguagePackInstaller(
         }
     }
 
-    private fun extractVerifiedFiles(zip: ZipFile, manifest: LanguagePackManifest, staging: File) {
+    private fun extractVerifiedFiles(zip: ZipFile, manifest: LanguagePackManifest, staging: File, checkActive: () -> Unit) {
         manifest.files.forEach { declared ->
+            checkActive()
             val entry = zip.getEntry(declared.path) ?: error("Missing ${declared.path}")
             require(entry.size == declared.size) { "Size mismatch for ${declared.path}" }
             val destination = PackPathPolicy.resolveInside(staging, declared.path)
@@ -288,7 +303,7 @@ class LanguagePackInstaller(
             val digest = MessageDigest.getInstance("SHA-256")
             zip.getInputStream(entry).use { source ->
                 FileOutputStream(destination).use { output ->
-                    copyWithDigest(BufferedInputStream(source), output, digest, declared.size)
+                    copyWithDigest(BufferedInputStream(source), output, digest, declared.size, checkActive)
                 }
             }
             val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
@@ -301,11 +316,12 @@ class LanguagePackInstaller(
         output: FileOutputStream,
         digest: MessageDigest,
         expectedSize: Long,
+        checkActive: () -> Unit,
     ) {
         val buffer = ByteArray(BUFFER_SIZE)
         var copied = 0L
         while (true) {
-            val count = readImportChunk(source, buffer)
+            val count = readImportChunk(source, buffer, checkActive)
             if (count < 0) break
             copied += count
             require(copied <= expectedSize) { "Language pack entry exceeds declared size" }
@@ -329,7 +345,9 @@ class LanguagePackInstaller(
     private fun readInstalled(
         directory: File,
         enabled: Map<String, Boolean>,
+        checkActive: () -> Unit = ::checkPackScanActive,
     ): InstalledLanguagePack? = recoverable {
+        checkActive()
         val manifestFile = File(directory, MANIFEST_PATH)
         require(manifestFile.isFile) { "Language pack manifest is missing" }
         require(manifestFile.length() in 1..MAX_MANIFEST_BYTES) { "Invalid language pack manifest" }
@@ -344,23 +362,21 @@ class LanguagePackInstaller(
             require(payload.isFile && payload.length() == declared.size) {
                 "Language pack payload is missing or truncated"
             }
-            require(digestMatches(payload, declared)) {
+            require(digestMatches(payload, declared, checkActive)) {
                 "Language pack payload checksum mismatch"
             }
         }
         InstalledLanguagePack(manifest, directory, enabled[key(manifest.id, manifest.version)] ?: !enabledState.invalid)
     }.getOrNull()
 
-    private fun digestMatches(file: File, declared: LanguagePackFile): Boolean {
+    private fun digestMatches(file: File, declared: LanguagePackFile, checkActive: () -> Unit): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(BUFFER_SIZE)
         var copied = 0L
         file.inputStream().buffered().use { source ->
             while (true) {
-                checkPackScanActive()
-                val count = source.read(buffer)
+                val count = readImportChunk(source, buffer, checkActive)
                 if (count < 0) break
-                if (count == 0) continue
                 copied += count
                 if (copied > declared.size) return false
                 digest.update(buffer, 0, count)

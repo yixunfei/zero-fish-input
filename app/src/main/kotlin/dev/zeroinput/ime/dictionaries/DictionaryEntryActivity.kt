@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.children
 import androidx.core.widget.doAfterTextChanged
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -22,6 +23,8 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.ime.management.bindEditorActions
+import dev.zeroinput.ime.management.setEditorSaving
 import dev.zeroinput.userdata.DictionaryEdit
 import dev.zeroinput.userdata.DictionaryWord
 
@@ -37,7 +40,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
     private var busy = false
     private var mutating = false
     private val tasks by lazy { ManagementTaskRunner(worker, { runOnUiThread(it) },
-        { active && !isFinishing && !isDestroyed }, { busy = it }, {
+        { active && !isFinishing && !isDestroyed }, ::setBusy, {
             rows.removeAllViews()
             val message = if (mutating) R.string.management_operation_failed else R.string.management_load_failed
             status.failure(message, ::refresh)
@@ -168,56 +171,92 @@ class DictionaryEntryActivity : AppCompatActivity() {
         val initial = entry?.replacement ?: entry?.original
         val text = dictionaryField(this, R.string.dictionary_word, 256, initial?.text.orEmpty())
         val reading = dictionaryField(this, R.string.dictionary_reading, 1024, initial?.reading.orEmpty())
-        val weight = dictionaryField(this, R.string.dictionary_weight, 10, (initial?.weight ?: 1).toString()).apply {
+        // Retain an overflow digit so a long paste cannot silently become a valid weight.
+        val weight = dictionaryField(this, R.string.dictionary_weight, 11, (initial?.weight ?: 1).toString()).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
+        listOf(text, reading, weight).forEach { field -> field.doAfterTextChanged { field.error = null } }
         val form = LinearLayout(this).apply {
+            id = R.id.management_editor_fields
             orientation = LinearLayout.VERTICAL
             addView(text); addView(reading); addView(weight)
-            if (displayed != null) addView(button(R.string.dictionary_undo_entry) {
-                mutate { current -> graph.dictionaryEdits.undo(displayed, expected, current) }
-            })
         }
         val editor = MaterialAlertDialogBuilder(this).setTitle(R.string.dictionary_entries)
             .setView(ScrollView(this).apply { addView(form) }).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.save, null)
-        if (row != null) editor.setNeutralButton(R.string.delete) { _, _ -> confirmDelete(row, expected) }
-        dialog = editor.create().also { shown ->
-            shown.setOnDismissListener { text.text.clear(); reading.text.clear(); weight.text.clear() }
-            shown.setOnShowListener {
-                shown.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    val replacement = runCatching {
-                        val code = PublicPinyin.normalize(reading.text.toString())
-                        require(code.isNotBlank())
-                        DictionaryWord(text.text.toString().trim(), code, weight.text.toString().toInt())
-                    }.getOrNull()
-                    if (replacement == null) { weight.error = getString(R.string.dictionary_invalid_entry); return@setOnClickListener }
-                    val value = DictionaryEdit(dictionaryId, entry?.original, replacement)
-                    mutate { current -> graph.dictionaryEdits.save(value, expected, displayed, current) }
-                }
-            }
-            shown.show()
+        if (row != null) editor.setNeutralButton(R.string.delete, null)
+        val shown = editor.create()
+        dialog = shown
+        if (displayed != null) form.addView(button(R.string.dictionary_undo_entry) {
+            mutate(shown) { current -> graph.dictionaryEdits.undo(displayed, expected, current) }
+        })
+        shown.setOnDismissListener { text.text.clear(); reading.text.clear(); weight.text.clear() }
+        shown.bindEditorActions {
+            val replacement = validateEntry(text, reading, weight) ?: return@bindEditorActions
+            val value = DictionaryEdit(dictionaryId, entry?.original, replacement)
+            mutate(shown) { current -> graph.dictionaryEdits.save(value, expected, displayed, current) }
         }
+        shown.show()
+        if (row != null) shown.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            if (busy || !shown.isShowing || dialog !== shown) return@setOnClickListener
+            shown.dismiss()
+            confirmDelete(row, expected)
+        }
+    }
+
+    private fun validateEntry(text: EditText, reading: EditText, weight: EditText): DictionaryWord? {
+        listOf(text, reading, weight).forEach { it.error = null }
+        fun reject(field: EditText, message: Int): DictionaryWord? {
+            field.requestFocus()
+            field.error = getString(message)
+            return null
+        }
+        val word = text.text.toString().trim()
+        if (!DictionaryWord.isValidText(word)) return reject(text, R.string.dictionary_word_invalid)
+        val code = PublicPinyin.normalize(reading.text.toString())
+        if (!DictionaryWord.isValidReading(code)) return reject(reading, R.string.dictionary_reading_invalid)
+        val value = weight.text.toString().takeIf { it.length <= 10 }?.toIntOrNull()
+        if (value == null || value < 0) return reject(weight, R.string.dictionary_weight_invalid)
+        return DictionaryWord(word, code, value)
     }
 
     private fun confirmDelete(row: DictionaryEntryRow, expected: Long) {
         val entry = row.entry
-        dialog = MaterialAlertDialogBuilder(this).setMessage(if (entry.original == null)
+        val shown = MaterialAlertDialogBuilder(this).setMessage(if (entry.original == null)
             R.string.dictionary_delete_added_confirm else R.string.dictionary_delete_entry_confirm)
-            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.delete) { _, _ ->
-                mutate { current ->
-                    if (entry.original == null) graph.dictionaryEdits.undo(entry, expected, current)
-                    else graph.dictionaryEdits.save(entry.copy(replacement = null), expected, row.displayedEdit, current)
-                }
-            }.show().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.delete, null).create()
+        dialog = shown
+        shown.bindEditorActions {
+            mutate(shown) { current ->
+                if (entry.original == null) graph.dictionaryEdits.undo(entry, expected, current)
+                else graph.dictionaryEdits.save(entry.copy(replacement = null), expected, row.displayedEdit, current)
+            }
+        }
+        shown.show()
     }
 
-    private fun mutate(operation: (() -> Boolean) -> Unit) {
-        val submittedDialog = dialog
+    private fun setBusy(value: Boolean) {
+        busy = value
+        if (!mutating) return
+        val shown = dialog?.takeIf { it.isShowing } ?: return
+        val fields = shown.findViewById<LinearLayout>(R.id.management_editor_fields)
+        if (fields == null) {
+            shown.setCancelable(!value)
+            shown.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = !value
+            shown.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = !value
+        } else {
+            shown.setEditorSaving(value)
+            shown.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = !value
+            fields.children.filterIsInstance<MaterialButton>().forEach { it.isEnabled = !value }
+        }
+    }
+
+    private fun mutate(submittedDialog: AlertDialog, operation: (() -> Boolean) -> Unit) {
+        if (busy || dialog !== submittedDialog || !submittedDialog.isShowing) return
         runTask(operation, mutation = true) {
-            submittedDialog?.dismiss()
+            submittedDialog.dismiss()
             if (dialog === submittedDialog) dialog = null
+            offset = 0
             refresh()
         }
     }

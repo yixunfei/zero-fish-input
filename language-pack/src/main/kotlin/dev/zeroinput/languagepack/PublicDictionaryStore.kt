@@ -20,6 +20,8 @@ data class InstalledPublicDictionary(
     val sha256: String, val entries: Long, val bytes: Long, val enabled: Boolean,
 )
 
+class DictionaryCommentEntryException : IllegalArgumentException("Unrepresentable dictionary entry")
+
 /** Public dictionaries never share a store, key, database or learning port with personal phrases. */
 class PublicDictionaryStore(context: Context) : PublicDictionarySource {
     var onPublished: () -> Unit = {}
@@ -137,6 +139,8 @@ class PublicDictionaryStore(context: Context) : PublicDictionarySource {
                     var convertedBytes = 0L
                     parser.parse(input) { entry ->
                         checkCancelled()
+                        // This store always writes text first. A leading hash would silently turn it into a comment.
+                        if (entry.text.startsWith('#')) throw DictionaryCommentEntryException()
                         received++
                         convertedBytes += entry.text.toByteArray(Charsets.UTF_8).size + entry.reading.length + 24
                         require(received <= 5_000_000 && convertedBytes <= 256L * 1024 * 1024)

@@ -22,13 +22,14 @@ internal class KeyboardAppearanceBinding(
         val sameImage = previous?.imageRevision == appearance.imageRevision &&
             previous.background == appearance.background && previous.backgroundBlur == appearance.backgroundBlur &&
             previous.material == appearance.material
+        val needsImage = appearance.background == KeyboardBackground.IMAGE && appearance.imageRevision.isNotEmpty()
         completion = completed
-        if (sameImage) {
+        if (sameImage && (!needsImage || bitmap != null || request != null)) {
             if (target !== view) loaded?.let { target?.applyAppearance(it) }
             target = view
             loaded = appearance
             if (bitmap != null || request == null) view.applyAppearance(appearance, bitmap)
-            if (request == null) completed(bitmap != null || appearance.background != KeyboardBackground.IMAGE)
+            if (request == null) completed(true)
             return
         }
         revision++
@@ -37,7 +38,7 @@ internal class KeyboardAppearanceBinding(
         if (target !== view) loaded?.let { target?.applyAppearance(it) }
         target = view
         loaded = appearance
-        if (appearance.background != KeyboardBackground.IMAGE || appearance.imageRevision.isEmpty()) {
+        if (!needsImage) {
             view.applyAppearance(appearance)
             bitmap?.recycle(); bitmap = null
             completed(true)
@@ -46,9 +47,13 @@ internal class KeyboardAppearanceBinding(
         // Keep the previous pixels until the replacement is ready.
         bitmap?.let { view.applyAppearance(appearance, it) }
         val token = revision
-        request = load(appearance) { result ->
+        val started = load(appearance) { result ->
             val current = target
-            if (revision != token || current == null) { result?.recycle(); return@load }
+            if (revision != token || current == null) {
+                if (result !== bitmap) result?.recycle()
+                return@load
+            }
+            revision++
             request = null
             val previousBitmap = bitmap
             bitmap = result
@@ -56,6 +61,8 @@ internal class KeyboardAppearanceBinding(
             previousBitmap?.recycle()
             completion(result != null)
         }
+        // A synchronous failure must not leave a completed request marked as in flight.
+        if (revision == token) request = started else started.close()
     }
 
     override fun close() {

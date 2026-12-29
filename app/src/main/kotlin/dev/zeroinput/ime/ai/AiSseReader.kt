@@ -55,9 +55,7 @@ internal class AiSseReader {
         val root = AiJsonResponse.objectValue(data)
         val choices = root.getJSONArray("choices")
         if (choices.length() == 0) null else {
-            require(choices.length() == 1)
-            val choice = choices.getJSONObject(0)
-            if (choice.has("index")) require(choice.get("index") == 0)
+            val choice = AiResponseReader.singleChoice(choices)
             val finished = !choice.isNull("finish_reason")
             if (finished) {
                 if (choice.optString("finish_reason") == "length") throw AiProtocolResponse.outputLimit()

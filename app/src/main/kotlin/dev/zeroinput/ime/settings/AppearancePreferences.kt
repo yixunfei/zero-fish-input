@@ -7,6 +7,9 @@ import dev.zeroinput.ime.ui.KeyboardBackground
 import dev.zeroinput.ime.ui.KeyboardHeight
 import dev.zeroinput.ime.ui.KeyboardMaterial
 import dev.zeroinput.ime.ui.KeyboardTheme
+import dev.zeroinput.ime.ui.ToolbarAction
+import dev.zeroinput.ime.ui.ToolbarLayout
+import dev.zeroinput.ime.ui.ToolbarSpacing
 import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateAppearance
 import dev.zeroinput.ime.ui.ExpandedCandidateDensity
@@ -31,6 +34,7 @@ internal class AppearancePreferences(private val preferences: SharedPreferences)
             separators = preferences.getBoolean("keyboard.candidates.separators", true),
         ),
         workPanelDensity = enumValue("work-panel-density", WorkPanelDensity.STANDARD),
+        toolbar = readToolbar(),
     ).sanitized()
 
     fun write(appearance: KeyboardAppearance) {
@@ -53,7 +57,30 @@ internal class AppearancePreferences(private val preferences: SharedPreferences)
             putInt("keyboard.candidates.text-size", value.expandedCandidates.textSize)
             putBoolean("keyboard.candidates.separators", value.expandedCandidates.separators)
             putString("keyboard.work-panel-density", value.workPanelDensity.name)
+            putString("keyboard.toolbar.order", value.toolbar.order.joinToString(",") { it.name })
+            putString("keyboard.toolbar.hidden", value.toolbar.hidden.sortedBy { it.ordinal }.joinToString(",") { it.name })
+            putString("keyboard.toolbar.spacing", value.toolbar.spacing.name)
         }
+    }
+
+    private fun readToolbar(): ToolbarLayout {
+        val defaults = ToolbarLayout()
+        fun stored(key: String) = try {
+            preferences.getString("keyboard.toolbar.$key", null)?.takeIf { it.length <= 512 }
+        } catch (_: ClassCastException) { null }
+        fun actions(key: String): List<ToolbarAction>? {
+            val names = stored(key) ?: return null
+            if (names.isEmpty()) return emptyList()
+            val parts = names.split(',', limit = ToolbarAction.entries.size + 1)
+            if (parts.size > ToolbarAction.entries.size) return null
+            return parts.map { name -> ToolbarAction.entries.firstOrNull { it.name == name } ?: return null }
+        }
+        val spacing = stored("spacing")
+        return ToolbarLayout(
+            order = actions("order") ?: defaults.order,
+            hidden = actions("hidden")?.toSet() ?: defaults.hidden,
+            spacing = ToolbarSpacing.entries.firstOrNull { it.name == spacing } ?: defaults.spacing,
+        )
     }
 
     private fun number(key: String, default: Int) = preferences.getInt("keyboard.$key", default)

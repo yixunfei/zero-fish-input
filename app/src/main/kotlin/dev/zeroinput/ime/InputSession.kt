@@ -5,7 +5,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodSubtype
 import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputSessionController
+import dev.zeroinput.ime.model.ModelRankingCoordinator
 import dev.zeroinput.languagepack.LanguagePackRegistry
 
 /** IME thread only. Workers receive the immutable warm-up request, never this editor binding. */
@@ -21,6 +23,12 @@ internal class InputSession(
 
     fun invalidateInitialCursor() {
         initialCursor = false
+    }
+
+    fun commitLocalDictation(text: String, ranking: ModelRankingCoordinator): CommitTextResult {
+        // A transcript breaks typed context. Never give the scorer the replacement text.
+        ranking.invalidate()
+        return controller.commitLocalDictation(text)
     }
 
     /** EditorInfo describes the original cursor, even when the keyboard is shown again. */

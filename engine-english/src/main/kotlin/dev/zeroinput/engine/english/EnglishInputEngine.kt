@@ -91,12 +91,20 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
         page = 0
         snapshot = if (predictionsAllowed) {
             // Pin this public list across page changes, even if warm-up finishes in between.
-            completions = index()[typed.lowercase(Locale.ROOT)].orEmpty()
+            completions = lookup(typed.lowercase(Locale.ROOT))
             publishPage(typed)
         } else {
             EngineSnapshot(rawInput = typed, composition = typed)
         }
         return EngineUpdate(snapshot)
+    }
+
+    private fun lookup(typed: String): List<IndexedWord> {
+        val prepared = index()
+        if (typed.length <= PREFIX_LENGTH) return prepared[typed].orEmpty()
+        val group = prepared[typed.take(PREFIX_LENGTH)] ?: return emptyList()
+        if (group.size > MAX_FILTER) return prepared[typed].orEmpty()
+        return group.filter { it.word.length > typed.length && it.word.startsWith(typed) }
     }
 
     private fun publishPage(typed: String): EngineSnapshot {
@@ -139,14 +147,23 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
         internal fun prepareIndex() { sharedIndex }
         internal fun immediate() = EnglishInputEngine { availableIndex }
 
+        private const val PREFIX_LENGTH = 3
+        private const val MAX_FILTER = 16
+
         private fun buildPrefixIndex(words: List<String>): Map<String, List<IndexedWord>> {
             val index = HashMap<String, MutableList<IndexedWord>>()
             words.asSequence().map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() && it.all { c -> c.isLetter() || c == '\'' } }.distinct().forEachIndexed { position, word ->
-                // Seed order already defines descending score. An exact match is the literal at slot zero.
                 val entry = IndexedWord(word, position)
-                for (length in 1 until word.length) {
+                for (length in 1..minOf(PREFIX_LENGTH, word.lastIndex)) {
                     index.getOrPut(word.substring(0, length)) { ArrayList() }.add(entry)
+                }
+            }
+            // Only crowded groups need a full suffix index. Keep per-key filtering strictly bounded.
+            val crowded = index.filter { (key, entries) -> key.length == PREFIX_LENGTH && entries.size > MAX_FILTER }
+            for (group in crowded.values) for (entry in group) {
+                for (length in PREFIX_LENGTH + 1 until entry.word.length) {
+                    index.getOrPut(entry.word.substring(0, length)) { ArrayList() }.add(entry)
                 }
             }
             return index

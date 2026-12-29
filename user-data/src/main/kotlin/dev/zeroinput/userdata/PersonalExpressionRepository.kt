@@ -19,12 +19,11 @@ class PersonalExpressionRepository(
     )
 
     private val lock = Any()
-    private val deletionGeneration = AtomicLong()
-    private val revision = AtomicLong()
-    private var deletionPending = false
+    private val deletionGeneration = DeletionGeneration()
+    private val edits = AtomicLong()
 
     fun generation(): Long = deletionGeneration.get()
-    fun revision(): Long = revision.get()
+    fun revision(): Long = edits.get() + generation()
 
     fun read(): PersonalExpressions = snapshot().data
 
@@ -61,9 +60,10 @@ class PersonalExpressionRepository(
     fun snapshot(expected: Long = generation(), isCurrent: () -> Boolean = { true }): PersonalExpressionSnapshot =
         synchronized(lock) {
             ensureCurrent(expected, isCurrent)
+            val version = revision()
             val data = load()
             ensureCurrent(expected, isCurrent)
-            PersonalExpressionSnapshot(data, revision())
+            PersonalExpressionSnapshot(data, version)
         }
 
     fun save(
@@ -101,10 +101,7 @@ class PersonalExpressionRepository(
 
     /** Invalidates queued operations before waiting for any active encrypted write. */
     fun clear() {
-        deletionGeneration.incrementAndGet()
-        revision.incrementAndGet()
-        synchronized(lock) {
-            deletionPending = true
+        deletionGeneration.clear(lock) {
             var failure: Throwable? = null
             try {
                 store.delete(deleteKey = true)
@@ -119,7 +116,6 @@ class PersonalExpressionRepository(
             if (failure != null) {
                 fail(ExpressionFailure.STORAGE)
             }
-            deletionPending = false
         }
     }
 
@@ -131,7 +127,7 @@ class PersonalExpressionRepository(
             try {
                 ensureCurrent(expected, isCurrent)
                 store.writeGuarded(bytes) { ensureCurrent(expected, isCurrent) }
-                revision.incrementAndGet()
+                edits.incrementAndGet()
             } catch (error: ExpressionException) {
                 throw error
             } catch (_: Exception) {
@@ -143,15 +139,15 @@ class PersonalExpressionRepository(
     }
 
     private fun load(): PersonalExpressions {
-        if (deletionPending) fail(ExpressionFailure.STORAGE)
+        if (deletionGeneration.blocked) fail(ExpressionFailure.STORAGE)
         val bytes = try { store.read() } catch (_: Exception) { fail(ExpressionFailure.STORAGE) }
             ?: return PersonalExpressions()
         return try { PersonalExpressionFormat.decode(bytes) } finally { bytes.fill(0) }
     }
 
     private fun ensureCurrent(expected: Long, isCurrent: () -> Boolean) {
-        if (expected != generation() || !isCurrent() || Thread.currentThread().isInterrupted) fail(ExpressionFailure.CANCELLED)
-        if (deletionPending) fail(ExpressionFailure.STORAGE)
+        if (!isCurrent() || Thread.currentThread().isInterrupted || expected != generation()) fail(ExpressionFailure.CANCELLED)
+        if (deletionGeneration.blocked) fail(ExpressionFailure.STORAGE)
     }
 
     private fun fail(reason: ExpressionFailure): Nothing = throw ExpressionException(reason)

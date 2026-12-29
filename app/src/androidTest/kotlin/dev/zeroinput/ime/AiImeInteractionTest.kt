@@ -1,6 +1,9 @@
 package dev.zeroinput.ime
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.text.InputType
 import android.view.View
@@ -12,9 +15,9 @@ import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.zeroinput.ime.testing.AiImeFixtureConfiguration
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.ZeroInputView
-import dev.zeroinput.userdata.AiConfiguration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -28,28 +31,58 @@ class AiImeInteractionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val graph get() = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
 
-    @Test fun queuedConfigurationResetCannotCloseANewEditorsDraft() = withEditor { activity ->
-        val saved = CountDownLatch(1)
+    @Test fun queuedConfigurationResetCannotCloseANewEditorsDraft() = withEditorAndConfiguration { activity, config ->
         instrumentation.waitForIdleSync()
-        onMain {
-            val service = panel().imeService()
-            val info = checkNotNull(service.currentInputEditorInfo)
-            graph.updateAiConfiguration(AiConfiguration()) { if (it) saved.countDown() }
-            service.onStartInput(info, restarting = true)
-            labelled(UiR.string.ai_open).performClick()
-            assertTrue(panel().isAiEditing)
-            panel().onAiDraftChanged(dev.zeroinput.ime.ui.KeyboardAction.Text("n"))
-        }
-        assertTrue(saved.await(10, TimeUnit.SECONDS))
+        // Keep the old session's reset queued until publication. During publication there is no
+        // authorized AI snapshot and the new editor may not enter the workbench.
+        val main = Looper.getMainLooper()
+        val queue = instrumentation.acquireLooperManager(main)
+        try {
+            config.setEnabled(true)
+            val restart = Message.obtain(Handler(main)) {
+                val service = panel().imeService()
+                val info = checkNotNull(service.currentInputEditorInfo)
+                service.onStartInput(info, restarting = true)
+                labelled(UiR.string.ai_open).performClick()
+                assertTrue(panel().isAiEditing)
+                panel().onAiDraftChanged(dev.zeroinput.ime.ui.KeyboardAction.Text("n"))
+            }
+            try { queue.execute(restart) } finally { queue.recycle(restart) }
+        } finally { queue.release() }
         instrumentation.waitForIdleSync()
         onMain {
             assertTrue("Old configuration closed the new draft", panel().isAiEditing)
             assertTrue(draft().text.isNotEmpty())
             assertTrue(activity.editor.text.isEmpty())
         }
-        configure(AiConfiguration())
-        await { !panel().isAiOpen }
+        config.setEnabled(false)
+        await { !panel().isAiOpen && labelledOrNull(UiR.string.ai_entry_disabled) != null }
     }
+
+    @Test fun greyAiEntryOnlyOffersSetupAndCancellingLeavesTheEditorUntouched() =
+        withEditorAndConfiguration(enabled = false) { editor, _ ->
+            fun prompt() = WindowInspector.getGlobalWindowViews().firstOrNull { root ->
+                views(root).filterIsInstance<TextView>().any {
+                    it.isShown && it.text == it.context.getString(R.string.feature_setup_ai_title)
+                }
+            }
+            onMain {
+                assertNull(labelledOrNull(UiR.string.ai_open))
+                assertTrue(labelled(UiR.string.ai_entry_disabled).alpha < 1f)
+            }
+            tap { labelled(UiR.string.ai_entry_disabled) }
+            await { prompt() != null }
+            onMain {
+                assertFalse(panel().isAiOpen)
+                requireNotNull(prompt()).findViewById<View>(android.R.id.button2).performClick()
+            }
+            await { prompt() == null }
+            onMain {
+                assertFalse(panel().isAiOpen)
+                assertTrue(editor.editor.text.isEmpty())
+                assertTrue(graph.aiConfigurationSnapshot()?.enabled == false)
+            }
+        }
 
     @Test fun hardwareKeysEditOnlyTheAiDraft() = withEditor { activity ->
         tap { labelled(UiR.string.ai_open) }
@@ -161,10 +194,12 @@ class AiImeInteractionTest {
         onMain { assertTrue(draft().text.isEmpty()); assertTrue(editor.editor.text.isEmpty()) }
         dev.zeroinput.ime.testing.DeviceTouch.tapVisible { labelled(UiR.string.ai_more) }
         dev.zeroinput.ime.testing.DeviceTouch.tapVisible {
+            assertTrue("The AI menu must leave focus in the host editor", editor.hasWindowFocus())
             WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<TextView>().first {
                 it.isShown && it.text == it.context.getString(UiR.string.ai_import_content)
             }
         }
+        await { editor.hasWindowFocus() && panel().isAiOpen && !graph.aiContentInbox.available() }
         onMain {
             assertTrue(draft().text.isEmpty())
             views(panel()).filterIsInstance<TextView>().first { it.text.toString().startsWith(
@@ -210,16 +245,22 @@ class AiImeInteractionTest {
         onMain { assertFalse(panel().isAiOpen); assertTrue(editor.editor.text.isEmpty()) }
     }
 
-    private fun withEditor(test: (InputFixtureActivity) -> Unit) {
+    private fun withEditor(test: (InputFixtureActivity) -> Unit) =
+        withEditorAndConfiguration { editor, _ -> test(editor) }
+
+    private fun withEditorAndConfiguration(
+        enabled: Boolean = true,
+        test: (InputFixtureActivity, AiImeFixtureConfiguration) -> Unit,
+    ) {
         val originalMethod = shell("settings get secure default_input_method").trim()
-        val originalConfig = graph.aiConfiguration.read()
+        val config = AiImeFixtureConfiguration(graph)
         val learning = graph.settings.learningEnabled
         val incognito = graph.settings.incognitoMode
         val language = graph.settings.lastLanguage
         val pack = graph.settings.lastLanguagePackKey
         var activity: InputFixtureActivity? = null
         try {
-            configure(AiConfiguration())
+            config.setEnabled(enabled)
             onMain {
                 graph.settings.learningEnabled = true
                 graph.settings.incognitoMode = false
@@ -231,21 +272,21 @@ class AiImeInteractionTest {
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as InputFixtureActivity
             val fixture = activity
+            dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport.showFixtureKeyboard(fixture)
             await { fixture.hasWindowFocus() &&
                 fixture.getSystemService(InputMethodManager::class.java).isActive(fixture.editor) && panels().isNotEmpty() }
             onMain {
                 fixture.editor.imeOptions = 0
                 fixture.getSystemService(InputMethodManager::class.java).restartInput(fixture.editor)
             }
-            await { panels().isNotEmpty() && views(panel()).any {
-                it.contentDescription == it.context.getString(UiR.string.ai_open) && it.visibility == View.VISIBLE
-            } }
+            val entry = if (enabled) UiR.string.ai_open else UiR.string.ai_entry_disabled
+            await { labelledOrNull(entry) != null }
             onMain {
                 if (views(panel()).filterIsInstance<TextView>().any {
                     it.contentDescription == it.context.getString(UiR.string.language_switch) && it.text.toString() == "En"
                 }) panel().onKeyboardAction(dev.zeroinput.ime.ui.KeyboardAction.SwitchLanguage)
             }
-            test(fixture)
+            test(fixture, config)
         } finally {
             activity?.let { onMain { it.finish() } }
             onMain {
@@ -254,17 +295,10 @@ class AiImeInteractionTest {
                 graph.settings.lastLanguage = language
                 graph.settings.lastLanguagePackKey = pack
             }
-            configure(originalConfig)
-            if (originalMethod.isNotBlank() && originalMethod != "null") shell("ime set $originalMethod")
+            try { config.close() } finally {
+                if (originalMethod.isNotBlank() && originalMethod != "null") shell("ime set $originalMethod")
+            }
         }
-    }
-
-    private fun configure(value: AiConfiguration) {
-        val done = CountDownLatch(1)
-        var saved = false
-        graph.updateAiConfiguration(value) { saved = it; done.countDown() }
-        assertTrue(done.await(10, TimeUnit.SECONDS))
-        assertTrue(saved)
     }
     private fun panels() = WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<ZeroInputView>().filter { it.isShown }
     private fun panel() = panels().single()

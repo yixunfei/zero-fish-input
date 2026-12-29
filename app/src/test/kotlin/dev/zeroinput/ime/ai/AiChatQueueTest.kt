@@ -14,6 +14,65 @@ class AiChatQueueTest {
         { cancellations++ }, { values, _ -> entries = values })
     private fun message(text: String) = AiChatQueue.Message(AiAction.ASK, text, null)
 
+    @Test fun reviewingContextPausesActiveOrPostedTurnsWithoutResumingOnCancel() {
+        for (state in listOf("active", "stopped", "saving", "scheduled")) {
+            queue.reset()
+            sent.clear()
+            queue.send(message("first"))
+            queue.send(message("second"))
+            when (state) {
+                "stopped" -> queue.failed()
+                "saving" -> queue.answered()
+                "scheduled" -> queue.completed()
+            }
+            queue.pauseForReview()
+            queue.completed()
+            posted.toList().forEach { it() }
+            posted.clear()
+            assertFalse(queue.busy)
+            assertTrue(queue.paused)
+            assertEquals(listOf("first"), sent)
+            val expected = if (state in setOf("active", "stopped")) listOf("first", "second") else listOf("second")
+            assertEquals(expected, entries.map { it.text })
+            assertTrue(queue.retry(0))
+            assertEquals(listOf("first", expected.first()), sent)
+        }
+    }
+
+    @Test fun onlyConfirmedChangesDiscardPausedPromptsAndRevocationStillPreventsRecovery() {
+        queue.send(message("first"))
+        queue.send(message("second"))
+        queue.failed()
+        queue.pauseForReview()
+        assertEquals(2, entries.size)
+        queue.clear()
+        assertFalse(queue.retry(0))
+        queue.send(message("next"))
+        queue.pauseForReview()
+        ready = false
+        assertNull(queue.remove(0))
+        assertTrue(entries.isEmpty())
+    }
+
+    @Test fun localSendAndInterruptValidateTheDraftBeforeChangingTheQueue() {
+        val limit = LocalTextRequest.MAX_DRAFT_CHARS
+        for (text in listOf("first", "second", "third")) assertTrue(queue.send(message(text), localMode = true))
+        for (interrupt in listOf(false, true)) {
+            assertFalse(queue.send(message("x".repeat(limit + 1)), interrupt, localMode = true))
+            assertFalse(queue.send(message("x\u0000y"), interrupt, localMode = true))
+            assertFalse(queue.send(AiChatQueue.Message(AiAction.TRANSLATE, "x", "en"), interrupt, localMode = true))
+            assertEquals(listOf("second", "third"), entries.map { it.text })
+            assertEquals(listOf("first"), sent)
+            assertTrue(queue.busy)
+            assertEquals(0, cancellations)
+        }
+        assertTrue(queue.send(message("x".repeat(limit)), interrupt = true, localMode = true))
+        assertEquals(1, cancellations)
+        assertTrue(entries.isEmpty())
+        assertEquals(limit, sent.last().length)
+        assertTrue(queue.send(message("x".repeat(limit + 1)), interrupt = true, localMode = false))
+    }
+
     @Test fun completedDrainsInOrderOnceAndAllowsEditingBeforeDispatch() {
         queue.send(message("first")); queue.send(message("second")); queue.send(message("third"))
         queue.completed(); queue.completed()
@@ -42,6 +101,20 @@ class AiChatQueueTest {
             assertEquals(if (reset) emptyList() else listOf("stale"), entries.map { it.text })
         }
         assertFalse("stale" in sent)
+    }
+
+    @Test fun contextEditDropsTheOldQueueWithoutCancellingTheSaveOrReplayingPrompts() {
+        queue.send(message("answered"))
+        queue.send(message("stale"))
+        queue.answered()
+        queue.clear()
+        queue.completed()
+        assertEquals(0, cancellations)
+        assertTrue(posted.isEmpty())
+        assertFalse(queue.busy)
+        assertTrue(entries.isEmpty())
+        assertTrue(queue.send(message("edited")))
+        assertEquals(listOf("answered", "edited"), sent)
     }
 
     @Test fun failedTurnAndQueueCanBeRecoveredIndividuallyWithoutAutomaticReplay() {

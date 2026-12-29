@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ui
 
 import android.content.Context
+import androidx.core.view.doOnLayout
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import android.content.res.ColorStateList
@@ -53,6 +54,7 @@ data class StegoUiState(
     val fileReady: Boolean = false,
     val mappedSend: Boolean = false,
     val outputHasCover: Boolean = true,
+    val canEncrypt: Boolean = canInsert,
 )
 
 /** Focus-free controls. Long press emits an intent; only the host can read a source. */
@@ -98,6 +100,13 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = GONE
     }
+    internal val choices = row(null, StegoAction.TRANSPORT to R.string.stego_carrier_choice,
+        StegoAction.CREDENTIAL_MODE to R.string.stego_credential).apply {
+        isSaveFromParentEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+    }
     private val keyActions: LinearLayout
     private val primaryActions: LinearLayout
     private val options = TextView(context).apply { textSize = 13f; isSaveEnabled = false }
@@ -135,18 +144,16 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), 0, dp(8), dp(4))
-            row(this, StegoAction.TRANSPORT to R.string.stego_carrier_choice)
             field(this, StegoField.COVER, StegoAction.COVER, R.string.stego_cover, R.string.stego_cover_hint)
-            row(this, StegoAction.RANDOM_POETRY to R.string.stego_random_poetry)
             field(this, StegoField.SECRET, StegoAction.SECRET, R.string.stego_secret, R.string.stego_secret_hint)
             field(this, StegoField.CARRIER, StegoAction.CARRIER, R.string.stego_carrier, R.string.stego_carrier_hint)
-            row(this, StegoAction.SELECTION to R.string.stego_selection, StegoAction.VAULT to R.string.stego_vault)
-            row(this, StegoAction.CREDENTIAL_MODE to R.string.stego_credential, StegoAction.REVEAL to R.string.stego_reveal)
             field(this, StegoField.CREDENTIAL, StegoAction.CREDENTIAL, R.string.stego_credential, R.string.stego_credential_hint)
-            addView(keyPresets)
             field(this, StegoField.KEY_BITS, StegoAction.KEY_BITS, R.string.stego_master_bits, R.string.stego_bits_hint)
-            row(this, StegoAction.PASTE_FIELD to R.string.stego_paste_field,
+            addView(keyPresets)
+            row(this, StegoAction.RANDOM_POETRY to R.string.stego_random_poetry, StegoAction.REVEAL to R.string.stego_reveal,
+                StegoAction.PASTE_FIELD to R.string.stego_paste_field,
                 StegoAction.CLEAR_FIELD to R.string.stego_clear_field)
+            row(this, StegoAction.SELECTION to R.string.stego_selection, StegoAction.VAULT to R.string.stego_vault)
             keyActions = row(this, StegoAction.GENERATE_KEY to R.string.stego_generate_key, StegoAction.KEY_FILE to R.string.stego_key_file)
             row(this, StegoAction.ALGORITHMS to R.string.stego_layers_short)
             addView(algorithmSummary)
@@ -178,6 +185,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         val editing = !value.prepared && !value.hasResult
         val changedField = activeField != value.field
         activeField = value.field
+        val showField = changedField || !wasEditing || !actionNotice.isVisible && value.actionNotice.isNotEmpty()
         fields.forEach { (field, row) ->
             row.visibility = if (editing && when (field) {
                 StegoField.COVER -> !value.mappedSend && !value.naturalWording && (!value.decrypt || value.detachedCiphertext)
@@ -190,10 +198,6 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 (field == StegoField.CREDENTIAL || field == StegoField.SECRET) && field == value.field && !value.hasResult && value.revealed)
             row.body.isLongClickable = value.canPaste && !value.busy && field in
                 listOf(StegoField.COVER, StegoField.SECRET, StegoField.CARRIER)
-            if (changedField && row.isVisible && field == value.field) row.post {
-                if (row.isShown && activeField == field) row.requestRectangleOnScreen(
-                    Rect(0, 0, row.width, row.height.coerceAtMost(dp(180))), false)
-            }
         }
         renderAlgorithms(value, editing)
         placeKeyAction(value.naturalWording)
@@ -201,6 +205,16 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         renderOutput(value, caret, editing)
         if (editing != wasEditing) scroll.scrollTo(0, 0)
         wasEditing = editing
+        if (editing && showField) revealField(value.field)
+    }
+
+    private fun revealField(field: StegoField) {
+        // A notice can shrink the viewport in the same frame as a field change.
+        val row = fields.getValue(field)
+        scroll.doOnLayout {
+            if (row.isShown && activeField == field) row.requestRectangleOnScreen(
+                Rect(0, 0, row.width, minOf(row.height, scroll.height, dp(180))), true)
+        }
     }
 
     private fun renderAlgorithms(value: StegoUiState, editing: Boolean) {
@@ -222,13 +236,13 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         for (i in 0 until keyPresets.childCount) keyPresets.getChildAt(i).isEnabled = !value.busy
         draft.visibility = if (editing || value.prepared && value.mappedSend) GONE else VISIBLE
         val fullPreview = value.prepared && value.naturalWording
-        draft.maxLines = if (fullPreview) Int.MAX_VALUE else 4
+        draft.maxLines = if (fullPreview || value.hasResult && value.revealed) Int.MAX_VALUE else 4
         draft.importantForAccessibility = if (fullPreview) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
         draft.text = if (draft.isGone) "" else value.text.ifEmpty { context.getString(R.string.stego_draft_hint) }
         draft.renderCaret(if (value.busy || value.prepared || value.hasResult) null else caret)
         val showNotice = value.actionNotice.isNotEmpty()
         status.text = if (showNotice) "" else value.status
-        status.visibility = if (showNotice) GONE else VISIBLE
+        status.visibility = if (showNotice || value.status.isEmpty()) GONE else VISIBLE
         actionNotice.visibility = if (showNotice) VISIBLE else GONE
         if (actionNotice.text.toString() != value.actionNotice) actionNotice.text = value.actionNotice
         progress.visibility = if (value.busy) VISIBLE else GONE
@@ -251,7 +265,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
             button.isEnabled = if (action == StegoAction.CLOSE) true else !value.busy &&
                 (action != StegoAction.ENCRYPT && action != StegoAction.DECRYPT || editing)
             button.visibility = when (action) {
-                StegoAction.ENCRYPT -> if (value.canInsert) VISIBLE else GONE
+                StegoAction.ENCRYPT -> if (value.canEncrypt) VISIBLE else GONE
                 StegoAction.COVER -> if (editing && !value.mappedSend && !value.naturalWording && (!value.decrypt || value.detachedCiphertext)) VISIBLE else GONE
                 StegoAction.SECRET -> if (!value.decrypt && !value.prepared) VISIBLE else GONE
                 StegoAction.CARRIER -> if (value.decrypt && !value.hasResult) VISIBLE else GONE
@@ -271,7 +285,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 StegoAction.KEY_FILE -> if (value.fileRequired && !value.prepared && !value.hasResult) VISIBLE else GONE
                 StegoAction.GENERATE_KEY -> if (editing && value.randomKey && !value.decrypt) VISIBLE else GONE
                 StegoAction.KEY_BITS -> if (editing && value.randomKey && !value.decrypt) VISIBLE else GONE
-                StegoAction.CREDENTIAL_MODE -> if (editing && !value.decrypt) VISIBLE else GONE
+                StegoAction.CREDENTIAL_MODE -> if (editing && !value.decrypt && value.credentialMode.isNotEmpty()) VISIBLE else GONE
                 StegoAction.CONFIRM -> if (value.canInsert && !value.decrypt && !value.hasResult &&
                     (!value.naturalWording || value.prepared)) VISIBLE else GONE
                 StegoAction.EDIT -> if (value.prepared || value.hasResult) VISIBLE else GONE
@@ -298,16 +312,8 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
             }
         }
         commands[StegoAction.REVEAL]?.setText(if (value.revealed) R.string.stego_mask else R.string.stego_reveal)
-        commands[StegoAction.TRANSPORT]?.apply {
-            text = context.getString(R.string.stego_carrier_choice, value.carrierChoice)
-            setIconResource(R.drawable.stego_expand_more)
-            iconGravity = MaterialButton.ICON_GRAVITY_END
-        }
-        commands[StegoAction.CREDENTIAL_MODE]?.apply {
-            text = context.getString(R.string.stego_credential_choice, value.credentialMode)
-            setIconResource(R.drawable.stego_expand_more)
-            iconGravity = MaterialButton.ICON_GRAVITY_END
-        }
+        renderChoice(StegoAction.TRANSPORT, value.carrierChoice, R.string.stego_carrier_choice)
+        renderChoice(StegoAction.CREDENTIAL_MODE, value.credentialMode, R.string.stego_credential_choice)
         commands[StegoAction.CONFIRM]?.setText(when {
             value.busy -> R.string.stego_working
             value.prepared -> R.string.stego_confirm
@@ -330,6 +336,15 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         renderDisclosure(StegoAction.ALGORITHMS, algorithmExpanded, R.string.stego_layers_short)
     }
 
+    private fun renderChoice(action: StegoAction, choice: String, label: Int) {
+        val button = commands.getValue(action)
+        val description = context.getString(label, choice)
+        if (button.contentDescription != description) {
+            button.text = context.getString(R.string.stego_current_choice, choice)
+            button.contentDescription = description
+        }
+    }
+
     private fun renderDisclosure(action: StegoAction, expanded: Boolean, label: Int) {
         commands[action]?.apply {
             isSelected = expanded
@@ -341,6 +356,10 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun clear() {
+        choices.cancelPendingInputEvents()
+        for (index in 0 until choices.childCount) (choices.getChildAt(index) as TextView).apply {
+            text = ""; contentDescription = null; visibility = GONE
+        }
         draft.text = ""; draft.renderCaret(null); status.text = ""; options.text = ""
         actionNotice.text = ""; actionNotice.visibility = GONE
         algorithmSummary.text = ""; advanced = false; algorithmExpanded = false; wasEditing = true; progress.visibility = GONE
@@ -349,7 +368,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
     }
     override fun onDetachedFromWindow() { clear(); super.onDetachedFromWindow() }
 
-    private fun row(parent: LinearLayout, vararg actions: Pair<StegoAction, Int>): LinearLayout =
+    private fun row(parent: LinearLayout?, vararg actions: Pair<StegoAction, Int>): LinearLayout =
         LinearLayout(context).apply {
             // Two-line labels must not shift a full-height button below its row.
             isBaselineAligned = false
@@ -361,7 +380,16 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                     isAllCaps = false
                     textSize = 13f; letterSpacing = 0f
                     minWidth = 0; minimumWidth = 0
-                    if (style != com.google.android.material.R.attr.materialButtonStyle) styleWorkPanelCommand()
+                    val secondary = action == StegoAction.NEXT || action == StegoAction.EDIT || action == StegoAction.PREPARE
+                    if (secondary) styleWorkPanelCommand()
+                    if (secondary || action == StegoAction.INSERT || action == StegoAction.CONFIRM) {
+                        insetTop = dp(3); insetBottom = dp(3); cornerRadius = dp(8)
+                    }
+                    if (action == StegoAction.TRANSPORT || action == StegoAction.CREDENTIAL_MODE) {
+                        textSize = 12f
+                        insetTop = 0; insetBottom = 0
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
                     setPadding(dp(2), 0, dp(2), 0)
                     maxLines = 2
                     filterTouchesWhenObscured = true
@@ -385,7 +413,7 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
                 commands[action] = button
                 addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
             }
-            parent.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            parent?.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
 
     private fun field(parent: LinearLayout, field: StegoField, action: StegoAction, label: Int, hint: Int) {
@@ -401,8 +429,16 @@ class StegoPanelView(context: Context) : LinearLayout(context) {
         group.title.setOnClickListener { onAction(action) }
         commands[action] = group.title
         fields[field] = group
-        parent.addView(group)
+        parent.addView(group, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(FIELD_GAP_DP)
+        })
     }
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value).toInt()
+
+    internal companion object {
+        private const val FIELD_GAP_DP = 4
+        // Mode and command rows stay pinned. Leave room for three inputs, or two in compact mode.
+        fun editingHeightDp(compact: Boolean) = 2 * 48 + (if (compact) 2 else 3) * (48 + FIELD_GAP_DP)
+    }
 }

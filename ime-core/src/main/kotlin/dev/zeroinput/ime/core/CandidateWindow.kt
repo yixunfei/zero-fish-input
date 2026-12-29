@@ -15,6 +15,7 @@ internal class CandidateWindow {
         fun matches(candidate: Candidate?): Boolean =
             candidate != null && candidate.id == original.id && candidate.text == original.text &&
                 candidate.input == original.input && candidate.kind == original.kind &&
+                candidate.dictionaryReading == original.dictionaryReading &&
                 candidate.pinyinMatch == original.pinyinMatch
     }
     private val pages = TreeMap<Int, EngineSnapshot>()

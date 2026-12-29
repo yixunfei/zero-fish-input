@@ -69,9 +69,16 @@ internal object AiProtocolResponse {
                 }
                 "response.completed" -> {
                     val finalReasoning = StringBuilder()
-                    val final = responses(root.getJSONObject("response")) { append(finalReasoning, it) }
+                    var hasSummary = false
+                    val final = responses(root.getJSONObject("response")) {
+                        hasSummary = true
+                        append(finalReasoning, it)
+                    }
                     requireResponse(text.isEmpty() || text.toString() == final)
-                    if (reasoning.isEmpty() && finalReasoning.isNotEmpty()) thinking(finalReasoning.toString())
+                    if (hasSummary) {
+                        requireResponse(finalReasoning.startsWith(reasoning))
+                        if (finalReasoning.length > reasoning.length) thinking(finalReasoning.substring(reasoning.length))
+                    }
                     return final
                 }
                 "response.incomplete" -> throw outputLimit()

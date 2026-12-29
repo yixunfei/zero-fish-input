@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_setup_ai_title">AI is off</string>
+    <string name="feature_setup_ai_message">Open AI settings to turn it on?</string>
+    <string name="feature_setup_handwriting_title">Handwriting unavailable</string>
+    <string name="feature_setup_handwriting_message">Open resources to check or download the handwriting model?</string>
+    <string name="feature_setup_dictation_title">Dictation unavailable</string>
+    <string name="feature_setup_dictation_message">Open local model settings to check the dictation switch and speech model?</string>
+    <string name="feature_setup_settings">Open settings</string>
+    <string name="feature_setup_resources">View resources</string>
+</resources>

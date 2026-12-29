@@ -13,6 +13,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class SecureClipboardIndexTest {
+    @Test fun ordinalsIgnoreFileOrderAndPlaceAnAdditionWithAnEarlierClockAfterNewerRows() {
+        val body = Store()
+        val index = Store()
+        val vault = SecureClipboardVault(body, index)
+        val ids = List(3) { java.util.UUID(0L, it.toLong()).toString() }
+        repeat(3) { vault.add("", "public fixture", grant()) }
+        // Model rows loaded in different orders after repair, with a clock rollback on the final addition.
+        fun setRows(store: Store, order: List<Int>) {
+            val root = org.json.JSONObject(checkNotNull(store.bytes).decodeToString())
+            val entries = root.getJSONArray("entries")
+            order.forEachIndexed { position, index ->
+                entries.getJSONObject(position).put("id", ids[index]).put("updatedAt", if (index == 0) 7 else 10)
+            }
+            store.bytes = root.toString().encodeToByteArray()
+        }
+        setRows(body, listOf(2, 1, 0))
+        setRows(index, listOf(1, 0, 2))
+        val restarted = SecureClipboardVault(body, index)
+        val expected = listOf(ids[1], ids[2], ids[0])
+        assertEquals(expected, restarted.summaries().map { it.id })
+        assertEquals(expected, restarted.metadata(grant()).map { it.id })
+
+        val draft = SecureClipboardMetadata(ids[1], "", null, 10)
+        val existing = SecureClipboardMetadata(ids[2], "label", 1, 10)
+        val added = SecureClipboardMetadata(ids[0], "", 1, 7)
+        val rows = listOf(added, existing, draft).sortedWith(SecureClipboardMetadata.DISPLAY_ORDER)
+        assertEquals(expected, rows.map { it.id })
+    }
+
     @Test fun singleEntryReadWipesPlaintextAndRejectsAnInvalidLaterRecord() {
         val body = Store()
         val vault = SecureClipboardVault(body, Store())

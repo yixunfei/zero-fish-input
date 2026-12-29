@@ -64,8 +64,12 @@ class CompactLandscapeTest {
                         panel.renderDictationProgress(null, preparing = true)
                         status(context.getString(UiR.string.dictation_preparing))
                         assertEquals(expected, bounds())
-                        panel.renderDictationProgress(29)
-                        status(context.getString(UiR.string.dictation_elapsed_description, 29))
+                        panel.renderDictationProgress(24)
+                        status(context.getString(UiR.string.dictation_elapsed_description, 24))
+                        for (second in listOf(25, 29)) {
+                            panel.renderDictationProgress(second)
+                            status(context.getString(UiR.string.dictation_release_now))
+                        }
                         panel.renderDictationProgress(null, loading = true)
                         status(context.getString(UiR.string.dictation_loading))
                         assertEquals(expected, bounds())

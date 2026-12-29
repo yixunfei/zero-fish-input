@@ -1,0 +1,3 @@
+<resources>
+    <string name="ai_local_output_limit">本地模型的回答达到长度上限，未能生成完整内容。请要求模型简短回答，或将任务拆分后重试。</string>
+</resources>

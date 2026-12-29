@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_vault_save_start">存入安全剪贴板需要验证身份并确认。未启用时，确认保存也会开启安全剪贴板。请在解密结果过期前完成。</string>
+    <string name="cipher_vault_save_confirm">将刚才解密出的明文保存在本机安全剪贴板？</string>
+    <string name="cipher_vault_save_expired">解密结果已过期，请重新解密。</string>
+    <string name="cipher_vault_read_confirm">读取所选条目用于加密输入？内容只会带回键盘，不会填入应用。</string>
+    <string name="cipher_vault_file_choice">点「确定」仅读取密钥文件。也可以同时选择一条安全剪贴板内容，验证并确认后一起读取。</string>
+    <string name="cipher_vault_with_file">同时从安全剪贴板粘贴</string>
+    <string name="cipher_vault_file_confirm">一起读取密钥文件和所选安全剪贴板条目？两者只用于本次加密输入。</string>
+    <string name="cipher_vault_return">已读取。请在 30 秒内回到原输入框，点「密」继续。</string>
+</resources>

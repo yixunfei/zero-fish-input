@@ -7,11 +7,13 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 
 enum class PrivateDraftAction { SAVE_AND_CLOSE, SAVE_AND_SUBMIT, SUBMIT_ONLY }
 
 internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
     var onPreview: () -> Unit = {}
+    var onEncrypt: () -> Unit = {}
     var onFinish: (PrivateDraftAction) -> Unit = {}
     var onCaretRequested: (KeyboardAction.MoveDraftCaret) -> Unit = {}
     var isSaving = false
@@ -20,6 +22,8 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
     fun renderCaret(value: DraftCaretUi) { caret = value }
 
     private val draft = DraftTextView(context).apply {
+        styleWorkPanelInput()
+        setHint(R.string.private_draft_hint)
         isClickable = true
         onCaretRequested = { this@PrivateDraftPanelView.onCaretRequested(it) }
         minHeight = dp(48)
@@ -29,6 +33,7 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val draftScroll = ScrollView(context).apply {
+        background = workPanelFieldBackground(true)
         isSaveEnabled = false
         isFillViewport = true
         addView(draft, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -38,16 +43,29 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
         if (offset in 0..draft.text.length) draft.bringPointIntoView(offset)
     }
     private var fullVisible = false
-    private val preview = command(R.string.private_draft_preview) { onPreview() }
+    private val preview = command(R.string.private_draft_preview) { onPreview() }.apply {
+        minWidth = dp(48)
+        maxWidth = dp(100)
+    }
+    private val encrypt = command(R.string.private_draft_encrypt) { if (!isSaving) onEncrypt() }.apply {
+        minWidth = dp(48)
+        maxWidth = dp(76)
+    }
     private val save = command(R.string.private_draft_save_close) { onFinish(PrivateDraftAction.SAVE_AND_CLOSE) }
     private val submit = command(R.string.private_draft_save_submit) { onFinish(PrivateDraftAction.SAVE_AND_SUBMIT) }
     private val submitOnly = command(R.string.private_draft_submit_only) { onFinish(PrivateDraftAction.SUBMIT_ONLY) }
     private val commands = listOf(save, submit, submitOnly)
+    private val blankNotice = TextView(context).apply {
+        setText(R.string.private_draft_blank)
+        gravity = Gravity.CENTER
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     val inputRow = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         addView(draftScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(preview, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)))
+        addView(encrypt, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(4) })
     }
 
     init {
@@ -59,6 +77,7 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
         isBaselineAligned = false
         gravity = Gravity.BOTTOM
         commands.forEach { addView(it, commandLayout(sideBySide = false)) }
+        addView(blankNotice, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         render("", hasInput = false, busy = false, showFull = false)
     }
 
@@ -76,19 +95,23 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
             marginEnd = dp(2)
         }
 
-    fun render(value: String, hasInput: Boolean, busy: Boolean, showFull: Boolean) {
+    fun render(value: String, hasInput: Boolean, busy: Boolean, showFull: Boolean,
+               canFinish: Boolean = hasInput, saveOnSubmit: Boolean = true) {
         isSaving = busy
         preview.setText(if (showFull) R.string.private_draft_mask else R.string.private_draft_preview)
         preview.isEnabled = !busy
-        save.isEnabled = !busy && hasInput
-        submit.isEnabled = save.isEnabled
-        submitOnly.isEnabled = save.isEnabled
-        val showBody = showFull && !busy
-        val label = when {
-            busy -> context.getString(R.string.private_draft_saving)
-            value.isEmpty() -> context.getString(R.string.private_draft_hint)
-            else -> value
+        encrypt.isEnabled = !busy
+        val blank = !busy && hasInput && !canFinish
+        blankNotice.visibility = if (blank) VISIBLE else GONE
+        commands.forEach { button ->
+            val visible = !blank && (button !== submit || saveOnSubmit)
+            val enabled = visible && !busy && canFinish
+            if (!enabled && button.isEnabled) button.cancelPendingInputEvents()
+            button.isEnabled = enabled
+            button.visibility = if (visible) VISIBLE else GONE
         }
+        val showBody = showFull && !busy
+        val label = if (busy) context.getString(R.string.private_draft_saving) else value
         if (showBody != fullVisible || draft.text.toString() != label) {
             fullVisible = showBody
             draft.setSingleLine(!showBody)
@@ -102,7 +125,7 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun cancelPendingGestures() {
-        // The draft and preview button live in a separate row above the keyboard.
+        // The draft, preview and encryption controls live above the keyboard.
         inputRow.cancelPendingInputEvents()
         cancelPendingInputEvents()
     }
@@ -123,7 +146,7 @@ internal class PrivateDraftPanelView(context: Context) : LinearLayout(context) {
             setPadding(dp(2), 0, dp(2), 0)
             maxLines = 2
             filterTouchesWhenObscured = true
-            setOnClickListener { action() }
+            setOnClickListener { if (isEnabled && visibility == VISIBLE) action() }
         }
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value).toInt()

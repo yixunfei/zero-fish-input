@@ -53,10 +53,46 @@ class PinyinAlgebraTest {
         val rules = PinyinAlgebra.rules(options)
         assertTrue(rules.contains("fuzz/^r/l/"))
         assertTrue(rules.contains("fuzz/^h/f/"))
-        assertTrue(rules.contains("fuzz/ian\u0024/iang/"))
-        assertTrue(rules.contains("fuzz/uan\u0024/uang/"))
-        assertTrue(rules.contains("fuzz/on\u0024/ong/"))
+        assertTrue("jiang" in derivedSpellings("jian", rules))
+        assertTrue("guang" in derivedSpellings("guan", rules))
+        assertTrue("gong" in derivedSpellings("gon", rules))
     }
+
+    @Test fun nasalFinalsRequireTheEntireFinalInBothDirectionsAndEngines() {
+        val samples = listOf(
+            Triple(FuzzyPinyinPair.AN_ANG, "an", "ang"),
+            Triple(FuzzyPinyinPair.AN_ANG, "ban", "bang"),
+            Triple(FuzzyPinyinPair.AN_ANG, "zhan", "zhang"),
+            Triple(FuzzyPinyinPair.IAN_IANG, "jian", "jiang"),
+            Triple(FuzzyPinyinPair.UAN_UANG, "guan", "guang"),
+            Triple(FuzzyPinyinPair.UAN_UANG, "zhuan", "zhuang"),
+            Triple(FuzzyPinyinPair.EN_ENG, "shen", "sheng"),
+            Triple(FuzzyPinyinPair.IN_ING, "jin", "jing"),
+            Triple(FuzzyPinyinPair.ON_ONG, "zhon", "zhong"),
+        )
+        val pairs = samples.map { it.first }.distinct()
+        for (mask in 0 until (1 shl pairs.size)) {
+            var options = ChineseInputOptions(abbreviatedPinyin = false)
+            pairs.forEachIndexed { i, pair -> options = options.withFuzzy(pair, mask and (1 shl i) != 0) }
+            val rules = PinyinAlgebra.rules(options)
+            for ((pair, left, right) in samples) {
+                for ((from, to) in listOf(left to right, right to left)) {
+                    val expected = if (options.isFuzzyEnabled(pair)) listOf(from, to) else listOf(from)
+                    assertEquals(expected, FuzzyPinyinMatcher.variants(from, options))
+                    assertEquals(expected, derivedSpellings(from, rules))
+                }
+            }
+            assertEquals(listOf("xiong"), derivedSpellings("xiong", rules))
+            assertEquals(listOf("xiong"), FuzzyPinyinMatcher.variants("xiong", options))
+        }
+    }
+
+    private fun derivedSpellings(value: String, rules: List<String>): List<String> =
+        (listOf(value) + rules.map { rule ->
+            val (action, pattern, replacement) = rule.split('/')
+            assertEquals("fuzz", action)
+            value.replace(Regex(pattern), replacement)
+        }).distinct()
 
     @Test
     fun `shared sibilant initials keep the h boundary when deriving longer spellings`() {

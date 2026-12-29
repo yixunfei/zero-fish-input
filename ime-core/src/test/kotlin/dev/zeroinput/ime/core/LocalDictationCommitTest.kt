@@ -16,7 +16,7 @@ class LocalDictationCommitTest {
         )) {
             val editor = Editor()
             controller(editor, snapshot).use { input ->
-                assertTrue(input.commitLocalDictation("后文"))
+                assertEquals(CommitTextResult.ACCEPTED, input.commitLocalDictation("后文"))
                 assertTrue(editor.edits == listOf(expected))
                 assertFalse(input.state.snapshot.isComposing)
                 assertFalse(input.state.canReconvert)
@@ -35,7 +35,7 @@ class LocalDictationCommitTest {
                     input.refreshPersonalization()
                     assertNotSame(before, input.state)
                 }
-                assertEquals(outcome == CommitTextResult.ACCEPTED, input.commitLocalDictation("后文"))
+                assertEquals(outcome, input.commitLocalDictation("后文"))
                 assertEquals(outcome == CommitTextResult.REJECTED, input.state.snapshot.isComposing)
                 assertNull(input.state.commitFailure)
                 input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
@@ -51,11 +51,11 @@ class LocalDictationCommitTest {
         controller(editor).use { input ->
             editor.duringCommit = {
                 editor.duringCommit = {}
-                assertFalse(input.commitLocalDictation("另一次"))
+                assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("另一次"))
                 input.switchLanguage()
                 assertFalse(input.handoffComposition(16) { true })
             }
-            assertTrue(input.commitLocalDictation("后文"))
+            assertEquals(CommitTextResult.ACCEPTED, input.commitLocalDictation("后文"))
             assertTrue(editor.edits == listOf("ni后文"))
             assertEquals(InputLanguage.CHINESE, input.state.language)
             assertFalse(input.state.snapshot.isComposing)
@@ -66,7 +66,7 @@ class LocalDictationCommitTest {
     @Test fun anUncertainEditCannotReplayTheTranscriptOrThePrefix() {
         val editor = Editor().apply { result = CommitTextResult.UNKNOWN }
         controller(editor).use { input ->
-            assertFalse(input.commitLocalDictation("后文"))
+            assertEquals(CommitTextResult.UNKNOWN, input.commitLocalDictation("后文"))
             assertFalse(input.state.snapshot.isComposing)
             assertNull(input.state.commitFailure)
             input.recoverPendingCommit(input.state, CommitRecoveryAction.RETRY)
@@ -81,7 +81,7 @@ class LocalDictationCommitTest {
         val editor = Editor()
         controller(editor).use { input ->
             editor.duringCommit = { input.start(info(), InputLanguage.CHINESE, PrivacyConfiguration()) }
-            assertTrue(input.commitLocalDictation("后文"))
+            assertEquals(CommitTextResult.ACCEPTED, input.commitLocalDictation("后文"))
             assertTrue(input.state.snapshot.isComposing)
             assertEquals(1, editor.edits.size)
         }
@@ -91,20 +91,20 @@ class LocalDictationCommitTest {
         val editor = Editor()
         val input = controller(editor)
         input.use {
-            assertFalse(input.commitLocalDictation("  "))
-            assertFalse(input.commitLocalDictation("a".repeat(4097)))
+            assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("  "))
+            assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("a".repeat(4097)))
             assertTrue(input.state.snapshot.isComposing)
             input.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
-            assertFalse(input.commitLocalDictation("后文"))
+            assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("后文"))
             for (restricted in listOf(info().apply { inputType = InputType.TYPE_NULL },
                 info().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD },
                 info().apply { imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING })) {
                 input.start(restricted, InputLanguage.CHINESE, PrivacyConfiguration())
-                assertFalse(input.commitLocalDictation("后文"))
+                assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("后文"))
             }
             input.start(info(), InputLanguage.CHINESE, PrivacyConfiguration())
         }
-        assertFalse(input.commitLocalDictation("后文"))
+        assertEquals(CommitTextResult.REJECTED, input.commitLocalDictation("后文"))
         assertTrue(editor.edits.isEmpty())
     }
 

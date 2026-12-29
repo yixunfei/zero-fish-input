@@ -1,12 +1,107 @@
 package dev.zeroinput.ime.management
 
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import dev.zeroinput.ime.settings.readBoundedBytesAndClose
 import org.junit.Assert.*
 import org.junit.Test
 
 class ManagementTaskRunnerTest {
+    @Test fun uncooperativeReadsCannotHoldTheManagementQueueOrPublishAfterCancellation() {
+        val entered = CountDownLatch(1)
+        val closeRequested = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        val input = object : java.io.InputStream() {
+            override fun read(): Int {
+                entered.countDown()
+                while (finish.count != 0L) {
+                    try { check(finish.await(5, TimeUnit.SECONDS)) } catch (_: InterruptedException) { }
+                }
+                returned.countDown()
+                return -1
+            }
+            override fun close() { closeRequested.countDown() }
+        }
+        val worker = Executors.newSingleThreadExecutor()
+        val delivered = java.util.concurrent.atomic.AtomicInteger()
+        val runner = ManagementTaskRunner(worker, { it() }, { true }, {}, { delivered.incrementAndGet() })
+        try {
+            runner.execute({ active -> input.readBoundedBytesAndClose(1, active) }) { delivered.incrementAndGet() }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            runner.close()
+            assertTrue(closeRequested.await(3, TimeUnit.SECONDS))
+            assertTrue(worker.submit<Boolean> { true }.get(3, TimeUnit.SECONDS))
+            assertEquals(1L, returned.count)
+            finish.countDown()
+            assertTrue(returned.await(3, TimeUnit.SECONDS))
+            assertEquals(0, delivered.get())
+        } finally {
+            finish.countDown()
+            runner.close()
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun cancellationClosesAReadThatIgnoresInterruptionAndReleasesThePageQueue() {
+        val reached = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val input = object : java.io.InputStream() {
+            override fun read(): Int {
+                reached.countDown()
+                while (true) {
+                    try {
+                        check(closed.await(5, TimeUnit.SECONDS))
+                        return -1
+                    } catch (_: InterruptedException) { /* Only close ends this read. */ }
+                }
+            }
+            override fun close() { closed.countDown() }
+        }
+        val worker = Executors.newSingleThreadExecutor()
+        val callbacks = java.util.concurrent.atomic.AtomicInteger()
+        val runner = ManagementTaskRunner(worker, { it() }, { true }, {}, { callbacks.incrementAndGet() })
+        try {
+            runner.execute({ active -> input.readBoundedBytesAndClose(1024, active) }) { callbacks.incrementAndGet() }
+            assertTrue(reached.await(3, TimeUnit.SECONDS))
+            runner.cancel()
+            assertTrue(closed.await(3, TimeUnit.SECONDS))
+            assertTrue(worker.submit<Boolean> { true }.get(3, TimeUnit.SECONDS))
+            assertEquals(0, callbacks.get())
+        } finally {
+            input.close()
+            runner.close()
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun timingOutAnOpenCancelsTheProviderAndClosesItsLateHandleWithoutReading() {
+        val cancelled = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val document = ImportDocument(open = {
+            started.countDown()
+            while (cancelled.count != 0L) {
+                try { check(cancelled.await(4, TimeUnit.SECONDS)) } catch (_: InterruptedException) { }
+            }
+            object : java.io.InputStream() {
+                override fun read(): Int { reads.incrementAndGet(); return -1 }
+                override fun close() { closed.countDown() }
+            }
+        }, cancelOpen = { cancelled.countDown() }, timeoutMillis = 500)
+        assertThrows(java.util.concurrent.TimeoutException::class.java) {
+            document.readBoundedBytesAndClose(1024)
+        }
+        assertEquals(0L, started.count)
+        assertTrue(cancelled.await(3, TimeUnit.SECONDS))
+        assertTrue(closed.await(3, TimeUnit.SECONDS))
+        assertEquals(0, reads.get())
+    }
+
     @Test fun resultsAndFailuresAreDeliveredOnTheOwnerQueue() {
         val f = Fixture()
         f.runner.execute({ 42 }) { f.values += it }

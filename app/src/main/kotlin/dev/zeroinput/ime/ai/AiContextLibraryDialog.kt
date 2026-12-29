@@ -12,6 +12,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.management.setEditorSaving
 import dev.zeroinput.userdata.AiContextLibraryRepository
 import java.util.UUID
 import java.util.concurrent.Executor
@@ -37,8 +38,11 @@ internal class AiContextLibraryDialog(
     private var applying = false
     private var closed = false
     private var child: AlertDialog? = null
+    private var pendingEditor: ((Throwable?) -> Unit)? = null
     private val rows = column()
     private val status = TextView(context)
+    private val excess = TextView(context).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+    private val previewButton = button(R.string.ai_library_preview) { preview() }
     private val session = AiContextLibrarySession(repository, executor, data, post, ::loaded)
     private val dialog = MaterialAlertDialogBuilder(context).setTitle(R.string.ai_library_title)
         .setView(ScrollView(context).apply { addView(rows) })
@@ -50,7 +54,7 @@ internal class AiContextLibraryDialog(
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if (!loading && allowed()) { applying = true; busy(); session.read() }
+            if (it.isEnabled && !loading && allowed()) { applying = true; busy(); session.read() }
         }
         busy(); session.read()
     }
@@ -58,6 +62,13 @@ internal class AiContextLibraryDialog(
     private fun loaded(result: Result<AiContextLibrary>) {
         if (closed || !allowed()) { close(); return }
         loading = false
+        val editor = pendingEditor
+        pendingEditor = null
+        editor?.invoke(result.exceptionOrNull())
+        if (editor != null && result.exceptionOrNull() is AiLibraryNotSaved) {
+            render()
+            return
+        }
         result.fold({ value ->
             if (applying) {
                 applying = false
@@ -97,7 +108,13 @@ internal class AiContextLibraryDialog(
             roles.addView(RadioButton(context).apply {
                 id = View.generateViewId(); text = role?.name ?: context.getString(R.string.ai_library_default)
                 isChecked = role?.id == selectedRole
-                setOnClickListener { selectedRole = role?.id; selectedMemories.clear(); render() }
+                setOnClickListener {
+                    if (selectedRole != role?.id) {
+                        selectedRole = role?.id
+                        selectedMemories.clear()
+                        render()
+                    }
+                }
             })
         }
         rows.addView(roles)
@@ -119,7 +136,8 @@ internal class AiContextLibraryDialog(
         if (available.isEmpty()) rows.addView(label(context.getString(R.string.ai_library_none)))
         available.forEach { memory -> memoryRow(memory) }
         rows.addView(button(R.string.ai_library_new_memory) { editMemory(null) })
-        rows.addView(button(R.string.ai_library_preview) { preview() })
+        rows.addView(excess)
+        rows.addView(previewButton)
         updateBudget()
     }
 
@@ -142,13 +160,20 @@ internal class AiContextLibraryDialog(
     }
 
     private fun updateBudget() {
-        val value = selection()
-        val count = baseCharacters + (value?.characterCount ?: AiReference.MAX_CONTEXT_CHARS + 1)
+        val role = library.personas.firstOrNull { it.id == selectedRole }
+        val count = baseCharacters + (role?.characterCount ?: 0) + selectedSkills.sumOf { it.characterCount } +
+            library.memories.sumOf { if (it.id in selectedMemories) it.text.length else 0 }
+        val over = count - AiReference.MAX_CONTEXT_CHARS
+        val valid = over <= 0 && selection() != null
         status.text = context.getString(R.string.ai_library_budget, count, AiReference.MAX_CONTEXT_CHARS)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = value != null && count <= AiReference.MAX_CONTEXT_CHARS
+        excess.text = if (over > 0) context.resources.getQuantityString(R.plurals.ai_library_over_budget, over, over) else ""
+        excess.visibility = if (over > 0) View.VISIBLE else View.GONE
+        previewButton.isEnabled = valid
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = valid
     }
 
     private fun preview() {
+        if (!allowed() || loading || !previewButton.isEnabled) return
         val value = selection() ?: return
         val preview = listOfNotNull(value.persona?.let { it.name + "\n" + it.description + "\n" + it.instructions }) +
             value.memories.map { it.text } + value.skills.map { it.name + "\n" + it.description + "\n" + it.instructions }
@@ -164,7 +189,7 @@ internal class AiContextLibraryDialog(
         editor(listOf(name, description, instructions)) {
             val value = AiPersona(if (duplicate || role == null) UUID.randomUUID().toString() else role.id,
                 name.text.toString().trim(), description.text.toString().trim(), instructions.text.toString().trim())
-            save(AiContextLibrary(personas = library.personas.filterNot { it.id == value.id } + value, memories = library.memories))
+            AiContextLibrary(personas = library.personas.filterNot { it.id == value.id } + value, memories = library.memories)
         }
     }
 
@@ -174,26 +199,58 @@ internal class AiContextLibraryDialog(
         editor(listOf(text, label(context.getString(R.string.ai_library_scope)), shared)) {
             require(shared.isChecked || selectedRole != null)
             val value = AiMemory(memory?.id ?: UUID.randomUUID().toString(), if (shared.isChecked) null else selectedRole, text.text.toString().trim())
-            save(AiContextLibrary(personas = library.personas, memories = library.memories.filterNot { it.id == value.id } + value))
+            AiContextLibrary(personas = library.personas, memories = library.memories.filterNot { it.id == value.id } + value)
         }
     }
 
-    private fun editor(views: List<View>, commit: () -> Unit) {
-        val error = TextView(context)
-        val form = column().apply { views.forEach(::addView); addView(error) }
+    private fun editor(views: List<View>, draft: () -> AiContextLibrary) {
+        val error = TextView(context).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val form = column().apply {
+            id = R.id.management_editor_fields
+            views.forEach(::addView)
+            addView(error)
+        }
+        val scroll = ScrollView(context).apply { addView(form) }
         val edit = MaterialAlertDialogBuilder(context).setTitle(R.string.ai_library_title)
-            .setView(ScrollView(context).apply { addView(form) }).setNegativeButton(R.string.cancel, null)
+            .setView(scroll).setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ai_library_save, null).create()
         showChild(edit)
-        edit.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val submit = edit.getButton(AlertDialog.BUTTON_POSITIVE)
+        edit.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { if (it.isEnabled) edit.dismiss() }
+        fun showError(message: Int) {
+            error.setText(message)
+            scroll.post { if (edit.isShowing) scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+        submit.setOnClickListener {
             if (!allowed()) { close(); return@setOnClickListener }
-            try { commit(); edit.dismiss() } catch (_: IllegalArgumentException) { error.setText(R.string.ai_library_invalid) }
+            if (closed || child !== edit || !edit.isShowing || loading || !submit.isEnabled) return@setOnClickListener
+            val value = try { draft() } catch (_: IllegalArgumentException) {
+                showError(R.string.ai_library_invalid)
+                return@setOnClickListener
+            }
+            error.text = ""
+            edit.setEditorSaving(true)
+            views.filterIsInstance<CheckBox>().forEach { it.isEnabled = false }
+            // Rejection can be delivered before the executor call returns.
+            pendingEditor = { failure ->
+                if (failure == null) edit.dismiss()
+                else {
+                    val editable = failure is AiLibraryNotSaved
+                    edit.setEditorSaving(false)
+                    submit.setText(R.string.ai_library_save)
+                    submit.isEnabled = editable
+                    views.forEach { it.isEnabled = editable }
+                    showError(if (editable) R.string.ai_library_not_saved else R.string.ai_library_save_conflict)
+                }
+            }
+            save(value)
         }
         edit.setOnDismissListener { views.filterIsInstance<EditText>().forEach { it.text?.clear() }; if (child === edit) child = null }
     }
 
     private fun save(value: AiContextLibrary) {
-        if (!allowed() || loading) return
+        if (!allowed()) { close(); return }
+        if (closed || loading) return
         changing()
         busy()
         session.write(library.revision, value)
@@ -234,7 +291,7 @@ internal class AiContextLibraryDialog(
 
     override fun close() {
         if (closed) return
-        closed = true; session.close(); child?.dismiss(); child = null
+        closed = true; session.close(); pendingEditor = null; child?.dismiss(); child = null
         dialog.dismiss(); rows.removeAllViews(); status.text = ""
         library = AiContextLibrary(); selectedMemories.clear(); selectedRole = null; selectedSkills = emptyList()
     }

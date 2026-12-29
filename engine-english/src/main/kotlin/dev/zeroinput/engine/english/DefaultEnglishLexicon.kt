@@ -69,5 +69,15 @@ internal object DefaultEnglishLexicon {
         ask answer call change check clean clear copy cut delete edit find get give go keep learn
         make move open paste read remove rename reset run select share show start stop submit take
         use view wait want watch send receive
+        meet coffee details later support safely station weekend lunch attached break patience
+        trip month works sounds dinner posted updated schedule ticket luck like confirm wishes
+        forward going notes receipt carefully journey airport plans drink homework understanding
+        worry rush hotel nice holidays regards worries dear agenda hearing seeing link task travels
+        entrance exit office train shortly noon delay umbrella jacket forecast join breakfast meal
+        sugar salt makes daily perfect learning trying counts matters progress contact healthy
+        tight speedy recovery bother anytime doing feeling coming wonderful changes proposal
+        shipped delivered availability confirmed arrive hospital exam studies interview assignment
+        medicine medication stock cost refund card cash failed timed saved uploaded deleted device
+        computer successfully locally
     """.trimIndent().split(Regex("\\s+")).distinct()
 }

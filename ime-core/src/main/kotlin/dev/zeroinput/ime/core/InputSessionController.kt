@@ -148,6 +148,7 @@ class InputSessionController(
         if (evaluatedFor == null || editorCallInFlight || pendingCommit?.retrying == true) return
         if (command is InputCommand.SelectComposition &&
             (command.expectedInput != state.snapshot.rawInput ||
+                command.selection == state.snapshot.selection ||
                 !command.selection.isValidFor(command.expectedInput))) return
         if (command is InputCommand.SelectCandidate) {
             val candidate = state.snapshot.candidates.getOrNull(command.visibleIndex)
@@ -264,11 +265,11 @@ class InputSessionController(
     }
 
     /** Append a local transcript only after the host has revalidated the released hold. */
-    fun commitLocalDictation(transcript: String): Boolean {
-        val editor = connection as? PanelEditorConnection ?: return false
-        val configuration = evaluatedFor ?: return false
+    fun commitLocalDictation(transcript: String): CommitTextResult {
+        val editor = connection as? PanelEditorConnection ?: return CommitTextResult.REJECTED
+        val configuration = evaluatedFor ?: return CommitTextResult.REJECTED
         if (editorCallInFlight || pendingCommit != null || !privacyPolicy.allowsLocalDictation(editorInfo, configuration) ||
-            transcript.length > 4096 || transcript.isBlank()) return false
+            transcript.length > 4096 || transcript.isBlank()) return CommitTextResult.REJECTED
         val before = state.snapshot
         val prefix = if (before.isComposing) fallbackComposition(before) else ""
         val revision = ++editRevision
@@ -280,7 +281,7 @@ class InputSessionController(
             // Retire the prefix without touching the editor, even when its reply was lost.
             reset(PreeditCleanup.NONE)
         }
-        return result == CommitTextResult.ACCEPTED
+        return result
     }
 
     fun reset() = reset(preeditCleanup())
@@ -363,6 +364,17 @@ class InputSessionController(
         return true
     }
 
+    /** Finish a draft without the explicit Enter action that discards selected segments. */
+    fun finishDraftComposition() {
+        val active = engine ?: return
+        if (evaluatedFor == null || editorCallInFlight || pendingCommit != null || privacy.isSensitive) return
+        val snapshot = state.snapshot
+        if (!snapshot.isComposing || snapshot.canUndoSelection && snapshot.composition.isEmpty()) return
+        editRevision++
+        invalidateReconversion(publishState = false)
+        flushUnconsumedComposition(active, snapshot)
+    }
+
     /** An external cursor move hands the visible preedit back to the editor, without learning. */
     fun finishCompositionForCursorMove() {
         if (evaluatedFor == null || !state.snapshot.isComposing) return
@@ -415,10 +427,8 @@ class InputSessionController(
             return
         }
         val highlight = snapshot.highlightedIndex
-        // Rime cannot select a locally supplied expression. Revalidate it just like a tap.
         if (language == InputLanguage.CHINESE && snapshot.isComposing && snapshot.candidates.isNotEmpty() &&
-            (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight() ||
-                routes.getOrNull(highlight) is CandidateRoute.Kaomoji)) {
+            (personalPaging.editsApplied || state.modelRanked || hasReroutedHighlight())) {
             val accepted = selectCandidate(activeEngine, highlight, learn = implicitLearningAllowed())
             if (accepted && snapshot.spaceAddsSeparator && !state.snapshot.isComposing) {
                 commitLiteral(activeEngine, " ")
@@ -432,7 +442,7 @@ class InputSessionController(
     private fun hasReroutedHighlight(): Boolean {
         if (candidateWindow.isBrowsing || personalPaging.isBrowsing) return true
         val route = routes.getOrNull(state.snapshot.highlightedIndex)
-        if (route is CandidateRoute.Personal) return true
+        if (route is CandidateRoute.Personal || route is CandidateRoute.Kaomoji) return true
         if (language != InputLanguage.CHINESE) return false
         return route is CandidateRoute.Engine &&
             !route.reference.matches(rawEngineSnapshot.candidates.getOrNull(rawEngineSnapshot.highlightedIndex))
@@ -837,6 +847,7 @@ class InputSessionController(
         learningShortcut: String = "",
         allowLearning: Boolean = false,
         browsing: Boolean = false,
+        allowReconversion: Boolean = true,
     ) {
         // A compound key may need the current page to select its visible highlight first.
         // Retire page routes only when the engine advances beyond browsing.
@@ -866,7 +877,7 @@ class InputSessionController(
             if (associationsAllowed()) associations.committed(update.committedText, language) { value ->
                 (engine as? CandidateTextNormalizer)?.normalizeCandidateText(value) ?: value
             } else associations.clear()
-            if (language == InputLanguage.CHINESE && engine is CompositionEditingEngine &&
+            if (allowReconversion && language == InputLanguage.CHINESE && engine is CompositionEditingEngine &&
                 connection is ReconversionEditorConnection && !update.snapshot.isComposing) {
                 // A local and a native candidate with the same text share the native route.
                 // Its canonical learning reading may not be a valid code in this layout.
@@ -1007,7 +1018,8 @@ class InputSessionController(
                 val update = engineOperation {
                     candidateWindow.select(activeEngine, route.reference, rawEngineSnapshot, beforeSymbol)
                 }
-                apply(update, learningShortcut, learn, browsing = candidateWindow.isBrowsing)
+                // A following literal or pair takes over the editor range even on an uncertain dispatch.
+                apply(update, learningShortcut, learn, browsing = candidateWindow.isBrowsing, allowReconversion = !beforeSymbol)
                 if (!update.consumed && update.committedText.isEmpty()) return false
             }
             is CandidateRoute.Personal -> {
@@ -1022,7 +1034,7 @@ class InputSessionController(
                     return false
                 }
                 if (!commitLocalCandidate(activeEngine, route.text, record)) return false
-                if (language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine &&
+                if (!beforeSymbol && language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine &&
                     connection is ReconversionEditorConnection) recentComposition.remember(rawInput, route.text)
                 publish(EngineSnapshot.Empty)
             }

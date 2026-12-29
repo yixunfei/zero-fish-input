@@ -17,10 +17,10 @@ internal class FallbackPinyinEngine(
     private val syllableIndex = readingIndex.mapValues { (_, entries) ->
         entries.filter { (reading, _) -> reading !in compoundSyllables }
     }.filterValues { it.isNotEmpty() }
+    private val longestSyllable = syllableIndex.keys.maxOf { it.length }
     private val input = StringBuilder()
     private val segments = ArrayDeque<Segment>()
     private var page = 0
-    private var syllableOnly = false
     private var choices = emptyList<Choice>()
     override var snapshot = EngineSnapshot.Empty
         private set
@@ -60,15 +60,14 @@ internal class FallbackPinyinEngine(
     override fun selectCandidate(index: Int): EngineUpdate {
         if (index !in snapshot.candidates.indices) return EngineUpdate(snapshot, consumed = false)
         val choice = choices.getOrNull(page * pageSize + index) ?: return EngineUpdate(snapshot, consumed = false)
-        segments.addLast(Segment(choice.text, choice.reading, choice.consumed, input.length))
+        segments.addLast(Segment(choice, input.length))
         if (consumedLength() >= input.length) {
-            val text = segments.joinToString("") { it.text }
-            val reading = segments.joinToString("") { it.reading }
+            val text = segments.joinToString("") { it.choice.text }
+            val reading = segments.joinToString("") { it.choice.reading }
             // Double pinyin indexes physical codes. The canonical reading is for learning only.
             val code = if (doublePinyinScheme == DoublePinyinScheme.OFF) reading else input.toString()
             return EngineUpdate(reset(), text, committedInput = code, learningInput = reading)
         }
-        syllableOnly = false
         return refresh()
     }
 
@@ -95,7 +94,6 @@ internal class FallbackPinyinEngine(
     override fun undoSelection(): EngineUpdate {
         if (segments.isEmpty()) return EngineUpdate(snapshot, consumed = false)
         segments.removeLast()
-        syllableOnly = false
         return refresh()
     }
 
@@ -103,7 +101,6 @@ internal class FallbackPinyinEngine(
         if (snapshot.selection == null || !selection.isValidFor(snapshot.rawInput))
             return EngineUpdate(snapshot, consumed = false)
         segments.clear()
-        syllableOnly = false
         refresh()
         snapshot = snapshot.copy(selection = selection)
         return EngineUpdate(snapshot)
@@ -123,8 +120,7 @@ internal class FallbackPinyinEngine(
 
     override fun selectSyllable(): EngineUpdate {
         if (input.isEmpty()) return EngineUpdate(snapshot, consumed = false)
-        syllableOnly = true
-        return refresh()
+        return refresh(syllableOnly = true)
     }
 
     override fun reset(): EngineSnapshot {
@@ -132,7 +128,6 @@ internal class FallbackPinyinEngine(
         segments.clear()
         choices = emptyList()
         page = 0
-        syllableOnly = false
         snapshot = EngineSnapshot.Empty
         return snapshot
     }
@@ -143,10 +138,9 @@ internal class FallbackPinyinEngine(
         val normalized = text.singleOrNull()?.lowercaseChar()
         if (normalized != null && (normalized in 'a'..'z' || normalized == '\'' ||
                 nineKey && normalized in '2'..'9' ||
-                doublePinyinScheme == DoublePinyinScheme.MICROSOFT && normalized == ';')) {
+                doublePinyinScheme == DoublePinyinScheme.MICROSOFT && normalized == ';' && input.isNotEmpty())) {
             if (input.length == MAX_INPUT) return EngineUpdate(snapshot, consumed = false)
             input.append(normalized)
-            syllableOnly = false
             return refresh()
         }
         return commitLiteral(text)
@@ -156,12 +150,11 @@ internal class FallbackPinyinEngine(
         if (input.isEmpty()) return EngineUpdate(snapshot, consumed = false)
         if (segments.lastOrNull()?.inputLength == input.length) return undoSelection()
         input.deleteCharAt(input.lastIndex)
-        syllableOnly = false
         return refresh()
     }
 
     private fun commitLiteral(suffix: String): EngineUpdate {
-        val value = segments.joinToString("") { it.text } + input.substring(consumedLength()) + suffix
+        val value = segments.joinToString("") { it.choice.text } + input.substring(consumedLength()) + suffix
         return EngineUpdate(reset(), value, learnable = false)
     }
 
@@ -170,18 +163,30 @@ internal class FallbackPinyinEngine(
         return EngineUpdate(reset(), raw, learnable = false)
     }
 
-    private fun consumedLength(): Int = segments.sumOf { it.consumed }
+    private fun consumedLength(): Int = segments.sumOf { it.choice.consumed }
 
-    private fun refresh(): EngineUpdate {
-        page = 0
+    private fun refresh(syllableOnly: Boolean = false): EngineUpdate {
         val consumed = consumedLength()
         val remaining = input.substring(consumed)
         val leading = remaining.takeWhile { it == '\'' }.length
         val raw = remaining.drop(leading)
+        val code = lookupCode(raw)
+        val complete = readingIndex[code].orEmpty()
+        if (syllableOnly) {
+            val phrase = complete.firstOrNull { it.first in compoundSyllables }
+            if (phrase != null) {
+                val split = splitPhrase(phrase, code, raw, leading)
+                if (split.isEmpty()) return EngineUpdate(snapshot, consumed = false)
+                choices = split
+                page = 0
+                return render()
+            }
+        }
         val found = ArrayList<Choice>()
+        // A split may supply a character absent from the standalone lexicon. Its
+        // keys are valid only for the original suffix, never for extended input.
+        segments.lastOrNull()?.takeIf { it.inputLength == input.length }?.choice?.next?.let(found::add)
         if (!syllableOnly) {
-            val code = lookupCode(raw)
-            val complete = readingIndex[code].orEmpty()
             val recovered = if (leading == 0 && consumed == 0) mixedRecovery(raw) else emptyList()
             for ((reading, words) in complete + recovered + completionIndex[code].orEmpty()) {
                 words.forEach { found += Choice(it, reading, remaining.length) }
@@ -197,7 +202,7 @@ internal class FallbackPinyinEngine(
         val prefixes = (1..raw.length).filter {
             raw[it - 1] != '\'' && (lookupCode(raw.take(it)) in prefixIndex || it == boundary && initials.isNotEmpty())
         }
-        val lengths = if (syllableOnly) prefixes.take(1) else prefixes.reversed()
+        val lengths = if (syllableOnly) listOfNotNull(firstSyllable(raw, boundary, prefixes)) else prefixes.reversed()
         for (length in lengths) {
             val prefix = lookupCode(raw.take(length))
             val trailing = raw.drop(length).takeWhile { it == '\'' }.length
@@ -205,8 +210,58 @@ internal class FallbackPinyinEngine(
                 words.forEach { found += Choice(it, reading, leading + length + trailing) }
             }
         }
+        if (syllableOnly && found.isEmpty()) return EngineUpdate(snapshot, consumed = false)
+        page = 0
         choices = found.distinctBy { it.text to it.consumed }
         return render()
+    }
+
+    private fun splitPhrase(
+        phrase: Pair<String, List<String>>,
+        code: String,
+        raw: String,
+        leading: Int,
+    ): List<Choice> {
+        // Paired spellings in the index already know the physical split for
+        // fuzzy matches, abbreviations, double pinyin and nine-key digits.
+        val boundary = code.indexOf('\'').takeIf { it > 0 } ?: (1 until code.length).firstOrNull { offset ->
+            phrase in readingIndex[code.take(offset) + "'" + code.drop(offset)].orEmpty()
+        } ?: return emptyList()
+        val parts = compoundSyllables.getValue(phrase.first)
+        val suffixLength = raw.drop(boundary).trimStart('\'').length
+        val consumed = leading + raw.length - suffixLength
+        val aligned = phrase.second.mapNotNull { word ->
+            if (word.codePointCount(0, word.length) != 2) return@mapNotNull null
+            val split = word.offsetByCodePoints(0, 1)
+            val next = Choice(word.drop(split), parts.last(), suffixLength)
+            Choice(word.take(split), parts.first(), consumed, next)
+        }
+        val next = aligned.firstOrNull()?.next ?: return emptyList()
+        val others = syllableIndex[code.take(boundary)].orEmpty().flatMap { (reading, words) ->
+            words.map { Choice(it, reading, consumed, next) }
+        }
+        return (aligned + others).distinctBy { it.text }
+    }
+
+    private fun firstSyllable(raw: String, boundary: Int, prefixes: List<Int>): Int? {
+        val end = if (boundary < 0) raw.length else boundary
+        if (end in prefixes) return end
+        if (prefixes.isEmpty()) return null
+        // Prefer the longest split that still parses the remaining keys (e.g. a + ni,
+        // not an + i). Only the final syllable of unfinished input may be incomplete.
+        val usable = BooleanArray(end + 1)
+        usable[end] = true
+        for (start in end - 1 downTo 1) {
+            for (stop in start + 1..minOf(end, start + longestSyllable)) {
+                if (!usable[stop]) continue
+                val code = raw.substring(start, stop)
+                if (code in syllableIndex || stop == raw.length && code in completionIndex) {
+                    usable[start] = true
+                    break
+                }
+            }
+        }
+        return prefixes.lastOrNull { it <= end && usable[it] }
     }
 
     private fun lookupCode(raw: String): String {
@@ -228,7 +283,7 @@ internal class FallbackPinyinEngine(
         val raw = input.toString()
         snapshot = EngineSnapshot(
             rawInput = raw,
-            composition = segments.joinToString("") { it.text } + raw.drop(consumedLength()),
+            composition = segments.joinToString("") { it.choice.text } + raw.drop(consumedLength()),
             candidates = choices.drop(page * pageSize).take(pageSize).mapIndexed { index, choice ->
                 Candidate("fallback:${page * pageSize + index}", choice.text, choice.reading, input = choice.reading)
             },
@@ -241,8 +296,8 @@ internal class FallbackPinyinEngine(
         return EngineUpdate(snapshot)
     }
 
-    private data class Segment(val text: String, val reading: String, val consumed: Int, val inputLength: Int)
-    private data class Choice(val text: String, val reading: String, val consumed: Int)
+    private data class Segment(val choice: Choice, val inputLength: Int)
+    private data class Choice(val text: String, val reading: String, val consumed: Int, val next: Choice? = null)
 
     private companion object {
         const val MAX_INPUT = 128
@@ -285,10 +340,10 @@ internal class FallbackPinyinEngine(
         )
 
         private fun buildReadings(options: ChineseInputOptions): Map<String, List<Pair<String, List<String>>>> {
-            val syllables = phrases.keys - compoundSyllables.keys
             return buildMap {
                 for ((reading, values) in phrases) {
                     val entry = reading to values
+                    val syllables = compoundSyllables[reading]?.toSet().orEmpty()
                     for (variant in FuzzyPinyinMatcher.variants(reading, options, syllables)) {
                         for (spelling in spellingCodes(variant, compoundSyllables[reading], options.effectiveDoublePinyinScheme)) {
                             val current = get(spelling).orEmpty()

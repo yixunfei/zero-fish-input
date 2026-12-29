@@ -45,6 +45,7 @@ data class KeyboardAppearance(
     val imageRevision: String = "",
     val expandedCandidates: ExpandedCandidateAppearance = ExpandedCandidateAppearance(),
     val workPanelDensity: WorkPanelDensity = WorkPanelDensity.STANDARD,
+    val toolbar: ToolbarLayout = ToolbarLayout(),
 ) {
     fun sanitized(): KeyboardAppearance = copy(
         cornerRadius = cornerRadius.coerceIn(0, 20), keySpacing = keySpacing.coerceIn(0, 6),
@@ -53,5 +54,6 @@ data class KeyboardAppearance(
         backgroundColor = backgroundColor?.let { it or 0xff000000.toInt() },
         imageRevision = imageRevision.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }.orEmpty(),
         expandedCandidates = expandedCandidates.sanitized(),
+        toolbar = toolbar.sanitized(),
     )
 }

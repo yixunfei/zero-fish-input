@@ -20,6 +20,64 @@ class LocalModelStoreTest {
     private val weights = "synthetic weights".toByteArray()
     private val altered = "synthetic weight!".toByteArray()
 
+    @Test fun cancellationInTheTokenArrayStopsBeforeTheTruncatedTailAndReleasesTheInstallSlot() {
+        val data = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(data).use { out ->
+            fun int(value: Int) = out.writeInt(Integer.reverseBytes(value))
+            fun long(value: Long) = out.writeLong(java.lang.Long.reverseBytes(value))
+            fun string(value: String) { long(value.length.toLong()); out.writeBytes(value) }
+            out.writeBytes("GGUF")
+            int(3)
+            long(1)
+            long(3)
+            string("general.architecture"); int(8); string("qwen3")
+            string("general.file_type"); int(4); int(15)
+            string("tokenizer.ggml.tokens"); int(9); int(8); long(500_000)
+            repeat(1024) { string("fixture") }
+        }
+        val interrupted = data.toByteArray()
+        val release = gguf(interrupted)
+        val next = gguf(weights)
+        val root = temp.newFolder()
+        val store = LocalModelStore(root, listOf(release, next))
+        val task = LocalModelTransfer()
+        val retry = LocalModelStore.Retry(release)
+        var polls = 0
+        assertThrows(CancellationException::class.java) {
+            store.download(retry, task, { _, _ -> interrupted.inputStream() }, { files ->
+                GgufMetadata.verify(files, "qwen3") {
+                    if (++polls == 7) task.cancel()
+                    task.checkActive()
+                }
+            }, {})
+        }
+        assertEquals(7, polls)
+        assertEquals(0L, retry.bytes)
+        assertNull(store.installed(release.id))
+        assertTrue(root.resolve(release.id).listFiles().orEmpty().isEmpty())
+        install(store, next, weights)
+        assertEquals(next, store.installed(next.id))
+    }
+
+    @Test fun cancelledMetadataReadDoesNotOpenAnotherShard() {
+        val first = temp.newFile()
+        java.io.DataOutputStream(first.outputStream()).use {
+            it.writeBytes("GGUF")
+            it.writeInt(Integer.reverseBytes(3))
+            repeat(2) { _ -> it.writeLong(java.lang.Long.reverseBytes(1)) }
+            it.writeLong(java.lang.Long.reverseBytes(1))
+            it.writeBytes("a")
+            it.writeInt(0)
+            it.writeByte(0)
+        }
+        var polls = 0
+        assertThrows(CancellationException::class.java) {
+            GgufMetadata.verify(listOf(first, temp.root.resolve("absent.gguf")), "qwen3") {
+                if (++polls == 3) throw CancellationException()
+            }
+        }
+    }
+
     private fun pause(store: LocalModelStore, retry: LocalModelStore.Retry) {
         val release = retry.release
         assertThrows(ModelSourceUnavailable::class.java) {

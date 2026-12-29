@@ -20,31 +20,26 @@ import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicLong
 
 /** Local declarative library. A picker result is reviewed, never activated or sent. */
 class AiSkillsActivity : AppCompatActivity() {
     private val graph get() = (application as ZeroInputApplication).graph
     private val main = Handler(Looper.getMainLooper())
-    private val importEpoch = AtomicLong()
+    private val state = AiSkillPageState()
     private var started = false
     private var library = AiSkillLibrary()
-    private var libraryBusy = true
-    private var importing = false
     private var session: AiLibrarySession<AiSkillLibrary>? = null
     private var editor: AlertDialog? = null
+    private var pendingSave: ((AiSkillSaveResult) -> Unit)? = null
     private var observer: AutoCloseable? = null
     private var settingsObserver: AutoCloseable? = null
-    private var signal: CancellationSignal? = null
     private var pickerDeadline = 0L
     private var pickerData = -1L
     private var pendingUri: Uri? = null
     private var pendingDraft: AiSkillDocument.Draft? = null
     private val readTimeout = Runnable {
-        importEpoch.incrementAndGet(); signal?.cancel(); signal = null
-        importing = false
+        state.cancelImport(timedOut = true)
         updateActions()
-        if (started) status.setText(R.string.ai_skill_import_failed)
     }
     private lateinit var rows: LinearLayout
     private lateinit var status: TextView
@@ -66,11 +61,13 @@ class AiSkillsActivity : AppCompatActivity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
-        status = TextView(this)
+        status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
         create = button(R.string.ai_skill_create) { showEditor() }
         importButton = button(R.string.ai_skill_import) {
-            if (allowed() && !libraryBusy && !importing && pickerDeadline == 0L) {
+            if (allowed() && state.canEdit && pickerDeadline == 0L) {
+                state.clearImportError()
+                updateActions()
                 pickerDeadline = SystemClock.elapsedRealtime() + 120_000
                 pickerData = graph.aiDataGeneration.current()
                 launchSystemPage(onFailure = {
@@ -109,16 +106,33 @@ class AiSkillsActivity : AppCompatActivity() {
         busy(); val repository = graph.aiSkills
         session?.run { current -> repository.read(current) }
     }
-    private fun busy() { libraryBusy = true; create.isEnabled = false; importButton.isEnabled = false; rows.removeAllViews(); status.setText(R.string.ai_library_loading) }
+    private fun busy() {
+        state.library = AiSkillPageState.Library.LOADING
+        rows.removeAllViews()
+        updateActions()
+    }
     private fun loaded(result: Result<AiSkillLibrary>) {
         if (!allowed()) return
+        val complete = pendingSave
+        pendingSave = null
         result.fold({ value ->
-            library = value; libraryBusy = false; updateActions()
-            status.text = ""; render()
+            library = value
+            state.library = AiSkillPageState.Library.READY
+            render()
+            updateActions()
+            complete?.invoke(AiSkillSaveResult.SAVED)
             pendingDraft?.let { pendingDraft = null; showEditor(imported = it) }
         }, {
-            status.setText(R.string.ai_library_failed)
-            rows.removeAllViews(); rows.addView(button(R.string.ai_library_retry) { reload() })
+            if (complete != null && it is AiLibraryNotSaved) {
+                state.library = AiSkillPageState.Library.READY
+                render()
+                complete(AiSkillSaveResult.NOT_SAVED)
+            } else {
+                state.library = AiSkillPageState.Library.FAILED
+                rows.removeAllViews(); rows.addView(button(R.string.ai_library_retry) { reload() })
+                complete?.invoke(AiSkillSaveResult.CONFLICT)
+            }
+            updateActions()
         })
     }
 
@@ -129,82 +143,110 @@ class AiSkillsActivity : AppCompatActivity() {
             rows.addView(TextView(this).apply { text = skill.name; textSize = 18f })
             rows.addView(TextView(this).apply { text = skill.description })
             if (skill.requiredTools.isNotEmpty()) rows.addView(TextView(this).apply {
-                text = getString(R.string.ai_skill_unsupported, skill.requiredTools.joinToString(", "))
+                text = getString(R.string.ai_skill_requirements, skill.requiredTools.joinToString(", "))
             })
             rows.addView(button(R.string.ai_library_edit) { showEditor(skill) })
             rows.addView(button(R.string.ai_library_delete) {
+                if (!allowed() || !state.canEdit) return@button
+                state.clearImportError()
+                updateActions()
                 editor?.dismiss()
                 editor = MaterialAlertDialogBuilder(this).setTitle(R.string.ai_skill_delete)
                     .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.ai_library_delete) { _, _ ->
-                        if (allowed() && !importing) save(library.skills.filterNot { it.id == skill.id })
+                        if (allowed() && state.canEdit) save(library.skills.filterNot { it.id == skill.id })
                     }.create().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.show() }
             })
         }
     }
 
     private fun showEditor(existing: AiSkill? = null, imported: AiSkillDocument.Draft? = null) {
-        if (!allowed() || libraryBusy || importing) return
+        if (!allowed() || !state.canEdit) return
+        state.clearImportError()
+        updateActions()
         editor?.dismiss()
-        editor = AiSkillEditorDialog.show(this, existing, imported, ::allowed) { value ->
-            save(library.skills.filterNot { it.id == value.id } + value)
+        editor = AiSkillEditorDialog.show(this, existing, imported, ::allowed) { value, complete ->
+            save(library.skills.filterNot { it.id == value.id } + value, complete)
         }
     }
 
-    private fun save(skills: List<AiSkill>): Boolean {
-        if (!allowed() || libraryBusy) return false
-        val value = runCatching { AiSkillLibrary(skills = skills) }.getOrNull() ?: return false
-        val revision = library.revision; val repository = graph.aiSkills
-        busy(); session?.run { current -> repository.write(revision, value, current) }
-        return true
+    private fun save(skills: List<AiSkill>, complete: ((AiSkillSaveResult) -> Unit)? = null) {
+        val active = session
+        val value = runCatching { AiSkillLibrary(skills = skills) }.getOrNull()
+        if (!allowed() || !state.canEdit || active == null || value == null) {
+            complete?.invoke(AiSkillSaveResult.INVALID)
+            return
+        }
+        val repository = graph.aiSkills
+        // Executor rejection can deliver failure before write returns.
+        pendingSave = complete
+        busy()
+        active.write(library.revision, value, repository::read, repository::write, { it.revision }, ::sameSkillContent)
     }
 
     private fun consumeImport() {
         if (!allowed()) { pendingUri = null; return }
         val uri = pendingUri ?: return
         pendingUri = null
-        importing = true; updateActions()
-        val cancellation = CancellationSignal().also { signal?.cancel(); signal = it }
-        val epoch = importEpoch; val ticket = epoch.incrementAndGet()
+        val read = state.startImport(graph.aiCancellationExecutor)
+        updateActions()
         val data = graph.aiDataGeneration; val dataTicket = data.current()
         val deadline = SystemClock.elapsedRealtime() + 30_000
-        val current = { epoch.get() == ticket && data.isCurrent(dataTicket) && SystemClock.elapsedRealtime() <= deadline }
+        val current = { read.live() && data.isCurrent(dataTicket) && SystemClock.elapsedRealtime() <= deadline }
         val resolver = applicationContext.contentResolver; val owner = WeakReference(this); val handler = main
-        status.setText(R.string.ai_library_loading)
         main.removeCallbacks(readTimeout); main.postDelayed(readTimeout, 30_000)
         try {
             graph.aiDocumentExecutor.execute {
-                val result = runCatching { AiSkillDocument.parse(AiDocumentTextReader.read(resolver, uri, cancellation, AiSkill.MAX_BYTES, current)) }
+                val result = runCatching {
+                    val text = AiDocumentTextReader.read(resolver, uri, read.signal, AiSkill.MAX_BYTES, current)
+                    check(current())
+                    AiSkillDocument.parse(text)
+                }
+                if (!current()) return@execute
                 handler.post {
                     val activity = owner.get()
-                    if (activity != null && activity.allowed() && current()) activity.imported(result)
+                    if (activity != null && activity.allowed() && current()) activity.imported(read, result)
                 }
             }
-        } catch (_: RejectedExecutionException) { imported(Result.failure(IllegalStateException("Import unavailable"))) }
+        } catch (_: RejectedExecutionException) { imported(read, Result.failure(IllegalStateException("Import unavailable"))) }
     }
 
-    private fun imported(result: Result<AiSkillDocument.Draft>) {
+    private fun imported(read: AiDocumentToolHandle, result: Result<AiSkillDocument.Draft>) {
+        if (!state.completeImport(read, result.isSuccess)) return
         main.removeCallbacks(readTimeout)
-        importing = false; updateActions()
-        signal = null
-        result.fold({ draft ->
-            status.text = ""
-            if (libraryBusy) pendingDraft = draft else showEditor(imported = draft)
-        }, { status.setText(R.string.ai_skill_import_failed) })
+        updateActions()
+        result.onSuccess { draft ->
+            if (state.canEdit) showEditor(imported = draft) else pendingDraft = draft
+        }
     }
 
     private fun button(text: Int, action: () -> Unit) = MaterialButton(this).apply { setText(text); setOnClickListener { action() } }
     private fun updateActions() {
-        create.isEnabled = !libraryBusy && !importing
-        importButton.isEnabled = !libraryBusy && !importing
+        create.isEnabled = state.canEdit
+        importButton.isEnabled = state.canEdit
+        status.text = state.status?.let(::getText)
+        if (state.library == AiSkillPageState.Library.READY) {
+            for (index in 0 until rows.childCount) {
+                (rows.getChildAt(index) as? MaterialButton)?.isEnabled = state.canEdit
+            }
+        }
     }
     override fun onStop() {
         started = false; session?.close(); session = null
+        pendingSave = null
         main.removeCallbacks(readTimeout)
-        importEpoch.incrementAndGet(); signal?.cancel(); signal = null
+        state.cancelImport(timedOut = false)
         observer?.close(); observer = null; settingsObserver?.close(); settingsObserver = null
-        editor?.dismiss(); editor = null; library = AiSkillLibrary(); pendingDraft = null; pendingUri = null; importing = false
+        editor?.dismiss(); editor = null; library = AiSkillLibrary(); pendingDraft = null; pendingUri = null
         rows.removeAllViews(); status.text = ""
         super.onStop()
     }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.clear() }
 }
+
+internal fun sameSkillContent(a: AiSkillLibrary, b: AiSkillLibrary): Boolean =
+    a.skills.size == b.skills.size && a.skills.indices.all { index ->
+        val first = a.skills[index]
+        val second = b.skills[index]
+        first.id == second.id && first.name == second.name && first.description == second.description &&
+            first.instructions == second.instructions && first.requiredTools == second.requiredTools
+    }

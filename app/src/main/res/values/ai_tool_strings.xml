@@ -8,6 +8,7 @@
     <string name="ai_tool_prompt">描述本次任务…</string>
     <string name="ai_tool_notice">选择工具并填写任务，每个操作都需确认。默认离开即停止，可单独开启限时后台运行。文件仅限本次选择的文本、Markdown、JSON 或 CSV，单文件最多 64 KiB；文件提供方可能自行联网。锁屏始终停止，不会自动保存任务。</string>
     <string name="ai_tool_start">开始任务</string>
+    <string name="ai_task_missing_tools">请勾选技能需要的工具（%1$s），或移除相关技能。</string>
     <string name="ai_tool_pick">选择文件</string>
     <string name="ai_tool_clear_files">移除所选文件</string>
     <string name="ai_tool_selected_document">所选文档</string>

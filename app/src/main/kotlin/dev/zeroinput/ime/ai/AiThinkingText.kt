@@ -22,7 +22,7 @@ internal object AiThinkingText {
             var cursor = 0
             while (cursor < pending.length) {
                 val c = pending[cursor]
-                literal.before(c)
+                if (!literal.before(pending, cursor, final)) break
                 if (c == '<' && !literal.resolveInline(pending, cursor, final)) break
                 if (c == '<' && !literal.protected) {
                     val marker = when {
@@ -46,7 +46,7 @@ internal object AiThinkingText {
                 literal.consume(c)
                 cursor++
             }
-            pending.delete(0, cursor)
+            if (cursor > 0) pending.delete(0, cursor)
             return StreamPart(answer.toString(), thinking.toString())
         }
 
@@ -58,7 +58,7 @@ internal object AiThinkingText {
         }
     }
 
-    /** Count delimiter runs across chunks without buffering the code or quoted line. */
+    /** Count delimiter runs across chunks, retaining only ambiguous input in the stream. */
     private class LiteralContext {
         private var delimiter = ' '
         private var width = 0
@@ -66,6 +66,7 @@ internal object AiThinkingText {
         private var run = ' '
         private var count = 0
         private var runAtStart = false
+        private var infoLength = 0
         private var closingFence = false
         private var lineStart = true
         private var quoted = false
@@ -101,10 +102,19 @@ internal object AiThinkingText {
 
         val protected get() = width != 0 || quoted
 
-        fun before(c: Char) {
-            if (count == 0 || c == run) return
+        fun before(text: CharSequence, start: Int, final: Boolean): Boolean {
+            if (count == 0 || text[start] == run) return true
             if (width == 0) {
-                val fence = count >= 3 && runAtStart
+                var fence = count >= 3 && runAtStart
+                if (fence && run == '`') {
+                    // A backtick anywhere in the info string rules out a fence. Resume
+                    // scanning at the first new character when the line spans chunks.
+                    while (start + infoLength < text.length && text[start + infoLength] !in "`\r\n") infoLength++
+                    val end = text.getOrNull(start + infoLength)
+                    if (end == null && !final) return false
+                    fence = end != '`'
+                    infoLength = 0
+                }
                 if (fence || run == '`') {
                     delimiter = run
                     width = count
@@ -119,6 +129,7 @@ internal object AiThinkingText {
                 else if (count == width) width = 0
             }
             count = 0
+            return true
         }
 
         fun consume(c: Char) {
@@ -144,6 +155,7 @@ internal object AiThinkingText {
             width = 0
             closingFence = false
             count = 0
+            infoLength = 0
             lineStart = true
             quoted = false
             previousWasCr = false

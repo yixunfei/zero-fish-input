@@ -4,8 +4,61 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.CancellationException
 
 class PublicDictionaryParserTest {
+    @Test fun onlyOneBomAtTheStartOfAFileCanPrefixTheHeader() {
+        val data = "---\nname: fixture\n...\n词\tci\t1\n"
+        val expected = parse(data)
+        assertEquals(expected, parse("\uFEFF$data"))
+        for (prefix in listOf("\uFEFF\uFEFF", "\n\uFEFF", " \uFEFF")) {
+            assertThrows(IllegalArgumentException::class.java) { parse(prefix + data) }
+        }
+        val malformed = "\uFEFF$data".toByteArray() + byteArrayOf(0xc0.toByte())
+        assertThrows(java.nio.charset.CharacterCodingException::class.java) {
+            RimeTextDictionaryParser().parse(malformed.inputStream()) {}
+        }
+    }
+
+    @Test fun interruptionInLeadingCommentsOrAfterAnEntryLeavesMostCommentsUnread() {
+        val data = "---\nname: fixture\n...\n词\tci\t1\n"
+        val comments = "# comment\n\n".repeat(4096)
+        for (leading in listOf(true, false)) {
+            val bytes = (if (leading) comments + data else data + comments).toByteArray()
+            val input = object : ByteArrayInputStream(bytes) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    super.read(buffer, offset, length).also {
+                        if (leading) Thread.currentThread().interrupt()
+                    }
+            }
+            var emitted = 0
+            try {
+                assertThrows(CancellationException::class.java) {
+                    RimeTextDictionaryParser().parse(input) {
+                        emitted++
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+            assertEquals(if (leading) 0 else 1, emitted)
+            assertTrue(input.available() > bytes.size / 2)
+        }
+    }
+
+    @Test fun ordinaryWeightsCheckTheExactDecimalRangeBeforeTruncating() {
+        fun weight(raw: String) = parse("---\nname: fixture\n...\n词\tci\t$raw\n").single().weight
+        for ((raw, expected) in mapOf("0" to 0L, "1.99999999999999999" to 1L, "1e-2" to 0L,
+            "2.147483647e9" to 2147483647L, "2147483647" to 2147483647L, "1.99" to 1L)) {
+            assertEquals(expected, weight(raw))
+        }
+        for (raw in listOf("-1e-400", "2147483647.00000001", "2147483648", "1e999999999", "0".repeat(65))) {
+            assertThrows(IllegalArgumentException::class.java) { weight(raw) }
+        }
+    }
+
     @Test fun percentagesTruncateOnlyAfterExactDecimalScaling() {
         fun weight(value: String): Long {
             val rows = mutableListOf<PublicDictionaryEntry>()

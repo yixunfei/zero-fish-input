@@ -268,6 +268,13 @@ class AppGraph(context: Context) : AutoCloseable {
     )
 
     private val aiConfigurationListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val aiAvailabilityListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** Refresh entry points after asynchronous publication without revoking a draft again. */
+    fun observeAiAvailability(listener: () -> Unit): AutoCloseable {
+        aiAvailabilityListeners += listener
+        return AutoCloseable { aiAvailabilityListeners -= listener }
+    }
 
     fun observeAiConfiguration(listener: () -> Unit): AutoCloseable {
         aiConfigurationListeners += listener
@@ -280,6 +287,7 @@ class AppGraph(context: Context) : AutoCloseable {
             aiPersistenceExecutor.execute {
                 val result = runCatching { aiConfigurationStorage.read() }
                 val published = aiConfigurationState.publish(token, result.getOrNull())
+                if (published) aiAvailabilityListeners.forEach { it() }
                 val launcherUpdated = runCatching {
                     aiLauncherEntry.synchronize(aiConfigurationState.snapshot()?.enabled == true)
                 }.isSuccess
@@ -335,6 +343,7 @@ class AppGraph(context: Context) : AutoCloseable {
         try {
             aiPersistenceExecutor.execute {
                 val result = runCatching(work)
+                if (result.isSuccess) aiAvailabilityListeners.forEach { it() }
                 val launcherUpdated = runCatching {
                     aiLauncherEntry.synchronize(aiConfigurationState.snapshot()?.enabled == true)
                 }.isSuccess
@@ -345,6 +354,7 @@ class AppGraph(context: Context) : AutoCloseable {
     internal val securePaste = dev.zeroinput.ime.clipboard.SecurePasteCoordinator(applicationContext, settings, secureClipboard)
     val languagePacks = LanguagePackInstaller(applicationContext)
     val languagePackRegistry = LanguagePackRegistry(languagePacks)
+    internal val languagePackExecutor = BoundedExecutors.singleThread("zeroinput-language-packs", 8)
     val publicResources = dev.zeroinput.languagepack.PublicResourceStore(applicationContext)
     val rime = RimeEngineFactory(applicationContext, engineExecutor, builtInDictionaries, publicResources)
         .also { factory ->
@@ -475,11 +485,27 @@ class AppGraph(context: Context) : AutoCloseable {
 
     fun createLanguagePackEngine(packKey: String): InputEngine? = languagePackRegistry.create(packKey)
 
-    fun refreshLanguagePacks() = refreshLanguagePacks(force = true)
+    fun refreshLanguagePacks() { refreshLanguagePacks(force = true) }
 
-    private fun refreshLanguagePacks(force: Boolean) {
+    /** Finish a committed change even when the initiating settings page is destroyed. */
+    internal fun changeLanguagePack(pack: InstalledLanguagePack, enabled: Boolean?): Boolean =
+        refreshLanguagePacks(force = true, change = {
+            if (enabled == null) languagePacks.remove(pack) else languagePacks.setEnabled(pack, enabled)
+        })
+
+    private fun refreshLanguagePacks(force: Boolean, change: (() -> Boolean)? = null): Boolean {
+        var changed = true
+        var refreshed = false
         val listeners = synchronized(languagePackRefreshLock) {
-            if (!force && languagePackDiscoveryComplete) return
+            if (!force && languagePackDiscoveryComplete) return true
+            if (change != null) {
+                changed = change()
+                if (changed) {
+                    languagePackDiscoveryComplete = false
+                    languagePackSnapshot = languagePacks.installedSnapshot()
+                    settings.reconcileLanguagePack(languagePackRegistry::supports)
+                }
+            }
             // Keep discovery failures isolated from the core engine.  The
             // previous verified registry remains usable when a filesystem scan
             // is interrupted, while listeners still receive a terminal
@@ -489,10 +515,13 @@ class AppGraph(context: Context) : AutoCloseable {
                 // Replacing a pack can change its language without changing its ID or version.
                 settings.reconcileLanguagePack(languagePackRegistry::supports)
                 languagePackDiscoveryComplete = true
+                refreshed = true
             }
             languagePackListeners.toList()
         }
         listeners.forEach { listener -> runCatching(listener) }
+        check(changed)
+        return refreshed
     }
 
     fun isLanguagePackDiscoveryComplete(): Boolean = languagePackDiscoveryComplete
@@ -554,7 +583,9 @@ class AppGraph(context: Context) : AutoCloseable {
         clipboardGuardPreferences.close()
         engineExecutor.shutdownNow()
         engineMaintenanceExecutor.shutdownNow()
+        languagePackExecutor.shutdownNow()
         aiConfigurationListeners.clear()
+        aiAvailabilityListeners.clear()
         aiCoordinator.close()
         standaloneAiCoordinator.close()
         if (localModelsDelegate.isInitialized()) localModels.close()

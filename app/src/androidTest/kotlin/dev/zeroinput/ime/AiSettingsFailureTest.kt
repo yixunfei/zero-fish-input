@@ -16,6 +16,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.settings.MainActivity
+import dev.zeroinput.ime.settings.SettingsCategory
+import dev.zeroinput.ime.settings.SettingsScreenView
 import dev.zeroinput.userdata.AiConfiguration
 import dev.zeroinput.userdata.AiProviderProfile
 import java.util.concurrent.CountDownLatch
@@ -29,6 +31,63 @@ import org.junit.runner.RunWith
 class AiSettingsFailureTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val graph get() = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+
+    @Test fun rejectedInitialReadRetriesInPlaceWithoutChangingStoredSettings() =
+        rejectedInitialRead(direct = false)
+
+    @Test fun directConfigurationRequestShowsRetryAndOnlyOpensWhileStillOnAiSettings() {
+        rejectedInitialRead(direct = true)
+        rejectedInitialRead(direct = true, leave = true)
+    }
+
+    private fun rejectedInitialRead(direct: Boolean, leave: Boolean = false) {
+        val original = graph.aiConfiguration.read()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val drained = CountDownLatch(1)
+        var owner: MainActivity? = null
+        try {
+            graph.aiPersistenceExecutor.execute { entered.countDown(); release.await(30, TimeUnit.SECONDS) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            graph.aiPersistenceExecutor.execute {}
+            graph.aiPersistenceExecutor.execute { drained.countDown() }
+            val screen = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_AI_SETTINGS, direct)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            owner = screen
+            fun visible(label: Int) = views(screen.window.decorView).filterIsInstance<TextView>().singleOrNull {
+                it.isShown && it.text.toString() == screen.getString(label)
+            }
+            val settings = onMain { views(screen.window.decorView).filterIsInstance<SettingsScreenView>().single() }
+            onMain {
+                if (!direct) settings.navigateTo(SettingsCategory.AI)
+                assertEquals(SettingsCategory.AI, settings.category)
+            }
+            await { visible(R.string.ai_configuration_unavailable) != null }
+            onMain { assertFalse(checkNotNull(visible(R.string.ai_settings)).isEnabled) }
+            release.countDown()
+            assertTrue(drained.await(5, TimeUnit.SECONDS))
+            onMain {
+                if (leave) {
+                    settings.navigateTo(SettingsCategory.HOME)
+                    settings.navigateTo(SettingsCategory.AI)
+                }
+                checkNotNull(visible(R.string.ai_library_retry)).performClick()
+            }
+            await { visible(R.string.ai_settings)?.isEnabled == true && visible(R.string.ai_library_retry) == null }
+            instrumentation.waitForIdleSync()
+            onMain {
+                val opened = foreground().filterIsInstance<TextView>().any {
+                    it.id == android.R.id.button1 && it.text.toString() == screen.getString(R.string.ai_add_provider)
+                }
+                assertEquals(direct && !leave, opened)
+            }
+            assertEquals(original, graph.aiConfiguration.read())
+        } finally {
+            release.countDown()
+            owner?.let { onMain { it.finish() }; await { it.isDestroyed } }
+        }
+    }
 
     @Test fun rejectedSaveCanReloadPersistedProvidersWithoutReenablingNetwork() {
         val original = graph.aiConfiguration.read()
@@ -56,8 +115,22 @@ class AiSettingsFailureTest {
             }
             assertNull(graph.aiConfigurationSnapshot())
             assertEquals(fixture, graph.aiConfiguration.read())
+            await { foreground().filterIsInstance<TextView>().any {
+                it.isShown && it.text == screen.getString(R.string.ai_configuration_unavailable)
+            } }
             release.countDown()
             assertTrue(drained.await(5, TimeUnit.SECONDS))
+            onMain {
+                foreground().filterIsInstance<TextView>().single {
+                    it.id == android.R.id.button1 && it.text.toString() == screen.getString(R.string.ai_library_retry)
+                }.performClick()
+            }
+            await { fieldOrNull(R.string.ai_endpoint_hint)?.isEnabled == true }
+            onMain {
+                assertEquals("https://provider.example/unsaved", field(R.string.ai_endpoint_hint).text.toString())
+            }
+            assertEquals(fixture, graph.aiConfiguration.read())
+            assertNull(graph.aiConfigurationSnapshot())
             onMain { screen.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)) }
             await { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(screen) == Stage.STOPPED }
             instrumentation.targetContext.startActivity(Intent(instrumentation.targetContext, MainActivity::class.java)
@@ -224,9 +297,15 @@ class AiSettingsFailureTest {
                 assertTrue(aiEnabled.isChecked)
                 assertTrue(aiNetwork.isChecked)
                 aiEnabled.performClick()
+                assertFalse(aiEnabled.isEnabled)
+                assertFalse(aiNetwork.isEnabled)
             }
+            // The repository publishes its snapshot before the main-thread save callback unfreezes the form.
             await {
-                graph.aiConfigurationSnapshot()?.let { !it.enabled && !it.networkAllowed } == true
+                graph.aiConfigurationSnapshot()?.let { !it.enabled && !it.networkAllowed } == true &&
+                    foreground().filterIsInstance<MaterialSwitch>().any {
+                        it.isShown && it.text == activity.getString(R.string.ai_enabled) && it.isEnabled
+                    }
             }
             onMain {
                 val switches = foreground().filterIsInstance<MaterialSwitch>().filter { it.isShown }
@@ -236,6 +315,7 @@ class AiSettingsFailureTest {
                     "controlsEnabled=${enabled.isEnabled}, activityWindow=${foreground().contains(activity.window.decorView)}",
                     enabled.isChecked)
                 assertFalse(network.isChecked)
+                assertFalse(network.isEnabled)
             }
         } finally {
             activity?.let { onMain { it.finish() } }

@@ -8,6 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FuzzyPinyinMatcherTest {
+    @Test fun knownSyllableCannotBeResplitToApplyAnotherFuzzyFinal() {
+        val options = ChineseInputOptions().withFuzzy(FuzzyPinyinPair.AN_ANG, true)
+        val syllables = setOf("ji", "an", "jian", "jiang", "ang")
+        for (reading in listOf("jian", "jiang")) {
+            assertEquals(listOf(reading), FuzzyPinyinMatcher.variants(reading, options, syllables))
+        }
+        val engine = FallbackPinyinEngine(options)
+        val partial = engine.restoreComposition("jiang").snapshot.candidates.indexOfFirst { it.text == "见" }
+        assertTrue(partial >= 0)
+        assertEquals("见g", engine.selectCandidate(partial).snapshot.composition)
+    }
+
     @Test
     fun `every enabled pair matches both directions while disabled pairs leave readings unchanged`() {
         val examples = listOf(

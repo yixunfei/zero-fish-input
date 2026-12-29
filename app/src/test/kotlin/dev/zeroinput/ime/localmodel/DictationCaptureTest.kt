@@ -8,6 +8,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DictationCaptureTest {
+    @Test fun `timer follows actual start and skips drift after late callbacks`() {
+        val start = 9_000L
+        for (elapsed in listOf(0L, 24_999L, 25_000L, 29_999L)) {
+            val progress = recordingTick(start, start + elapsed)
+            assertEquals((elapsed / 1000).toInt(), progress?.seconds)
+            assertEquals(1000 - elapsed % 1000, progress?.delayMillis)
+        }
+        assertEquals(null, recordingTick(start, start + 30_000))
+    }
+
+    @Test fun `full PCM buffer times out even if the clock lags`() {
+        val microphone = LabeledPcm(800) {}
+        val result = DictationCapture { microphone }.record(DictationHold { 0 }) { true }
+        assertSame(DictationCaptureResult.TimedOut, result)
+        assertTrue(microphone.closed && microphone.buffer.all { it == 0.toShort() })
+    }
+
     @Test fun `preparation time does not consume the recording allowance`() {
         var now = 0L
         val hold = DictationHold { now }

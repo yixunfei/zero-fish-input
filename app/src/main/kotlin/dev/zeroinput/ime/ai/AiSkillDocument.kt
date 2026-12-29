@@ -6,6 +6,8 @@ import android.util.JsonToken
 import org.json.JSONTokener
 import java.io.StringReader
 
+internal fun String.hasSkillInstructions() = any { !it.isWhitespace() && it != '\uFEFF' }
+
 /** Deliberately small front-matter grammar, not an arbitrary YAML interpreter. */
 internal object AiSkillDocument {
     class FormatException : IllegalArgumentException("Invalid Skill document")
@@ -15,7 +17,7 @@ internal object AiSkillDocument {
     }
 
     fun parse(text: String): Draft = try {
-        parseDocument(text)
+        parseDocument(text).also { require(it.instructions.hasSkillInstructions()) }
     } catch (failure: FormatException) {
         throw failure
     } catch (_: Exception) {
@@ -27,8 +29,9 @@ internal object AiSkillDocument {
         val bytes = text.toByteArray(Charsets.UTF_8)
         try { require(bytes.size <= AiSkill.MAX_BYTES) } finally { bytes.fill(0) }
         require(text.none { it.isISOControl() && it !in "\n\r\t" })
-        val lines = text.removePrefix("\uFEFF").replace("\r\n", "\n").split('\n')
-        if (lines.firstOrNull() != "---") return Draft("", "", text.trim(), emptyList()).also { require(it.instructions.isNotBlank()) }
+        val document = text.removePrefix("\uFEFF")
+        val lines = document.replace("\r\n", "\n").split('\n')
+        if (lines.firstOrNull() != "---") return Draft("", "", document.trim(), emptyList())
         val end = (1 until minOf(lines.size, 65)).firstOrNull { lines[it] == "---" } ?: error("Unsupported Skill metadata")
         val fields = mutableMapOf<String, String>()
         for (line in lines.subList(1, end)) {

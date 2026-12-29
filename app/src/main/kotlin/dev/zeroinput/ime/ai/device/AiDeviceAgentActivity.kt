@@ -36,6 +36,8 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ai.LocalWorkbenchField
+import dev.zeroinput.ime.ui.limitAiDraft
+import dev.zeroinput.userdata.AiConfiguration
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
 
@@ -67,6 +69,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     private var observer: AutoCloseable? = null
     private var settingsObserver: AutoCloseable? = null
     private var configurationObserver: AutoCloseable? = null
+    private var availabilityObserver: AutoCloseable? = null
+    private var connectionObserver: AutoCloseable? = null
     private var appDialog: androidx.appcompat.app.AlertDialog? = null
     private lateinit var chooseApp: MaterialButton
     private var rendering = false
@@ -125,11 +129,12 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         taskHandle = lastCustomNonConfigurationInstance as? AiRequestHandle
         buildScreen()
-        observer = graph.deviceAgentCoordinator.observe { event ->
-            runOnUiThread { if (!isDestroyed) renderEvent(event) }
+        observer = graph.deviceAgentCoordinator.observeTimeline { event, newTask ->
+            runOnUiThread { if (!isFinishing && !isDestroyed) renderEvent(event, newTask) }
         }
         settingsObserver = graph.settings.addChangeListener {
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 cancelPending()
                 appDialog?.dismiss()
                 listDialog?.dismiss()
@@ -146,7 +151,15 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             }
         }
         configurationObserver = graph.observeAiConfiguration {
-            runOnUiThread { listDialog?.dismiss(); cancelPending(); renderReadyState() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                listDialog?.dismiss()
+                cancelPending()
+                renderReadyState()
+            }
+        }
+        availabilityObserver = graph.observeAiAvailability {
+            runOnUiThread { if (!isFinishing && !isDestroyed) renderReadyState() }
         }
         renderReadyState()
     }
@@ -207,7 +220,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             id = R.id.ai_device_task
             hint = getString(R.string.ai_device_agent_task_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            filters = arrayOf(InputFilter.LengthFilter(DeviceAgentLimits.MAX_TASK_CHARS))
+            limitAiDraft(DeviceAgentLimits.MAX_TASK_CHARS)
             minLines = 3
             maxLines = 7
             isSaveEnabled = false
@@ -241,6 +254,9 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             isChecked = false
         }
         options.addView(screenshots)
+        if (!deviceScreenshotsSupported()) {
+            options.addView(TextView(this).apply { setText(R.string.ai_device_screenshots_unsupported) })
+        }
         attachmentButton = button(R.string.ai_device_agent_activity_add_file) { chooseAttachment() }
         options.addView(attachmentButton)
         removeAttachmentButton = button(R.string.ai_device_agent_activity_file_removed) {
@@ -251,8 +267,19 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         options.addView(removeAttachmentButton)
         attachmentStatus = TextView(this).apply { textSize = 13f; isSaveEnabled = false }
         options.addView(attachmentStatus)
-        status = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE; textSize = 14f; setPadding(0, dp(8), 0, dp(8)); isSaveEnabled = false }
-        readiness = TextView(this).apply { textSize = 14f; isSaveEnabled = false }
+        status = TextView(this).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            textSize = 14f
+            setPadding(0, dp(8), 0, dp(8))
+            isSaveEnabled = false
+            isGone = true
+            doAfterTextChanged { isGone = it.isNullOrBlank() }
+        }
+        readiness = TextView(this).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            textSize = 14f
+            isSaveEnabled = false
+        }
         content.addView(readiness)
         content.addView(status)
         start = button(R.string.ai_device_agent_activity_start) { startTask() }.apply { id = R.id.ai_device_start }
@@ -295,8 +322,9 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     private fun startTask() {
         if (!hasWindowFocus() || pendingStart != null || graph.deviceAgentCoordinator.hasActiveTask) return
         val config = graph.aiConfigurationSnapshot()
-        if (config == null || !config.enabled || !config.networkAllowed || !config.hasActiveKey()) {
-            status.setText(R.string.ai_assistant_configuration_required)
+        val basePolicy = graph.deviceAgentPolicySnapshot()
+        if (config == null || readinessMessage(config, basePolicy) != R.string.ai_device_agent_activity_ready) {
+            renderReadyState()
             return
         }
         val packageName = targetPackage.text.toString().trim()
@@ -311,26 +339,17 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             task.error = getString(R.string.ai_device_agent_activity_task_required)
             return
         }
-        if (!graph.deviceAgentPolicySnapshot().let { it.enabled && it.disclosureAccepted }) {
-            status.setText(R.string.ai_device_agent_activity_disclosure_required)
-            startActivity(Intent(this, DeviceAgentSettingsActivity::class.java))
-            return
-        }
-        if (!graph.deviceAgentBroker.connected) {
-            status.setText(R.string.ai_device_agent_not_authorized)
-            return
-        }
-        val basePolicy = graph.deviceAgentPolicySnapshot()
         if (attachmentRejected || readSignal != null) return
         if (selectedDocument != null && selectedAttachmentCapability(basePolicy) == null)
             return rejectAttachment(deniedMessage(selectedDocument?.mimeType, modelMedia))
-        if (screenshots.isChecked && !modelMedia.images) {
-            status.setText(R.string.ai_device_no_images)
+        if (screenshots.isChecked && !canSendScreenshots(basePolicy, DeviceModelMedia.from(config.activeProvider()))) {
+            renderReadyState()
             return
         }
-        val targetDecision = DeviceAgentPolicyEvaluator().checkTarget(basePolicy, packageName)
-        if (!targetDecision.allowed || !graph.deviceAgentBroker.canStart(basePolicy, packageName)) {
-            status.setText(R.string.ai_device_agent_activity_target_not_ready)
+        if (!targetPermitted(basePolicy, packageName)) return
+        if (!graph.deviceAgentBroker.canStart(basePolicy, packageName)) {
+            status.setText(R.string.ai_device_launch_expired)
+            renderReadyState()
             return
         }
         timeline.clear()
@@ -344,6 +363,18 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         launchTask(request)
     }
 
+    private fun targetPermitted(policy: DeviceAgentPolicy, target: String): Boolean {
+        val decision = DeviceAgentPolicyEvaluator(packageName).checkTarget(policy, target)
+        if (decision.allowed) return true
+        status.setText(when (decision.reason) {
+            DevicePolicyReason.PACKAGE_NOT_ALLOWED -> R.string.ai_device_target_not_allowed
+            DevicePolicyReason.TARGET_MISMATCH -> R.string.ai_device_agent_activity_target_invalid
+            DevicePolicyReason.CATEGORY_NOT_ALLOWED -> R.string.ai_device_observation_required
+            else -> R.string.ai_device_agent_activity_disclosure_required
+        })
+        return false
+    }
+
     private fun reviewListWorkflow() {
         if (!hasWindowFocus() || !listWorkflow.isEnabled) return
         val target = targetPackage.text.toString().trim()
@@ -353,6 +384,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         }
         val config = graph.aiConfigurationSnapshot() ?: return
         val policy = graph.deviceAgentPolicySnapshot()
+        if (!targetPermitted(policy, target)) return
         val generation = graph.aiDataGeneration.current()
         val marker = LocalWorkbenchField(this).apply {
             id = R.id.ai_device_list_marker
@@ -466,10 +498,12 @@ class AiDeviceAgentActivity : AppCompatActivity() {
 
     private fun tryStartPending() {
         val start = pendingStart ?: return
-        if (isFinishing || isDestroyed || !start.guard.current(SystemClock.elapsedRealtime(),
+        val now = SystemClock.elapsedRealtime()
+        if (isFinishing || isDestroyed || !start.guard.current(now,
                 graph.aiDataGeneration.current(), graph.aiConfigurationSnapshot(), graph.deviceAgentPolicySnapshot())) {
             cancelPending()
-            status.setText(R.string.ai_device_launch_expired)
+            status.setText(if (start.guard.timedOut(now)) R.string.ai_device_agent_activity_target_not_ready
+                else R.string.ai_device_launch_expired)
             renderReadyState()
             return
         }
@@ -496,8 +530,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderEvent(event: DeviceAgentEvent) {
-        timeline.append(event)
+    private fun renderEvent(event: DeviceAgentEvent, newTask: Boolean) {
+        timeline.append(event, newTask)
         when (event) {
             is DeviceAgentEvent.State -> status.text = DeviceAgentDescriptions(this).status(event.state)
             is DeviceAgentEvent.ApprovalRequired, is DeviceAgentEvent.TaskApprovalRequired -> status.setText(R.string.ai_task_approval_hint)
@@ -525,51 +559,65 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             }
     }
 
-    private fun renderReadyState() {
-        if (!::start.isInitialized) return
-        val running = graph.deviceAgentCoordinator.hasActiveTask
-        val busy = running || pendingStart != null
-        val config = graph.aiConfigurationSnapshot()
-        val policy = graph.deviceAgentPolicySnapshot()
-        val readyMessage = when {
+    private fun readinessMessage(config: AiConfiguration?, policy: DeviceAgentPolicy): Int =
+        when {
             !graph.settings.learningEnabled || graph.settings.incognitoMode -> R.string.ai_assistant_privacy_blocked
             config == null -> R.string.ai_assistant_configuration_loading
             !config.enabled || !config.networkAllowed -> R.string.ai_assistant_network_disabled
             !config.hasActiveKey() -> R.string.ai_assistant_configuration_required
             !policy.enabled || !policy.disclosureAccepted -> R.string.ai_device_agent_activity_disclosure_required
+            DeviceActionCategory.OBSERVE !in policy.allowedCategories -> R.string.ai_device_observation_required
             !graph.deviceAgentBroker.connected -> R.string.ai_device_agent_not_authorized
             !graph.deviceAgentBroker.unlocked() -> R.string.ai_assistant_privacy_blocked
             else -> R.string.ai_device_agent_activity_ready
         }
+
+    private fun canSendScreenshots(policy: DeviceAgentPolicy, media: DeviceModelMedia): Boolean =
+        deviceScreenshotsSupported() && policy.allowScreenshots && media.images
+
+    private fun renderReadyState() {
+        if (!::start.isInitialized) return
+        val busy = graph.deviceAgentCoordinator.hasActiveTask || pendingStart != null
+        val config = graph.aiConfigurationSnapshot()
+        val policy = graph.deviceAgentPolicySnapshot()
+        val readyMessage = readinessMessage(config, policy)
         val media = DeviceModelMedia.from(config?.activeProvider())
+        val ready = readyMessage == R.string.ai_device_agent_activity_ready
+        start.isEnabled = !busy && !attachmentRejected && readSignal == null && ready
+        readiness.isGone = pendingStart == null && ready && !start.isEnabled
         readiness.text = buildList {
             add(getString(if (pendingStart != null) R.string.ai_device_task_waiting else readyMessage))
-            if (readyMessage == R.string.ai_device_agent_activity_ready) {
-                if (!media.images && (policy.allowScreenshots || policy.permitsStage6(DeviceStage6Capability.CAMERA)))
+            if (ready) {
+                if (!media.images && ((deviceScreenshotsSupported() && policy.allowScreenshots) ||
+                        policy.permitsStage6(DeviceStage6Capability.CAMERA)))
                     add(getString(R.string.ai_device_no_images))
                 if (!media.audio && policy.permitsStage6(DeviceStage6Capability.MICROPHONE))
                     add(getString(R.string.ai_device_no_audio))
             }
         }.joinToString("\n")
-        start.isEnabled = !busy && !attachmentRejected && readSignal == null && readyMessage == R.string.ai_device_agent_activity_ready
         listWorkflow.isEnabled = start.isEnabled && DeviceActionCategory.POINTER in policy.allowedCategories
         stop.isEnabled = busy
         examples.isEnabled = !busy
         targetPackage.isEnabled = !busy
         task.isEnabled = !busy
         chooseApp.isEnabled = !busy && readSignal == null
-        if (!graph.settings.deviceAgentAllowScreenshots || !media.images) screenshots.isChecked = false
-        screenshots.isEnabled = !busy && graph.settings.deviceAgentAllowScreenshots && media.images
+        val canCapture = canSendScreenshots(policy, media)
+        if (!canCapture) screenshots.isChecked = false
+        screenshots.isEnabled = !busy && canCapture
         attachmentButton.isEnabled = !busy && readSignal == null
         removeAttachmentButton.isEnabled = !busy && (selectedDocument != null || attachmentRejected)
-        if (!running && status.text.isNullOrBlank()) {
-            status.setText(if (graph.deviceAgentBroker.connected) {
-                R.string.ai_device_agent_activity_ready
-            } else R.string.ai_device_agent_not_authorized)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        connectionObserver = graph.deviceAgentBroker.observeConnection {
+            if (!isFinishing && !isDestroyed) renderReadyState()
         }
     }
 
     override fun onStop() {
+        connectionObserver?.close()
+        connectionObserver = null
         super.onStop()
         appDialog?.dismiss()
         listDialog?.dismiss()
@@ -591,6 +639,9 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         observer?.close()
         settingsObserver?.close()
         configurationObserver?.close()
+        availabilityObserver?.close()
+        configurationObserver = null
+        availabilityObserver = null
         observer = null
         settingsObserver = null
         if (isFinishing && !isChangingConfigurations) taskHandle?.cancel()

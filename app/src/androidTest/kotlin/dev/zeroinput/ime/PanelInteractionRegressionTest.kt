@@ -118,12 +118,13 @@ class PanelInteractionRegressionTest {
         fun render(busy: Boolean) = panel.renderPrivateDraft("••", true, InputSessionState(), busy, showFull = false)
         onMain {
             panel.onPrivateDraftPreview = { commands++ }
+            panel.onCipherRequested = { commands++ }
             panel.onPrivateDraftFinished = { commands++ }
             panel.openPrivateDraft()
             render(false)
         }
         instrumentation.waitForIdleSync()
-        val actions = listOf(UiR.string.private_draft_preview, UiR.string.private_draft_save_close,
+        val actions = listOf(UiR.string.private_draft_preview, UiR.string.private_draft_encrypt, UiR.string.private_draft_save_close,
             UiR.string.private_draft_save_submit, UiR.string.private_draft_submit_only)
         fun queueClicks() {
             for (id in actions) {
@@ -188,13 +189,14 @@ class PanelInteractionRegressionTest {
         var commands = 0
         onMain {
             panel.onPrivateDraftPreview = { commands++ }
+            panel.onCipherRequested = { commands++ }
             panel.onPrivateDraftFinished = { commands++ }
             panel.openPrivateDraft()
             panel.renderPrivateDraft("••", true, InputSessionState(), busy = false, showFull = false)
         }
         instrumentation.waitForIdleSync()
         val controls = onMain {
-            listOf(UiR.string.private_draft_preview, UiR.string.private_draft_save_close,
+            listOf(UiR.string.private_draft_preview, UiR.string.private_draft_encrypt, UiR.string.private_draft_save_close,
                 UiR.string.private_draft_save_submit, UiR.string.private_draft_submit_only).map { visibleButton(panel, it) }
         }
         verifyCancelledPress(controls) { commands }

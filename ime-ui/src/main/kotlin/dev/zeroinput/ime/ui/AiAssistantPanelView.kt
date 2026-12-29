@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import android.os.Build
-import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.view.View
@@ -45,11 +44,13 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     var onLocalModelSettings: () -> Unit = {}
     var onReasoningChanged: (AiReasoningMode) -> Unit = {}
     var onConversationsRequested: () -> Unit = {}
-    var onConversationSelected: (String) -> Unit = {}
+    var onConversationSelected: (String) -> Boolean = { false }
     var onConversationDeleted: (AiConversationSummary) -> Unit = {}
     var onConversationRename: (AiConversationSummary) -> Unit = {}
     var onContextAction: (AiContextCommand) -> Unit = {}
     private var allowed = false
+    private var loadState = AiConversationLoadState.IDLE
+    private var saveState = AiConversationSaveState.IDLE
     private var streaming = false
     private var action = AiAction.ASK
     private var reasoning = AiReasoningMode.DEFAULT
@@ -77,22 +78,28 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         hint = context.getString(R.string.ai_input_hint)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        filters = arrayOf(InputFilter.LengthFilter(AiLimits.MAX_INPUT_CHARS))
+        limitAiDraft(AiLimits.MAX_INPUT_CHARS)
         minLines = 1
         maxLines = 3
         isSaveEnabled = false
     }
-    private val send = button(R.string.ai_submit) {
+    private fun submitDraft(sendDraft: (AiAction, String, String?) -> Unit) {
         val text = prompt.text.toString().trim()
-        if (text.isBlank()) prompt.error = context.getString(R.string.ai_input_required)
-        else if (allowed) onSubmit(action, text,
-            if (action == AiAction.TRANSLATE) targetLanguage else null)
-    }.apply { id = R.id.ai_assistant_send }
-    private val interrupt = button(R.string.ai_queue_interrupt) {
-        val text = prompt.text.toString().trim()
-        if (text.isBlank()) prompt.error = context.getString(R.string.ai_input_required)
-        else if (allowed) onInterrupt(action, text, if (action == AiAction.TRANSLATE) targetLanguage else null)
-    }.apply { id = R.id.ai_assistant_interrupt; visibility = GONE }
+        when {
+            text.isBlank() -> prompt.error = context.getString(R.string.ai_input_required)
+            localMode && text.length > LocalTextRequest.MAX_DRAFT_CHARS ->
+                prompt.error = context.getString(R.string.ai_local_draft_too_long, LocalTextRequest.MAX_DRAFT_CHARS)
+            localMode && '\u0000' in text -> prompt.error = context.getString(R.string.ai_local_draft_invalid)
+            allowed -> {
+                prompt.error = null
+                sendDraft(action, text, if (action == AiAction.TRANSLATE) targetLanguage else null)
+            }
+        }
+    }
+
+    private val send = button(R.string.ai_submit) { submitDraft(onSubmit) }.apply { id = R.id.ai_assistant_send }
+    private val interrupt = button(R.string.ai_queue_interrupt) { submitDraft(onInterrupt) }
+        .apply { id = R.id.ai_assistant_interrupt; visibility = GONE }
     private val stop = button(R.string.ai_cancel) { onCancel() }.apply { id = R.id.ai_assistant_stop }
     private val model: MaterialButton = button(R.string.ai_switch_model) { modelMenu.show() }.apply {
         maxLines = 2
@@ -123,7 +130,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     private val newChat = button(R.string.ai_new_conversation) { onNewConversation() }
     private val history = AiConversationListView(context).apply {
         visibility = GONE
-        onSelect = { onConversationSelected(it); visibility = GONE }
+        onSelect = { if (onConversationSelected(it)) visibility = GONE }
         onDelete = { onConversationDeleted(it) }
         onRename = { onConversationRename(it) }
         onRefresh = { onConversationsRequested() }
@@ -293,6 +300,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
             }
         }
         thinking.visibility = if (thinkingVisible && thoughts.isNotEmpty()) VISIBLE else GONE
+        history.actions(streaming = streaming)
         updateActions()
     }
 
@@ -331,6 +339,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
             reasoningButtonText()
         }
         localMode = local
+        prompt.error = null
         reasoningButton.isVisible = !local
         workspace.isVisible = !local
         skills.isVisible = !local
@@ -355,8 +364,19 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     }
     fun renderConversations(values: List<AiConversationSummary>) = history.render(values)
     fun renderSaveState(state: AiConversationSaveState) {
+        saveState = state
         newChat.renderNewChatAction(state)
+        history.actions(state)
         prompt.isEnabled = state != AiConversationSaveState.WAITING
+        updateActions()
+    }
+    fun renderLoadState(state: AiConversationLoadState) {
+        loadState = state
+        status.text = when (state) {
+            AiConversationLoadState.IDLE -> ""
+            AiConversationLoadState.LOADING -> context.getString(R.string.ai_conversations_loading)
+            AiConversationLoadState.FAILED -> context.getString(R.string.ai_chat_load_failed)
+        }
         updateActions()
     }
     fun renderHistoryStatus(saving: Boolean, loading: Boolean, failed: Boolean) = history.status(saving, loading, failed)
@@ -374,7 +394,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     }
     fun hasDraft() = prompt.text.isNotEmpty()
     fun renderQueue(messages: List<String>, busy: Boolean, paused: Boolean = false) {
-        history.renameAllowed = !busy && messages.isEmpty()
+        history.actions(queued = busy || messages.isNotEmpty())
         queueBusy = busy
         queueRows.removeAllViews()
         if (paused) queueRows.addView(label(14f).apply { setText(R.string.ai_queue_paused) })
@@ -390,9 +410,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
 
     fun clear() {
         streaming = false
+        history.actions(streaming = false)
         history.visibility = GONE
         history.cancelConfirmation()
         history.render(emptyList())
+        renderLoadState(AiConversationLoadState.IDLE)
         renderSaveState(AiConversationSaveState.IDLE)
         compactionState(false, false)
         contextTools.visibility = GONE
@@ -411,11 +433,12 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         answer.clear(); thoughts.clear(); result.text = ""; thinking.text = ""; thinking.visibility = GONE
     }
     private fun updateActions() {
-        send.isEnabled = allowed && prompt.isEnabled
+        val ready = allowed && prompt.isEnabled && loadState == AiConversationLoadState.IDLE
+        send.isEnabled = ready && (saveState != AiConversationSaveState.SAVING || queueBusy)
         send.setText(if (streaming || queueBusy) R.string.ai_queue_send else R.string.ai_submit)
         stop.isEnabled = streaming || queueBusy
         interrupt.visibility = if (streaming || queueBusy) VISIBLE else GONE
-        interrupt.isEnabled = allowed && prompt.isEnabled
+        interrupt.isEnabled = ready && saveState != AiConversationSaveState.SAVING
         model.isEnabled = modelChoiceAvailable && !streaming && !queueBusy
     }
 
@@ -456,7 +479,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     }
     private fun label(size: Float) = TextView(context).apply { textSize = size; isSaveEnabled = false; setPadding(0, dp(6), 0, dp(6)) }
     private fun button(label: Int, action: () -> Unit) = PanelButton(context).apply {
-        setText(label); isAllCaps = false; minHeight = dp(48); isSaveEnabled = false; setOnClickListener { action() }
+        setText(label); isAllCaps = false; minHeight = dp(48); isSaveEnabled = false; setOnClickListener { if (isEnabled) action() }
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }

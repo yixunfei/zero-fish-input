@@ -124,10 +124,11 @@ android {
 
     defaultConfig {
         applicationId = "dev.zeroinput.ime"
+        buildConfigField("boolean", "LITE_RESOURCES", (providers.gradleProperty("resourceBundle").orElse("full").get() == "lite").toString())
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.8.1"
+        versionCode = 19
+        versionName = "0.8.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

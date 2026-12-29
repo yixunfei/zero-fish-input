@@ -17,7 +17,11 @@ import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
 import dev.zeroinput.ime.testing.DeviceTouch
+import dev.zeroinput.ime.ui.KeyboardAppearance
 import dev.zeroinput.ime.ui.ShapeChoice
+import dev.zeroinput.ime.ui.ToolbarAction
+import dev.zeroinput.ime.ui.ToolbarLayout
+import dev.zeroinput.ime.ui.ToolbarSpacing
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
@@ -87,12 +91,19 @@ class KeyboardToolbarRegressionTest {
             val tools = checkNotNull(find(panel, UiR.string.keyboard_tools))
             val ai = checkNotNull(find(panel, UiR.string.ai_open))
             val shape = checkNotNull(find(panel, UiR.string.shape_open))
+            val cipher = checkNotNull(find(panel, UiR.string.cipher_open))
             val row = tools.parent as ViewGroup
             val scroll = row.parent as HorizontalScrollView
+            fun checkCipher() {
+                assertTrue(cipher.isShown && cipher.isEnabled && cipher.isClickable)
+                assertTrue(cipher.left >= 0 && cipher.right <= scroll.width)
+                assertTrue(cipher.width >= dp(panel, 48) && cipher.height >= dp(panel, 48))
+            }
             fun checkWide() {
                 assertEquals(0, row.indexOfChild(shape))
                 assertTrue(row.indexOfChild(ai) < row.indexOfChild(tools))
                 assertTrue(tools.right <= scroll.width)
+                checkCipher()
             }
             layout(411)
             checkWide()
@@ -100,6 +111,8 @@ class KeyboardToolbarRegressionTest {
                 layout(width)
                 assertEquals(0, row.indexOfChild(tools))
                 assertEquals(1, row.indexOfChild(ai))
+                assertEquals(2, row.indexOfChild(cipher))
+                checkCipher()
                 assertEquals(0, scroll.scrollX)
                 assertTrue(tools.left >= 0 && ai.right <= scroll.width)
                 assertTrue(scroll.right <= checkNotNull(find(panel, UiR.string.keyboard_hide)).left)
@@ -120,15 +133,28 @@ class KeyboardToolbarRegressionTest {
         instrumentation.waitForIdleSync()
         val shortcut = onMain { checkNotNull(find(panel, UiR.string.secure_clipboard_open)) }
         val scroll = onMain { (shortcut.parent as View).parent as HorizontalScrollView }
-        val swipe = onMain {
+        val (start, end, y) = onMain {
             assertTrue(shortcut.left >= scroll.width)
             val origin = IntArray(2).also(scroll::getLocationOnScreen)
             val y = origin[1] + scroll.height / 2
             val start = origin[0] + scroll.width - dp(panel, 12)
             val end = origin[0] + dp(panel, 12)
-            "input swipe $start $y $end $y 240"
+            Triple(start, end, y)
         }
-        ClipboardDeviceTestSupport.shell(swipe)
+        // Pause with the finger down. A fling may pass the shortcut between the visibility check and the tap.
+        val down = SystemClock.uptimeMillis()
+        fun touch(action: Int, x: Int) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+        }
+        touch(MotionEvent.ACTION_DOWN, start)
+        for (step in 1..8) {
+            SystemClock.sleep(16)
+            touch(MotionEvent.ACTION_MOVE, start + (end - start) * step / 8)
+        }
+        SystemClock.sleep(180)
+        touch(MotionEvent.ACTION_MOVE, end)
+        touch(MotionEvent.ACTION_UP, end)
         ClipboardDeviceTestSupport.await("Shortcut did not scroll into view") {
             onMain { shortcut.left >= scroll.scrollX && shortcut.right <= scroll.scrollX + scroll.width }
         }
@@ -186,6 +212,83 @@ class KeyboardToolbarRegressionTest {
         onMain { assertFalse(panel.isAiOpen); assertNull(find(panel, UiR.string.ai_open)) }
     }
 
+    @Test fun disabledAiIsLastAndOnlyRequestsSettingsWhenPrivacyAllowsIt() = withPanel { panel ->
+        onMain {
+            var prompts = 0
+            panel.onDisabledAiRequested = { prompts++ }
+            panel.renderAiFeatureEnabled(false)
+            val entry = checkNotNull(find(panel, UiR.string.ai_entry_disabled))
+            val row = entry.parent as ViewGroup
+            assertTrue(entry.alpha < 1f && entry.isClickable && entry.isEnabled)
+            assertEquals(row.childCount - 1, row.indexOfChild(entry))
+            entry.performClick()
+            assertEquals(1, prompts)
+            assertFalse(panel.isAiOpen)
+            checkNotNull(find(panel, UiR.string.keyboard_tools)).performClick()
+            assertEquals(row.childCount - 1, row.indexOfChild(entry))
+            entry.performClick()
+            assertEquals(2, prompts)
+            panel.renderSession(ready.copy(privacy = SessionPrivacy(true, false, false, PrivacyReason.PASSWORD_FIELD)))
+            assertNull(find(panel, UiR.string.ai_entry_disabled))
+            assertNotNull(find(panel, UiR.string.ai_entry_unavailable))
+            entry.performClick()
+            assertEquals(2, prompts)
+            assertFalse(panel.isAiOpen)
+        }
+    }
+
+    @Test fun enablingRestoresTheChosenAiPositionAndDisablingClosesThePanel() = withPanel { panel ->
+        onMain {
+            val layout = ToolbarLayout(order = listOf(ToolbarAction.AI, ToolbarAction.EMOJI))
+            panel.applyAppearance(KeyboardAppearance(toolbar = layout))
+            val entry = checkNotNull(find(panel, UiR.string.ai_open))
+            val row = entry.parent as ViewGroup
+            assertEquals(0, row.indexOfChild(entry))
+            panel.renderAiFeatureEnabled(false)
+            panel.renderAiFeatureEnabled(true)
+            assertEquals(0, row.indexOfChild(entry))
+            assertEquals(1f, entry.alpha, 0f)
+            entry.performClick()
+            assertTrue(panel.isAiOpen)
+            panel.renderAiFeatureEnabled(false)
+            assertFalse(panel.isAiOpen)
+            assertNull(find(panel, UiR.string.ai_open))
+        }
+    }
+
+    @Test fun customShortcutsKeepTheirOrderAndHiddenItemsRemainReachableInMore() = withPanel { panel ->
+        onMain {
+            val leading = listOf(ToolbarAction.HANDWRITING, ToolbarAction.EMOJI, ToolbarAction.MORE)
+            val layout = ToolbarLayout(leading, ToolbarAction.entries.toSet() - leading, ToolbarSpacing.RELAXED)
+            panel.applyAppearance(KeyboardAppearance(toolbar = layout))
+            panel.setExternalInsets(true)
+            panel.layoutParams = panel.layoutParams.apply { width = dp(panel, 240) }
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val first = checkNotNull(find(panel, UiR.string.handwriting_open))
+            val second = checkNotNull(find(panel, UiR.string.expression_smileys))
+            val more = checkNotNull(find(panel, UiR.string.keyboard_tools))
+            assertTrue(first.left == 0 && first.right <= second.left && second.right <= more.left)
+            assertEquals(dp(panel, 56), first.width)
+            assertTrue(first.height >= dp(panel, 48))
+            assertNull(find(panel, UiR.string.shape_open))
+            assertNull(find(panel, UiR.string.ai_open))
+            assertNull(find(panel, UiR.string.cipher_open))
+            assertNotNull(find(panel, UiR.string.keyboard_hide))
+        }
+        DeviceTouch.tapVisible { checkNotNull(find(panel, UiR.string.handwriting_open)) }
+        onMain { assertTrue(panel.isHandwritingOpen); panel.returnToKeyboard() }
+        instrumentation.waitForIdleSync()
+        DeviceTouch.tapVisible { checkNotNull(find(panel, UiR.string.keyboard_tools)) }
+        onMain {
+            assertNotNull(find(panel, UiR.string.ai_open))
+            assertNotNull(find(panel, UiR.string.cipher_open))
+            checkNotNull(find(panel, UiR.string.shape_open)).performClick()
+            assertTrue(panel.isShapeLookupOpen)
+        }
+    }
+
     @Test fun toolsOpenAndRemainOpenAfterUnchangedRender() = withPanel { panel ->
         tap(panel, UiR.string.keyboard_tools)
         onMain {
@@ -202,6 +305,81 @@ class KeyboardToolbarRegressionTest {
         DeviceTouch.tapVisible { checkNotNull(find(panel, UiR.string.private_draft_open)) }
         DeviceTouch.tapVisible { checkNotNull(find(panel, UiR.string.secure_clipboard_open)) }
         onMain { assertTrue(panel.isSecureClipboardOpen) }
+    }
+
+    @Test fun bothCipherEntrancesSelectTheSamePanelAndKeepStegoSeparate() = withPanel { panel ->
+        val requests = mutableListOf<Boolean>()
+        val opened = mutableListOf<Boolean>()
+        onMain {
+            panel.onCipherRequested = { carryDraft ->
+                requests.add(carryDraft)
+                panel.openCipher()
+            }
+            panel.onTextStegoVisibilityChanged = { if (it) opened.add(panel.isCipherOpen) }
+        }
+        DeviceTouch.tapVisible { checkNotNull(find(panel, UiR.string.cipher_open)) }
+        onMain {
+            assertTrue(panel.isTextStegoOpen && panel.isCipherOpen)
+            assertTrue(panel.cipherPanel.isShown)
+            assertFalse(panel.textStegoPanel.isShown)
+            panel.openTextStego()
+            assertTrue(panel.isCipherOpen)
+            panel.returnToKeyboard()
+            assertFalse(panel.isCipherOpen || panel.cipherPanel.isShown)
+            panel.openPrivateDraft()
+            panel.renderPrivateDraft("••", true, ready, busy = true, showFull = false)
+            val encrypt = visible(panel).filterIsInstance<TextView>().single {
+                it.text.toString() == panel.context.getString(UiR.string.private_draft_encrypt)
+            }
+            assertFalse(encrypt.isEnabled)
+            encrypt.performClick()
+            assertTrue(panel.isPrivateDraftOpen)
+            panel.renderPrivateDraft("••", true, ready, busy = false, showFull = false)
+            assertTrue(encrypt.isEnabled)
+            encrypt.performClick()
+            assertEquals(listOf(false, true), requests)
+            assertTrue(panel.isCipherOpen && !panel.isPrivateDraftOpen)
+            panel.closeAuxiliaryInput()
+            panel.openTextStego()
+            panel.openCipher()
+            assertTrue(panel.isTextStegoOpen && panel.textStegoPanel.isShown)
+            assertFalse(panel.isCipherOpen || panel.cipherPanel.isShown)
+            assertEquals(listOf(true, true, false), opened)
+        }
+    }
+
+    @Test fun sensitiveSessionHidesCipherAndIgnoresStaleShortcut() = withPanel { panel ->
+        onMain {
+            val cipher = checkNotNull(find(panel, UiR.string.cipher_open))
+            panel.onCipherRequested = { fail("A sensitive session must reject the former shortcut") }
+            panel.renderSession(ready.copy(privacy = SessionPrivacy(true, false, false, PrivacyReason.PASSWORD_FIELD)))
+            assertFalse(cipher.isShown)
+            cipher.performClick()
+            assertFalse(panel.isCipherOpen)
+        }
+    }
+
+    @Test fun privateDraftKeepsRoomForEditingNextToPreviewAndEncryption() = withPanel { panel ->
+        onMain {
+            panel.setExternalInsets(true)
+            panel.openPrivateDraft()
+            for (full in listOf(false, true)) {
+                panel.renderPrivateDraft(if (full) "Sample" else "••••••", true, ready, busy = false, showFull = full)
+                val labels = visible(panel).filterIsInstance<TextView>()
+                val encrypt = labels.single { it.text.toString() == panel.context.getString(UiR.string.private_draft_encrypt) }
+                val toggle = if (full) UiR.string.private_draft_mask else UiR.string.private_draft_preview
+                val preview = labels.single { it.text.toString() == panel.context.getString(toggle) }
+                val draft = labels.single { it.hint == panel.context.getString(UiR.string.private_draft_hint) }
+                for ((width, height) in listOf(240 to 680, 320 to 680, 640 to 320)) {
+                    panel.measure(View.MeasureSpec.makeMeasureSpec(dp(panel, width), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(dp(panel, height), View.MeasureSpec.AT_MOST))
+                    panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
+                    assertTrue((draft.parent as View).width >= dp(panel, 48))
+                    assertTrue(preview.width >= dp(panel, 48) && encrypt.width >= dp(panel, 48))
+                    assertTrue(preview.right <= encrypt.left && encrypt.right <= (encrypt.parent as View).width)
+                }
+            }
+        }
     }
 
     @Test fun toolsKeepInputActionsBeforeLanguageAndKeyboardSettings() = withPanel { panel ->

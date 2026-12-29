@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ai.device
 
 import dev.zeroinput.ai.api.*
+import dev.zeroinput.ime.ai.AiServiceConnectionChanges
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -44,14 +45,24 @@ internal class DeviceAgentAccessibilityBroker(
     private var approvedCall: DeviceActionCall? = null
     private var fixedScrollIssued = false
     private val observers = CopyOnWriteArrayList<() -> Unit>()
+    private val connections = AiServiceConnectionChanges(post)
     val connected: Boolean get() = port != null
     val currentGeneration: Long get() = synchronized(lock) { scene }
 
     fun attach(value: DeviceAgentAccessibilityPort): AutoCloseable {
         invalidate()
         port = value
-        return AutoCloseable { if (port === value) { invalidate(); port = null } }
+        connections.publish()
+        return AutoCloseable {
+            if (port === value) {
+                invalidate()
+                port = null
+                connections.publish()
+            }
+        }
     }
+
+    fun observeConnection(listener: () -> Unit) = connections.observe(listener)
 
     fun observeInvalidation(listener: () -> Unit): AutoCloseable {
         observers += listener
@@ -288,5 +299,5 @@ internal class DeviceAgentAccessibilityBroker(
     }
 
     private fun expired(call: DeviceActionCall) = DeviceActionResult(call.callId, DeviceActionResultStatus.EXPIRED, "Device task expired")
-    override fun close() { invalidate(); port = null; observers.clear() }
+    override fun close() { invalidate(); port = null; observers.clear(); connections.clear() }
 }

@@ -53,6 +53,22 @@ class KeyboardBackgroundTest {
         assertThrows(android.os.OperationCanceledException::class.java) { BackgroundImageCodec.read(f.resolver, URI, cancelled) }
     }
 
+    @Test fun onlySuccessfulFirstImportCanReplaceAnExistingNonImageBackground() = fixture { f ->
+        for (mode in KeyboardBackground.entries.filterNot { it == KeyboardBackground.IMAGE }) {
+            val original = KeyboardAppearance(background = mode, backgroundOpacity = 75)
+            onMain { f.settings.keyboardAppearance = original }
+            f.file.writeText("invalid image")
+            assertFalse(import(f))
+            assertEquals(original, f.reopenSettings().keyboardAppearance)
+            f.file.writeBytes(publicImage())
+            assertTrue(import(f))
+            val published = f.reopenSettings().keyboardAppearance
+            assertTrue(published.imageRevision.isNotEmpty())
+            assertEquals(original.copy(background = KeyboardBackground.IMAGE, imageRevision = published.imageRevision), published)
+            assertTrue(remove(f))
+        }
+    }
+
     @Test fun successfulImageIsEncryptedReloadableAndInvalidReplacementPreservesIt() = fixture { f ->
         f.file.writeBytes(publicImage())
         assertTrue(import(f))

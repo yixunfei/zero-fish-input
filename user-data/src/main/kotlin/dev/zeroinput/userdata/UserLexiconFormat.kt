@@ -3,6 +3,7 @@ package dev.zeroinput.userdata
 import android.util.JsonReader
 import android.util.JsonToken
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.userdata.UserPhraseLimits.MAX_FREQUENCY
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.charset.StandardCharsets
@@ -11,11 +12,22 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal object UserLexiconFormat {
-    const val MAX_TERMS = 20_000
+/** The editor, manual writes and format-1 reader accept the same bounded fields. */
+object UserPhraseLimits {
     const val MAX_FREQUENCY = 1_000_000
     const val MAX_SHORTCUT_LENGTH = 64
     const val MAX_VALUE_LENGTH = 128
+
+    fun validShortcut(value: String): Boolean = validText(value, MAX_SHORTCUT_LENGTH)
+    fun validValue(value: String): Boolean = validText(value, MAX_VALUE_LENGTH)
+
+    private fun validText(value: String, limit: Int): Boolean =
+        value.length <= limit && value.isNotBlank() && value.none(Char::isISOControl) &&
+            StandardCharsets.UTF_8.newEncoder().canEncode(value)
+}
+
+internal object UserLexiconFormat {
+    const val MAX_TERMS = 20_000
     const val MAX_IMPORT_BYTES = 5 * 1024 * 1024
     private const val FORMAT_VERSION = 1
     private val idPattern = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -120,13 +132,14 @@ internal object UserLexiconFormat {
         .put("id", term.id).put("shortcut", term.shortcut).put("value", term.value)
         .put("language", term.language.name).put("frequency", term.frequency).put("lastUsed", term.lastUsedEpochMillis)
 
-    fun validateShortcut(value: String): String = validateText(value, MAX_SHORTCUT_LENGTH)
-    fun validateValue(value: String): String = validateText(value, MAX_VALUE_LENGTH)
+    fun validateShortcut(value: String): String {
+        require(UserPhraseLimits.validShortcut(value))
+        return value.trim()
+    }
 
-    private fun validateText(value: String, maxLength: Int): String {
-        require(value.length <= maxLength && value.none(Char::isISOControl))
-        require(StandardCharsets.UTF_8.newEncoder().canEncode(value))
-        return value.trim().also { require(it.isNotEmpty()) }
+    fun validateValue(value: String): String {
+        require(UserPhraseLimits.validValue(value))
+        return value.trim()
     }
 
     // Format 1 compares whole lowercase strings. Unicode case conversion can change the length.

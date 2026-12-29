@@ -27,7 +27,7 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
     private val data: AiDataGeneration, private val main: Handler, private val visible: () -> Boolean,
     private val expired: () -> Unit) : AutoCloseable {
     private class Pending(val epoch: Long, val data: Long, val deadline: Long, val output: AiFileOutput?,
-        val selected: (Uri, String) -> Unit, val saved: (Uri?) -> Unit) {
+        val selected: (Uri, String) -> Unit, val saved: (Uri?) -> Unit, val failed: () -> Unit) {
         var returned = false
         var uri: Uri? = null
     }
@@ -40,7 +40,8 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
     var external = false
         private set
     val hasPendingDestination get() = pending?.output != null
-    private val timeout = Runnable { close(); expired() }
+    val hasPendingSource get() = pending?.let { it.output == null } == true
+    private var timeout: Runnable? = null
     private val open = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         val ticket = openTicket; openTicket = null; returned(ticket, it)
     }
@@ -49,27 +50,39 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
         returned(ticket, if (it.resultCode == Activity.RESULT_OK) it.data?.data else null)
     }
 
-    fun select(completed: (Uri, String) -> Unit) {
+    fun select(cancelled: () -> Unit = {}, failed: () -> Unit = expired, completed: (Uri, String) -> Unit) {
         if (!visible() || pending != null || openTicket != null || createTicket != null) return
-        begin(null, completed, {})
-        openTicket = pending?.epoch
+        val ticket = begin(null, completed, { cancelled() }, failed)
+        openTicket = ticket
         try { open.launch(arrayOf("text/plain", "text/markdown", "text/x-markdown", "application/json", "text/csv")) }
-        catch (_: Exception) { openTicket = null; close(); expired() }
+        catch (_: Exception) { openTicket = null; expire(ticket) }
     }
+    fun cancelSource() { if (hasPendingSource) close() }
     fun destination(output: AiFileOutput, completed: (Uri?) -> Unit): AutoCloseable {
         check(visible() && pending == null && openTicket == null && createTicket == null)
-        begin(output, { _, _ -> }, completed)
-        createTicket = pending?.epoch
+        val ticket = begin(output, { _, _ -> }, completed, expired)
+        createTicket = ticket
         try {
             create.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(output.mime).putExtra(Intent.EXTRA_TITLE, output.name))
-        } catch (_: Exception) { createTicket = null; close(); expired() }
-        val ticket = pending?.epoch
+        } catch (_: Exception) { createTicket = null; expire(ticket) }
         return AutoCloseable { if (pending?.epoch == ticket) close() }
     }
-    private fun begin(output: AiFileOutput?, selected: (Uri, String) -> Unit, saved: (Uri?) -> Unit) {
-        pending = Pending(epoch.incrementAndGet(), data.current(), SystemClock.elapsedRealtime() + 120_000, output, selected, saved)
-        external = true; main.postDelayed(timeout, 120_000)
+    private fun begin(output: AiFileOutput?, selected: (Uri, String) -> Unit, saved: (Uri?) -> Unit, failed: () -> Unit): Long {
+        val ticket = epoch.incrementAndGet()
+        pending = Pending(ticket, data.current(), SystemClock.elapsedRealtime() + 120_000, output, selected, saved, failed)
+        external = true
+        armTimeout(ticket, 120_000)
+        return ticket
+    }
+    private fun armTimeout(ticket: Long, delay: Long) {
+        timeout?.let { main.removeCallbacks(it) }
+        timeout = Runnable { expire(ticket) }.also { main.postDelayed(it, delay) }
+    }
+    private fun expire(ticket: Long) {
+        val value = pending?.takeIf { it.epoch == ticket } ?: return
+        close()
+        value.failed()
     }
     private fun current(value: Pending) = pending === value && epoch.get() == value.epoch && data.isCurrent(value.data) &&
         SystemClock.elapsedRealtime() <= value.deadline
@@ -77,11 +90,10 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
         val value = pending ?: return
         if (value.epoch != ticket) return
         external = false
-        if (!current(value)) { close(); expired(); return }
+        if (!current(value)) { expire(value.epoch); return }
         if (uri != null && value.output != null &&
             (uri.scheme != "content" || !DocumentsContract.isDocumentUri(activity, uri))) {
-            close()
-            expired()
+            expire(value.epoch)
             return
         }
         value.uri = uri?.takeIf { it.scheme == "content" }
@@ -91,6 +103,7 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
     fun resume() {
         val value = pending ?: return
         if (!visible() || !value.returned) return
+        if (!current(value)) { expire(value.epoch); return }
         value.returned = false
         val uri = value.uri
         if (uri == null) { close(); value.saved(null); return }
@@ -99,8 +112,7 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
         val weak = WeakReference(this); val handler = main
         val ticket = value.epoch; val dataToken = value.data; val deadline = value.deadline
         val epochSource = epoch; val dataSource = data
-        main.removeCallbacks(timeout)
-        main.postDelayed(timeout, minOf(30_000, (value.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1)))
+        armTimeout(ticket, minOf(30_000, (value.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1)))
         try {
             worker.execute {
                 val label = runCatching {
@@ -112,13 +124,13 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
                 }.getOrNull()
                 handler.post { weak.get()?.resolved(ticket, uri, label) }
             }
-        } catch (_: RejectedExecutionException) { close(); expired() }
+        } catch (_: RejectedExecutionException) { expire(ticket) }
     }
     private fun resolved(ticket: Long, uri: Uri, label: String?) {
         val value = pending?.takeIf { it.epoch == ticket } ?: return
-        if (!current(value) || !visible()) { close(); expired(); return }
+        if (!current(value) || !visible()) { expire(ticket); return }
         signal = null
-        main.removeCallbacks(timeout); main.postDelayed(timeout, (value.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+        armTimeout(ticket, (value.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1))
         val name = label ?: activity.getString(R.string.ai_tool_selected_document)
         val output = value.output
         if (output == null) { close(); value.selected(uri, name); return }
@@ -133,7 +145,7 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
             .setView(ScrollView(activity).apply { addView(text) })
             .setNegativeButton(R.string.cancel) { _, _ -> if (current(value)) { close(); value.saved(null) } }
             .setPositiveButton(R.string.ai_tool_write) { _, _ ->
-                if (visible() && current(value)) { close(); value.saved(uri) } else { close(); expired() }
+                if (visible() && current(value)) { close(); value.saved(uri) } else expire(ticket)
             }.create().also { dialog ->
                 dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 dialog.setOnCancelListener { if (current(value)) { close(); value.saved(null) } }
@@ -143,7 +155,8 @@ internal class AiTaskDocumentPicker(private val activity: AppCompatActivity, pri
     }
     override fun close() {
         epoch.incrementAndGet(); pending = null; external = false
-        main.removeCallbacks(timeout); signal?.cancelOn(cancellation); signal = null
+        timeout?.let { main.removeCallbacks(it) }; timeout = null
+        signal?.cancelOn(cancellation); signal = null
         review?.dismiss(); review = null
     }
 }

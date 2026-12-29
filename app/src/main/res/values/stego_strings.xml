@@ -1,7 +1,7 @@
 <resources>
-    <string name="stego_settings_title">隐写</string>
-    <string name="stego_settings_summary">默认密钥长度、算法组合与粘贴来源</string>
-    <string name="stego_settings_help">默认配置用于新建隐写操作；当前操作中可临时调整。不会保存密钥、口令或正文。</string>
+    <string name="stego_settings_title">隐写与加密输入</string>
+    <string name="stego_settings_summary">粘贴来源、隐写默认密钥长度和算法组合</string>
+    <string name="stego_settings_help">粘贴来源同时用于隐写和加密输入，只在你点选后读取。口令和密钥不能粘贴。其他默认设置仅用于新建隐写操作，不保存密钥、口令或正文。</string>
     <string name="stego_settings_bits">默认随机主密钥长度</string>
     <string name="stego_settings_bits_value">默认随机主密钥：%1$d 位</string>
     <string name="stego_settings_bit_choice">%1$d 位</string>
@@ -138,6 +138,7 @@
     <string name="stego_receive_help">收到 Unicode 或 Base64url 文本，粘贴全文并选自动识别。收到集句或随笔，选择发送方使用的样式。若只有独立密文，还需提供逐字一致的原公开文本。自定义映射需在收发双方配置相同顺序的四个符号；内置主题会自动识别。</string>
     <string name="stego_mapping">语言映射</string>
     <string name="stego_mapping_manage">管理映射词典</string>
+    <string name="stego_mapping_custom">自定义 · %1$s</string>
     <string name="stego_mapping_add">添加词典</string>
     <string name="stego_mapping_delete">删除词典</string>
     <string name="stego_mapping_delete_warning">删除后，之前的消息需要重新配置当时使用的符号顺序才能解密。</string>

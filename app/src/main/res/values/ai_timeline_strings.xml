@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_timeline_details_collapsed">详情已收起</string>
+    <string name="ai_timeline_details_expanded">详情已展开</string>
+</resources>

@@ -62,6 +62,25 @@ class PageReferenceBindingTest {
         }
     }
 
+    @Test fun deviceDraftDoesNotAcceptAnAlreadyCapturedPageOrStartAnotherCapture() = onMain {
+        Fixture().use { f ->
+            f.binding.request()
+            f.work.removeFirst().run()
+            assertTrue(f.loading())
+            f.view.setAiDeviceAgentMode(true)
+            f.delivery.removeFirst().invoke()
+            f.binding.apply(listOf(0))
+            f.binding.request()
+            assertTrue(f.work.isEmpty())
+            assertTrue(f.view.isAiDeviceAgentMode)
+            assertFalse(f.loading())
+            assertTrue(f.controller.contextState.references.isEmpty())
+            f.view.setAiDeviceAgentMode(false)
+            f.binding.apply(listOf(0))
+            assertTrue(f.controller.contextState.references.isEmpty())
+        }
+    }
+
     private class Fixture : AutoCloseable {
         val work = ArrayDeque<Runnable>()
         val delivery = ArrayDeque<() -> Unit>()
@@ -70,7 +89,7 @@ class PageReferenceBindingTest {
         var settingsOpened = 0
         private val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext,
             R.style.Theme_ZeroInput_InputMethod)
-        private val view = ZeroInputView(context).apply {
+        val view = ZeroInputView(context).apply {
             renderSession(InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE)))
         }
         private val broker = PageReferenceBroker({ work.addLast(it) }, { delivery.addLast(it); true }, { enabled })

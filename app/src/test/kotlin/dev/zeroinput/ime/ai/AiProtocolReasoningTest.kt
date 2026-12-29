@@ -1,11 +1,41 @@
 package dev.zeroinput.ime.ai
 
 import dev.zeroinput.ai.api.AiProtocol
+import dev.zeroinput.ai.api.AiProviderError
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.StringReader
 
 class AiProtocolReasoningTest {
+    @Test fun responsesCompletionOnlyEmitsTheMissingSuffixOfTheSummary() {
+        val output = """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}"""
+        val summary = """{"type":"reasoning","summary":[{"type":"summary_text","text":"first"},{"type":"summary_text","text":" second"}]}"""
+        fun stream(delta: String, finalSummary: String = summary): List<String> {
+            val items = listOf(finalSummary, output).filter(String::isNotEmpty).joinToString(",")
+            val wire = listOf(
+                """{"type":"response.reasoning_summary_text.delta","delta":"$delta"}""",
+                """{"type":"response.output_text.delta","delta":"answer"}""",
+                """{"type":"response.completed","response":{"status":"completed","output":[$items]}}""",
+            ).joinToString("") { "data: $it\n\n" }
+            val emitted = mutableListOf<String>()
+            val answer = AiProtocolResponse.read(AiProtocol.RESPONSES, false, StringReader(wire).buffered(),
+                { false }, thinking = { emitted += it })
+            assertEquals("answer", answer)
+            return emitted
+        }
+        assertEquals(listOf("first second"), stream(""))
+        assertEquals(listOf("first", " second"), stream("first"))
+        assertEquals(listOf("first second"), stream("first second"))
+        assertEquals(listOf("first"), stream("first", finalSummary = ""))
+        assertThrows(AiProviderError.Response::class.java) {
+            stream("first", finalSummary = """{"type":"reasoning","summary":[{"type":"summary_text","text":""}]}""")
+        }
+        for (conflict in listOf("different", "first second extra")) {
+            assertThrows(AiProviderError.Response::class.java) { stream(conflict) }
+        }
+    }
+
     @Test fun jsonProtocolsKeepReasoningOutsideTheAnswer() {
         val cases = listOf(
             AiProtocol.CHAT_COMPLETIONS to """{"choices":[{"finish_reason":"stop","message":{"content":"answer","reasoning_content":"chat reasoning"}}]}""",

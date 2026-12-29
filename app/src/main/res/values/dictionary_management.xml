@@ -15,7 +15,7 @@
     <string name="dictionary_reading">拼音（音节用空格分隔）</string>
     <string name="dictionary_weight">权重（0–2147483647）</string>
     <string name="dictionary_undo_entry">撤销此词条的本地修改</string>
-    <string name="dictionary_invalid_entry">请填写有效词语、拼音和非负整数权重</string>
+    <string name="dictionary_name_required">请输入词库名称。</string>
     <string name="dictionary_delete_entry_confirm">删除此词条？可在“仅显示本地修改”中撤销。</string>
     <string name="dictionary_required">基础字表 · 始终启用</string>
     <string name="dictionary_deleted">已删除 · 可离线恢复</string>
@@ -26,6 +26,8 @@
     <string name="dictionary_rename">修改名称</string>
     <string name="dictionary_redownload">重新下载</string>
     <string name="dictionary_offline_restore">离线恢复内置词库</string>
+    <string name="dictionary_offline_restore_confirm">恢复并启用应用内置的原版词库？已下载的替换文件将被移除，本地修改会保留。</string>
+    <string name="dictionary_comment_entry">词库中有以 # 开头的词条，无法完整保存。已取消安装，原有词库未更改。</string>
     <string name="dictionary_restore_original">恢复原版并清除修改</string>
     <string name="dictionary_restore_original_confirm">恢复原版将清除此词库的本地名称、词条和权重修改。内置词库会重新启用。此操作无法撤销。</string>
     <string name="dictionary_remove_notice">删除词库并停用？本地修改会保留，以便重新安装后继续使用。内置资源仍在安装包中，可离线恢复；可回收的部署副本会在切换词库后清理。</string>

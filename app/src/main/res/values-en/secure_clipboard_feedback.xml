@@ -1,0 +1,4 @@
+<resources>
+    <string name="secure_clipboard_full_manage">Secure Clipboard is full. Delete items you no longer need, then try again.</string>
+    <string name="secure_clipboard_edit_too_long">This edit would exceed the %1$d-character limit. Your text is unchanged.</string>
+</resources>

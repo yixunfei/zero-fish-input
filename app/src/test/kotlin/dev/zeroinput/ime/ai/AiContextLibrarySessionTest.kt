@@ -14,6 +14,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiContextLibrarySessionTest {
+    @Test fun failedWritesAreCheckedAgainstTheExactNextVersionWithoutReplaying() {
+        val value = AiContextLibrary(personas = listOf(AiPersona("id", "Public", "", "Concise")))
+        for (outcome in listOf("refused", "saved", "conflict", "unreadable", "rejected")) {
+            var writes = 0
+            val store = object : EncryptedStore {
+                private var bytes: ByteArray? = null
+                override fun read(): ByteArray? {
+                    if (writes > 0 && outcome == "unreadable") throw java.io.IOException()
+                    return bytes?.copyOf()
+                }
+                override fun write(plaintext: ByteArray) {
+                    writes++
+                    if (outcome == "saved" || outcome == "conflict") bytes = plaintext.copyOf()
+                    if (outcome != "conflict") throw java.io.IOException()
+                }
+                override fun delete(deleteKey: Boolean) { bytes = null }
+            }
+            val repo = AiContextLibraryRepository(store)
+            if (outcome == "conflict") repo.write(0, AiContextLibrary()) { true }
+            val worker = Executor { if (outcome == "rejected") throw RejectedExecutionException() else it.run() }
+            val results = mutableListOf<Result<AiContextLibrary>>()
+            AiContextLibrarySession(repo, worker, AiDataGeneration(), { it(); true }, results::add).use {
+                it.write(0, value)
+            }
+            val result = results.single()
+            assertEquals(outcome == "saved", result.isSuccess)
+            assertEquals(outcome in setOf("refused", "rejected"), result.exceptionOrNull() is AiLibraryNotSaved)
+            assertEquals(if (outcome == "rejected") 0 else 1, writes)
+        }
+    }
+
     @Test fun queuedSaveCannotResurrectClearedDataOrOutliveItsSurface() {
         for (close in listOf(true, false)) {
             val worker = Queue(); val ui = Queue(); val data = AiDataGeneration(); val repo = repository()

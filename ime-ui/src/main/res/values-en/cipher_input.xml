@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_enhanced">Enhanced</string>
+    <string name="cipher_jwe">JWE</string>
+    <string name="cipher_xianyu">Xianyu</string>
+    <string name="cipher_encrypt">Encrypt</string>
+    <string name="cipher_decrypt">Decrypt</string>
+    <string name="cipher_close">Clear and close</string>
+    <string name="cipher_body">Text</string>
+    <string name="cipher_body_hint">Enter text to encrypt</string>
+    <string name="cipher_carrier">Ciphertext</string>
+    <string name="cipher_carrier_hint">Type or paste ciphertext</string>
+    <string name="cipher_paste">Paste</string>
+    <string name="cipher_paste_text">Paste text to encrypt</string>
+    <string name="cipher_paste_ciphertext">Paste ciphertext</string>
+    <string name="cipher_save">Save to secure clipboard</string>
+    <string name="cipher_result">Decrypted text</string>
+    <string name="cipher_credential">Key</string>
+    <string name="cipher_credential_hint">Enter a passphrase or key</string>
+    <string name="cipher_reveal">Reveal</string>
+    <string name="cipher_mask">Hide</string>
+    <string name="cipher_clear">Clear field</string>
+    <string name="cipher_credential_mode">Key type</string>
+    <string name="cipher_choice">%1$s · %2$s</string>
+    <string name="cipher_key_file">Import key file</string>
+    <string name="cipher_key_file_ready">Key file loaded</string>
+    <string name="cipher_key_bits">Master key size</string>
+    <string name="cipher_generate_key">Generate key</string>
+    <string name="cipher_random_hint">Reveal and record the random key first. You cannot recover it after closing this panel.</string>
+    <string name="cipher_algorithms">Choose ciphers</string>
+    <string name="cipher_cost">Derivation cost</string>
+    <string name="cipher_selection">Import selection</string>
+    <string name="cipher_run">Encrypt and insert</string>
+    <string name="cipher_view">Decrypt and view</string>
+    <string name="cipher_edit">Edit again</string>
+    <string name="cipher_options">Options</string>
+    <string name="cipher_warning">For compatibility, this mode relies entirely on the encryption algorithm and your key. For sensitive messages, use a strong key and prefer ZeroInput’s Enhanced mode.</string>
+    <string name="cipher_enhanced_help">Decrypt with ZeroInput. When you combine ciphers, each layer uses a separate key.</string>
+    <string name="cipher_jwe_help">Use a tool that supports JWE Compact Serialization and your chosen key type.</string>
+    <string name="cipher_xianyu_help">Use Text Encryption in Xianyu Lock to decrypt. Keep the entire ciphertext intact.</string>
+</resources>

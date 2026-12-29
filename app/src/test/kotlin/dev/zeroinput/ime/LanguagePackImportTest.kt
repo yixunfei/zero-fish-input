@@ -2,7 +2,8 @@ package dev.zeroinput.ime
 
 import android.app.Application
 import android.content.ContextWrapper
-import android.net.Uri
+import dev.zeroinput.ime.management.ImportDocument
+import dev.zeroinput.ime.management.installDocument
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.EngineKey
 import dev.zeroinput.engine.api.InputLanguage
@@ -25,7 +26,6 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -36,6 +36,49 @@ class LanguagePackImportTest {
     private fun storageContext() = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
         override fun getNoBackupFilesDir(): File = temporary.root.resolve("storage")
         override fun getCacheDir(): File = temporary.root.resolve("cache")
+    }
+
+    @Test fun malformedLanguageTagsCannotReplaceAWorkingPack() {
+        val installer = LanguagePackInstaller(storageContext())
+        for (valid in listOf("en-US", "zh-Hans")) {
+            val before = installer.install(archive("ok", tag = valid).inputStream())
+            assertEquals(valid, before.manifest.languageTag)
+            for (bad in listOf("en-a", "zh-x", "en-US-GB", "zh-Hans-CN-CN", "en-US ")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    installer.install(archive("bad", tag = bad).inputStream())
+                }
+                assertEquals(listOf(before), installer.listInstalled())
+            }
+        }
+    }
+
+    @Test fun committedDisableAndRemovalSurviveAnInterruptedRegistryRefresh() {
+        val installer = LanguagePackInstaller(storageContext())
+        val pack = installer.install(archive("你").inputStream())
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            val revision = registry.revision(pack.key)
+            assertTrue(revision > 0)
+            fun assertRevoked() {
+                assertNull(registry.create(pack.key))
+                countInterruptChecks(cancelAt = 1) {
+                    assertThrows(CancellationException::class.java) { registry.refresh() }
+                }
+                assertFalse(registry.contains(pack.key))
+                assertFalse(registry.supports(pack.key, InputLanguage.CHINESE))
+                assertTrue(registry.descriptors().isEmpty())
+                assertNull(registry.create(pack.key))
+            }
+            assertTrue(installer.setEnabled(pack, false))
+            assertRevoked()
+            assertTrue(installer.setEnabled(pack, true))
+            assertFalse(registry.contains(pack.key))
+            registry.refresh()
+            assertTrue(registry.revision(pack.key) > revision)
+            assertTrue(installer.remove(pack))
+            assertRevoked()
+            assertTrue(registry.refresh().isEmpty())
+        }
     }
 
     @Test fun closingDuringTheLastScanCheckpointPreventsLatePublication() {
@@ -114,28 +157,98 @@ class LanguagePackImportTest {
         val installer = LanguagePackInstaller(context)
         val original = archive("你").inputStream().use(installer::install)
         val replacement = archive("妮")
-        val uri = Uri.parse("content://fixture/pack")
         var closes = 0
-        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+        fun source() = ImportDocument(open = {
             object : ByteArrayInputStream(replacement) {
                 override fun close() {
                     super.close()
                     if (++closes == 1) throw IOException("Fixture close failure")
                 }
             }
-        }
+        })
 
-        assertThrows(IOException::class.java) { installer.install(uri) }
+        assertThrows(IOException::class.java) { installer.installDocument(source()) { true } }
         assertEquals(1, closes)
         assertTrue(installer.installedSnapshot() == listOf(original))
         assertTrue(installer.listInstalled() == listOf(original))
         assertTrue(context.cacheDir.resolve("language-pack-import").listFiles().orEmpty().isEmpty())
 
-        val installed = installer.install(uri)
+        val installed = installer.installDocument(source()) { true }
         assertEquals(2, closes)
         assertEquals(original.key, installed.key)
         assertTrue(installed.manifest != original.manifest)
         assertTrue(installer.listInstalled() == listOf(installed))
+    }
+
+    @Test fun stalledArchiveCopyDoesNotBlockAnotherImportOrReplaceItAfterCancellation() {
+        val installer = LanguagePackInstaller(storageContext())
+        val opened = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val active = java.util.concurrent.atomic.AtomicBoolean(true)
+        val stale = FutureTask {
+            installer.installDocument(ImportDocument(open = {
+                object : ByteArrayInputStream(archive("first")) {
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        opened.countDown()
+                        check(release.await(5, TimeUnit.SECONDS))
+                        return super.read(buffer, offset, length)
+                    }
+                }
+            }), active::get)
+        }
+        Thread(stale).start()
+        try {
+            assertTrue(opened.await(3, TimeUnit.SECONDS))
+            val next = FutureTask { installer.install(archive("second").inputStream()) }
+            Thread(next).start()
+            val installed = next.get(3, TimeUnit.SECONDS)
+            active.set(false)
+            release.countDown()
+            val failure = assertThrows(java.util.concurrent.ExecutionException::class.java) {
+                stale.get(3, TimeUnit.SECONDS)
+            }
+            assertTrue(failure.cause is CancellationException)
+            assertEquals(listOf(installed), installer.listInstalled())
+        } finally {
+            active.set(false)
+            release.countDown()
+        }
+    }
+
+    @Test fun revocationDuringExtractionStopsBeforeWritingTheWholeDictionary() {
+        val data = "word\nni\t".repeat(12_000) + "word"
+        val replacement = archive(data)
+        assertCancelledReplacement(replacement) { staged ->
+            staged.resolve("dictionary.txt").length() in 1L until data.length.toLong()
+        }
+    }
+
+    @Test fun revocationWhileReadingTheStagedDictionaryTakesPriorityOverInvalidCodes() {
+        val invalid = archive("word\n9\t".repeat(12_000) + "word", code = "9")
+        var checks = 0
+        assertCancelledReplacement(invalid) { staged ->
+            // The manifest is written only after extraction. Allow the probe to start reading.
+            staged.resolve("manifest.json").isFile && ++checks >= 5
+        }
+    }
+
+    private fun assertCancelledReplacement(replacement: ByteArray, cancel: (File) -> Boolean) {
+        val context = storageContext()
+        val installer = LanguagePackInstaller(context)
+        val original = installer.install(archive("original").inputStream())
+        val staging = context.noBackupFilesDir.resolve("language-packs/.staging")
+        var revoked = false
+        assertThrows(CancellationException::class.java) {
+            installer.installFromDocument(current = {
+                if (staging.listFiles().orEmpty().any(cancel)) revoked = true
+                !revoked
+            }) { copy -> replacement.inputStream().use(copy) }
+        }
+        assertTrue(revoked)
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+        assertTrue(context.cacheDir.resolve("language-pack-import").listFiles().orEmpty().isEmpty())
+        assertEquals(listOf(original), installer.installedSnapshot())
+        assertEquals(listOf(original), installer.listInstalled())
     }
 
     @Test fun singleUnreachableCodeCannotActivateOrReplaceAnInstalledPack() {

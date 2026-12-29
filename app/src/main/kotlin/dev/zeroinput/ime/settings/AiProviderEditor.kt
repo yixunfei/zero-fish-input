@@ -49,14 +49,15 @@ internal class AiProviderEditor(
         input.transformationMethod = PasswordTransformationMethod.getInstance()
         helperText = context.getString(if (existing == null) R.string.ai_key_new else R.string.ai_key_keep)
     }
-    private val models = field(R.string.ai_models_hint, existing?.models?.joinToString(", ").orEmpty(), 8192,
+    private var modelNames: List<String>? = existing?.models.orEmpty()
+    private val models = field(R.string.ai_models_hint, AiModelNames.format(modelNames.orEmpty()), AiModelNames.MAX_FIELD,
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply {
         input.minLines = 2; input.maxLines = 4
         helperText = context.getString(R.string.ai_models_help)
     }
     private var selectedModel = existing?.selectedModel.orEmpty()
     private val selected = AiProviderChoiceField(context, R.string.ai_default_model, R.string.ai_choose_model) { index ->
-        val model = AiModelPicker.modelNames(models.input).getOrNull(index)
+        val model = modelNames?.getOrNull(index)
         if (model != null && model != selectedModel) {
             cancelTest(); selectedModel = model; renderCapabilities()
         }
@@ -67,7 +68,8 @@ internal class AiProviderEditor(
     private val audioModels = existing?.audioModels.orEmpty().toMutableSet()
     private val images = MaterialSwitch(context)
     private val audio = MaterialSwitch(context)
-    private val network = AiNetworkSettingsView(context, configuration, save)
+    private lateinit var dialog: AlertDialog
+    private val network = AiNetworkSettingsView(context, configuration, ::saveWithDraft)
     private var picker: AiModelPicker? = null
     private var saving = false
     private val protocol: AiProtocolFields = AiProtocolFields(context, existing, { endpoint.input.text.toString() }) {
@@ -83,19 +85,20 @@ internal class AiProviderEditor(
         fields.removeView(models)
         protocol.attach(fields)
         fields.addView(network)
-        picker = AiModelPicker(context, models.input, { draft(false, false) }, discovery, { secure(it, {}) },
-            validate = { validateConnection() }).also { it.attach(fields, endpoint.input, key.input) }
+        picker = AiModelPicker(context, models.input, { modelNames.orEmpty() }, { draft(false, false) },
+            discovery, { secure(it, {}) }, validate = { !saving && validateConnection() && validateModels(allowEmpty = true) })
+            .also { it.attach(fields, endpoint.input, key.input) }
         fields.addView(models)
         fields.addView(noModels)
         fields.addView(selected)
         bindModels()
         fields.addView(MaterialButton(context).apply {
             setText(R.string.ai_test_draft); isAllCaps = false
-            setOnClickListener { if (validateConnection() && validateModels()) test { draft(false) } }
+            setOnClickListener { if (!saving && validateConnection() && validateModels()) test { draft(false) } }
         })
         fields.addView(images); fields.addView(audio)
         fields.addView(TextView(context).apply { setText(R.string.ai_draft_test_notice) })
-        val dialog = MaterialAlertDialogBuilder(context)
+        dialog = MaterialAlertDialogBuilder(context)
             .setTitle(if (existing == null) R.string.ai_add_provider else R.string.ai_edit_provider)
             .setView(ScrollView(context).apply { addView(fields) })
             .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.save, null).create()
@@ -104,10 +107,15 @@ internal class AiProviderEditor(
             listOf(name, endpoint, key, models).forEach { it.input.text?.clear() }
             closed()
         }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { persist(dialog) }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { persist() }
     }
 
     fun cancel() { picker?.cancel(); cancelTest() }
+
+    val isOpen: Boolean get() = dialog.isShowing
+
+    // A partial write or an external deletion must not be overwritten using the old credential.
+    fun matchesStoredProfile(): Boolean = configuration().providers.firstOrNull { it.id == id } == existing
 
     private fun field(hint: Int, value: String, max: Int, type: Int = InputType.TYPE_CLASS_TEXT) =
         AiProviderTextField(context, hint, value, max, type).also(fields::addView)
@@ -132,10 +140,12 @@ internal class AiProviderEditor(
     private fun refreshModels() {
         cancelTest()
         models.error = null
-        val entries = AiModelPicker.modelNames(models.input)
-        if (selectedModel !in entries) selectedModel = entries.firstOrNull().orEmpty()
+        modelNames = AiModelNames.parse(models.input.text.toString())
+        val entries = modelNames.orEmpty()
+        // An unfinished quoted ID should not change the current default.
+        if (modelNames != null && selectedModel !in entries) selectedModel = entries.firstOrNull().orEmpty()
         selected.render(entries, selectedModel)
-        noModels.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+        noModels.visibility = if (modelNames?.isEmpty() == true) View.VISIBLE else View.GONE
         renderCapabilities()
     }
 
@@ -146,9 +156,11 @@ internal class AiProviderEditor(
         audio.text = context.getString(R.string.ai_model_audio, label)
         images.isChecked = selectedModel in imageModels
         audio.isChecked = selectedModel in audioModels
-        images.isEnabled = selectedModel.isNotEmpty(); audio.isEnabled = selectedModel.isNotEmpty() && protocolSupportsAudio()
-        images.visibility = if (selectedModel.isNotEmpty()) View.VISIBLE else View.GONE
-        audio.visibility = if (selectedModel.isNotEmpty() && protocolSupportsAudio()) View.VISIBLE else View.GONE
+        val hasModel = modelNames != null && selectedModel.isNotEmpty()
+        images.isEnabled = hasModel
+        audio.isEnabled = hasModel && protocolSupportsAudio()
+        images.visibility = if (hasModel) View.VISIBLE else View.GONE
+        audio.visibility = if (audio.isEnabled) View.VISIBLE else View.GONE
         updatingModels = false
     }
 
@@ -162,9 +174,8 @@ internal class AiProviderEditor(
         return validUrl && validKey
     }
 
-    private fun validateModels(): Boolean {
-        val values = AiModelPicker.modelNames(models.input)
-        val valid = values.size in 1..32 && values.all { it.length <= 128 && it.none(Char::isISOControl) }
+    private fun validateModels(allowEmpty: Boolean = false): Boolean {
+        val valid = modelNames?.let { allowEmpty || it.isNotEmpty() } == true
         models.error = if (valid) null else context.getString(R.string.ai_models_invalid)
         return valid
     }
@@ -173,7 +184,7 @@ internal class AiProviderEditor(
 
     private fun draft(includeAll: Boolean, includeModels: Boolean = true): AiConfiguration {
         val current = configuration()
-        val values = if (includeModels) AiModelPicker.modelNames(models.input) else emptyList()
+        val values = if (includeModels) modelNames.orEmpty() else emptyList()
         val profile = AiProviderProfile(id, name.value, endpoint.value, credential(),
             values, selectedModel.takeIf { it in values } ?: values.firstOrNull().orEmpty(),
             imageModels intersect values.toSet(), audioModels intersect values.toSet(), protocol.protocol, protocol.streams)
@@ -181,8 +192,8 @@ internal class AiProviderEditor(
             selectedProviderId = id)
     }
 
-    private fun persist(dialog: AlertDialog) {
-        if (saving) return
+    private fun persist() {
+        if (saving || !dialog.isShowing) return
         val validName = name.value.let { it.isNotEmpty() && it.none(Char::isISOControl) }
         name.error = if (validName) null else context.getString(R.string.ai_name_invalid)
         val validConnection = validateConnection()
@@ -191,15 +202,24 @@ internal class AiProviderEditor(
         if (existing == null && configuration().providers.size >= 16) {
             name.error = context.getString(R.string.ai_provider_limit); return
         }
-        val value = draft(true)
-        saving = true
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-        save(value) { success ->
-            saving = false
+        saveWithDraft(draft(true)) { success ->
             if (success) dialog.dismiss() else {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                 network.render()
                 name.error = context.getString(R.string.ai_provider_save_failed)
+            }
+        }
+    }
+
+    private fun saveWithDraft(value: AiConfiguration, done: (Boolean) -> Unit) {
+        if (saving || !dialog.isShowing) { done(false); return }
+        saving = true
+        cancel()
+        val restore = dialog.freezeProviderControls(fields)
+        save(value) { success ->
+            saving = false
+            if (dialog.isShowing) {
+                restore()
+                done(success)
             }
         }
     }

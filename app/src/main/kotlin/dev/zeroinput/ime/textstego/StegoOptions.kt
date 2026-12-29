@@ -79,7 +79,7 @@ internal class StegoOptionsDialog(
     var leaveForLocalNote: (() -> Unit)? = null
 
     fun show(options: StegoOptions, decrypt: Boolean, chooseCarrier: () -> Unit,
-             changed: () -> Unit, fileChanged: () -> Unit) {
+             changed: () -> Unit, credentialChanged: () -> Unit) {
         if (decrypt) { message(R.string.stego_decrypt_options_fixed); return }
         val choices = buildList {
             add(R.string.stego_credential_mode)
@@ -88,7 +88,7 @@ internal class StegoOptionsDialog(
         }
         choose(dev.zeroinput.ime.ui.R.string.stego_options, choices.map(owner.context::getString)) { index ->
             when (choices[index]) {
-                R.string.stego_credential_mode -> mode(options) { fileChanged(); changed() }
+                R.string.stego_credential_mode -> mode(options, changed = credentialChanged)
                 R.string.stego_kdf -> cost(options, changed)
                 R.string.stego_transport -> chooseCarrier()
             }

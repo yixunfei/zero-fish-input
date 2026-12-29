@@ -9,6 +9,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BoundedInputTest {
+    @Test fun anAlreadyRevokedReadReleasesTheSuppliedStreamWithoutReadingIt() {
+        var closes = 0
+        val input = object : ByteArrayInputStream(byteArrayOf(42)) {
+            override fun close() { closes++ }
+        }
+        assertThrows(IllegalStateException::class.java) { input.readBoundedBytesAndClose(1) { false } }
+        assertEquals(1, input.available())
+        assertEquals(1, closes)
+    }
+
     @Test
     fun readsInputAtLimit() {
         val input = byteArrayOf(1, 2, 3, 4)

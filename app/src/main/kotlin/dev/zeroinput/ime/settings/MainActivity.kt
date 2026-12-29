@@ -22,6 +22,8 @@ import dev.zeroinput.ime.ZeroInputService
 import dev.zeroinput.ime.auth.AuthenticationBroker
 import dev.zeroinput.ime.clipboardguard.ClipboardGuardSettingsActivity
 import dev.zeroinput.ime.concurrency.BoundedExecutors
+import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.ime.management.installDocument
 import dev.zeroinput.engine.rime.RimeRuntimeState
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.languagepack.LanguagePackLanguage
@@ -30,6 +32,7 @@ import dev.zeroinput.userdata.AiConfiguration
 
 class MainActivity : AppCompatActivity() {
     private var incognitoDialog: androidx.appcompat.app.AlertDialog? = null
+    private var importDialog: androidx.appcompat.app.AlertDialog? = null
     private var personalRankingDialog: androidx.appcompat.app.AlertDialog? = null
     private val graph by lazy { (application as ZeroInputApplication).graph }
     private val worker = BoundedExecutors.singleThread(
@@ -43,6 +46,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var runtimeObserver: AutoCloseable? = null
+    private var chineseObserver: AutoCloseable? = null
     private var languagePackObserver: AutoCloseable? = null
     private var lexiconFailureObserver: AutoCloseable? = null
     private var deletionObserver: AutoCloseable? = null
@@ -50,27 +54,41 @@ class MainActivity : AppCompatActivity() {
     private var clipboardAuthGeneration = 0L
     private var clipboardAuthRequest: AuthenticationBroker.RequestHandle? = null
     private var aiConfig = AiConfiguration()
-    private var aiConfigReady = false
+    private enum class AiSettingsState { LOADING, READY, FAILED }
+    private var aiSettingsState = AiSettingsState.LOADING
+    private val aiConfigReady get() = aiSettingsState == AiSettingsState.READY
     private var aiReadGeneration = 0L
     private var aiDialog: AiProviderSettingsDialog? = null
+    private var failedAiWrite: ((Boolean) -> Unit)? = null
     private var deletionDialog: androidx.appcompat.app.AlertDialog? = null
     private var languagePackRemoval: Pair<InstalledLanguagePack, androidx.appcompat.app.AlertDialog>? = null
     private var languagePackOperationGeneration = 0L
     private val operations = SettingsTaskRunner(
+        worker = java.util.concurrent.Executor { graph.languagePackExecutor.execute(it) },
+        post = { callback -> runOnUiThread { callback() } },
+        isActive = { !isFinishing && !isDestroyed },
+        onFailure = ::showOperationFailure,
+    )
+    private val packImports = ManagementTaskRunner(
         worker = worker,
         post = { callback -> runOnUiThread { callback() } },
         isActive = { !isFinishing && !isDestroyed },
-        onFailure = {
-            Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_LONG).show()
-            render()
-        },
+        onBusy = {},
+        onFailure = { showOperationFailure() },
     )
+
+    private fun showOperationFailure() {
+        Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_LONG).show()
+        render()
+    }
 
     private val languagePackPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
-        operations.execute(
-            work = {
-                graph.languagePacks.install(uri).also { graph.refreshLanguagePacks() }
+        val resolver = applicationContext.contentResolver
+        val app = graph
+        packImports.execute(
+            work = { current ->
+                app.languagePacks.installDocument(resolver, uri, current).also { app.refreshLanguagePacks() }
             },
         ) { pack ->
             Toast.makeText(this, getString(R.string.language_pack_imported, pack.manifest.displayName), Toast.LENGTH_SHORT).show()
@@ -90,11 +108,13 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() { screen.navigateTo(SettingsCategory.HOME) }
         }
         onBackPressedDispatcher.addCallback(this, categoryBack)
-        screen.onCategoryChanged = { categoryBack.isEnabled = it != SettingsCategory.HOME }
-        screen.restoreNavigation(savedInstanceState)
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_FUZZY_SETTINGS, false)) {
-            screen.post { screen.showFuzzySettings() }
+        screen.onCategoryChanged = {
+            categoryBack.isEnabled = it != SettingsCategory.HOME
+            if (it != SettingsCategory.AI) intent.removeExtra(EXTRA_AI_SETTINGS)
+            if (it == SettingsCategory.INPUT) render()
         }
+        screen.restoreNavigation(savedInstanceState)
+        if (savedInstanceState == null) openRequestedPage(intent)
         runtimeObserver = graph.rime.runtime.addStateListener {
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) render()
@@ -123,6 +143,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        chineseObserver = graph.settings.observeChineseOptions {
+            if (screen.category == SettingsCategory.INPUT && !isFinishing && !isDestroyed) render()
+        }
         // The system picker can change the default IME while this Activity stays resumed.
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD), false, defaultImeObserver,
@@ -154,18 +177,44 @@ class MainActivity : AppCompatActivity() {
 
     private fun reloadAiConfiguration() {
         val token = ++aiReadGeneration
+        aiSettingsState = AiSettingsState.LOADING
+        aiConfig = aiConfig.withoutCredentials()
+        screen.setAiControlsEnabled(false)
         graph.readAiConfiguration(forEditing = true) { result -> runOnUiThread {
             if (!isFinishing && !isDestroyed && token == aiReadGeneration) {
                 aiConfig = result.getOrDefault(AiConfiguration())
-                aiConfigReady = result.isSuccess
+                aiSettingsState = if (result.isSuccess) AiSettingsState.READY else AiSettingsState.FAILED
                 render()
-                if (result.isSuccess && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                    intent.getBooleanExtra(EXTRA_AI_SETTINGS, false)) {
-                    intent.removeExtra(EXTRA_AI_SETTINGS)
-                    showAiSettings()
-                }
+                finishAiRecovery()
+                openPendingAiSettings()
             }
         } }
+    }
+
+    private fun finishAiRecovery() {
+        val completed = failedAiWrite ?: return
+        failedAiWrite = null
+        val owner = aiDialog
+        owner?.recoverAfterFailure(aiConfigReady) {
+            if (owner === aiDialog && !isFinishing && !isDestroyed) {
+                failedAiWrite = completed
+                reloadAiConfiguration()
+            }
+        }
+        if (aiConfigReady || owner?.isShowing != true) completed(false)
+    }
+
+    private fun openPendingAiSettings() {
+        if (!aiConfigReady || screen.category != SettingsCategory.AI ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            !intent.getBooleanExtra(EXTRA_AI_SETTINGS, false)) return
+        intent.removeExtra(EXTRA_AI_SETTINGS)
+        showAiSettings()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        openPendingAiSettings()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -176,24 +225,43 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_FUZZY_SETTINGS, false)) screen.post { screen.showFuzzySettings() }
+        openRequestedPage(intent)
+    }
+
+    private fun openRequestedPage(request: Intent) {
+        if (request.getBooleanExtra(EXTRA_AI_SWITCH, false)) {
+            // This exported entry can navigate to the switch but can never enable AI.
+            request.removeExtra(EXTRA_AI_SWITCH)
+            request.removeExtra(EXTRA_AI_SETTINGS)
+            screen.showAiSwitch()
+        } else if (request.getBooleanExtra(EXTRA_AI_SETTINGS, false)) {
+            screen.showAiSwitch()
+            openPendingAiSettings()
+        } else if (request.getBooleanExtra(EXTRA_FUZZY_SETTINGS, false)) {
+            screen.post { screen.showFuzzySettings() }
+        }
     }
 
     companion object {
         const val EXTRA_FUZZY_SETTINGS = "dev.zeroinput.ime.FUZZY_SETTINGS"
         const val EXTRA_AI_SETTINGS = "dev.zeroinput.ime.AI_SETTINGS"
+        const val EXTRA_AI_SWITCH = "dev.zeroinput.ime.AI_SWITCH"
     }
 
     override fun onDestroy() {
         aiReadGeneration++
+        failedAiWrite = null
         aiConfig = AiConfiguration()
-        aiConfigReady = false
+        aiSettingsState = AiSettingsState.LOADING
+        deletionDialog?.dismiss()
+        deletionDialog = null
         personalRankingDialog?.dismiss()
         personalRankingDialog = null
         deletionObserver?.close()
         deletionObserver = null
         aiDialog?.dismiss()
         aiDialog = null
+        packImports.close()
         operations.close()
         clipboardAuthGeneration++
         clipboardAuthRequest?.close()
@@ -209,6 +277,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindScreen() {
+        screen.onAboutRequested = { showAboutDialog(this) }
         screen.onEnableRequested = {
             launchSystemPage { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         }
@@ -223,7 +292,9 @@ class MainActivity : AppCompatActivity() {
         }
         screen.onIncognitoChanged = ::setIncognitoEnabled
         screen.onSecureClipboardChanged = { enable -> confirmVaultEnable(enable) { setSecureClipboardEnabled(enable) } }
-        screen.onPrivateDraftChanged = { enable -> confirmVaultEnable(enable) { setPrivateDraftEnabled(enable) } }
+        screen.onPrivateDraftChanged = { enable ->
+            confirmVaultEnable(enable, privateDraft = true) { setPrivateDraftEnabled(enable) }
+        }
         screen.onGuideRequested = { enableGuide.show(screen) }
         screen.onPrivateDraftCopyChanged = { graph.settings.savePrivateDraftOnSubmit = it }
         screen.onImportChanged = ::changeForegroundImport
@@ -242,6 +313,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         screen.onAppearanceRequested = { startActivity(Intent(this, KeyboardAppearanceActivity::class.java)) }
+        screen.bindChineseOptions { graph.settings.chineseInputOptions }
         screen.onChineseOptionsChanged = { graph.settings.chineseInputOptions = it; render() }
         screen.onModelRankingChanged = { graph.settings.experimentalModelRanking = it; render() }
         screen.onBuiltInEngineSelected = {
@@ -283,11 +355,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun setLanguagePackEnabled(pack: InstalledLanguagePack, enabled: Boolean) {
         val ticket = ++languagePackOperationGeneration
-        operations.execute({
-            val changed = graph.languagePacks.setEnabled(pack, enabled)
-            graph.refreshLanguagePacks()
-            check(changed)
-        }) { if (ticket == languagePackOperationGeneration) render() }
+        val app = graph
+        operations.execute({ app.changeLanguagePack(pack, enabled) }) { refreshed ->
+            if (ticket != languagePackOperationGeneration) return@execute
+            if (!refreshed) Toast.makeText(this, R.string.language_pack_refresh_pending, Toast.LENGTH_LONG).show()
+            render()
+        }
     }
 
     private fun confirmRemoveLanguagePack(pack: InstalledLanguagePack) {
@@ -327,13 +400,10 @@ class MainActivity : AppCompatActivity() {
         graph.installedLanguagePacks().any { it.manifest == pack.manifest }
 
     private fun removeLanguagePack(pack: InstalledLanguagePack) {
-        operations.execute({
-            val removed = graph.languagePacks.remove(pack)
-            graph.refreshLanguagePacks()
-            check(removed || !languagePackIsInstalled(pack))
-            removed
-        }) { removed ->
-            if (removed) Toast.makeText(this, R.string.language_pack_deleted, Toast.LENGTH_SHORT).show()
+        val app = graph
+        operations.execute({ app.changeLanguagePack(pack, enabled = null) }) { refreshed ->
+            Toast.makeText(this, if (refreshed) R.string.language_pack_deleted
+                else R.string.language_pack_refresh_pending, Toast.LENGTH_LONG).show()
             render()
         }
     }
@@ -353,6 +423,11 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java))
         }
         screen.onAiSettingsRequested = ::showAiSettings
+        screen.onAiRetryRequested = {
+            if (aiSettingsState == AiSettingsState.FAILED && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                reloadAiConfiguration()
+            }
+        }
         screen.onAiAssistantRequested = {
             startActivity(Intent(this, dev.zeroinput.ime.ai.AiAssistantActivity::class.java))
         }
@@ -366,34 +441,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun changeForegroundImport(enable: Boolean) {
+        closeImportDialog()
         val prefs = graph.clipboardGuardPreferences
-        val before = prefs.options
+        val (before, revision) = prefs.snapshot()
         if (!enable) {
             prefs.options = before.copy(foregroundImport = false)
             render()
             return
         }
         render()
-        if (!graph.settings.secureClipboardEnabled) return
+        if (!graph.settings.secureClipboardEnabled || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val automatic = before.clearMode == dev.zeroinput.ime.clipboardguard.ClipboardClearMode.AUTOMATIC
-        MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.import_enable)
             .setMessage(if (automatic) R.string.import_enable_conflict else R.string.import_disclosure)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.import_enable) { _, _ ->
-                if (prefs.options == before && graph.settings.secureClipboardEnabled) {
-                    prefs.options = before.copy(foregroundImport = true, clearMode = if (automatic)
-                        dev.zeroinput.ime.clipboardguard.ClipboardClearMode.NONE else before.clearMode)
+            .setPositiveButton(R.string.import_enable) { source, _ ->
+                if (source !== importDialog || importDialog?.isShowing != true || isFinishing || isDestroyed ||
+                    !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@setPositiveButton
+                importDialog = null
+                if (graph.settings.secureClipboardEnabled) {
+                    prefs.replaceIfCurrent(revision, before.copy(foregroundImport = true, clearMode = if (automatic)
+                        dev.zeroinput.ime.clipboardguard.ClipboardClearMode.NONE else before.clearMode))
                 }
                 render()
-            }.show()
+            }.create()
+        importDialog = dialog
+        dialog.setOnDismissListener { if (importDialog === dialog) importDialog = null }
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
-    private fun confirmVaultEnable(enable: Boolean, action: () -> Unit) {
+    private fun closeImportDialog() {
+        importDialog?.dismiss()
+        importDialog = null
+    }
+
+    private fun confirmVaultEnable(enable: Boolean, privateDraft: Boolean = false, action: () -> Unit) {
         if (enable && !graph.settings.secureClipboardEnabled) {
             render()
             if (clipboardAuthRequest != null || enableGuide.isShowing) return
-            enableGuide.show(screen, onContinue = action)
+            if (privateDraft) enableGuide.showPrivateDraft(screen, onContinue = action)
+            else enableGuide.show(screen, onContinue = action)
         } else action()
     }
 
@@ -469,19 +558,18 @@ class MainActivity : AppCompatActivity() {
         val next = aiConfig.change()
         val token = ++aiReadGeneration
         aiConfig = aiConfig.withoutCredentials()
-        aiConfigReady = false
+        aiSettingsState = AiSettingsState.LOADING
         screen.setAiControlsEnabled(false)
         graph.updateAiConfiguration(next) { success -> runOnUiThread {
             if (isFinishing || isDestroyed || token != aiReadGeneration) { completed(false); return@runOnUiThread }
-            // Failure leaves durable settings intact but drops editable secrets.
-            // The graph stays revoked until an explicit control operation succeeds.
-            aiConfig = if (success) next else AiConfiguration()
-            aiConfigReady = success
-            render()
-            completed(success)
-            if (!success) {
-                aiDialog?.dismiss()
-                aiDialog = null
+            if (success) {
+                aiConfig = next
+                aiSettingsState = AiSettingsState.READY
+                render()
+                completed(true)
+            } else {
+                // The write may have reached storage. Re-read before unlocking the draft, never replay it.
+                failedAiWrite = completed
                 reloadAiConfiguration()
             }
             Toast.makeText(this, if (success) R.string.ai_settings_saved else R.string.operation_failed, Toast.LENGTH_SHORT).show()
@@ -536,10 +624,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         enableGuide.close()
+        closeImportDialog()
         super.onPause()
     }
 
     override fun onStop() {
+        chineseObserver?.close()
+        chineseObserver = null
+        packImports.cancel()
         screen.closeKeyboardPractice()
         languagePackRemoval?.second?.dismiss()
         deletionDialog?.dismiss()
@@ -550,8 +642,9 @@ class MainActivity : AppCompatActivity() {
         deletionObserver?.close()
         deletionObserver = null
         aiReadGeneration++
+        failedAiWrite = null
         aiConfig = AiConfiguration()
-        aiConfigReady = false
+        aiSettingsState = AiSettingsState.LOADING
         aiDialog?.dismiss()
         aiDialog = null
         super.onStop()
@@ -586,17 +679,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmClearAiData() {
-        MaterialAlertDialogBuilder(this)
+        deletionDialog?.dismiss()
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.ai_clear_data)
             .setMessage(R.string.ai_data_clear_message)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete) { _, _ ->
+            .setPositiveButton(R.string.delete) { source, _ ->
+                val current = deletionDialog ?: return@setPositiveButton
+                if (source !== current || !current.isShowing || isFinishing || isDestroyed ||
+                    !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@setPositiveButton
+                deletionDialog = null
                 aiReadGeneration++
-                aiConfigReady = false
+                aiConfig = AiConfiguration()
+                aiSettingsState = AiSettingsState.LOADING
                 screen.setAiControlsEnabled(false)
                 graph.settingsDeletions.submit(SettingsDeletion.AI)
             }
-            .show()
+            .create()
+        deletionDialog = dialog
+        dialog.setOnDismissListener { if (deletionDialog === dialog) deletionDialog = null }
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
     private fun render() {
@@ -659,6 +762,6 @@ class MainActivity : AppCompatActivity() {
                 interfaceLanguageTag = AppCompatDelegate.getApplicationLocales().toLanguageTags(),
             ),
         )
-        screen.setAiControlsEnabled(aiConfigReady)
+        screen.setAiControlsEnabled(aiConfigReady, failed = aiSettingsState == AiSettingsState.FAILED)
     }
 }

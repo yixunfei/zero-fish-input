@@ -23,6 +23,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ai.api.AiConversationSummary
 import dev.zeroinput.ai.api.AiStreamEvent
+import dev.zeroinput.ai.api.AiWorkspaceContext
 import dev.zeroinput.ime.ai.device.DeviceCapabilityOverview
 import dev.zeroinput.ime.ai.device.DeviceModelMedia
 import dev.zeroinput.ime.R
@@ -85,7 +86,7 @@ class AiAssistantActivity : AppCompatActivity() {
             turnSettled = { success ->
                 val token = queueTurn
                 main.post {
-                    if (started && token == queueTurn) {
+                    if (started && token == queueTurn && queue.busy) {
                         if (success) queue.completed() else queue.failed(recoverActive = false)
                     }
                 }
@@ -99,6 +100,7 @@ class AiAssistantActivity : AppCompatActivity() {
             storageFailed = { Toast.makeText(this, dev.zeroinput.ime.ui.R.string.ai_storage_failed, Toast.LENGTH_LONG).show() },
             listConflict = { Toast.makeText(this, R.string.ai_history_changed, Toast.LENGTH_LONG).show() },
             renderSaveState = panel::renderSaveState,
+            renderLoadState = panel::renderLoadState,
             conversationConflict = {
                 panel.discardConversationHistory()
                 Toast.makeText(this, R.string.ai_conversation_changed, Toast.LENGTH_LONG).show()
@@ -126,7 +128,7 @@ class AiAssistantActivity : AppCompatActivity() {
     private fun bindPanel() {
         panel.onSubmit = { action, text, target -> send(AiChatQueue.Message(action, text, target), false) }
         panel.onInterrupt = { action, text, target -> send(AiChatQueue.Message(action, text, target), true) }
-        panel.onQueueRetry = { queue.retry(it) }
+        panel.onQueueRetry = { if (workbench.canSubmit && !workbench.savingAnswer) queue.retry(it) }
         panel.onQueueRemove = { queue.remove(it) }
         panel.onQueueEdit = { index ->
             if (panel.hasDraft()) panel.draftOccupied()
@@ -134,16 +136,17 @@ class AiAssistantActivity : AppCompatActivity() {
         }
         panel.onCancel = { queueTurn++; queue.failed(); workbench.cancelRequest() }
         panel.onNewConversation = {
-            if (allowed()) workbench.newConversation { queue.reset(); panel.accepted() }
+            val clearDraft = workbench.canSubmit && !workbench.savingAnswer
+            if (allowed()) workbench.newConversation { queue.reset(); if (clearDraft) panel.accepted() }
         }
         panel.onModelSelected = { queue.reset(); workbench.selectModel(it); refresh() }
         panel.onModelModeSelected = ::selectModelMode
         panel.onLocalModelSettings = ::openLocalModelSettings
         panel.onReasoningChanged = {
-            if (!workbench.localMode) { queue.reset(); workbench.setReasoningMode(it) }
+            if (!workbench.localMode) { queue.clear(); workbench.setReasoningMode(it) }
         }
         panel.onConversationsRequested = workbench::refreshConversations
-        panel.onConversationSelected = { workbench.selectConversation(it, queue::reset) }
+        panel.onConversationSelected = { workbench.selectConversation(it, onStarted = queue::reset) }
         panel.onConversationDeleted = { workbench.deleteConversation(it, queue::reset) }
         panel.onConversationRename = ::renameConversation
         panel.onContextAction = { command ->
@@ -153,7 +156,7 @@ class AiAssistantActivity : AppCompatActivity() {
                 is AiContextCommand.Clear -> workbench.clearContext(command.revision)
                 is AiContextCommand.Remove -> workbench.removeReference(command.revision, command.index)
             }
-            if (accepted) queue.reset()
+            if (accepted) queue.clear()
             else {
                 val message = if (workbench.localMode) dev.zeroinput.ime.ui.R.string.ai_local_context_rejected
                     else dev.zeroinput.ime.ui.R.string.ai_context_rejected
@@ -228,6 +231,7 @@ class AiAssistantActivity : AppCompatActivity() {
     }
 
     private fun send(message: AiChatQueue.Message, interrupt: Boolean) {
+        if (!workbench.canSubmit || workbench.savingAnswer && (interrupt || !queue.busy)) return
         val config = graph.aiConfigurationSnapshot()
         val routeReady = if (workbench.localMode) workbench.canSubmitLocal else config?.networkAllowed == true && config.hasActiveKey()
         if (!hasWindowFocus() || !allowed() || config?.enabled != true || !routeReady ||
@@ -240,7 +244,7 @@ class AiAssistantActivity : AppCompatActivity() {
             queueConfiguration = graph.aiConfigurationSnapshot()
             queueGeneration = graph.aiDataGeneration.current()
         }
-        if (queue.send(message, interrupt)) panel.accepted() else panel.queueFull()
+        if (queue.send(message, interrupt, workbench.localMode)) panel.accepted() else panel.queueFull()
     }
 
     private fun renderStream(event: AiStreamEvent) {
@@ -249,46 +253,63 @@ class AiAssistantActivity : AppCompatActivity() {
         panel.render(event)
         when (event) {
             is AiStreamEvent.Completed -> queue.answered()
-            is AiStreamEvent.Failed, AiStreamEvent.Cancelled -> queue.failed()
+            is AiStreamEvent.Failed, AiStreamEvent.Cancelled -> if (queue.busy) queue.failed()
             else -> Unit
         }
     }
 
+    private fun pauseForReview() {
+        // Revoke posted continuations while this window still has focus. A pending save may finish.
+        queueTurn++
+        queue.pauseForReview()
+        workbench.stopForEdit()
+    }
+
+    private fun selectWorkspace(contextRevision: Long, value: AiWorkspaceContext): Boolean {
+        if (!workbench.selectWorkspace(contextRevision, value)) return false
+        queue.clear()
+        return true
+    }
+
     private fun showContextLibrary() {
-        if (!allowed() || workbench.localMode) return
-        queue.reset(); workbench.stop(); contextLibraryDialog?.close()
+        if (!allowed() || workbench.localMode || !workbench.canSubmit) return
+        pauseForReview()
+        contextLibraryDialog?.close()
         var contextRevision = workbench.contextState.revision
         contextLibraryDialog = AiContextLibraryDialog(this, graph.aiContextLibrary, graph.aiPersistenceExecutor,
             graph.aiDataGeneration, { main.post(it) }, workbench.contextState, ::allowed,
             changing = {
-                workbench.selectWorkspace(workbench.contextState.revision, dev.zeroinput.ai.api.AiWorkspaceContext())
+                selectWorkspace(workbench.contextState.revision, AiWorkspaceContext())
                 contextRevision = workbench.contextState.revision
             },
-            apply = { value -> workbench.selectWorkspace(contextRevision, value) },
+            apply = { value -> selectWorkspace(contextRevision, value) },
         ).also { it.show() }
     }
 
     private fun showCompaction() {
-        if (!allowed()) return
-        queue.reset(); workbench.stop(); compactionDialog?.close()
+        if (!allowed() || !workbench.canSubmit || workbench.savingAnswer) return
         val input = workbench.compactionInput()
         if (input == null) { Toast.makeText(this, R.string.ai_compaction_unavailable, Toast.LENGTH_SHORT).show(); return }
+        pauseForReview()
+        compactionDialog?.close()
         val inputRevision = input.revision
         compactionDialog = AiCompactionDialog(this, input,
             start = { callback -> workbench.requestCompaction(inputRevision, callback) },
-            apply = workbench::applyCompaction, cancel = workbench::stop,
+            apply = { proposal -> workbench.applyCompaction(proposal).also { if (it) queue.clear() } },
+            cancel = workbench::stop,
         ).also { it.show() }
     }
 
     private fun showSkills() {
-        if (!allowed() || workbench.localMode) return
-        queue.reset(); workbench.stop(); skillSelectionDialog?.close()
+        if (!allowed() || workbench.localMode || !workbench.canSubmit) return
+        pauseForReview()
+        skillSelectionDialog?.close()
         val contextRevision = workbench.contextState.revision
         skillSelectionDialog = AiSkillSelectionDialog(this, graph.aiSkills, graph.aiPersistenceExecutor,
             graph.aiDataGeneration, { main.post(it) }, workbench.contextState, ::allowed, ::manageSkills,
             apply = { skills ->
                 val value = workbench.contextState.workspace
-                workbench.selectWorkspace(contextRevision, dev.zeroinput.ai.api.AiWorkspaceContext(value.persona, value.memories, skills))
+                selectWorkspace(contextRevision, AiWorkspaceContext(value.persona, value.memories, skills))
             }).also { it.show() }
     }
 
@@ -376,7 +397,7 @@ class AiAssistantActivity : AppCompatActivity() {
     }
 
     private fun renameConversation(target: AiConversationSummary) {
-        if (!allowed() || queue.busy || queue.hasEntries) return
+        if (!allowed() || queue.busy || queue.hasEntries || !workbench.canRenameConversation) return
         renameDialog?.dismiss()
         val input = EditText(this).apply {
             setText(target.title)

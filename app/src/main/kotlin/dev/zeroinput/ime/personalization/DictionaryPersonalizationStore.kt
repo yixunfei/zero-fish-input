@@ -33,9 +33,7 @@ internal class DictionaryPersonalizationStore(
         }
         // Prepare exact suppression sets once on the worker. Cache misses only
         // read these immutable sets, so they need not hide every native row.
-        val snapshot = PersonalSuggestionPage(ready = false, dictionaryEditsApplied = selected.isNotEmpty(),
-            suppressedDictionaryTexts = originals.mapTo(HashSet()) { it.second },
-            suppressedDictionaryEntries = suppressionKeys(originals))
+        val snapshot = suppressionPage(originals, selected.isNotEmpty())
         synchronized(preparationLock) { if (revision == preparationRevision) filtering = snapshot }
     }
 
@@ -63,9 +61,15 @@ internal class DictionaryPersonalizationStore(
         val originals = selected.mapNotNull { it.original }.map {
             it to DictionaryEditReading.displayText(it.text, configuration.script)
         }
-        val hidden = originals.filter { (word, _) -> word.reading.isEmpty() || DictionaryEditReading.matches(word.reading, input, configuration) }
-            .mapTo(HashSet()) { it.second }
-        val hiddenEntries = suppressionKeys(originals)
+        // Entry keys do not depend on the query. Only rows without a known reading
+        // need a prefix-specific text filter, computed here on the worker.
+        val filters = filtering ?: suppressionPage(originals, true)
+        val hidden = buildSet {
+            for ((word, text) in originals) {
+                if (word.reading.isEmpty() || DictionaryEditReading.matches(word.reading, input, configuration)) add(text)
+            }
+        }
+        val hiddenEntries = filters.suppressedDictionaryEntries
         val hiddenCodes = indexEncodedReadings(originals, configuration)
         val frequencies = lexicon.frequencyLookupSnapshot()
         val replacements = selected.mapNotNull { entry ->
@@ -90,21 +94,29 @@ internal class DictionaryPersonalizationStore(
             val exact = term.shortcut.lowercase(Locale.ROOT) == input
             Ranked(PersonalSuggestion(term.id, text, term.frequency, term.shortcut, exact), exact)
         }
-        // Preserve an override's selection route on duplicates, then rank the
-        // combined pool before slicing: low-weight edits must not crowd learned
-        // exact matches out of the first page. Stable ties retain lexicon recency.
+        // Compare exactness before collapsing display duplicates. For the same match quality,
+        // keep the explicit override even if a learned script variant carries a higher weight.
         val values = (replacements.sortedWith(rank.thenBy { it.row.id }) +
-            learned).distinctBy { it.row.text }.sortedWith(rank).take(20000)
-        return PersonalSuggestionPage(values.drop(offset).take(limit).map { it.row }, values.size > offset + limit,
-            suppressedDictionaryTexts = hidden, suppressedDictionaryEntries = hiddenEntries, dictionaryEditsApplied = selected.isNotEmpty())
+            learned).sortedByDescending { it.exact }.distinctBy { it.row.text }.sortedWith(rank).take(20000)
+        return filters.copy(items = values.drop(offset).take(limit).map { it.row }, hasMore = values.size > offset + limit,
+            ready = true, suppressedDictionaryTexts = filters.suppressedDictionaryTexts.takeIf { it == hidden } ?: hidden)
     }
 
-    // Compact spellings are ambiguous. A supplied syllable break must also match.
-    private fun suppressionKeys(originals: List<Pair<DictionaryWord, String>>) = buildSet {
-        for ((word, text) in originals) {
-            add("$text\t${normalizedReading(word.reading)}")
-            if (' ' in word.reading) add("$text\t${word.reading}")
+    private fun suppressionPage(originals: List<Pair<DictionaryWord, String>>, applied: Boolean): PersonalSuggestionPage {
+        val canonical = buildSet {
+            for ((word, text) in originals) add("$text\t${word.reading}")
         }
+        // A compact alias is only for ambiguous codes. In particular, an explicit
+        // one-syllable reading must not match a deletion with two syllables.
+        val entries = if (originals.none { ' ' in it.first.reading }) canonical else buildSet {
+            addAll(canonical)
+            for ((word, text) in originals) {
+                if (' ' in word.reading) add("$text\t${normalizedReading(word.reading)}")
+            }
+        }
+        return PersonalSuggestionPage(ready = false, dictionaryEditsApplied = applied,
+            suppressedDictionaryTexts = buildSet { originals.forEach { add(it.second) } },
+            suppressedDictionaryEntries = entries, suppressedCanonicalEntries = canonical)
     }
 
     private fun segmentedReading(value: String) = value.lowercase(Locale.ROOT).replace('\'', ' ').trim()

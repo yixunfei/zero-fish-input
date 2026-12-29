@@ -11,6 +11,19 @@ import org.junit.Test
 import java.io.File
 
 class DoublePinyinTest {
+    @Test fun microsoftSemicolonCannotStartAFallbackComposition() {
+        FallbackPinyinEngine(ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.MICROSOFT)).use { engine ->
+            engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
+            val idle = engine.handle(EngineKey.Character(";"))
+            assertEquals(";", idle.committedText)
+            assertTrue(!idle.snapshot.isComposing)
+            engine.handle(EngineKey.Character("m"))
+            val code = engine.handle(EngineKey.Character(";"))
+            assertEquals("m;", code.snapshot.rawInput)
+            assertEquals("明", code.snapshot.candidates.first().text)
+        }
+    }
+
     @Test fun fallbackKeepsTheFullDoublePinyinCodeForReselectionAndLearnsTheReading() {
         for ((scheme, code) in listOf(DoublePinyinScheme.MICROSOFT to "m;", DoublePinyinScheme.ZIRANMA to "my")) {
             FallbackPinyinEngine(ChineseInputOptions(doublePinyinScheme = scheme)).use { engine ->

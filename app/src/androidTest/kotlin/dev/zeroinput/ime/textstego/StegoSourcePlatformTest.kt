@@ -28,6 +28,56 @@ class StegoSourcePlatformTest {
     private val graph get() = (Device.context.applicationContext as ZeroInputApplication).graph
     private val randomKey = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { it.toByte() })
 
+    @Test fun cipherSaveStaysMaskedAndTheSourceCannotExtendTheResultDeadline() {
+        val original = graph.secureClipboard.count()
+        val chars = "public cipher result".toCharArray()
+        val request = StegoHandoff.Request(StegoHandoff.Kind.SAVE, chars,
+            cipherSaveDeadline = SystemClock.elapsedRealtime() + 3500L)
+        val token = onMain { graph.stegoHandoff.put(request) }
+        val activity = Device.instrumentation.startActivitySync(Intent(Device.context, StegoSourceActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(StegoSourceActivity.EXTRA_TOKEN, token)) as StegoSourceActivity
+        try {
+            Device.onMain {
+                assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                assertNull(activity.intent.extras)
+                val labels = nodes(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+                assertTrue(activity.getString(dev.zeroinput.ime.R.string.cipher_vault_save_start) in labels)
+                assertFalse(labels.any { it.contains("public cipher result") })
+                assertTrue(graph.stegoHandoff.ownsSource(request))
+            }
+            await { onMain { activity.isFinishing && chars.all { it == '\u0000' } } }
+            assertNull(request.takeAddition())
+            assertEquals(original, graph.secureClipboard.count())
+        } finally { Device.onMain { activity.finish(); graph.stegoHandoff.close() } }
+    }
+
+    @Test fun cipherKeyPickerExplainsOnlyKeyFilesAndLeavingCancelsTheRequest() {
+        val editor = PasteEditorIdentity("dev.zeroinput.public-fixture", 1, 1)
+        val use = CipherFileUse(CipherFormat.XIANYU, MessageCredentialMode.KEY_FILE, decrypt = false)
+        val request = StegoHandoff.Request(StegoHandoff.Kind.FILE, editor = editor, cipherFile = use)
+        val token = onMain { graph.stegoHandoff.put(request) }
+        val activity = Device.instrumentation.startActivitySync(Intent(Device.context, StegoSourceActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(StegoSourceActivity.EXTRA_TOKEN, token)) as StegoSourceActivity
+        try {
+            Device.onMain {
+                assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                assertNull(activity.intent.extras)
+                val views = nodes(activity.window.decorView)
+                assertFalse(views.any { it is ZeroInputView || it is android.widget.EditText })
+                val labels = views.filterIsInstance<TextView>().filter { it.isShown }.map { it.text.toString() }
+                assertTrue(activity.getString(dev.zeroinput.ime.R.string.cipher_file_intro) in labels)
+                assertFalse(activity.getString(dev.zeroinput.ime.R.string.stego_file_warning) in labels)
+                assertTrue(graph.stegoHandoff.readingFile(request))
+                activity.finish()
+            }
+            await { !graph.stegoHandoff.readingFile(request) }
+            Device.onMain {
+                assertFalse(graph.stegoHandoff.offerFile(request, ByteArray(32)))
+                assertNull(graph.stegoHandoff.takeCipherFile(editor))
+            }
+        } finally { Device.onMain { activity.finish(); graph.stegoHandoff.close() } }
+    }
+
     @Test fun rejectedLaunchDiscardsOnlyItsOwnHandoffAndWipesPendingSave() {
         Device.onMain {
             val chars = "public aborted save".toCharArray()
@@ -143,7 +193,9 @@ class StegoSourcePlatformTest {
                 assertNull(graph.stegoHandoff.take(token))
                 assertTrue(pending.all { it == '\u0000' })
                 val editor = PasteEditorIdentity("dev.zeroinput.public-fixture", 1, 1)
-                graph.stegoHandoff.offerFile(ByteArray(32), editor)
+                val request = StegoHandoff.Request(StegoHandoff.Kind.FILE, editor = editor)
+                assertSame(request, graph.stegoHandoff.take(graph.stegoHandoff.put(request)))
+                assertTrue(graph.stegoHandoff.offerFile(request, ByteArray(32)))
                 assertNull(graph.stegoHandoff.takeFile(editor.copy(fieldId = 2)))
                 assertNull(graph.stegoHandoff.takeFile(editor))
             }

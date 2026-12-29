@@ -90,6 +90,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         textSize = 14f
         setPadding(dp(12), 0, dp(12), 0)
     }
+    private val searchRow = createSearchRow()
     private val groups = createGroups()
     private val categories = createCategories()
     private val browser = HorizontalSwipeFrameLayout(context).apply {
@@ -104,7 +105,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (android.os.Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        addView(createSearchRow())
+        addView(searchRow)
         addView(groups)
         addView(browser.apply {
             addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -175,6 +176,7 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
 
     private fun selectCategory(category: EmojiCategory) {
         state.category = category
+        requestLayout()
         refresh(filterChanged = true)
         grid.scrollToPosition(0)
         categoryButtons[category]?.let { button ->
@@ -182,9 +184,16 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        gridLayout.spanCount = (w / dp(48)).coerceIn(1, 16)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE
+            else MeasureSpec.getSize(heightMeasureSpec)
+        // Keep a result row below the query before allocating 48dp apiece to optional filters.
+        val stacked = dp(48) + dp(64)
+        categories.visibility = if (height >= stacked + dp(48)) VISIBLE else GONE
+        groups.visibility = if (state.category == EmojiCategory.KAOMOJI && height >= stacked + dp(48) * 2) VISIBLE else GONE
+        val resultWidth = arrangeLookup(MeasureSpec.getSize(widthMeasureSpec), height < stacked, searchRow, browser)
+        gridLayout.spanCount = (resultWidth / dp(48)).coerceIn(1, 16)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun createSearchRow() = LinearLayout(context).apply {
@@ -250,7 +259,6 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         searchButton.contentDescription = context.getString(if (state.searchActive) R.string.expression_close_search else R.string.expression_search)
         searchButton.tooltipText = searchButton.contentDescription
         manageButton.isEnabled = state.personalizationAllowed
-        groups.visibility = if (state.category == EmojiCategory.KAOMOJI) VISIBLE else GONE
         categoryButtons.forEach { (category, button) -> select(button, category == state.category) }
         groupButtons.forEach { (group, button) -> select(button, group == state.group) }
         filterEntries(filterChanged)

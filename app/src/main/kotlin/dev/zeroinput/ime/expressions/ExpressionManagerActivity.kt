@@ -24,8 +24,10 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.ime.management.ImportDocument
 import dev.zeroinput.ime.settings.BoundedInputTooLargeException
 import dev.zeroinput.ime.settings.readBoundedBytesAndClose
+import dev.zeroinput.ime.ui.EmojiCatalog
 import dev.zeroinput.userdata.ExpressionException
 import dev.zeroinput.userdata.ExpressionFailure
 import dev.zeroinput.userdata.PersonalExpression
@@ -42,6 +44,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     private var observer: AutoCloseable? = null
     private val libraryChanged: () -> Unit = { runOnUiThread { if (foreground) reloadLibrary() } }
     private var catalogPreparation: java.io.Closeable? = null
+    private var catalogReady: Boolean? = null
     private lateinit var toolbar: MaterialToolbar
     private lateinit var status: ManagementStatusView
     private var loadingList = false
@@ -78,7 +81,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
         exportInterrupted = savedInstanceState?.getBoolean(EXPORT_INTERRUPTED) == true
-        catalogPreparation = dev.zeroinput.ime.ui.EmojiCatalog.prepare(this)
+        prepareCatalog()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         requestedId = intent.getStringExtra(EDIT_ID)?.takeIf { it.length == 36 }
         intent.removeExtra(EDIT_ID)
@@ -219,11 +222,11 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             exportInFlight = true
             val deletion = exportGeneration
             runOperation({ current ->
-                check(current() && deletion == repository.generation()) { "Export cancelled" }
-                val bytes = repository.exportEncrypted(deletion, current)
-                try {
-                    writeNewBackup(contentResolver, export, bytes) { current() && deletion == repository.generation() }
-                } finally { bytes.fill(0) }
+                val library = repository
+                val resolver = applicationContext.contentResolver
+                check(current() && deletion == library.generation()) { "Export cancelled" }
+                val bytes = library.exportEncrypted(deletion, current)
+                writeNewBackup(resolver, export, bytes) { current() && deletion == library.generation() }
             }) {
                 exportInFlight = false
                 Toast.makeText(this, R.string.expression_exported, Toast.LENGTH_SHORT).show()
@@ -239,16 +242,17 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             return
         }
         runMutation({ current ->
-            val active = { current() && request.generation == repository.generation() }
+            val library = repository
+            val active = { current() && request.generation == library.generation() }
             check(active())
-            val input = contentResolver.openInputStream(request.source) ?: error("Unable to open import")
+            val input = ImportDocument.selected(applicationContext.contentResolver, request.source)
             val bytes = try {
                 input.readBoundedBytesAndClose(EXPRESSION_IMPORT_BYTES, active)
             } catch (_: BoundedInputTooLargeException) {
                 throw ExpressionException(ExpressionFailure.TOO_LARGE)
             }
             try {
-                repository.importEncrypted(bytes, request.generation, current)
+                library.importEncrypted(bytes, request.generation, current)
             } finally {
                 bytes.fill(0)
             }
@@ -264,12 +268,24 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         Toast.makeText(this, R.string.expression_export_failed, Toast.LENGTH_LONG).show()
     }
 
+    private fun prepareCatalog() {
+        catalogPreparation?.close()
+        catalogReady = null
+        form?.renderCatalog(null)
+        catalogPreparation = EmojiCatalog.prepare(this) { ready ->
+            catalogReady = ready || EmojiCatalog.isReady
+            form?.renderCatalog(catalogReady)
+        }
+    }
+
     private fun edit(entry: PersonalExpression?) {
         if (!foreground || busy) return
         val deletion = repository.generation()
         form?.dialog?.dismiss()
         lateinit var editor: ExpressionEditorDialog
-        editor = ExpressionEditorDialog(this, entry) { draft ->
+        editor = ExpressionEditorDialog(this, entry, retryCatalog = {
+            if (foreground && form === editor && editor.dialog.isShowing) prepareCatalog()
+        }) { draft ->
             if (form !== editor || !editor.dialog.isShowing) return@ExpressionEditorDialog
             runMutation({ current ->
                 repository.save(entry, draft.value, draft.name, draft.keywords, draft.group, deletion, current)
@@ -277,6 +293,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         }
         form = editor
         editor.dialog.show()
+        editor.renderCatalog(if (EmojiCatalog.isReady) true else catalogReady)
     }
 
     private fun confirmDelete(entry: PersonalExpression) {

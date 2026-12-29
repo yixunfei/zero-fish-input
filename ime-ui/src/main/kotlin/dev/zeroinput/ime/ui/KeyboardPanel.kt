@@ -221,7 +221,11 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private fun glideKeys(): List<GlideKey> {
         if (width <= 0 || height <= 0) return emptyList()
         return keys.mapNotNull { key ->
-            val text = (key.boundAction as? KeyboardAction.Text)?.value ?: return@mapNotNull null
+            val text = when (val action = key.boundAction) {
+                is KeyboardAction.Text -> action.value
+                is KeyboardAction.LiteralText -> action.value.takeIf { action.mayExtendPinyin } ?: return@mapNotNull null
+                else -> return@mapNotNull null
+            }
             val code = text.singleOrNull()?.lowercaseChar() ?: return@mapNotNull null
             if (code !in 'a'..'z' && code !in '2'..'9' && code != ';') return@mapNotNull null
             // TextView can scroll its text internally; map its viewport, not its content origin.
@@ -507,7 +511,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
                         }
                         alternativesPopup = null
                         popup.dismiss()
-                        onAction(KeyboardAction.LiteralText(value))
+                        handleAction(KeyboardLayouts.symbolAction(value))
                     }
                 })
             }
@@ -601,8 +605,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             KeyboardAction.ShowMoreSymbols -> showSymbolPage(symbolPage + 1)
             KeyboardAction.ShowPreviousSymbols -> showSymbolPage(symbolPage - 1)
             is KeyboardAction.Text -> dispatchWithCase(preserveCaseGestures = true) { onAction(action) }
-            is KeyboardAction.LiteralText -> dispatchWithCase { onAction(action) }
-            is KeyboardAction.PairedText -> {
+            is KeyboardAction.LiteralText -> dispatchWithCase(preserveCaseGestures = true) { onAction(action) }
+            is KeyboardAction.PairedText -> dispatchWithCase {
                 // An apostrophe inside an active Chinese composition is the
                 // pinyin segment delimiter.  Treating the symbol as a paired
                 // literal commits the preedit and inserts "''" at the editor
@@ -656,6 +660,8 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private fun KeySpec.layoutIdentity(): KeyLayoutIdentity {
         val stableAction = when (val value = action) {
             is KeyboardAction.Text -> value.copy(value = value.value.lowercase(Locale.ROOT))
+            // Shift changes punctuation routing in place. bind() cancels that key's old press.
+            is KeyboardAction.LiteralText -> if (page == KeyboardPage.LETTERS) KeyboardAction.Text(value.value) else value
             else -> value
         }
         return KeyLayoutIdentity(widthWeight, stableAction)

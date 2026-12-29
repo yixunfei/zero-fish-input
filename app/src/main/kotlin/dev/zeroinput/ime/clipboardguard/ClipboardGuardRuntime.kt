@@ -18,6 +18,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+internal sealed interface ClipboardInspection {
+    data class Completed(val state: ClipboardGuardState) : ClipboardInspection
+    data object Busy : ClipboardInspection
+    data object Expired : ClipboardInspection
+}
+
 /** Application-owned runtime; only the worker touches clipboard APIs and session policy. */
 internal class ClipboardGuardRuntime(
     private val context: Context,
@@ -42,7 +48,11 @@ internal class ClipboardGuardRuntime(
     private val refreshAttempts = AtomicInteger()
     private val eventQueued = AtomicBoolean()
     private val clearQueued = AtomicBoolean()
-    private val inspectQueued = AtomicBoolean()
+    private class Inspection(val revision: Long, val active: () -> Boolean,
+        val result: (ClipboardInspection) -> Unit, val automatic: Boolean)
+    // Guarded by submissionLock. Only the newest automatic metadata check can wait.
+    private var inspectQueued = false
+    private var pendingAutomatic: Inspection? = null
     private val closed = AtomicBoolean()
     private val listeners = CopyOnWriteArrayList<(ClipboardGuardState) -> Unit>()
     private val notifications = ClipboardGuardNotifications(context)
@@ -89,39 +99,82 @@ internal class ClipboardGuardRuntime(
     fun protectAfterPrivateCopy(isActive: () -> Boolean) {
         val configured = preferences.options
         if (configured.listening && configured.clearMode == ClipboardClearMode.AUTOMATIC && state.options == configured) {
-            inspectCurrent(isActive, result = {}, automatic = true)
+            // The deferred foreground slot must never retain a private-copy editor lease.
+            synchronized(submissionLock) {
+                if (!inspectQueued) inspectCurrent(isActive, result = {}, automatic = true)
+            }
         }
     }
 
-    fun inspectCurrent(isActive: () -> Boolean, result: (ClipboardGuardState) -> Unit, automatic: Boolean = false) {
-        if (closed.get() || !inspectQueued.compareAndSet(false, true)) {
-            main.post { result(state.copy(ticket = null)) }
-            return
+    fun inspectCurrent(isActive: () -> Boolean, result: (ClipboardInspection) -> Unit,
+        automatic: Boolean = false): Boolean = synchronized(submissionLock) {
+        val request = Inspection(revision.get(), isActive, result, automatic)
+        if (closed.get() || (inspectQueued && !automatic)) {
+            rejectInspection(request)
+            return@synchronized false
         }
-        val expected = revision.get()
+        if (!inspectQueued) return@synchronized enqueueInspection(request)
+        pendingAutomatic?.let { stale -> main.post { stale.result(ClipboardInspection.Expired) } }
+        pendingAutomatic = request
+        true
+    }
+
+    private fun rejectInspection(request: Inspection) {
+        main.post {
+            val expired = closed.get() || request.revision != revision.get() || !request.active()
+            request.result(if (expired) ClipboardInspection.Expired else ClipboardInspection.Busy)
+        }
+    }
+
+    private fun enqueueInspection(request: Inspection): Boolean {
+        inspectQueued = true
         val accepted = enqueue {
             try {
-                if (expected != revision.get() || !mayAccess() || !isActive()) {
-                    main.post { result(state.copy(ticket = null)) }
-                } else {
-                    val policy = session ?: newSession().also { session = it; it.start(options) }
-                    val inspected = policy.inspectCurrent(isActive)
-                    if (automatic && inspected.options.clearMode == ClipboardClearMode.AUTOMATIC) {
-                        inspected.ticket?.let { policy.clear(it.id, isActive = isActive) }
-                    }
-                    val next = policy.state
-                    if (expected == revision.get() && isActive()) publish(next, announce = false)
-                    main.post { result(if (expected == revision.get() && isActive()) next else next.copy(ticket = null)) }
-                }
+                inspect(request)
             } catch (failure: RuntimeException) {
                 if (failure is java.util.concurrent.CancellationException) throw failure
-                main.post { result(state.copy(status = ClipboardGuardStatus.FAILED, ticket = null, accessIssue = null)) }
+                main.post {
+                    request.result(if (closed.get() || !request.active()) ClipboardInspection.Expired
+                        else ClipboardInspection.Completed(ClipboardGuardState(options, ClipboardGuardStatus.FAILED)))
+                }
                 throw failure
-            } finally { inspectQueued.set(false) }
+            } finally {
+                synchronized(submissionLock) {
+                    inspectQueued = false
+                    val pending = pendingAutomatic
+                    pendingAutomatic = null
+                    if (pending != null) enqueueInspection(pending)
+                }
+            }
         }
         if (!accepted) {
-            inspectQueued.set(false)
-            main.post { result(state.copy(status = ClipboardGuardStatus.FAILED, ticket = null)) }
+            inspectQueued = false
+            rejectInspection(request)
+        }
+        return accepted
+    }
+
+    private fun inspect(request: Inspection) {
+        fun current() = !closed.get() && request.revision == revision.get() &&
+            optionsRevision == preferences.revision() && request.active()
+        if (!current() || !mayAccess() || (request.automatic && options.clearMode != ClipboardClearMode.AUTOMATIC)) {
+            main.post { request.result(ClipboardInspection.Expired) }
+            return
+        }
+        val policy = session ?: newSession().also { session = it; it.start(options, monitor = false) }
+        val inspected = policy.inspectCurrent(::current)
+        if (request.automatic) {
+            inspected.ticket?.let { policy.clear(it.id, isActive = ::current, automatic = true) }
+        }
+        if (current() && (inspected.status == ClipboardGuardStatus.EMPTY || inspected.ticket != null)) {
+            subscribeIfEligible(policy)
+        }
+        val next = policy.state
+        if (current()) publish(next, announce = false)
+        main.post {
+            val valid = current() && state === next && (next.ticket == inspected.ticket ||
+                request.automatic && next.ticket == null)
+            request.result(if (valid) ClipboardInspection.Completed(next) else ClipboardInspection.Expired)
         }
     }
 
@@ -246,10 +299,7 @@ internal class ClipboardGuardRuntime(
             publish(ClipboardGuardState(current))
             return
         }
-        // Registration can reach the system before Binder reports failure.
-        // Cleanup must own the observer before making that uncertain call.
-        observingDefaultIme = true
-        registerDefaultImeObserver(defaultImeObserver)
+        observeDefaultIme()
         val defaultIme = isDefaultIme()
         if (lease != revision.get() || currentOptionsRevision != preferences.revision()) return
         if (!defaultIme) {
@@ -263,18 +313,34 @@ internal class ClipboardGuardRuntime(
         val policy = newSession()
         session = policy
         policy.start(current)
-        if (policy.state.status in setOf(ClipboardGuardStatus.WAITING, ClipboardGuardStatus.CLEARED) && mayMonitor()) {
-            val registeredRevision = lease
-            registration = checkNotNull(clipboard).listen { queueEvent(registeredRevision) }
-            // Recheck after registration to cover a change between baseline and subscription.
-            policy.changed()
+        if (policy.state.status in setOf(ClipboardGuardStatus.WAITING, ClipboardGuardStatus.CLEARED)) {
+            subscribeIfEligible(policy)
         }
         publish(policy.state)
     }
 
+    private fun observeDefaultIme() {
+        if (observingDefaultIme) return
+        // Registration can reach the system before Binder reports failure.
+        // Cleanup must own the observer before making that uncertain call.
+        observingDefaultIme = true
+        registerDefaultImeObserver(defaultImeObserver)
+    }
+
+    private fun subscribeIfEligible(policy: ClipboardGuardSession) {
+        if (registration != null || !mayAccess()) return
+        observeDefaultIme()
+        if (!mayMonitor()) return
+        val registeredRevision = lease
+        registration = checkNotNull(clipboard).listen { queueEvent(registeredRevision) }
+        // Recheck after registration to cover a change between baseline and subscription.
+        policy.changed()
+    }
+
     private fun queueEvent(registeredRevision: Long) {
+        if (closed.get() || registeredRevision != revision.get()) return
         observedChanges.incrementAndGet()
-        if (registeredRevision != revision.get() || !eventQueued.compareAndSet(false, true)) return
+        if (!eventQueued.compareAndSet(false, true)) return
         enqueueEvent(registeredRevision, attempt = 0)
     }
 
@@ -339,14 +405,19 @@ internal class ClipboardGuardRuntime(
     }
 
     private fun detachPlatform() {
-        recoverable { registration?.close() }
-        registration = null
-        if (observingDefaultIme) {
-            recoverable {
-                unregisterDefaultImeObserver(defaultImeObserver)
-            }.getOrThrow()
-            observingDefaultIme = false
+        // A failed removal may leave the listener registered. Keep its handle for
+        // cleanup and prevent another subscription until removal succeeds.
+        val listener = recoverable {
+            registration?.close()
+            registration = null
         }
+        val observer = recoverable {
+            if (observingDefaultIme) {
+                unregisterDefaultImeObserver(defaultImeObserver)
+                observingDefaultIme = false
+            }
+        }
+        check(listener.isSuccess && observer.isSuccess) { "Clipboard monitoring cleanup incomplete" }
     }
 
     private fun enqueue(action: () -> Unit): Boolean = synchronized(submissionLock) {
@@ -378,16 +449,15 @@ internal class ClipboardGuardRuntime(
         listeners.clear()
         main.post { overlay.close() }
         synchronized(submissionLock) {
+            pendingAutomatic = null
             // This runtime owns the worker. Closed prevents further submissions;
             // remove obsolete queued work to reserve a slot for mandatory cleanup.
             // Cleanup still follows the running task, including late registrations.
             BoundedExecutors.cancelQueued(worker)
             val cleanup = Runnable {
                 try {
-                    detachPlatform()
-                } catch (_: RuntimeException) {
-                    // Closing is best effort. A platform unregister failure must
-                    // not prevent the executor from shutting down.
+                    // No later refresh can retry a transient platform failure after shutdown.
+                    if (recoverable { detachPlatform() }.isFailure) recoverable { detachPlatform() }
                 } finally {
                     notifications.cancel()
                 }

@@ -4,6 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AiThinkingTextTest {
+    @Test fun sameLineBacktickSpansCannotProtectReasoningOnTheFollowingLine() {
+        for (newline in listOf("\n", "\r\n", "\r")) {
+            for (prefix in listOf("```xml```", "   ````<think>literal</think>````", "```xml`invalid")) {
+                val raw = prefix + newline + "<think>reason</think>end"
+                val expected = prefix + newline + "end"
+                assertEquals(AiThinkingText.Split(expected, "reason", true), AiThinkingText.split(raw))
+                val stream = AiThinkingText.Stream()
+                val parts = raw.map { stream.append(it.toString()) } + stream.append("", final = true)
+                assertEquals(expected, parts.joinToString("") { it.answer })
+                assertEquals("reason", parts.joinToString("") { it.thinking })
+            }
+        }
+    }
+
     @Test fun fenceWithTrailingContentStaysLiteralAcrossSingleCharacterChunks() {
         val code = "~~~xml\n~~~  still code\n<think>literal</think>\n~~~ \t\n"
         val raw = code + "<think>hidden</think>end"

@@ -2,6 +2,7 @@ package dev.zeroinput.ime.ai
 
 import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ai.api.AiProviderError
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Reader
 
@@ -20,9 +21,7 @@ internal object AiResponseReader {
     }
 
     fun chat(reader: Reader, cancelled: () -> Boolean, thinking: (String) -> Unit = {}): String = parse(reader, cancelled, AiLimits.MAX_STREAM_CHARS) { root ->
-        val choices = root.getJSONArray("choices")
-        require(choices.length() == 1)
-        val choice = choices.getJSONObject(0)
+        val choice = singleChoice(root.getJSONArray("choices"))
         if (choice.optString("finish_reason") == "length") throw AiProtocolResponse.outputLimit()
         require(choice.get("finish_reason") == "stop")
         val message = choice.getJSONObject("message")
@@ -31,6 +30,13 @@ internal object AiResponseReader {
         require(content.isNotBlank() && content.length <= AiLimits.MAX_OUTPUT_CHARS)
         reasoning(message).takeIf(String::isNotEmpty)?.let(thinking)
         content
+    }
+
+    internal fun singleChoice(choices: JSONArray): JSONObject {
+        require(choices.length() == 1)
+        val choice = choices.getJSONObject(0)
+        require(!choice.has("index") || choice.get("index") == 0)
+        return choice
     }
 
     internal fun reasoning(message: JSONObject): String {

@@ -79,7 +79,7 @@ internal class RimeInputEngine(
             readUpdate(false)
         }
         val input = currentSnapshot.rawInput
-        if (input.length >= 128 && key is EngineKey.Character && key.text.any {
+        if (input.length >= MAX_INPUT && key is EngineKey.Character && key.text.any {
             it.isLetter() || it == '\'' ||
                 options.effectiveDoublePinyinScheme == dev.zeroinput.engine.api.DoublePinyinScheme.MICROSOFT && it == ';' ||
                 options.keyboardLayout == ChineseKeyboardLayout.NINE_KEY && it in '2'..'9'
@@ -108,7 +108,10 @@ internal class RimeInputEngine(
     }
 
     override fun selectCandidate(index: Int): EngineUpdate = nativeCall {
-        if (index !in currentSnapshot.candidates.indices) return EngineUpdate(currentSnapshot, consumed = false)
+        // Every selected segment consumes at least one code unit. Never mutate the native
+        // composition if we cannot retain its replay step for Undo.
+        if (index !in currentSnapshot.candidates.indices || selectedIndices.size >= MAX_INPUT)
+            return EngineUpdate(currentSnapshot, consumed = false)
         val input = currentSnapshot.rawInput
         val absoluteIndex = pageNumber * options.candidatePageSize + index
         val reading = committedReading(index)
@@ -119,7 +122,7 @@ internal class RimeInputEngine(
             selectingSyllable = false
             hasFixedSelection = true
             readingHistory.clear()
-            if (selectedIndices.size < 64) selectedIndices += segment else clearSelectionHistory()
+            selectedIndices += segment
         }
         val update = readUpdate(consumed)
         if (!consumed || update.committedText.isEmpty()) update.copy(learnable = false)
@@ -128,7 +131,7 @@ internal class RimeInputEngine(
     }
 
     override fun restoreComposition(input: String): EngineUpdate = nativeCall {
-        if (input.isEmpty() || input.length > 128) return EngineUpdate(currentSnapshot, consumed = false)
+        if (input.isEmpty() || input.length > MAX_INPUT) return EngineUpdate(currentSnapshot, consumed = false)
         val consumed = NativeRimeBridge.nativeSetInput(sessionId, input)
         selectingSyllable = false
         clearSelectionHistory()
@@ -209,9 +212,6 @@ internal class RimeInputEngine(
         return if (reading.isEmpty()) "" else RimeLearningInput.choose(raw, reading, options)
     }
 
-    private fun canonicalReading(value: String): String = value.filterNot { it == ' ' || it == '\'' }
-        .takeIf { it.isNotEmpty() && it.length <= 128 && it.all { ch -> ch in 'a'..'z' } }.orEmpty()
-
     private data class SelectedSegment(val index: Int, val caret: Int, val inputLength: Int, val reading: String)
 
     private fun clearSelectionHistory() = selectedIndices.clear()
@@ -250,10 +250,8 @@ internal class RimeInputEngine(
         )
         if (result.texts.isEmpty()) return EngineUpdate(currentSnapshot, consumed = false)
         pageNumber = page
-        currentSnapshot = currentSnapshot.copy(candidates = result.texts.mapIndexed { index, text ->
-            val comment = result.comments.getOrElse(index) { "" }
-            Candidate("rime:$index:$text", text, comment, input = canonicalReading(comment))
-        }, highlightedIndex = 0, hasPreviousPage = page > 0, hasNextPage = result.hasNext)
+        currentSnapshot = currentSnapshot.copy(candidates = candidates(result), highlightedIndex = 0,
+            hasPreviousPage = page > 0, hasNextPage = result.hasNext)
         EngineUpdate(currentSnapshot)
     }
 
@@ -308,11 +306,7 @@ internal class RimeInputEngine(
         currentSnapshot = EngineSnapshot(
             rawInput = update.rawInput,
             composition = update.composition,
-            candidates = update.candidates.mapIndexed { index, text ->
-                val comment = update.comments.getOrElse(index) { "" }
-                Candidate("rime:$index:$text", text, comment, input = canonicalReading(comment),
-                    pinyinMatch = pinyinMatch(update, index, comment))
-            },
+            candidates = candidates(update, fullPinyin),
             highlightedIndex = update.highlightedIndex,
             hasPreviousPage = update.candidates.isNotEmpty() && update.pageNumber > 0,
             hasNextPage = update.candidates.isNotEmpty() && !update.lastPage,
@@ -327,18 +321,6 @@ internal class RimeInputEngine(
             learnable = !committed || reading.isNotEmpty(), learningInput = learning)
     }
 
-    private fun pinyinMatch(update: NativeRimeUpdate, index: Int, reading: String): PinyinCandidateMatch? {
-        if (!fullPinyin || reading.isEmpty()) return null
-        val start = update.spellingRanges.getOrNull(index * 2) ?: return null
-        val end = update.spellingRanges.getOrNull(index * 2 + 1) ?: return null
-        val raw = update.rawInput
-        if (start < 0 || end <= start || end > raw.length) return null
-        val spelling = update.spellings.getOrNull(index).orEmpty()
-        if (spelling.replace(" ", "") != raw.substring(start, end)) return null
-        val exact = end == raw.length && spelling.replace('\'', ' ').trimEnd() == reading
-        return PinyinCandidateMatch(spelling, start, end, exact)
-    }
-
     private inline fun <T> nativeCall(block: () -> T): T = try {
         block()
     } catch (error: Throwable) {
@@ -347,6 +329,54 @@ internal class RimeInputEngine(
     }
 
     internal companion object {
+        private const val MAX_INPUT = 128
+
+        fun candidates(page: NativeCandidatePage): List<Candidate> = page.texts.mapIndexed { index, text ->
+            candidate(index, text, page.comments.getOrElse(index) { "" }, null)
+        }
+
+        fun candidates(update: NativeRimeUpdate, fullPinyin: Boolean): List<Candidate> =
+            update.candidates.mapIndexed { index, text ->
+                val comment = update.comments.getOrElse(index) { "" }
+                candidate(index, text, comment, if (fullPinyin) pinyinMatch(update, index, comment) else null)
+            }
+
+        private fun pinyinMatch(update: NativeRimeUpdate, index: Int, reading: String): PinyinCandidateMatch? {
+            if (reading.isEmpty()) return null
+            val start = update.spellingRanges.getOrNull(index * 2) ?: return null
+            val end = update.spellingRanges.getOrNull(index * 2 + 1) ?: return null
+            val raw = update.rawInput
+            if (start < 0 || end <= start || end > raw.length) return null
+            val spelling = update.spellings.getOrNull(index).orEmpty()
+            if (spelling.replace(" ", "") != raw.substring(start, end)) return null
+            val exact = end == raw.length && spelling.replace('\'', ' ').trimEnd() == reading
+            return PinyinCandidateMatch(spelling, start, end, exact)
+        }
+
+        private fun canonicalReading(value: String): String = value.filterNot { it == ' ' || it == '\'' }
+            .takeIf { it.isNotEmpty() && it.length <= 128 && it.all { ch -> ch in 'a'..'z' } }.orEmpty()
+
+        private fun candidate(index: Int, text: String, comment: String, match: PinyinCandidateMatch?): Candidate {
+            val compact = canonicalReading(comment)
+            val reading = when {
+                compact.isEmpty() -> null
+                compact.length == comment.length -> compact
+                else -> buildString(comment.length) {
+                    var separator = false
+                    for (ch in comment) {
+                        if (ch == ' ' || ch == '\'') separator = isNotEmpty()
+                        else {
+                            if (separator) append(' ')
+                            append(ch)
+                            separator = false
+                        }
+                    }
+                }
+            }
+            return Candidate("rime:$index:$text", text, comment, input = compact, pinyinMatch = match,
+                dictionaryReading = reading)
+        }
+
         const val KEY_BACKSPACE = 0xff08
         const val KEY_RETURN = 0xff0d
         const val KEY_SPACE = 0x20

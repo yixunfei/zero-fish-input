@@ -22,8 +22,10 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.languagepack.DictionaryCommentEntryException
 import dev.zeroinput.languagepack.InstalledPublicDictionary
 import dev.zeroinput.languagepack.PublicResourceCatalog
+import dev.zeroinput.userdata.DictionaryEditRepository
 
 /** Foreground native catalog UI. Leaving the page cancels its outstanding network/parse request. */
 class DictionaryManagerActivity : AppCompatActivity() {
@@ -33,7 +35,8 @@ class DictionaryManagerActivity : AppCompatActivity() {
     private val catalog by lazy { DictionaryCatalog(cacheDir, transport) }
     private val downloads by lazy { DictionaryDownloads(this, transport, catalog, graph.publicDictionaries, graph.builtInDictionaries) }
     private val management by lazy { DictionaryManagementRows(this, graph, ::command,
-        { work, complete -> runTask(work) { complete() } }, { changed(); showInstalled() }, ::confirmRedownload) }
+        { work, complete -> runTask(work) { complete() } }, { changed(); showInstalled() }, ::confirmRedownload,
+        ::restoreOriginal) }
     private lateinit var content: LinearLayout
     private lateinit var status: ManagementStatusView
     private lateinit var progress: ProgressBar
@@ -50,17 +53,22 @@ class DictionaryManagerActivity : AppCompatActivity() {
             content.visibility = if (value) View.GONE else View.VISIBLE
         }, {
             content.removeAllViews()
-            status.failure(taskFailure) { showInstalled() }
-            android.widget.Toast.makeText(this, taskFailure, android.widget.Toast.LENGTH_LONG).show()
+            val message = when (it) {
+                is DictionaryCommentEntryException -> R.string.dictionary_comment_entry
+                is IncompleteDictionaryRestore -> R.string.dictionary_restore_incomplete
+                is DictionaryRestoreConflict -> if (it.bundledRestored) R.string.dictionary_restore_bundled_conflict
+                    else R.string.dictionary_restore_conflict
+                else -> taskFailure
+            }
+            status.failure(message) { showInstalled() }
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
         }) }
     private var generation = 0L
     private var dirty = false
-    private var currentSource: DictionarySource? = null
-    private val history = java.util.ArrayDeque<CatalogPage>()
-    private var visibleCatalog: CatalogPage? = null
+    private val navigation = DictionaryCatalogNavigation()
     private var refreshAfterStop = false
     private var revocationObserver: AutoCloseable? = null
-    private var editEpoch = 0L
+    private lateinit var editChanges: DictionaryEditChanges
     private var focusHandwriting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,29 +117,29 @@ class DictionaryManagerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 cancel()
-                val page = visibleCatalog
-                if (page?.navigation == true && page.downloads.isNotEmpty()) {
-                    renderCatalog(page.copy(navigation = false, offset = 0))
-                } else if (history.isNotEmpty()) renderCatalog(history.removeLast())
-                else if (currentSource != null) showInstalled() else finish()
+                val page = navigation.back()
+                if (page != null) renderCatalog(page)
+                else if (navigation.source != null) showInstalled() else finish()
             }
         })
         showInstalled()
     }
 
     private fun showInstalled(feedback: Int? = null) {
-        history.clear()
-        visibleCatalog = null
-        currentSource = null
-        runTask({ InstalledView(graph.publicDictionaries.list(), graph.publicResources.list(),
-            graph.builtInDictionaries.list(), graph.dictionaryEdits.generation(), graph.dictionaryEdits.read().names) },
+        navigation.clear()
+        runTask({
+            val installed = graph.publicDictionaries.list()
+            val builtin = graph.builtInDictionaries.list()
+            val edits = graph.dictionaryEdits.displayed(installed.map { it.id } + builtin.map { it.id })
+            InstalledView(installed, graph.publicResources.list(), builtin, edits)
+        },
             failure = R.string.management_load_failed, loading = feedback ?: R.string.public_dictionary_working) { snapshot ->
             val installed = snapshot.downloaded
             val resources = snapshot.resources
             content.removeAllViews()
             label(getString(R.string.public_dictionary_builtin))
             label(getString(R.string.dictionary_management_notice))
-            snapshot.builtin.forEach { management.builtIn(it, snapshot.names[it.id], snapshot.editGeneration) }
+            snapshot.builtin.forEach { management.builtIn(it, snapshot.edits.getValue(it.id)) }
             val focusId = if (focusHandwriting) PublicResourceCatalog.HANDWRITING_ID else null
             val resourceRow = ResourceSettingsRows(this, graph.publicResources, transport, content, ::command,
                 { work, complete -> runTask({ work() }) { complete() } }, { changed(); showInstalled() },
@@ -157,11 +165,20 @@ class DictionaryManagerActivity : AppCompatActivity() {
             }
             label(getString(R.string.public_dictionary_installed))
             installed.filterNot { it.id.startsWith("builtin_") }.forEach {
-                management.downloaded(it, snapshot.names[it.id], snapshot.editGeneration)
+                management.downloaded(it, snapshot.edits.getValue(it.id))
             }
             val message = feedback ?: if (dirty) R.string.public_dictionary_pending else R.string.public_dictionary_offline
             status.show(getString(message))
         }
+    }
+
+    private fun restoreOriginal(id: String, table: String?, displayed: DictionaryEditRepository.Displayed) {
+        if (busy || refreshAfterStop) return
+        val target = editChanges.prepareReset(displayed)
+        runTask({ current ->
+            val restoreBundled = table?.let { name -> { graph.builtInDictionaries.restore(name) } }
+            restoreDictionaryOriginal(graph.dictionaryEdits, id, target, current, restoreBundled)
+        }) { changed(); showInstalled() }
     }
 
     private fun confirmRedownload(table: String?, item: InstalledPublicDictionary?) {
@@ -185,22 +202,15 @@ class DictionaryManagerActivity : AppCompatActivity() {
     }
 
     private fun browse(source: DictionarySource, page: String?) {
-        val previous = visibleCatalog?.takeIf { it.source == source }
-        if (previous != null && previous.address == page) return
-        currentSource = source
+        if (busy || !navigation.begin(source, page, scroll.scrollY)) return
         runTask({ catalog.list(source, page) }, failure = R.string.public_dictionary_failed) { rows ->
-            if (previous != null) {
-                if (history.size == MAX_CATALOG_HISTORY) history.removeFirst()
-                history.addLast(previous)
-            }
-            val (navigation, downloads) = rows.partition(CatalogItem::category)
-            renderCatalog(CatalogPage(source, page, downloads, navigation, navigation = downloads.isEmpty()))
+            val (links, downloads) = rows.partition(CatalogItem::category)
+            renderCatalog(CatalogPage(source, page, downloads, links, navigation = downloads.isEmpty()))
         }
     }
 
     private fun renderCatalog(page: CatalogPage) {
-        visibleCatalog = page
-        currentSource = page.source
+        navigation.display(page)
         val source = page.source
         val rows = if (page.navigation) page.links else page.downloads
         val offset = page.offset
@@ -216,19 +226,22 @@ class DictionaryManagerActivity : AppCompatActivity() {
         if (page.address != null) command(getString(R.string.public_dictionary_catalog_home)) { browse(source, null) }
         if (page.links.isNotEmpty() && page.downloads.isNotEmpty()) {
             val toggle = if (page.navigation) R.string.public_dictionary_show_downloads else R.string.public_dictionary_categories
-            command(getString(toggle)) { renderCatalog(page.copy(navigation = !page.navigation, offset = 0)) }
+            command(getString(toggle)) { renderCatalog(page.copy(navigation = !page.navigation, offset = 0, scrollY = 0)) }
         }
         if (offset > 0) command(getString(R.string.public_dictionary_previous_page)) {
-            renderCatalog(page.copy(offset = offset - CATALOG_PAGE_SIZE))
+            renderCatalog(page.copy(offset = offset - CATALOG_PAGE_SIZE, scrollY = 0))
         }
         rows.subList(offset, minOf(offset + CATALOG_PAGE_SIZE, rows.size)).forEach { item ->
             if (item.category) command(item.title) { browse(source, item.address) }
             else command(getString(R.string.public_dictionary_download_item, item.title)) { confirmInstall(source, item) }
         }
         if (offset + CATALOG_PAGE_SIZE < rows.size) command(getString(R.string.public_dictionary_next_page)) {
-            renderCatalog(page.copy(offset = offset + CATALOG_PAGE_SIZE))
+            renderCatalog(page.copy(offset = offset + CATALOG_PAGE_SIZE, scrollY = 0))
         }
         scroll.scrollTo(0, 0)
+        if (page.scrollY > 0) scroll.doOnNextLayout {
+            if (navigation.page === page) scroll.scrollTo(0, page.scrollY)
+        }
         status.show(getString(when {
             rows.isEmpty() -> R.string.public_dictionary_no_downloads
             page.navigation && page.downloads.isEmpty() -> R.string.public_dictionary_choose_category
@@ -251,6 +264,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
     }
 
     private fun install(source: DictionarySource, item: CatalogItem) {
+        if (busy || !navigation.beginInstall(source, item, scroll.scrollY)) return
         val progress = downloadProgress()
         runTask({ downloads.install(source, item, progress) }, failure = R.string.public_dictionary_failed,
             loading = R.string.public_dictionary_importing, complete = ::installed)
@@ -356,26 +370,18 @@ class DictionaryManagerActivity : AppCompatActivity() {
         val downloaded: List<InstalledPublicDictionary>,
         val resources: List<dev.zeroinput.languagepack.PublicResourceStatus>,
         val builtin: List<dev.zeroinput.languagepack.BuiltInDictionary>,
-        val editGeneration: Long,
-        val names: Map<String, String>,
-    )
-
-    private data class CatalogPage(
-        val source: DictionarySource,
-        val address: String?,
-        val downloads: List<CatalogItem>,
-        val links: List<CatalogItem>,
-        val navigation: Boolean,
-        val offset: Int = 0,
+        val edits: Map<String, DictionaryEditRepository.Displayed>,
     )
 
     override fun onStart() {
         super.onStart()
-        editEpoch = graph.dictionaryEdits.generation()
+        val changes = DictionaryEditChanges(graph.dictionaryEdits.generation())
+        editChanges = changes
         revocationObserver = graph.addPersonalizationListener {
+            // Read at publication. A later worker step may already be staging a reset at delivery.
+            val revision = graph.dictionaryEdits.revision()
             runOnUiThread {
-                if (revocationObserver != null && editEpoch != graph.dictionaryEdits.generation()) {
-                    editEpoch = graph.dictionaryEdits.generation()
+                if (revocationObserver != null && editChanges === changes && changes.shouldReload(revision)) {
                     cancel()
                     management.close(); content.removeAllViews(); showInstalled()
                 }
@@ -396,6 +402,5 @@ class DictionaryManagerActivity : AppCompatActivity() {
     internal companion object {
         const val EXTRA_HANDWRITING_RESOURCE = "dev.zeroinput.ime.HANDWRITING_RESOURCE"
         private const val CATALOG_PAGE_SIZE = 64
-        private const val MAX_CATALOG_HISTORY = 16
     }
 }

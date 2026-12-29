@@ -45,6 +45,9 @@ class AiConversationRevision
 
 enum class AiConversationSaveState { IDLE, SAVING, WAITING, UNSAVED }
 
+/** A failed selection still needs an explicit destination before the draft can be sent. */
+enum class AiConversationLoadState { IDLE, LOADING, FAILED }
+
 /** Metadata shown before a user explicitly opens a saved conversation. */
 data class AiConversationSummary(
     val id: String,
@@ -135,6 +138,7 @@ sealed class AiProviderError(message: String, cause: Throwable? = null) : Except
     class Storage : AiProviderError("AI conversation storage operation failed")
     class LowMemory : AiProviderError("Device memory is low for local inference")
     class LocalInputLimit : AiProviderError("Local model input is too long")
+    class LocalOutputLimit : AiProviderError("Local model output limit reached")
     class LocalTimeout : AiProviderError("Local inference timed out")
 }
 

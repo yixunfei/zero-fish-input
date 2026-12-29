@@ -17,7 +17,10 @@ import dev.zeroinput.ime.R
 
 internal class ChineseSettingsView(context: Context) : LinearLayout(context) {
     var onOptionsChanged: (ChineseInputOptions) -> Unit = {}
-    private var options = ChineseInputOptions()
+    private var renderedOptions = ChineseInputOptions()
+    // A keyboard in the practice field can change the script between rendering and a tap.
+    var currentOptions: () -> ChineseInputOptions = { renderedOptions }
+    private val options get() = currentOptions()
     private var rendering = false
     private val scriptButtons = mapOf(
         ChineseScript.SIMPLIFIED to modeButton(context.getString(R.string.script_simplified)),
@@ -84,7 +87,7 @@ internal class ChineseSettingsView(context: Context) : LinearLayout(context) {
     }
 
     fun render(value: ChineseInputOptions, capabilities: Set<EngineCapability>) {
-        options = value
+        renderedOptions = value
         rendering = true
         try {
             scripts.check(scriptButtons.getValue(value.script).id)
@@ -112,8 +115,8 @@ internal class ChineseSettingsView(context: Context) : LinearLayout(context) {
     }
 
     private fun update(value: ChineseInputOptions) {
-        if (rendering || value == options) return
-        options = value
+        if (rendering || value == renderedOptions) return
+        renderedOptions = value
         rendering = true
         try {
             fuzzyEnabled.isChecked = value.effectiveFuzzyPinyinMask != 0

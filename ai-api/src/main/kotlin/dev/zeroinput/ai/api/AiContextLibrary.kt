@@ -2,6 +2,8 @@ package dev.zeroinput.ai.api
 
 /** Explicitly authored preferences; never a permission or executable message role. */
 data class AiPersona(val id: String, val name: String, val description: String, val instructions: String) {
+    val characterCount: Int get() = name.length + description.length + instructions.length
+
     init {
         contextText(id, 128); contextText(name, 80)
         contextText(description, 512, empty = true); contextText(instructions, 4_096)
@@ -45,7 +47,7 @@ class AiContextLibrary(
 class AiWorkspaceContext(val persona: AiPersona? = null, memories: List<AiMemory> = emptyList(), skills: List<AiSkill> = emptyList()) {
     val memories: List<AiMemory> = java.util.Collections.unmodifiableList(memories.toList())
     val skills: List<AiSkill> = java.util.Collections.unmodifiableList(skills.toList())
-    val characterCount: Int get() = (persona?.let { it.name.length + it.description.length + it.instructions.length } ?: 0) +
+    val characterCount: Int get() = (persona?.characterCount ?: 0) +
         memories.sumOf { it.text.length } + skills.sumOf { it.characterCount }
     init {
         require(memories.size <= 128 && memories.map { it.id }.distinct().size == memories.size) { "Invalid memory selection" }

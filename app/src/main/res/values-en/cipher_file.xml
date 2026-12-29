@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_file_warning">Choosing a key file clears this draft, passphrase and result. Choose the file first, then reopen Encrypted input in the original field and enter your text again. Continue?</string>
+    <string name="cipher_file_intro">Choose one secret file on this device, from 32 bytes to 1 MiB. Decryption requires the exact same contents. Avoid public or predictable files.</string>
+    <string name="cipher_file_imported">Key file ready. Reopen Encrypted input in the original field within 30 seconds.</string>
+    <string name="cipher_file_failed">Could not read the key file. Return to the original field and choose a file again.</string>
+    <string name="cipher_file_expired">Key file selection timed out. Please choose the file again.</string>
+</resources>

@@ -20,16 +20,17 @@ class MatchingQualityTest {
         val typo = listOf("nihso" to "你好", "nihoa" to "你好", "nihaao" to "你好", "zhongguoo" to "中国",
             "shijiee" to "世界", "gongzuoo" to "工作", "mingtiam" to "明天", "penhyou" to "朋友")
         val all = clean + typo
+        check(clean.size == 16 && typo.size == 8 && all.map { it.first }.distinct().size == 24)
         val results = (0..1).map { enabled ->
-            graph.engineExecutor.submit<List<Pair<String, Int>>> {
+            graph.engineExecutor.submit<List<Int>> {
                 check(graph.rime.warmUp())
                 checkNotNull(graph.rime.createNativeOrNull(ChineseInputOptions(experimentalTypoCorrection = enabled == 1))).use { engine ->
                     engine.start(EditorContext(InputLanguage.CHINESE, false, false, null))
                     all.map { (input, expected) ->
                         engine.reset()
                         input.forEach { engine.handle(EngineKey.Character(it.toString())) }
-                        engine.snapshot.candidates.firstOrNull()?.text.orEmpty() to
-                            engine.snapshot.candidates.take(5).indexOfFirst { it.text == expected }
+                        check(engine.snapshot.candidates.isNotEmpty())
+                        engine.snapshot.candidates.take(5).indexOfFirst { it.text == expected }
                     }
                 }
             }.get(60, TimeUnit.SECONDS)
@@ -39,11 +40,38 @@ class MatchingQualityTest {
             putString("quality_typo_fixtures", typo.size.toString())
             for ((index, values) in results.withIndex()) {
                 for ((label, subset) in listOf("clean" to values.take(clean.size), "typo" to values.drop(clean.size))) {
-                    putString("quality_${index}_${label}_top1", subset.count { it.second == 0 }.toString())
-                    putString("quality_${index}_${label}_top5", subset.count { it.second >= 0 }.toString())
+                    putString("quality_${index}_${label}_top1", subset.count { it == 0 }.toString())
+                    putString("quality_${index}_${label}_top5", subset.count { it >= 0 }.toString())
                 }
             }
-            putString("quality_clean_first_changed", clean.indices.count { results[0][it].first != results[1][it].first }.toString())
+            for (limit in listOf(1, 5)) {
+                val before = results[0].map { it in 0 until limit }
+                val after = results[1].map { it in 0 until limit }
+                putInt("quality_typo_fixed_top$limit", (clean.size until all.size).count { !before[it] && after[it] })
+                putInt("quality_regressed_top$limit", all.indices.count { before[it] && !after[it] })
+            }
         })
+        verifyRanks(results)
+    }
+
+    private fun verifyRanks(runs: List<List<Int>>) {
+        check(runs.size == 2)
+        runs.forEachIndexed { mode, ranks ->
+            check(ranks.size == 24 && ranks.all { it in -1..4 })
+            // Every one of the 16 original clean fixtures must remain first in both configurations.
+            ranks.take(16).forEachIndexed { id, rank -> check(rank == 0) { "Clean fixture $id fell in mode $mode" } }
+            val typo = ranks.drop(16)
+            check(typo.count { it >= 0 } >= if (mode == 0) 4 else 8)
+            if (mode == 1) check(typo.count { it == 0 } >= 5)
+        }
+    }
+
+    @Test fun missingOrDegradedPublicRanksFailTheGate() {
+        val full = List(24) { 0 }
+        verifyRanks(listOf(full, full))
+        for (bad in listOf(emptyList(), full.dropLast(1), listOf(1) + full.drop(1), full.take(16) + List(8) { -1 })) {
+            check(runCatching { verifyRanks(listOf(full, bad)) }.exceptionOrNull() is IllegalStateException)
+        }
+        check(runCatching { verifyRanks(listOf(full)) }.isFailure)
     }
 }

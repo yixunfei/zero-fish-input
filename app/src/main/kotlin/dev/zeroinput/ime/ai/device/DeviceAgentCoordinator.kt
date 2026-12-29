@@ -24,7 +24,9 @@ internal class DeviceAgentCoordinator(
     private var closed = false
     private var timelineOwner: String? = null
     private var eventHistory = emptyList<DeviceAgentEvent>()
-    private val observers = CopyOnWriteArrayList<(DeviceAgentEvent) -> Unit>()
+    private class Observer(val registeredAfter: Long, val receive: (DeviceAgentEvent) -> Unit)
+    private var eventSequence = 0L
+    private val observers = CopyOnWriteArrayList<Observer>()
     private val invalidationObserver = broker.observeInvalidation { synchronized(lock) { active?.fail("Device task expired") } }
     private val retryablePolicyReasons = setOf(
         DevicePolicyReason.UNKNOWN_ACTION,
@@ -36,12 +38,27 @@ internal class DeviceAgentCoordinator(
     )
     val hasActiveTask: Boolean get() = synchronized(lock) { active != null }
 
-    fun observe(listener: (DeviceAgentEvent) -> Unit): AutoCloseable {
-        synchronized(lock) {
-            observers += listener
-            eventHistory.forEach { runCatching { listener(it) } }
+    /** The first retained or live event for each task replaces the previous rows, even for identical states. */
+    fun observeTimeline(listener: (event: DeviceAgentEvent, newTask: Boolean) -> Unit): AutoCloseable {
+        var displayedOwner: String? = null
+        return observe { event ->
+            // Replay and live delivery both hold the owner lock. Keep the task ID out of UI state.
+            val owner = timelineOwner ?: return@observe
+            val newTask = owner != displayedOwner
+            displayedOwner = owner
+            listener(event, newTask)
         }
-        return AutoCloseable { observers -= listener }
+    }
+
+    fun observe(listener: (DeviceAgentEvent) -> Unit): AutoCloseable {
+        val observer = synchronized(lock) {
+            // Earlier events are visible only through the bounded, redacted replay.
+            val subscription = Observer(eventSequence, listener)
+            observers += subscription
+            eventHistory.forEach { runCatching { listener(it) } }
+            subscription
+        }
+        return AutoCloseable { observers -= observer }
     }
 
     fun start(task: String, targetPackage: String, policy: DeviceAgentPolicy, listener: (DeviceAgentEvent) -> Unit): AiRequestHandle =
@@ -496,31 +513,36 @@ internal class DeviceAgentCoordinator(
             availableToolNames = emptySet()
             stage6Targets = emptyMap()
             stage6TargetLabels = emptyMap()
+            eventHistory = emptyList()
             active = null
             val owner = lease
             lease = null
             stage6Controller?.endTask(id)
             runCatching(releaseStage6Targets)
             if (owner != null) broker.revokeTask(owner)
-            // Keep only bounded outcome metadata after termination, never task text or approval parameters.
-            eventHistory = emptyList()
-            emit(event)
+            emit(event, terminal = true)
         }
 
-        private fun emit(event: DeviceAgentEvent) {
-            if (timelineOwner != id || closed) return
-            if (event !is DeviceAgentEvent.ApprovalRequired &&
-                event !is DeviceAgentEvent.TaskApprovalRequired &&
-                event !is DeviceAgentEvent.ActionFinished &&
-                event !is DeviceAgentEvent.Completed) {
-                eventHistory = (eventHistory + event).takeLast(DeviceAgentLimits.MAX_EVENT_HISTORY)
-            } else if (event is DeviceAgentEvent.Completed) {
-                eventHistory = listOf(DeviceAgentEvent.State(DeviceAgentState.COMPLETED, text.completed))
+        private fun emit(event: DeviceAgentEvent, terminal: Boolean = false) {
+            if (closed || (!terminal && timelineOwner != id)) return
+            val sequence = ++eventSequence
+            if (timelineOwner == id) {
+                eventHistory = when (event) {
+                    is DeviceAgentEvent.Completed -> listOf(DeviceAgentEvent.State(DeviceAgentState.COMPLETED, text.completed))
+                    is DeviceAgentEvent.State, is DeviceAgentEvent.Failed ->
+                        (eventHistory + event).takeLast(DeviceAgentLimits.MAX_EVENT_HISTORY)
+                    is DeviceAgentEvent.ApprovalRequired, is DeviceAgentEvent.TaskApprovalRequired,
+                    is DeviceAgentEvent.ActionFinished -> eventHistory
+                }
             }
             post { synchronized(lock) {
-                if (timelineOwner != id || closed) return@synchronized
-                runCatching { listener(event) }
-                observers.forEach { runCatching { it(event) } }
+                if (closed) return@synchronized
+                // finish() runs once. Its caller still owns the outcome after a new task takes the timeline.
+                if (terminal || timelineOwner == id) runCatching { listener(event) }
+                observers.forEach { observer ->
+                    if (timelineOwner != id || closed) return@synchronized
+                    if (sequence > observer.registeredAfter) runCatching { observer.receive(event) }
+                }
             } }
         }
 

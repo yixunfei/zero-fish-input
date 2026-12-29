@@ -7,7 +7,6 @@ import android.os.Build
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputLayout
@@ -83,10 +82,22 @@ internal class AiLocalWorkflowView(context: Context) : ScrollView(context) {
         write.setOnClickListener { onWrite() }
         stop.setOnClickListener { onStop() }
         listOf(columns, steps).forEach { field ->
-            field.doAfterTextChanged { onEdit() }
+            field.onContentChange {
+                if (hasValidationNotice()) {
+                    status = null
+                    if (field.isEnabled) {
+                        stage.text = null
+                        visible(stage, false)
+                    }
+                }
+                onEdit()
+            }
             field.onLimit = onLimit
         }
     }
+
+    private fun hasValidationNotice() =
+        status == R.string.ai_workflow_invalid_template || status == R.string.ai_workflow_invalid_csv
 
     fun draft() = columns.text.toString() to steps.text.toString()
     fun loadExample() {
@@ -101,15 +112,15 @@ internal class AiLocalWorkflowView(context: Context) : ScrollView(context) {
 
     fun notice(res: Int?) { status = res }
 
-    fun present(phase: Phase, allowed: Boolean, pickerAvailable: Boolean,
+    fun present(phase: Phase, allowed: Boolean,
         input: WorkflowDocument?, destination: WorkflowDocument?, json: String?) {
         columns.isEnabled = allowed
         steps.isEnabled = allowed
         visible(example, allowed && phase == Phase.EDIT)
-        visible(review, allowed && pickerAvailable && phase == Phase.EDIT)
-        visible(pickRead, allowed && pickerAvailable && phase in setOf(Phase.READY, Phase.APPROVE_READ))
+        visible(review, allowed && phase == Phase.EDIT)
+        visible(pickRead, allowed && phase in setOf(Phase.READY, Phase.APPROVE_READ))
         visible(read, allowed && phase == Phase.APPROVE_READ)
-        visible(pickWrite, allowed && pickerAvailable && phase in setOf(Phase.PREVIEW, Phase.APPROVE_WRITE))
+        visible(pickWrite, allowed && phase in setOf(Phase.PREVIEW, Phase.APPROVE_WRITE))
         visible(write, allowed && phase == Phase.APPROVE_WRITE)
         visible(stop, allowed && phase != Phase.EDIT)
         stage.text = when {

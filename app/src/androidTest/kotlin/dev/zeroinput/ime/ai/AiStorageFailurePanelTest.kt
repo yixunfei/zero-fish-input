@@ -20,6 +20,72 @@ import dev.zeroinput.ime.ui.R as UiR
 
 /** Fixed public content only; the provider and encrypted store never leave memory. */
 class AiStorageFailurePanelTest {
+    @Test fun waitForTheSaveAndTheChosenHistoryBeforeAcceptingAnEditedDraft() = onMain {
+        val f = Fixture()
+        val previous = AiConversation(title = "earlier", messages = listOf(AiMessage(AiRole.USER, "first")))
+        f.repository.upsert(previous)
+        f.panel.onSubmit = f.controller::submit
+        val send = f.button(UiR.string.ai_submit)
+        send.performClick()
+        f.provider.complete()
+        f.ui.drain()
+        assertTrue(f.controller.selectConversation(previous.id))
+        f.panel.renderDraft("next question")
+        assertFalse(send.isEnabled)
+        send.performClick()
+        f.worker.drain()
+        f.ui.drain()
+        assertFalse(send.isEnabled)
+        f.controller.stopForEdit()
+        f.panel.renderDraft("edited question")
+        send.performClick()
+        assertEquals(1, f.provider.requests.size)
+        f.flush()
+        assertTrue(send.isEnabled)
+        assertEquals(2, f.repository.list().size)
+        send.performClick()
+        assertEquals(2, f.provider.requests.size)
+        val followUp = f.provider.requests.last()
+        assertEquals(previous.id, followUp.conversationId)
+        assertEquals(previous.messages, followUp.history)
+        assertEquals("edited question", followUp.input)
+        f.controller.invalidate()
+    }
+
+    @Test fun historyRenameWaitsForAnIdlePanelAndKeepsTheSavedReplyInsertable() = onMain {
+        val f = Fixture()
+        f.controller.submit(AiAction.ASK, "first question", null)
+        f.provider.complete()
+        f.flush()
+        f.controller.submit(AiAction.ASK, "follow up", null)
+        f.button(UiR.string.ai_conversations_title).performClick()
+        f.flush()
+        assertFalse(f.button(UiR.string.ai_conversation_rename).isEnabled)
+        f.provider.complete()
+        f.ui.drain()
+        assertFalse(f.button(UiR.string.ai_conversation_rename).isEnabled)
+        f.flush()
+        var draft = "public question"
+        val editor = AiConversationNameEditor({ draft }, { draft = it; true },
+            f.controller::renameConversation, f.panel::renderRenaming, { fail() })
+        f.panel.onConversationRename = editor::start
+        f.button(UiR.string.ai_conversation_rename).performClick()
+        assertTrue(editor.active)
+        draft = "new title"
+        editor.save()
+        f.flush()
+        assertEquals("public question", draft)
+        val saved = f.repository.list().single()
+        assertEquals("new title", saved.title)
+        assertEquals(4, saved.messages.size)
+        f.button(UiR.string.ai_show_result).performClick()
+        val insert = f.panel.findViewById<TextView>(UiR.id.ai_insert_result)
+        assertTrue(insert.isEnabled)
+        insert.performClick()
+        assertEquals("public answer", f.inserted)
+        f.controller.invalidate()
+    }
+
     @Test fun saveFailureAndQueueRejectionLeaveTheAnswerVisibleAndInsertable() = onMain {
         for (reject in listOf(false, true)) {
             val f = Fixture()
@@ -74,8 +140,9 @@ class AiStorageFailurePanelTest {
         val panel = AiWorkbenchPanelView(ContextThemeWrapper(
             InstrumentationRegistry.getInstrumentation().targetContext, R.style.Theme_ZeroInput_InputMethod))
         val worker = Queue()
-        private val ui = Queue()
+        val ui = Queue()
         val store = MemoryStore()
+        val repository = AiConversationRepository(store)
         val provider = Provider()
         var storageFailures = 0
         var inserted: String? = null
@@ -84,13 +151,14 @@ class AiStorageFailurePanelTest {
             models = listOf("fixture-model"), selectedModel = "fixture-model")
         private val configuration = AiConfiguration(enabled = true, networkAllowed = true, saveConversations = true,
             providers = listOf(profile), selectedProviderId = profile.id)
-        val controller = AiWorkbenchController(AiCoordinator(provider), AiConversationRepository(store), worker,
+        val controller = AiWorkbenchController(AiCoordinator(provider), repository, worker,
             { configuration }, AiDataGeneration(), { ui.execute(it); true }, { true }, panel::render,
             panel::renderConversations, panel::renderConversation,
             generationPolicy = { config -> AiEditorPolicy.generationPolicy(config.enabled, config.networkAllowed,
                 dev.zeroinput.ime.core.privacy.SessionPrivacy(false, true, true,
                     dev.zeroinput.ime.core.privacy.PrivacyReason.NONE)) },
-            renderHistoryStatus = panel::renderHistoryStatus, storageFailed = { storageFailures++ })
+            renderHistoryStatus = panel::renderHistoryStatus, storageFailed = { storageFailures++ },
+            renderSaveState = panel::renderSaveState, renderLoadState = panel::renderLoadState)
 
         init {
             panel.renderDraft("public question")
@@ -107,8 +175,10 @@ class AiStorageFailurePanelTest {
     }
 
     private class Provider : AiProvider {
+        val requests = mutableListOf<AiRequest>()
         private var listener: ((AiStreamEvent) -> Unit)? = null
         override fun stream(request: AiRequest, listener: (AiStreamEvent) -> Unit): AiRequestHandle {
+            requests += request
             this.listener = listener
             return object : AiRequestHandle { override fun cancel() { this@Provider.listener = null } }
         }

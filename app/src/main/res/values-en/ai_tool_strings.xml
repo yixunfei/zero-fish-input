@@ -6,6 +6,7 @@
     <string name="ai_tool_prompt">Describe this task…</string>
     <string name="ai_tool_notice">Choose tools and describe the task. Each operation needs approval. Leaving stops it unless you enable bounded background mode. Files are limited to selected text, Markdown, JSON or CSV up to 64 KiB; document providers may use their own network. Locking always stops the task. Tasks are not saved automatically.</string>
     <string name="ai_tool_start">Start task</string>
+    <string name="ai_task_missing_tools">Select the required tools (%1$s) or remove the skills that need them.</string>
     <string name="ai_tool_pick">Choose file</string>
     <string name="ai_tool_clear_files">Remove selected files</string>
     <string name="ai_tool_selected_document">Selected document</string>

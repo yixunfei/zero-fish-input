@@ -21,8 +21,10 @@ internal class ManagementTaskRunner(
     fun <T> execute(work: (() -> Boolean) -> T, complete: (T) -> Unit) {
         if (closed || !isActive()) return
         cancel()
-        val token = generation.get()
-        val current = { generation.get() == token }
+        // A non-cooperative provider may outlast the page. Its check holds only the counter.
+        val counter = generation
+        val token = counter.get()
+        val current = { counter.get() == token }
         onBusy(true)
         try {
             pending = worker.submit task@{

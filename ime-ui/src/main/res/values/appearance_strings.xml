@@ -27,7 +27,7 @@
     <string name="appearance_delete_failed">图片删除失败，请重试。</string>
     <string name="appearance_reset">恢复默认外观</string>
     <string name="appearance_reset_title">恢复默认外观？</string>
-    <string name="appearance_reset_message">恢复默认配色和按键样式，并删除已导入的背景图片。</string>
+    <string name="appearance_reset_message">恢复所有键盘外观设置，包括工具栏的按钮和顺序，并删除已导入的背景图片。</string>
     <string name="appearance_color">背景颜色</string>
     <string name="appearance_color_auto">跟随配色</string>
     <string name="appearance_color_blue">雾蓝</string>

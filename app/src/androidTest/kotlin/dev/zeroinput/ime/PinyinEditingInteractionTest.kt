@@ -28,6 +28,41 @@ class PinyinEditingInteractionTest {
     private fun snapshot(input: String = "chaxun", range: CompositionSelection = CompositionSelection(input.length)) =
         EngineSnapshot(input, input, listOf(Candidate("public", "查询")), canSelectSyllable = true, selection = range)
 
+    @Test fun characterNavigationOnlyReportsMovesOrRangeCollapse() = withPanel { panel ->
+        onMain {
+            val next = AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+            val previous = AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
+            val selections = mutableListOf<CompositionSelection>()
+            panel.onCompositionSelection = { range, _ -> selections += range }
+            fun show(range: CompositionSelection): TextView {
+                val partial = snapshot(range = range).copy(composition = "查xun", canUndoSelection = true)
+                panel.renderSession(InputSessionState(snapshot = partial))
+                measure(panel)
+                return editor(panel)
+            }
+            for ((end, blocked, move) in listOf(Triple(6, next, previous), Triple(0, previous, next))) {
+                val editor = show(CompositionSelection(end))
+                val info = editor.createAccessibilityNodeInfo()
+                try {
+                    assertFalse(info.actionList.any { it.id == blocked })
+                    assertTrue(info.actionList.any { it.id == move })
+                } finally { info.recycle() }
+                assertFalse(editor.performAccessibilityAction(blocked, null))
+                assertTrue(selections.isEmpty())
+                assertTrue(editor.performAccessibilityAction(move, null))
+                assertEquals(CompositionSelection(if (end == 6) 5 else 1), selections.single())
+                selections.clear()
+                val range = show(CompositionSelection(2, end))
+                assertFalse(range.performAccessibilityAction(blocked, Bundle().apply {
+                    putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, true)
+                }))
+                assertTrue(range.performAccessibilityAction(blocked, null))
+                assertEquals(CompositionSelection(end), selections.single())
+                selections.clear()
+            }
+        }
+    }
+
     @Test fun shiftBecomesSegmentOnlyForEditablePinyinAndToolsHaveNoDuplicateEntry() = withPanel { panel ->
         onMain {
             val actions = mutableListOf<KeyboardAction>()

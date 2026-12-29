@@ -183,6 +183,34 @@ class PersonalExpressionRepositoryTest {
         assertEquals(PersonalExpressions(), repo.read())
     }
 
+    @Test fun clearWaitingForTheLockCannotLabelOldExpressionsWithTheNewRevision() {
+        val repo = PersonalExpressionRepository(MemoryStore(), TestExportCipher())
+        repo.save(null, "fixture", "sample", "", "custom")
+        val old = repo.generation()
+        val before = repo.snapshot()
+        val clear = java.util.concurrent.FutureTask { repo.clear() }
+        var pendingRevision = -1L
+        try {
+            failure(ExpressionFailure.CANCELLED) {
+                repo.snapshot(old) {
+                    thread { clear.run() }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (repo.generation() == old && System.nanoTime() < deadline) Thread.yield()
+                    assertNotEquals(old, repo.generation())
+                    pendingRevision = repo.revision()
+                    failure(ExpressionFailure.STORAGE) { repo.snapshot() }
+                    true
+                }
+            }
+        } finally {
+            clear.get(5, TimeUnit.SECONDS)
+        }
+        val after = repo.snapshot()
+        assertNotEquals(before.revision, after.revision)
+        assertNotEquals(pendingRevision, after.revision)
+        assertTrue(after.data.custom.isEmpty())
+    }
+
     @Test fun failedDeletionBlocksReadsAndUpdatesUntilClearSucceeds() {
         val store = MemoryStore()
         val repo = PersonalExpressionRepository(store, TestExportCipher())

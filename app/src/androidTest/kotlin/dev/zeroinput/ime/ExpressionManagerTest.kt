@@ -3,7 +3,6 @@ package dev.zeroinput.ime
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
-import android.net.Uri
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +15,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.ime.expressions.ExpressionManagerActivity
 import dev.zeroinput.ime.testing.ExpressionManagerFixtureActivity
+import dev.zeroinput.ime.testing.PickerDocumentFixture
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
@@ -73,13 +73,13 @@ class ExpressionManagerTest {
     }
 
     @Test fun confirmedPickerResultImportsAnEncryptedFixtureOnce() {
-        val source = java.io.File.createTempFile("public-expression-", ".zexp", instrumentation.targetContext.noBackupFilesDir)
+        val source = PickerDocumentFixture(instrumentation.targetContext.contentResolver, "zexp")
         val opens = AtomicInteger()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.action != Intent.ACTION_OPEN_DOCUMENT) return null
                 opens.incrementAndGet()
-                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(source.uri))
             }
         }
         var activity: ExpressionManagerActivity? = null
@@ -106,7 +106,7 @@ class ExpressionManagerTest {
         } finally {
             instrumentation.removeMonitor(monitor)
             activity?.let { onMain { it.finish() } }
-            source.delete()
+            source.close()
             repository.clear()
         }
     }

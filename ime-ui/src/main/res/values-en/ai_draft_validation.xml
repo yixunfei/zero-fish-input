@@ -1,0 +1,5 @@
+<resources>
+    <string name="ai_draft_too_long">Your draft is unchanged. Shorten the text to stay within %1$d characters.</string>
+    <string name="ai_local_draft_too_long">Shorten your message to %1$d characters or fewer for the local model.</string>
+    <string name="ai_local_draft_invalid">Remove the null character from your message before sending it to the local model.</string>
+</resources>

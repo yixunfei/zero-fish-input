@@ -5,6 +5,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DictionaryCandidatePagingTest {
+    @Test fun explicitNativeReadingOverridesCompactAliasesWhenPagingAndRecheckingRoutes() {
+        val joined = Candidate("entry", "西安", input = "xian", dictionaryReading = "xian")
+        val split = joined.copy(dictionaryReading = "xi an")
+        val first = EngineSnapshot("xi'an", "xi an", listOf(joined), hasNextPage = true)
+        val second = first.copy(candidates = listOf(split), hasNextPage = false, hasPreviousPage = true)
+        val store = Store(PersonalSuggestionPage(dictionaryEditsApplied = true,
+            suppressedDictionaryEntries = setOf("西安\txian", "西安\txi an"),
+            suppressedCanonicalEntries = setOf("西安\txi an")))
+        val paging = PersonalCandidatePaging()
+        assertEquals(1, paging.publish(first, store, InputLanguage.CHINESE, true) { it }.candidates.size)
+        assertTrue(paging.publish(second, store, InputLanguage.CHINESE, true) { it }.candidates.isEmpty())
+        val route = CandidateWindow.Route(0, 0, joined)
+        assertFalse(route.matches(split))
+        assertTrue(route.matches(joined.copy(comment = "new display note")))
+    }
+
     @Test fun queryFailureHidesChineseRowsUntilTheFiltersAreAvailableAgain() {
         val paging = PersonalCandidatePaging()
         val store = Store(PersonalSuggestionPage(suppressedDictionaryTexts = setOf("你好"), dictionaryEditsApplied = true))

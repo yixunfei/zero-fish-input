@@ -1,6 +1,9 @@
 package dev.zeroinput.ime.settings
 
 import android.content.Context
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -22,14 +25,22 @@ internal class AiConnectionTestDialog(
     fun show(configuration: () -> AiConfiguration) {
         cancel()
         dialog?.dismiss()
+        val notice = TextView(context).apply { isSaveEnabled = false }
         val label = TextView(context).apply {
+            isSaveEnabled = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             val padding = (24 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding / 2, padding, padding / 2)
-            isSaveEnabled = false
-            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            label.setPadding(0, padding / 2, 0, 0)
+            addView(notice)
+            addView(label)
         }
+        val viewport = ScrollView(context).apply { addView(content) }
         val window = MaterialAlertDialogBuilder(context).setTitle(R.string.ai_test_model)
-            .setView(label).setNegativeButton(R.string.cancel, null)
+            .setView(viewport).setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ai_test_retry, null).create()
         dialog = window
         status = label
@@ -45,8 +56,9 @@ internal class AiConnectionTestDialog(
             val destination = profile?.let { runCatching {
                 dev.zeroinput.ai.api.AiEndpoint.parse(it.endpoint, it.protocol).generation.toString()
             }.getOrNull() }.orEmpty()
-            window.setMessage(context.getString(R.string.ai_test_notice, profile?.name.orEmpty(), value.activeModel()) +
-                "\n" + destination)
+            val description = context.getString(R.string.ai_test_notice, profile?.name.orEmpty(), value.activeModel())
+            notice.text = listOf(description, destination).filter(String::isNotEmpty).joinToString("\n")
+            viewport.scrollTo(0, 0)
             if (!value.enabled || !value.networkAllowed) {
                 label.setText(R.string.ai_setup_network_required)
                 return

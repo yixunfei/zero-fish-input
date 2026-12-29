@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_setup_ai_title">AI 尚未开启</string>
+    <string name="feature_setup_ai_message">要前往 AI 设置开启吗？</string>
+    <string name="feature_setup_handwriting_title">手写暂不可用</string>
+    <string name="feature_setup_handwriting_message">要前往资源管理，查看或下载手写资源吗？</string>
+    <string name="feature_setup_dictation_title">听写暂不可用</string>
+    <string name="feature_setup_dictation_message">要前往本地模型设置，检查听写开关和语音模型吗？</string>
+    <string name="feature_setup_settings">前往设置</string>
+    <string name="feature_setup_resources">查看资源</string>
+</resources>

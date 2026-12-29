@@ -14,7 +14,6 @@ import dev.zeroinput.ime.concurrency.BoundedExecutors
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -132,7 +131,9 @@ internal class LocalModels(
     }
     private val installations = AtomicReference<Map<String, LocalModelStore.Status>>(emptyMap())
     // Storage can be busy hashing another model. Revoke inference before queuing deletion.
-    private val removing = ConcurrentHashMap.newKeySet<String>()
+    enum class Removal { REMOVING, FAILED }
+    private val removals = AtomicReference<Map<String, Removal>>(emptyMap())
+    val removalStates: Map<String, Removal> get() = removals.get()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val management = BoundedExecutors.singleThread("zeroinput-model-storage", 4, idleTimeoutMillis = 15_000)
     private val transfer = AtomicReference<LocalModelTransfer>()
@@ -146,7 +147,7 @@ internal class LocalModels(
     fun installedRelease(id: String): LocalModelRelease? = status(id)?.release
 
     fun isInstalled(id: String): Boolean =
-        id !in removing && status(id)?.let { it.release != null && !it.failedCheck } == true
+        removalStates[id] != Removal.REMOVING && status(id)?.let { it.release != null && !it.failedCheck } == true
 
     fun refresh() {
         try { management.execute(::reload) } catch (_: RejectedExecutionException) { /* Refresh on the next foreground request. */ }
@@ -175,27 +176,27 @@ internal class LocalModels(
 
     fun acquireForInference(id: String, task: LocalModelExecutor.Task): LocalModelStore.Lease? {
         // A request may have passed its initial eligibility check before remove() cancelled the worker.
-        if (id in removing) return null
-        val lease = store.acquire(id) { task.cancelled || id in removing }
+        if (removalStates[id] == Removal.REMOVING) return null
+        val lease = store.acquire(id) { task.cancelled || removalStates[id] == Removal.REMOVING }
         if (lease == null) refresh()
         return lease
     }
 
     fun remove(id: String, completed: (Boolean) -> Unit) {
         require(id in catalog)
-        if (!removing.add(id)) return completed(false)
+        val previous = removals.getAndUpdate { it + (id to Removal.REMOVING) }
+        if (previous[id] == Removal.REMOVING) return completed(false)
         worker.cancel(id)
         listeners.forEach { it() }
         fun finish(removed: Boolean) {
-            removing.remove(id)
-            if (!removed) listeners.forEach { it() }
+            removals.updateAndGet { if (removed) it - id else it + (id to Removal.FAILED) }
+            listeners.forEach { it() }
             completed(removed)
         }
         try {
             management.execute {
                 val removed = runCatching { store.remove(id) }.isSuccess
-                reload()
-                finish(removed)
+                try { reload() } finally { finish(removed) }
             }
         } catch (_: RejectedExecutionException) { finish(false) }
     }
@@ -220,7 +221,7 @@ internal class LocalModels(
 
     fun install(retry: LocalModelStore.Retry, progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
         val entry = catalog[retry.release.id]?.takeIf { it.openForDownloads && it.release == retry.release } ?: return null
-        if (retry.revoked) return null
+        if (retry.revoked || removalStates[entry.release.id] == Removal.REMOVING) return null
         val source = entry.source ?: return null
         val task = LocalModelTransfer()
         if (!transfer.compareAndSet(null, task)) return null
@@ -228,6 +229,9 @@ internal class LocalModels(
             management.execute {
                 val result = install(entry, source, task, retry, progress)
                 transfer.compareAndSet(task, null)
+                if (result == InstallResult.INSTALLED) removals.updateAndGet {
+                    if (it[entry.release.id] == Removal.FAILED) it - entry.release.id else it
+                }
                 reload()
                 completed(result)
             }
@@ -242,10 +246,14 @@ internal class LocalModels(
         retry: LocalModelStore.Retry, progress: (Long) -> Unit): InstallResult = try {
         store.download(retry, task, open = { file, offset -> download.open(source, file, task, offset) },
             validate = { files ->
+                fun checkActive() {
+                    task.checkActive()
+                    if (retry.revoked) throw CancellationException()
+                }
                 try {
                     when (entry.chat) {
-                        LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3")
-                        LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3")
+                        LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3", ::checkActive)
+                        LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3", ::checkActive)
                         null -> Unit // The supported ONNX graph and token table are fixed by both file hashes.
                     }
                 } catch (_: IllegalArgumentException) {

@@ -10,6 +10,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiSkillDocumentTest {
+    @Test fun aLeadingByteOrderMarkDoesNotCountAsInstructionsButCountsTowardsTheFileLimit() {
+        for (header in listOf("", "---\nname: Public\n---\n")) {
+            val prefix = "\uFEFF$header"
+            for (blank in listOf("", " \r\n\t", "\uFEFF ")) {
+                assertThrows(AiSkillDocument.FormatException::class.java) { AiSkillDocument.parse(prefix + blank) }
+            }
+            val content = "x".repeat(AiSkill.MAX_BYTES - prefix.toByteArray().size)
+            assertTrue(AiSkillDocument.parse(prefix + content).instructions == content)
+            assertThrows(AiSkillDocument.FormatException::class.java) { AiSkillDocument.parse(prefix + content + "x") }
+        }
+    }
+
     @Test fun plainTextRequiresUserNamingAndMetadataPreservesLiteralInstructions() {
         val plain = AiSkillDocument.parse("# Public recipe\nSummarize the supplied text.")
         assertEquals("", plain.name)

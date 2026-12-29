@@ -19,6 +19,7 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ZeroInputService
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
 import dev.zeroinput.ime.testing.InputFixtureActivity
+import dev.zeroinput.ime.ui.CipherAction
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.StegoAction
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -124,7 +125,7 @@ class SystemClipboardImportPrototypeTest {
                 awaitPanelText(keyboard, encoded, "Wording must remain in the private draft before a style is chosen")
 
                 touchStegoControl(keyboard, dev.zeroinput.ime.ui.R.string.stego_decrypt_start)
-                tapStegoMenu(dev.zeroinput.ime.R.string.stego_wording_category, activity)
+                // An unmarked received message opens the style picker directly.
                 tapStegoMenu(dev.zeroinput.ime.R.string.stego_wording_window, activity)
                 awaitPanelText(keyboard, context.getString(dev.zeroinput.ime.R.string.stego_wording_receive_key),
                     "Inspect the carrier before the first decryption attempt")
@@ -147,6 +148,89 @@ class SystemClipboardImportPrototypeTest {
                     graph.settings.stegoDefaults = defaults
                     graph.settings.incognitoMode = incognito
                 }
+                if (original.isNotBlank() && original != "null") {
+                    driver.shell("ime set $original")
+                    if (!wasEnabled && original != own) driver.shell("ime disable $own")
+                }
+            }
+        }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun explicitCipherPasteReplacesOnlyTheMessageAndOpensCiphertextWithoutAnEditorSelection() =
+        withCleanDevice(ordinaryEditor = true) { activity, manager, ownership ->
+            val graph = (context.applicationContext as ZeroInputApplication).graph
+            val settings = graph.settings
+            val defaults = settings.stegoDefaults
+            val incognito = settings.incognitoMode
+            val driver = ClipboardDeviceTestSupport
+            val original = driver.shell("settings get secure default_input_method").trim()
+            val own = ComponentName(context, ZeroInputService::class.java).flattenToString()
+            val wasEnabled = driver.shell("ime list -s").lineSequence().any { it.trim() == own }
+            try {
+                driver.onMain {
+                    settings.incognitoMode = false
+                    settings.stegoDefaults = defaults.copy(systemPaste = true, vaultPaste = false)
+                }
+                driver.shell("ime enable $own")
+                driver.shell("ime set $own")
+                driver.showFixtureKeyboard(activity as InputFixtureActivity)
+                instrumentation.uiAutomation.waitForIdle(300, 3000)
+                lateinit var keyboard: ZeroInputView
+                driver.onMain {
+                    keyboard = android.view.inspector.WindowInspector.getGlobalWindowViews().asSequence()
+                        .flatMap { fixtureViews(it).asSequence() }.filterIsInstance<ZeroInputView>().first { it.isShown }
+                    keyboard.onCipherRequested(false)
+                    assertTrue(keyboard.isCipherOpen)
+                }
+                val panel = keyboard.cipherPanel
+                fun has(value: String?) = fixtureViews(panel).any {
+                    it is android.widget.TextView && it.isShown && it.text.toString() == value
+                }
+                fun awaitPanel(message: String, match: () -> Boolean) {
+                    driver.await(message) {
+                        var matched = false
+                        driver.onMain { matched = match() }
+                        matched
+                    }
+                }
+                fun paste(sample: Sample) {
+                    assertTrue(ownership.mayReplace(manager.primaryClipDescription?.timestamp))
+                    manager.setPrimaryClip(publicFixture(sample))
+                    ownership.record(manager.primaryClipDescription?.timestamp)
+                    driver.onMain { panel.onAction(CipherAction.PASTE) }
+                    assertTrue(ownership.mayReplace(manager.primaryClipDescription?.timestamp))
+                    tapStegoMenu(dev.zeroinput.ime.R.string.stego_paste_system, activity)
+                }
+                driver.onMain { keyboard.dispatchKeyboardAction(KeyboardAction.LiteralText("previous")) }
+                paste(Sample.UNICODE)
+                awaitPanel("The new text must remain masked") { has("•".repeat(32)) && !has(Sample.UNICODE.expected) }
+                driver.onMain {
+                    panel.onAction(CipherAction.REVEAL)
+                    assertTrue(has(Sample.UNICODE.expected))
+                    assertTrue(activity.editor.text.isEmpty())
+                    panel.onAction(CipherAction.DECRYPT)
+                    panel.onAction(CipherAction.JWE)
+                }
+                paste(Sample.COMPACT_JWE)
+                awaitPanel("The entire compact message must be imported") { has(publicJwe) }
+                driver.onMain {
+                    keyboard.dispatchKeyboardAction(KeyboardAction.LiteralText(PUBLIC_PASSWORD))
+                    panel.onAction(CipherAction.RUN)
+                }
+                awaitPanel("The decrypted result is available only in the keyboard") {
+                    has(context.getString(dev.zeroinput.ime.ui.R.string.cipher_save))
+                }
+                driver.onMain {
+                    assertFalse(has(Sample.UNICODE.expected))
+                    panel.onAction(CipherAction.REVEAL)
+                    assertTrue(has(Sample.UNICODE.expected))
+                    assertTrue(activity.editor.text.isEmpty())
+                    panel.onAction(CipherAction.CLOSE)
+                }
+                assertTrue(ownership.mayClear(manager.primaryClipDescription?.timestamp))
+            } finally {
+                driver.onMain { settings.stegoDefaults = defaults; settings.incognitoMode = incognito }
                 if (original.isNotBlank() && original != "null") {
                     driver.shell("ime set $original")
                     if (!wasEnabled && original != own) driver.shell("ime disable $own")
@@ -231,7 +315,7 @@ class SystemClipboardImportPrototypeTest {
             assumeTrue(ownership.mayReplace(manager.primaryClipDescription?.timestamp))
             manager.setPrimaryClip(publicFixture(sample))
             ownership.record(manager.primaryClipDescription?.timestamp)
-            val allowed = sample in listOf(Sample.UNICODE, Sample.GUARD, Sample.HTML, Sample.BLANK)
+            val allowed = sample in listOf(Sample.UNICODE, Sample.GUARD, Sample.HTML_AND_PLAIN, Sample.BLANK)
             val carrier = adapter.read(dev.zeroinput.ime.ui.StegoField.CARRIER) { true }
             assertTrue("Public fixture classification differs: ${sample.name}", allowed == (carrier != null))
             if (carrier != null && sample.expected != null) assertTrue(carrier == sample.expected)
@@ -529,11 +613,18 @@ class SystemClipboardImportPrototypeTest {
     private enum class Sample(val expected: String? = null) {
         UNICODE("  00123\t中文 English\nCRLF\r\n\u00a0！ https://example.invalid e\u0301 👨‍👩‍👧‍👦 👍🏽 🇨🇳  "),
         LIMIT("字".repeat(8192)), GUARD("public guard fixture"), HTML("public plain fallback"),
-        EMPTY, BLANK, NUL, HIGH_SURROGATE, LOW_SURROGATE, OVER_LIMIT, URI, INTENT, MULTIPLE, WORDING_WINDOW,
+        HTML_AND_PLAIN("public plain fallback"),
+        EMPTY, BLANK, NUL, HIGH_SURROGATE, LOW_SURROGATE, OVER_LIMIT, URI, INTENT, MULTIPLE, WORDING_WINDOW, COMPACT_JWE,
     }
 
     companion object {
-        private val prototypeSamples = Sample.entries - Sample.WORDING_WINDOW
+        private val prototypeSamples = Sample.entries - Sample.WORDING_WINDOW - Sample.COMPACT_JWE
+        private const val PUBLIC_PASSWORD = "public clipboard fixture"
+        private val publicJwe by lazy {
+            dev.zeroinput.security.message.MessageCredential(
+                dev.zeroinput.security.message.MessageCredentialMode.PASSPHRASE, PUBLIC_PASSWORD.toCharArray()
+            ).use { dev.zeroinput.security.message.JweText.seal(requireNotNull(Sample.UNICODE.expected).toCharArray(), it) }
+        }
 
         private fun matchesFixture(actual: ClipData?, sample: Sample): Boolean {
             val expected = publicFixture(sample)
@@ -572,7 +663,10 @@ class SystemClipboardImportPrototypeTest {
 
         private fun publicFixture(sample: Sample): ClipData = when (sample) {
             Sample.UNICODE, Sample.LIMIT, Sample.GUARD -> ClipData.newPlainText("", checkNotNull(sample.expected))
-            Sample.HTML -> ClipData.newHtmlText("", checkNotNull(sample.expected), "<b>public plain fallback</b>")
+            Sample.HTML, Sample.HTML_AND_PLAIN -> {
+                val types = if (sample == Sample.HTML) arrayOf("text/html") else arrayOf("text/html", "text/plain")
+                ClipData("", types, ClipData.Item(checkNotNull(sample.expected), "<b>public plain fallback</b>"))
+            }
             Sample.EMPTY -> ClipData.newPlainText("", "")
             Sample.BLANK -> ClipData.newPlainText("", " \t\r\n")
             Sample.NUL -> ClipData.newPlainText("", "public\u0000fixture")
@@ -585,6 +679,7 @@ class SystemClipboardImportPrototypeTest {
             Sample.MULTIPLE -> ClipData.newPlainText("", "public first").apply { addItem(ClipData.Item("public second")) }
             Sample.WORDING_WINDOW -> ClipData.newPlainText("", InstrumentationRegistry.getInstrumentation().context.assets
                 .open("stego-wording-window-public.txt").bufferedReader().use { it.readText() })
+            Sample.COMPACT_JWE -> ClipData.newPlainText("", publicJwe)
         }
     }
 }

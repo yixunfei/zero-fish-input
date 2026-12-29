@@ -115,7 +115,7 @@ internal class DeviceStage6Controller(
     private var generation = 1L
     private var closed = false
     private var activeTaskId: String? = null
-    private val consumedApprovals = mutableMapOf<String, MutableSet<String>>()
+    private val consumedApprovals = mutableSetOf<String>()
     private val running = mutableSetOf<String>()
     private val cancellations = mutableMapOf<String, DeviceStage6Cancellation>()
 
@@ -169,17 +169,21 @@ internal class DeviceStage6Controller(
             if (maxAttachmentBytes !in 0..AiLimits.MAX_ATTACHMENT_BYTES) {
                 return@synchronized reject(DeviceStage6ResultStatus.REJECTED, "Attachment budget is invalid")
             }
-            if (!consumedApprovals.getOrPut(request.taskId) { mutableSetOf() }.add(approvalId)) {
+            if (activeTaskId != null && activeTaskId != request.taskId) {
+                return@synchronized reject(DeviceStage6ResultStatus.REJECTED, "Another task owns stage 6 access")
+            }
+            // The task owns spent approvals until endTask, even if policy or queue admission fails.
+            activeTaskId = request.taskId
+            if (consumedApprovals.size >= DeviceAgentLimits.MAX_ACTIONS) {
+                return@synchronized reject(DeviceStage6ResultStatus.REJECTED, "Task action limit reached")
+            }
+            if (!consumedApprovals.add(approvalId)) {
                 return@synchronized reject(DeviceStage6ResultStatus.REJECTED, "Approval already used")
             }
             val decision = policy.check(policySnapshot, grant, request, unlocked(), foregroundPackage(), approved)
             if (!decision.allowed) {
                 return@synchronized reject(status(decision.reason), decision.reason.name)
             }
-            if (activeTaskId != null && activeTaskId != request.taskId) {
-                return@synchronized reject(DeviceStage6ResultStatus.REJECTED, "Another task owns stage 6 access")
-            }
-            activeTaskId = request.taskId
             if (!running.add(request.taskId)) {
                 return@synchronized reject(DeviceStage6ResultStatus.REJECTED, "Another data operation is running")
             }
@@ -225,7 +229,6 @@ internal class DeviceStage6Controller(
                 if (cancellations[request.taskId] !== cancellation) return@synchronized false
                 running.remove(request.taskId)
                 cancellations.remove(request.taskId)
-                if (activeTaskId == request.taskId) activeTaskId = null
                 true
             }
             if (current) deliver(DeviceStage6Result(DeviceStage6ResultStatus.UNAVAILABLE, "Data operation queue unavailable"))

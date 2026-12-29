@@ -424,6 +424,7 @@ class AiWorkbenchFlowTest {
             ))
             f.panel.renderAiHistoryStatus(saving = true, loading = false, failed = false)
             f.panel.renderAiConversations(listOf(AiConversationSummary(conversation.id, conversation.title, 0)))
+            f.panel.onAiConversationSelected = { it == conversation.id }
             f.button(UiR.string.ai_conversations_title).performClick()
             visible(f.panel).filterIsInstance<TextView>().single { it.text == "Public fixture" }.performClick()
             f.panel.renderAiConversation(conversation)

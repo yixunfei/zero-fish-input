@@ -8,6 +8,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.provider.Telephony
 import dev.zeroinput.ai.api.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,6 +16,48 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28])
 class DeviceRecordReadTest {
+    @Test fun smsUsesOnlyTheApprovedSendersLatestInboxRowWithStableTies() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        var incoming = true
+        var other: String? = "outgoing"
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
+                selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+                assertEquals("address=?", selection)
+                assertEquals(listOf("123"), selectionArgs?.toList())
+                return MatrixCursor(checkNotNull(projection)).apply {
+                    if (uri != Telephony.Sms.Inbox.CONTENT_URI && other != null) addRow(arrayOf<Any?>(4L, "123", other))
+                    if (incoming) {
+                        if (sortOrder == "date DESC, _id DESC") addRow(arrayOf<Any>(3L, "123", "latest"))
+                        addRow(arrayOf<Any>(2L, "123", "earlier"))
+                    }
+                }
+            }
+            override fun getType(uri: Uri) = "text/plain"
+            override fun insert(uri: Uri, values: ContentValues?): Uri = error("Unexpected write")
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) =
+                error("Unexpected write")
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = error("Unexpected write")
+        }
+        provider.attachInfo(app, android.content.pm.ProviderInfo().apply { authority = "sms" })
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("sms", provider)
+        val sms = DeviceStage6Capability.SMS
+        val platform = AndroidDeviceStage6Platform(object : ContextWrapper(app) {
+            override fun checkPermission(permission: String, pid: Int, uid: Int) = PackageManager.PERMISSION_GRANTED
+        })
+        val request = DeviceStage6OperationRequest("fixture", 1, "dev.zeroinput.fixture", sms, DeviceStage6Operation.READ,
+            DeviceStage6Target(sms, "123"), emptyMap())
+        fun readSms() = platform.execute(request, 0, { true }, DeviceStage6Cancellation { it.run() })
+        val result = readSms()
+        assertTrue(result.status == DeviceStage6ResultStatus.SUCCESS && result.summary.endsWith("latest"))
+        incoming = false
+        for (row in listOf("outgoing", "draft", null)) {
+            other = row
+            assertEquals(DeviceStage6ResultStatus.FAILED, readSms().status)
+        }
+    }
+
     private fun read(calendar: Boolean = false, missing: Boolean = false, end: Long? = null,
         email: String? = "a".repeat(127) + "😀"): DeviceStage6Result {
         val target = org.robolectric.RuntimeEnvironment.getApplication()

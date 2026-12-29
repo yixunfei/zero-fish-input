@@ -13,9 +13,19 @@ import androidx.core.content.ContextCompat
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.settings.MainActivity
+import dev.zeroinput.userdata.AiConfiguration
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+internal fun nativeAssistantReadiness(config: AiConfiguration?, readFailed: Boolean = false) = when {
+    readFailed || config == null -> NativeAssistantReadiness.FAILED
+    !config.enabled -> NativeAssistantReadiness.DISABLED
+    !config.networkAllowed -> NativeAssistantReadiness.OFFLINE
+    !config.hasActiveKey() || config.activeModel().isBlank() -> NativeAssistantReadiness.UNCONFIGURED
+    else -> NativeAssistantReadiness.READY
+}
 
 /** A fresh, user-authored text request only. No assist data is read, retained or forwarded. */
 internal class AiNativeSession(private val appContext: Context) : VoiceInteractionSession(appContext) {
@@ -29,9 +39,10 @@ internal class AiNativeSession(private val appContext: Context) : VoiceInteracti
     private var settingsObserver: AutoCloseable? = null
     private var registered = false
     private var pending = false
+    private var availability = NativeAssistantReadiness.LOADING
     private val coordinator by lazy {
         val composition = graph
-        AiCoordinator(OpenAiCompatibleProvider({ composition.aiConfigurationSnapshot() ?: dev.zeroinput.userdata.AiConfiguration() },
+        AiCoordinator(OpenAiCompatibleProvider({ composition.aiConfigurationSnapshot() ?: AiConfiguration() },
             composition.aiExecutor, composition.aiCancellationExecutor, credentialReader = composition::resolveAiCredentials))
     }
     private val lockReceiver = object : BroadcastReceiver() {
@@ -46,15 +57,22 @@ internal class AiNativeSession(private val appContext: Context) : VoiceInteracti
     }
     override fun onCreateContentView(): View = AiNativePromptView(context).also { view ->
         panel = view; view.onSend = ::send
+        view.readiness(availability)
+        view.running(pending)
         view.onStop = { generation.incrementAndGet(); coordinator.invalidate(); pending = false; view.running(false); view.status(R.string.ai_run_stopped); ready() }
-        view.onFull = ::openNewChat
+        view.onFull = { open(Intent(appContext, AiAssistantActivity::class.java), R.string.ai_native_chat_unavailable) }
+        view.onSettings = {
+            val extra = if (availability == NativeAssistantReadiness.DISABLED) MainActivity.EXTRA_AI_SWITCH
+                else MainActivity.EXTRA_AI_SETTINGS
+            open(Intent(appContext, MainActivity::class.java).putExtra(extra, true), R.string.ai_native_settings_unavailable)
+        }
     }
-    private fun openNewChat() {
+    private fun open(destination: Intent, failure: Int) {
         if (!allowed()) return
         try {
-            startAssistantActivity(Intent(appContext, AiAssistantActivity::class.java))
+            startAssistantActivity(destination)
         } catch (_: RuntimeException) {
-            if (allowed()) panel?.status(R.string.ai_native_chat_unavailable)
+            if (allowed()) panel?.status(failure)
             return
         }
         clear()
@@ -67,20 +85,31 @@ internal class AiNativeSession(private val appContext: Context) : VoiceInteracti
         if (!allowed()) { clear(); finish(); return }
         configObserver = graph.observeAiConfiguration { main.post { clear(); finish() } }
         settingsObserver = graph.settings.addChangeListener { main.post { clear(); finish() } }
-        ready()
+        val token = generation.get()
         val weak = WeakReference(this); val handler = main
-        graph.readAiConfiguration { handler.post { weak.get()?.let { if (it.allowed()) it.ready() } } }
+        graph.readAiConfiguration { result ->
+            val failed = result.isFailure
+            handler.post {
+                weak.get()?.let { if (it.generation.get() == token && it.allowed()) it.ready(failed) }
+            }
+        }
     }
     private fun allowed() = visible.get() && graph.aiDataGeneration.isCurrent(dataToken) &&
         AiStandalonePolicy.allows(graph.settings.learningEnabled, graph.settings.incognitoMode,
             !appContext.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
-    private fun ready() {
-        val config = graph.aiConfigurationSnapshot()
-        panel?.ready(!pending && allowed() && config?.enabled == true && config.networkAllowed && config.hasActiveKey())
+    private fun ready(readFailed: Boolean = false) {
+        val next = nativeAssistantReadiness(graph.aiConfigurationSnapshot(), readFailed)
+        if (availability == next) return
+        availability = next
+        panel?.readiness(next)
     }
     private fun send(text: String) {
-        val config = graph.aiConfigurationSnapshot() ?: return
-        if (!allowed() || pending || text.isBlank()) return
+        if (!allowed() || pending || availability != NativeAssistantReadiness.READY || text.isBlank()) return
+        val config = graph.aiConfigurationSnapshot()
+        if (config == null || nativeAssistantReadiness(config) != NativeAssistantReadiness.READY) {
+            ready()
+            return
+        }
         val token = generation.incrementAndGet(); val weak = WeakReference(this); val handler = main
         pending = true; panel?.result(""); panel?.running(true); panel?.status(R.string.ai_run_running)
         try {
@@ -108,6 +137,7 @@ internal class AiNativeSession(private val appContext: Context) : VoiceInteracti
     }
     private fun clear() {
         visible.set(false); generation.incrementAndGet(); dataToken = -1; coordinator.invalidate(); pending = false
+        availability = NativeAssistantReadiness.LOADING
         configObserver?.close(); configObserver = null; settingsObserver?.close(); settingsObserver = null; panel?.clear()
     }
     override fun onHide() { clear(); super.onHide() }

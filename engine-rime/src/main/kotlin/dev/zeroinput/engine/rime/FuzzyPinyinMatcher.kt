@@ -48,11 +48,8 @@ internal object FuzzyPinyinMatcher {
                     rule.right + value.drop(rule.left.length)
                 else -> null
             }
-            FuzzyPinyinRules.Scope.FINAL -> when {
-                value.endsWith(rule.left) -> value.dropLast(rule.left.length) + rule.right
-                value.endsWith(rule.right) -> value.dropLast(rule.right.length) + rule.left
-                else -> null
-            }
+            FuzzyPinyinRules.Scope.FINAL -> FuzzyPinyinRules.replaceFinal(value, rule.left, rule.right)
+                ?: FuzzyPinyinRules.replaceFinal(value, rule.right, rule.left)
             FuzzyPinyinRules.Scope.EXACT -> null
         }
     }
@@ -61,7 +58,7 @@ internal object FuzzyPinyinMatcher {
         rule.sharedInitialSuffix != null && value.startsWith(rule.left + rule.sharedInitialSuffix)
 
     private fun segmentations(reading: String, syllables: Set<String>): List<List<String>> {
-        if (syllables.isEmpty()) return listOf(listOf(reading))
+        if (syllables.isEmpty() || reading in syllables) return listOf(listOf(reading))
         val result = ArrayList<List<String>>()
         segment(reading, 0, syllables, ArrayList(), result, intArrayOf(MAX_SEGMENT_WORK))
         return result.ifEmpty { listOf(listOf(reading)) }.take(MAX_SEGMENTATIONS)

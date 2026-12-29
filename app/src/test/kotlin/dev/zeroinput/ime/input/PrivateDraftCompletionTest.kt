@@ -3,12 +3,17 @@ package dev.zeroinput.ime.input
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
+import android.view.inputmethod.BaseInputConnection
+import android.widget.TextView
+import androidx.core.view.descendants
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.PrivateDraftAction
+import dev.zeroinput.ime.ui.R as UiR
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,6 +25,55 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class PrivateDraftCompletionTest {
+    @Test fun blankDraftCannotFinishMaskedOrRevealedAndSurroundingSpacesArePreserved() = withDraft {
+        startFresh()
+        val commands = listOf(UiR.string.private_draft_save_close, UiR.string.private_draft_save_submit,
+            UiR.string.private_draft_submit_only).map(::label)
+        assertTrue(commands.none { it.isEnabled })
+        input.type(KeyboardAction.LiteralText(" \n"))
+        repeat(2) {
+            assertTrue(commands.none { it.isEnabled })
+            assertTrue(label(UiR.string.private_draft_blank).isShown)
+            PrivateDraftAction.entries.forEach(input::finish)
+            assertTrue(commits.isEmpty())
+            assertTrue(panel.isPrivateDraftOpen)
+            input.toggleVisibility()
+        }
+        input.type(KeyboardAction.LiteralText("a "))
+        assertFalse(label(UiR.string.private_draft_blank).isShown)
+        assertTrue(commands.all { it.isShown && it.isEnabled })
+        label(UiR.string.private_draft_submit_only).performClick()
+        assertTrue(commits == listOf(" \na "))
+    }
+
+    @Test fun activeSpellingCanFinishEvenWhenTheCommittedPrefixIsBlank() = withDraft {
+        startFresh()
+        input.type(KeyboardAction.Space)
+        input.type(KeyboardAction.Text("a"))
+        assertTrue(label(UiR.string.private_draft_submit_only).isEnabled)
+        submit()
+        assertTrue(commits == listOf(" a"))
+    }
+
+    @Test fun disablingCopyRemovesTheDuplicateActionAndKeepsDirectSubmit() = withDraft {
+        val previous = settings.savePrivateDraftOnSubmit
+        try {
+            settings.savePrivateDraftOnSubmit = false
+            reopen()
+            val combined = label(UiR.string.private_draft_save_submit)
+            assertFalse(combined.isShown)
+            assertFalse(combined.isEnabled)
+            combined.performClick()
+            assertTrue(commits.isEmpty())
+            assertTrue(label(UiR.string.private_draft_save_close).isShown)
+            label(UiR.string.private_draft_submit_only).performClick()
+            assertTrue(commits == listOf("second"))
+            settings.savePrivateDraftOnSubmit = true
+            reopen()
+            assertTrue(combined.isShown && combined.isEnabled)
+        } finally { settings.savePrivateDraftOnSubmit = previous }
+    }
+
     @Test fun nestedSubmitOnlyCannotWriteTheSameDraftTwice() = withDraft {
         duringCommit = { submit() }
         submit()
@@ -73,6 +127,28 @@ class PrivateDraftCompletionTest {
         assertFalse(panel.isPrivateDraftOpen)
     }
 
+    @Test fun lostEditorReceiptAsksForVerificationAndNeverReplaysTheDraft() = withDraft {
+        var applied = 0
+        val platform = object : BaseInputConnection(panel, false) {
+            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+                applied++
+                error("Missing editor reply")
+            }
+        }
+        val editor = AndroidEditorConnection { platform }
+        commit = editor::commitPanelTextResult
+        submit()
+        assertEquals(1, applied)
+        assertTrue(panel.isPrivateDraftOpen)
+        assertEquals(listOf(R.string.private_draft_commit_uncertain), messages)
+    }
+
+    @Test fun savedDraftFeedbackDistinguishesAnExplicitRefusalFromAnUnknownEditorResult() {
+        assertNull(privateDraftCommitMessage(CommitTextResult.ACCEPTED, saved = true))
+        assertEquals(R.string.private_draft_saved_only, privateDraftCommitMessage(CommitTextResult.REJECTED, saved = true))
+        assertEquals(R.string.private_draft_saved_uncertain, privateDraftCommitMessage(CommitTextResult.UNKNOWN, saved = true))
+    }
+
     private fun withDraft(test: Fixture.() -> Unit) {
         val owner = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -83,24 +159,29 @@ class PrivateDraftCompletionTest {
 
     private class Fixture(activity: Activity) : AutoCloseable {
         val panel = ZeroInputView(activity)
+        val settings = (activity.application as ZeroInputApplication).graph.settings
         val messages = mutableListOf<Int>()
         val commits = mutableListOf<String>()
         var duringCommit: (() -> Unit)? = null
         var duringReset: (() -> Unit)? = null
         var accepted = true
-        private val input = PrivateDraftInput(
+        var commit: (String) -> CommitTextResult = {
+            if (accepted) CommitTextResult.ACCEPTED else CommitTextResult.REJECTED
+        }
+        val input = PrivateDraftInput(
             { (activity.application as ZeroInputApplication).graph }, Handler(Looper.getMainLooper()),
             { it.isPrivateDraftOpen }, { { value ->
                 commits.add(value)
                 val callback = duringCommit
                 duringCommit = null
                 callback?.invoke()
-                accepted
+                commit(value)
             } }, { fail("Submit only must not save") }, { messages.add(it) },
         )
 
         init {
             activity.setContentView(panel)
+            panel.onPrivateDraftFinished = input::finish
             panel.onPrivateDraftVisibilityChanged = { open ->
                 if (!open) input.hide() else input.open(panel, InputLanguage.ENGLISH, ChineseInputOptions()) {
                     val callback = duringReset
@@ -112,9 +193,16 @@ class PrivateDraftCompletionTest {
             input.type(KeyboardAction.LiteralText("first"))
         }
 
-        fun reopen() {
+        fun label(id: Int) = panel.descendants.filterIsInstance<TextView>()
+            .single { it.text.toString() == panel.context.getString(id) }
+
+        fun startFresh() {
             panel.returnToKeyboard()
             panel.openPrivateDraft()
+        }
+
+        fun reopen() {
+            startFresh()
             append()
         }
 

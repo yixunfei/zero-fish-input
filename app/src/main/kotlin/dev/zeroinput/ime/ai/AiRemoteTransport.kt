@@ -40,10 +40,19 @@ internal object AiRemoteWire {
                     body.setLength(0)
                     if (acceptEvent(event)) return event
                 }
-            } else if (text.startsWith("data:")) {
-                val payload = text.substring(5).removePrefix(" ")
-                if (body.isNotEmpty() || payload.isNotBlank()) body.append(payload).append('\n')
-            } else require(text.startsWith(':') || text.startsWith("id:") || text.startsWith("retry:") || text == "event: message")
+            } else {
+                val colon = text.indexOf(':')
+                require(colon >= 0)
+                when (text.substring(0, colon)) {
+                    "", "id", "retry" -> Unit
+                    "event" -> require(text.substring(colon + 1).removePrefix(" ") == "message")
+                    "data" -> {
+                        val payload = text.substring(colon + 1).removePrefix(" ")
+                        if (body.isNotEmpty() || payload.isNotBlank()) body.append(payload).append('\n')
+                    }
+                    else -> throw IllegalArgumentException()
+                }
+            }
             return null
         }
         try {

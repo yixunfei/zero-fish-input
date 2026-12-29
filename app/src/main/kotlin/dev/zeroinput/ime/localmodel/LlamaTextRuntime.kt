@@ -24,26 +24,38 @@ internal class LlamaTextRuntime {
                 onLoaded()
                 val prompt = template.prompt(request)
                 try {
-                    val answer = nativeGenerate(handle, prompt.parts, prompt.controls) ?: return null
-                    if (answer.isEmpty()) throw AiProviderError.LocalInputLimit()
-                    return try { if (task.cancelled) null else decode(answer) }
-                    finally { answer.fill(0) }
+                    return readLocalReply { answer ->
+                        val count = nativeGenerate(handle, prompt.parts, prompt.controls, answer)
+                        if (task.cancelled) 0 else count
+                    }
                 } finally { prompt.parts.forEach { part -> part.fill(0) } }
             }
         } finally { nativeClose(handle) }
-    }
-
-    private fun decode(bytes: ByteArray): String? {
-        val decoded = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes))
-        return try { decoded.toString().trim().takeUnless { it.isBlank() || '\u0000' in it } }
-        finally { if (decoded.hasArray()) decoded.array().fill('\u0000') }
     }
 
     private external fun nativeCreate(): Long
     private external fun nativeCancel(handle: Long)
     private external fun nativeClose(handle: Long)
     private external fun nativeLoad(handle: Long, path: ByteArray): Boolean
-    private external fun nativeGenerate(handle: Long, parts: Array<ByteArray>, controls: BooleanArray): ByteArray?
+    private external fun nativeGenerate(handle: Long, parts: Array<ByteArray>, controls: BooleanArray, answer: ByteArray): Int
+}
+
+/** Matches LlamaTextRuntime.cpp. Only a positive byte count follows a natural end marker. */
+internal fun readLocalReply(generate: (ByteArray) -> Int): String? {
+    val bytes = ByteArray(32_768)
+    try {
+        val count = generate(bytes)
+        when (count) {
+            -1 -> throw AiProviderError.LocalInputLimit()
+            -2 -> throw AiProviderError.LocalOutputLimit()
+            !in 1..bytes.size -> return null
+        }
+        val decoded = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, count))
+        return try { decoded.toString().trim().takeUnless { it.isBlank() || '\u0000' in it } }
+        finally { if (decoded.hasArray()) decoded.array().fill('\u0000') }
+    } finally {
+        bytes.fill(0)
+    }
 }
 
 internal data class LocalPrompt(val parts: Array<ByteArray>, val controls: BooleanArray)

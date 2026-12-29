@@ -22,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport
+import dev.zeroinput.ime.testing.AiImeFixtureConfiguration
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.testing.languagePackArchive
 import dev.zeroinput.ime.ui.CandidateStripView
@@ -463,7 +464,13 @@ class KeyboardInteractionIntegrationTest {
         }
     }
 
-    @Test fun restartDuringAiOpeningCannotClearTheNewEditorsDraft() = checkPanelRestart(ai = true)
+    @Test fun restartDuringAiOpeningCannotClearTheNewEditorsDraft() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        AiImeFixtureConfiguration(graph).use { config ->
+            config.setEnabled(true)
+            checkPanelRestart(ai = true)
+        }
+    }
 
     @Test fun restartDuringStegoOpeningCannotReplaceTheNewEditorsDraft() = checkPanelRestart(ai = false)
 

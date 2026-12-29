@@ -11,6 +11,7 @@ import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
@@ -22,9 +23,13 @@ import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.ui.CandidateStripView
+import dev.zeroinput.ime.ui.EmojiCategory
+import dev.zeroinput.ime.ui.EmojiEntry
 import dev.zeroinput.ime.ui.EmojiPanelView
 import dev.zeroinput.ime.ui.KeyboardPanel
+import dev.zeroinput.ime.ui.PersonalExpressionsUi
 import dev.zeroinput.ime.ui.SecureClipboardPanelView
+import dev.zeroinput.ime.ui.ShapeChoice
 import dev.zeroinput.ime.ui.ZeroInputView
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.InputEngineStatus
@@ -245,6 +250,72 @@ class InputPanelTest {
     }
 
     private fun dp(view: View, value: Int): Int = (value * view.resources.displayMetrics.density).toInt()
+
+    @Test fun expandAndCollapseTooltipsFollowTheVisibleAction() = withAttachedPanel { panel ->
+        panel.renderSession(candidateState())
+        measure(panel, 320)
+        fun action(label: Int): View {
+            val description = panel.context.getString(label)
+            return button(panel, description).also { assertEquals(description, it.tooltipText?.toString()) }
+        }
+        action(UiR.string.expand_candidates).performClick()
+        action(UiR.string.collapse_candidates)
+        action(UiR.string.panel_expand).performClick()
+        action(UiR.string.panel_collapse).performClick()
+        action(UiR.string.panel_expand)
+        action(UiR.string.collapse_candidates).performClick()
+        action(UiR.string.expand_candidates)
+    }
+
+    @Test fun shortSearchKeepsTheFirstExpressionSelectableAndRestoresCategories() = withAttachedPanel { panel ->
+        panel.setExternalInsets(true)
+        val entry = EmojiEntry("(^_^)", EmojiCategory.CUSTOM, "fixture", customId = "fixture")
+        var selections = 0
+        panel.onEmojiSelected = { assertEquals(entry, it); selections++ }
+        panel.renderExpressions(true, PersonalExpressionsUi(custom = listOf(entry)), emptyList())
+        button(panel, panel.context.getString(UiR.string.expression_smileys)).performClick()
+        button(panel, panel.context.getString(UiR.string.expression_custom)).performClick()
+        button(panel, panel.context.getString(UiR.string.expression_search)).performClick()
+        for (width in listOf(320, 400)) {
+            measure(panel, width, 320)
+            val expressions = visible(panel).filterIsInstance<EmojiPanelView>().single()
+            selectFirstResult(panel, visible(expressions).filterIsInstance<RecyclerView>().single())
+        }
+        assertEquals(2, selections)
+        button(panel, panel.context.getString(UiR.string.expression_close_search)).performClick()
+        measure(panel, 320, 320)
+        assertTrue(button(panel, panel.context.getString(UiR.string.expression_custom)).isSelected)
+    }
+
+    @Test fun narrowShapeLookupKeepsTheFirstReadingSelectableAboveTheKeys() = withAttachedPanel { panel ->
+        panel.setExternalInsets(true)
+        var selections = 0
+        panel.onShapeChoice = { index, value, current ->
+            assertTrue(current())
+            assertEquals(0, index)
+            assertEquals("青", value)
+            selections++
+        }
+        button(panel, panel.context.getString(UiR.string.shape_open)).performClick()
+        panel.renderShapeLookup("qing", null, listOf(ShapeChoice("青", "qīng")), loading = false, failed = false)
+        for (width in listOf(400, 320)) {
+            measure(panel, width, 320)
+            selectFirstResult(panel, visible(panel).filterIsInstance<RecyclerView>().single())
+        }
+        assertEquals(2, selections)
+    }
+
+    private fun selectFirstResult(panel: ZeroInputView, list: RecyclerView) {
+        val first = checkNotNull(list.findViewHolderForAdapterPosition(0)).itemView
+        val keys = visible(panel).filterIsInstance<KeyboardPanel>().single()
+        fun bounds(view: View) = Rect(0, 0, view.width, view.height).also { panel.offsetDescendantRectToMyCoords(view, it) }
+        assertTrue(first.height >= dp(panel, 48) && first.width > 0)
+        assertTrue("The complete first result must fit in the grid", bounds(list).contains(bounds(first)))
+        assertTrue(bounds(list).bottom <= bounds(keys).top)
+        assertTrue(bounds(keys).bottom <= panel.height && panel.height <= dp(panel, 320))
+        for (index in 0 until keys.childCount) assertTrue(keys.getChildAt(index).height >= dp(panel, 48))
+        assertTrue(first.performClick())
+    }
 
     @Test
     fun landscapeEmojiSearchKeepsEveryKeyboardRowAndPanelControlInsideWindow() = onMain {

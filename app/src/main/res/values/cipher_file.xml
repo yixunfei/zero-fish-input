@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_file_warning">选择密钥文件会清除本次草稿、口令和结果。请先选文件，再回原输入框打开「加密输入」重新填写。继续吗？</string>
+    <string name="cipher_file_intro">请选择一份 32 字节到 1 MiB 的本地秘密文件。解密时需要完全相同的文件内容。请勿使用公开或容易猜到的文件。</string>
+    <string name="cipher_file_imported">密钥文件已就绪。请在 30 秒内回到原输入框，重新打开「加密输入」。</string>
+    <string name="cipher_file_failed">未能读取密钥文件。请回到原输入框重新选择。</string>
+    <string name="cipher_file_expired">选择密钥文件已超时，请重新选择。</string>
+</resources>

@@ -72,8 +72,29 @@ class ModelSessionPrivacyTest {
         } finally { onMain { harness.close() } }
     }
 
+    @Test fun rankingAfterDictationUsesOnlyTheNewlyTypedPrefix() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        for (speech in listOf("听写。", "听写")) {
+            lateinit var harness: Harness
+            onMain { harness = Harness(); harness.start() }
+            try {
+                onMain {
+                    val session = InputSession(1, harness.controller, SessionConnectionBinding(null), null, null,
+                        graph.languagePackRegistry)
+                    harness.coordinator.committed("老师")
+                    harness.coordinator.interaction()
+                    assertEquals(CommitTextResult.ACCEPTED, session.commitLocalDictation(speech, harness.coordinator))
+                    harness.typeWithContext()
+                }
+                await { harness.controller.state.modelRanked }
+                assertTrue(harness.onlyNewPrefix)
+            } finally { onMain { harness.close() } }
+        }
+    }
+
     private class Harness : AutoCloseable {
         val created = AtomicInteger()
+        @Volatile var onlyNewPrefix = false
         var enabled = true
         private var active: InputSessionController? = null
         val controller get() = checkNotNull(active)
@@ -81,7 +102,10 @@ class ModelSessionPrivacyTest {
             createScorer = {
                 created.incrementAndGet()
                 object : CandidateScorer {
-                    override fun score(context: CharArray, words: Array<CharArray>, cancelled: () -> Boolean) = floatArrayOf(-4f, -1f)
+                    override fun score(context: CharArray, words: Array<CharArray>, cancelled: () -> Boolean): FloatArray {
+                        onlyNewPrefix = context.contentEquals("老师正在传授".toCharArray())
+                        return floatArrayOf(-4f, -1f)
+                    }
                     override fun close() = Unit
                 }
             }, post = { Handler(Looper.getMainLooper()).post(it) }, currentController = { active },
@@ -115,7 +139,8 @@ class ModelSessionPrivacyTest {
         override fun reset(): EngineSnapshot { snapshot = EngineSnapshot.Empty; return snapshot }
         override fun close() = Unit
     }
-    private class Editor : EditorConnection {
+    private class Editor : PanelEditorConnection {
+        override fun commitPanelTextResult(text: String) = CommitTextResult.ACCEPTED
         override fun commitText(text: String) = true
         override fun setComposingText(text: String) = Unit
         override fun finishComposingText() = Unit

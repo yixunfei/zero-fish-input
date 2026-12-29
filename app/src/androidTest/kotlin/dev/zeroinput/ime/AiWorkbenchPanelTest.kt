@@ -36,12 +36,39 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AiWorkbenchPanelTest {
+    @Test fun importedAttachmentsAreVisibleAndRemovableAcrossPanelModes() = withEditingPanel { panel ->
+        val name = "fixture.txt"
+        val label = panel.context.getString(UiR.string.ai_remove_attachment, name)
+        fun removals() = visible(panel).filterIsInstance<TextView>().filter { it.text.toString() == label }
+        val removed = mutableListOf<Int>()
+        panel.onAiRemoveAttachment = { index ->
+            removed += index
+            panel.renderAiImportedContent(false, emptyList())
+        }
+        assertTrue(removals().isEmpty())
+        panel.renderAiImportedContent(false, listOf(name))
+        measure(panel, 390, 700)
+        assertTrue(removals().single().height > 0)
+        panel.setAiDeviceAgentMode(true)
+        assertTrue(removals().isEmpty())
+        panel.setAiDeviceAgentMode(false)
+        removals().single().performClick()
+        assertEquals(listOf(0), removed)
+        assertTrue(removals().isEmpty())
+        panel.renderAiImportedContent(false, listOf(name))
+        assertEquals(1, removals().size)
+        panel.clearAiSession()
+        visible(panel).first { it.contentDescription == panel.context.getString(UiR.string.ai_open) }.performClick()
+        assertTrue(panel.isAiOpen)
+        assertTrue(removals().isEmpty())
+    }
+
     @Test fun heldBackspaceCannotFollowTheTitleBackIntoTheQuestion() = withEditingPanel { panel ->
         val router = HardwareKeyRouter(panel::dispatchKeyboardAction)
         panel.onCancelHardwareKeys = router::cancel
         var draft = "question"
         val editor = dev.zeroinput.ime.ai.AiConversationNameEditor(
-            draftText = { draft }, replaceDraft = { draft = it; true }, stopRequest = {},
+            draftText = { draft }, replaceDraft = { draft = it; true },
             renameConversation = { _, _ -> fail() }, render = panel::renderAiRenaming, rejected = { fail() },
         )
         panel.onAiDraftChanged = {

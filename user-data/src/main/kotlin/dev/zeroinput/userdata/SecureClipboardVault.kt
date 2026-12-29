@@ -13,7 +13,6 @@ import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.util.UUID
 import java.util.concurrent.CancellationException
-import java.util.concurrent.atomic.AtomicLong
 
 class SecureClipboardVault private constructor(
     private val store: EncryptedStore,
@@ -31,7 +30,7 @@ class SecureClipboardVault private constructor(
     )
 
     private val lock = Any()
-    private val generation = AtomicLong()
+    private val generation = DeletionGeneration()
     private val deletionListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     /** Content-free notification. Listeners only schedule invalidation, never read the vault. */
@@ -40,26 +39,28 @@ class SecureClipboardVault private constructor(
         return AutoCloseable { deletionListeners -= listener }
     }
 
-    private fun advanceGeneration(expected: Long? = null) {
-        if (expected == null) generation.incrementAndGet()
-        else if (!generation.compareAndSet(expected, expected + 1)) throw CancellationException("Clipboard operation cancelled")
+    private fun notifyDeletion() {
         deletionListeners.forEach { listener -> runCatching(listener) }
     }
 
     /** The cached index contains only opaque entry IDs and timestamps. */
     private var indexCache: List<StoredSummary>? = null
-    private var deletionPending = false
     private var indexNeedsRepair = false
     private var transactionFailed = false
 
-    fun count(): Int = synchronized(lock) { loadIndexSafely().size + draftSummaries().size }
+    fun count(): Int = synchronized(lock) {
+        val expected = captureGeneration()
+        val count = loadIndexSafely().size + draftSummaries().size
+        checkOperationActive(expected) { true }
+        count
+    }
 
     fun summaries(isCurrent: () -> Boolean = { true }): List<SecureClipboardSummary> {
         val expected = captureGeneration()
         return synchronized(lock) {
             checkOperationActive(expected, isCurrent)
             val result = (loadIndexSafely().map { SecureClipboardSummary(it.id, "", it.updatedAtEpochMillis) } +
-                draftSummaries()).sortedByDescending(SecureClipboardSummary::updatedAtEpochMillis)
+                draftSummaries()).sortedWith(SUMMARY_ORDER)
             checkOperationActive(expected, isCurrent)
             result
         }
@@ -85,7 +86,7 @@ class SecureClipboardVault private constructor(
         return synchronized(lock) {
             checkOperationActive(expected) { true }
             require(grant.consume()) { "Authentication expired or was already used" }
-            val entries = load().sortedByDescending(SecureClipboardEntry::updatedAtEpochMillis)
+            val entries = load()
             checkOperationActive(expected) { true }
             repairIndexIfNeeded(entries, expected)
             checkOperationActive(expected) { true }
@@ -94,7 +95,7 @@ class SecureClipboardVault private constructor(
                 SecureClipboardMetadata(draft.id, "", draftLength(draft.id), draft.updatedAtEpochMillis)
             }
             checkOperationActive(expected) { true }
-            (entries.map { it.toMetadata() } + drafts).sortedByDescending(SecureClipboardMetadata::updatedAtEpochMillis)
+            (entries.map { it.toMetadata() } + drafts).sortedWith(SecureClipboardMetadata.DISPLAY_ORDER)
         }
     }
 
@@ -209,24 +210,24 @@ class SecureClipboardVault private constructor(
     private fun draftSummaries(): List<SecureClipboardSummary> = draftEntries?.summaries().orEmpty()
 
     fun remove(id: String, grant: AuthenticationGrant, expectedGeneration: Long = captureGeneration()): Boolean {
-        val expected = expectedGeneration
-        return synchronized(lock) {
-            checkOperationActive(expected) { true }
-            require(grant.consume()) { "Authentication expired or was already used" }
-            if (draftSummaries().any { it.id == id }) {
-                advanceGeneration(expected)
-                checkNotNull(draftEntries).remove(id)
-                return@synchronized true
+        var advanced = false
+        try {
+            return synchronized(lock) {
+                checkOperationActive(expectedGeneration) { true }
+                require(grant.consume()) { "Authentication expired or was already used" }
+                val draft = draftSummaries().any { it.id == id }
+                val previous = if (draft) emptyList() else load()
+                val entries = previous.filterNot { it.id == id }
+                checkOperationActive(expectedGeneration) { true }
+                if (!draft && entries.size == previous.size) return@synchronized false
+                if (!generation.advance(expectedGeneration)) throw CancellationException("Clipboard operation cancelled")
+                advanced = true
+                if (draft) checkNotNull(draftEntries).remove(id)
+                else commit(previous, entries, expectedGeneration + 1) { true }
+                true
             }
-            val previous = load()
-            val entries = previous.toMutableList()
-            checkOperationActive(expected) { true }
-            val removed = entries.removeAll { it.id == id }
-            if (removed) {
-                advanceGeneration(expected)
-                commit(previous, entries, expected + 1) { true }
-            }
-            removed
+        } finally {
+            if (advanced) notifyDeletion()
         }
     }
 
@@ -237,9 +238,7 @@ class SecureClipboardVault private constructor(
 
     /** Explicit user-confirmed deletion only; never reads plaintext or consumes a read grant. */
     fun purge() {
-        advanceGeneration()
-        synchronized(lock) {
-            deletionPending = true
+        generation.clear(lock, ::notifyDeletion) {
             indexCache = emptyList()
             indexNeedsRepair = true
             var failure: Throwable? = null
@@ -258,25 +257,21 @@ class SecureClipboardVault private constructor(
             } catch (error: Throwable) {
                 failure = failure?.also { it.addSuppressed(error) } ?: error
             }
-            if (failure != null) {
-                deletionPending = true
-                throw failure
-            }
-            deletionPending = false
+            if (failure != null) throw failure
             indexNeedsRepair = false
             transactionFailed = false
         }
     }
 
     private fun checkOperationActive(expectedGeneration: Long, isActive: () -> Boolean) {
-        if (generation.get() != expectedGeneration || !isActive() || Thread.currentThread().isInterrupted) {
+        if (!isActive() || Thread.currentThread().isInterrupted || generation.get() != expectedGeneration) {
             throw CancellationException("Clipboard operation cancelled")
         }
         checkStorageAvailable()
     }
 
     private fun checkStorageAvailable() {
-        if (deletionPending) throw IOException("Secure clipboard deletion is incomplete")
+        if (generation.blocked) throw IOException("Secure clipboard deletion is incomplete")
         if (transactionFailed) throw IOException("Secure clipboard transaction recovery is incomplete")
     }
 
@@ -301,7 +296,7 @@ class SecureClipboardVault private constructor(
             }
         } catch (error: Throwable) {
             // A clear owns the newer generation, including all cleanup; never restore old data over it.
-            if (generation.get() == expectedGeneration && !deletionPending) {
+            if (generation.get() == expectedGeneration && !generation.blocked) {
                 rollback(previous, bodyWriteStarted, expectedGeneration, error)
             }
             throw error
@@ -323,7 +318,7 @@ class SecureClipboardVault private constructor(
                 failure.addSuppressed(error)
             }
         }
-        if (generation.get() != expectedGeneration || deletionPending) return
+        if (generation.get() != expectedGeneration || generation.blocked) return
         try {
             persistIndex(previous)
         } catch (error: Throwable) {
@@ -573,6 +568,7 @@ class SecureClipboardVault private constructor(
         private const val FORMAT_VERSION = 1
         private const val INDEX_FORMAT_VERSION = 1
         private const val MAX_ENTRIES = 100
+        private val SUMMARY_ORDER = clipboardOrder(SecureClipboardSummary::updatedAtEpochMillis, SecureClipboardSummary::id)
         private val ID_PATTERN = Regex(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
         )
@@ -604,4 +600,12 @@ data class SecureClipboardMetadata(
     val label: String,
     val valueLength: Int?,
     val updatedAtEpochMillis: Long,
-)
+) {
+    companion object {
+        val DISPLAY_ORDER = clipboardOrder(SecureClipboardMetadata::updatedAtEpochMillis, SecureClipboardMetadata::id)
+    }
+}
+
+// Ordinals must be identical even when index repair and private draft enumeration change the source order.
+private fun <T> clipboardOrder(updatedAt: (T) -> Long, id: (T) -> String): Comparator<T> =
+    compareByDescending<T> { updatedAt(it) }.thenBy { id(it) }

@@ -4,6 +4,11 @@ import dev.zeroinput.security.AuthenticationGrant
 import dev.zeroinput.security.EncryptedStore
 import java.io.IOException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +18,41 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class SecureClipboardTransactionTest {
+    @Test fun purgeRevokesTheIndexBeforeNotificationUntilEveryOverlappingClearFinishes() {
+        val vault = SecureClipboardVault(Store(), Store())
+        val entry = vault.add("", "fixture", grant())
+        val old = vault.captureGeneration()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val notifications = AtomicInteger()
+        val registration = vault.observeDeletion {
+            if (notifications.incrementAndGet() == 1) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        val purge = FutureTask { vault.purge() }
+        thread { purge.run() }
+        val pending: Long
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            pending = vault.captureGeneration()
+            assertNotEquals(old, pending)
+            assertThrows(IOException::class.java) { vault.summaries() }
+            assertThrows(IOException::class.java) { vault.count() }
+            assertThrows(IOException::class.java) { vault.read(entry.id, grant(), pending) }
+            vault.purge()
+            assertThrows(IOException::class.java) { vault.summaries() }
+        } finally {
+            release.countDown()
+            purge.get(5, TimeUnit.SECONDS)
+            registration.close()
+        }
+        assertEquals(4, notifications.get())
+        assertThrows(CancellationException::class.java) { vault.add("", "fixture", grant(), pending) }
+        assertTrue(vault.summaries().isEmpty())
+    }
+
     @Test fun assemblyChecksSourceMembershipAndDeletionUnderTheVaultLock() {
         val vault = SecureClipboardVault(Store(), Store())
         val first = vault.add("", "first", grant())

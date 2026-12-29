@@ -87,6 +87,24 @@ internal class StegoSettingsView(context: Context) : LinearLayout(context) {
         }
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) showExportWarning()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) showExportWarning()
+    }
+
+    private fun showExportWarning() {
+        if (!isShown || !hasWindowFocus() || !dev.zeroinput.ime.input.isPrivateDraftDeviceAvailable(context)) return
+        val app = context.applicationContext as? ZeroInputApplication ?: return
+        if (app.graph.stegoHandoff.takeKeyExportWarning()) {
+            android.widget.Toast.makeText(context, R.string.stego_export_key_failed, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun render(defaults: StegoDefaults) {
         value = defaults.copy(stages = defaults.stages.toList())
         rendering = true

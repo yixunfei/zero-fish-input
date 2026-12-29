@@ -1,0 +1,4 @@
+<resources>
+    <string name="secure_clipboard_full_manage">安全剪贴板已满。请在管理页删除不需要的片段后再试。</string>
+    <string name="secure_clipboard_edit_too_long">最多可输入 %1$d 个字符，原内容未更改。</string>
+</resources>

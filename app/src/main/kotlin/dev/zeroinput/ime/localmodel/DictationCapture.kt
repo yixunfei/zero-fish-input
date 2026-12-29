@@ -177,5 +177,13 @@ internal class DictationCapture(private val open: () -> DictationMicrophone?) {
     }
 }
 
+internal data class RecordingTick(val seconds: Int, val delayMillis: Long)
+
+internal fun recordingTick(start: Long, now: Long): RecordingTick? {
+    val elapsed = (now - start).coerceAtLeast(0L)
+    if (elapsed >= MAX_RECORDING_MS) return null
+    return RecordingTick((elapsed / 1_000).toInt(), 1_000 - elapsed % 1_000)
+}
+
 internal const val DICTATION_SAMPLE_RATE = 16_000
 private const val MAX_RECORDING_MS = 30_000L

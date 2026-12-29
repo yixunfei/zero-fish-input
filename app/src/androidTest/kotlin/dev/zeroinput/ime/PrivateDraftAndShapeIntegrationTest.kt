@@ -58,6 +58,36 @@ class PrivateDraftAndShapeIntegrationTest {
         }
     }
 
+    @Test fun firstPrivateDraftTapExplainsTheDraftAndCanCancelBeforeAuthentication() {
+        assumeTrue(!graph.settings.privateDraftEnabled)
+        val clipboardEnabled = graph.settings.secureClipboardEnabled
+        val activity = startEditor()
+        val monitor = Device.instrumentation.addMonitor(SecureClipboardUnlockActivity::class.java.name, null, false)
+        try {
+            Device.onMain { graph.settings.secureClipboardEnabled = false }
+            Device.showFixtureKeyboard(activity)
+            clickDescription(UiR.string.private_draft_open)
+            val next = Device.context.getString(R.string.clipboard_guide_continue)
+            Device.await { Device.findText(next)?.isVisibleToUser == true }
+            Device.onMain {
+                val guide = WindowInspector.getGlobalWindowViews().single { root ->
+                    root.findViewById<TextView>(android.R.id.button1)?.text == next
+                }
+                assertTrue(Device.context.getString(R.string.private_draft_guide_title) in labels(guide))
+                assertEquals(Device.context.getString(R.string.private_draft_guide_text),
+                    guide.findViewById<TextView>(android.R.id.message)?.text?.toString())
+            }
+            Device.click(Device.context.getString(R.string.cancel))
+            Device.await { Device.findText(next) == null }
+            assertEquals(0, monitor.hits)
+            assertFalse(graph.settings.privateDraftEnabled)
+            assertFalse(graph.settings.secureClipboardEnabled)
+        } finally {
+            Device.instrumentation.removeMonitor(monitor)
+            Device.onMain { activity.finish(); graph.settings.secureClipboardEnabled = clipboardEnabled }
+        }
+    }
+
     @Test fun privateDraftAuthenticatesToggleAndWritesOnlyOnExplicitCompletion() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("clipboardTestPin") == "2468")
         assumeTrue(!graph.settings.privateDraftEnabled && graph.secureClipboard.count() == 0)
@@ -123,18 +153,8 @@ class PrivateDraftAndShapeIntegrationTest {
             clickButton(UiR.string.private_draft_save_submit)
             Device.await { graph.secureClipboard.count() == 2 }
             Device.await { onMain { activity.editor.text.toString() == "public saved submit" } }
-            Device.onMain { activity.editor.setText("") }
-            reopenDraft(activity)
-            enterDraft(activity, "public direct submit")
-            clickButton(UiR.string.private_draft_submit_only)
-            Device.await { onMain { activity.editor.text.toString() == "public direct submit" } }
-            assertEquals(2, graph.secureClipboard.count())
-            Device.onMain { graph.settings.savePrivateDraftOnSubmit = false; activity.editor.setText("") }
-            reopenDraft(activity)
-            enterDraft(activity, "public submit only")
-            clickButton(UiR.string.private_draft_save_submit)
-            Device.await { onMain { activity.editor.text.toString() == "public submit only" } }
-            assertEquals(2, graph.secureClipboard.count())
+            checkDirectSubmission(activity, keepCopy = true, "public direct submit")
+            checkDirectSubmission(activity, keepCopy = false, "public submit only")
             assertEquals(2, monitor.hits)
             reopenDraft(activity)
             clickDescription(UiR.string.private_draft_disable)
@@ -156,6 +176,23 @@ class PrivateDraftAndShapeIntegrationTest {
             }
             graph.secureClipboard.summaries().forEach { graph.secureClipboard.remove(it.id, grant()) }
         }
+    }
+
+    private fun checkDirectSubmission(activity: InputFixtureActivity, keepCopy: Boolean, sample: String) {
+        Device.onMain {
+            graph.settings.savePrivateDraftOnSubmit = keepCopy
+            activity.editor.setText("")
+        }
+        reopenDraft(activity)
+        enterDraft(activity, sample)
+        Device.onMain {
+            val visible = labels(keyboard())
+            assertEquals(keepCopy, Device.context.getString(UiR.string.private_draft_save_submit) in visible)
+            assertTrue(Device.context.getString(UiR.string.private_draft_save_close) in visible)
+        }
+        clickButton(UiR.string.private_draft_submit_only)
+        Device.await { onMain { activity.editor.text.toString() == sample } }
+        assertEquals(2, graph.secureClipboard.count())
     }
 
     @Suppress("DEPRECATION") // Simulate an editor restarting input synchronously from commitText.

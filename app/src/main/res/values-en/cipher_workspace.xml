@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_unavailable">Unlock your device and return to a regular text field that allows encrypted input.</string>
+    <string name="cipher_cursor_moved">The cursor moved. Encrypted input closed.</string>
+    <string name="cipher_draft_too_long">Shorten the text to at most 2,048 UTF-8 bytes and try again.</string>
+    <string name="cipher_expired">Encrypted input timed out. The draft and key have been cleared.</string>
+    <string name="cipher_key_limit">Use valid text up to 1,024 UTF-8 bytes for the key or passphrase. Press Backspace to discard this edit or clear the field and start over.</string>
+    <string name="cipher_invalid">Check the format and the complete ciphertext. The limit is 8,192 characters.</string>
+    <string name="cipher_missing_key">Enter a passphrase or key first.</string>
+    <string name="cipher_algorithms_title">Choose a cipher or cascade</string>
+    <string name="cipher_credential_changed">Key type updated to match the message. Provide the matching credentials.</string>
+    <string name="cipher_local_result">The text stays out of the app and clears in 30 seconds. To keep it, verify your identity and save to the secure clipboard.</string>
+    <string name="cipher_paste_unavailable">Allow a paste source under Steganography and encrypted input. To use the secure clipboard, enable it first.</string>
+    <string name="cipher_paste_replaces_draft">Opening the secure clipboard clears the draft and key. After verification and confirmation, return to the same field and open encrypted input. Continue?</string>
+    <string name="cipher_paste_with_file">To use both a key file and the secure clipboard, import the file first and choose secure clipboard paste when confirming the read.</string>
+    <string name="cipher_blank_result">The secure clipboard cannot save whitespace alone.</string>
+    <string name="cipher_random_help">Enter an unpadded Base64url key. Keep the key safe before encrypting. It cannot be recovered after you close this panel.</string>
+    <string name="cipher_help">Only ciphertext goes into the field. The draft is never sent or saved. Choose any key file first. Leaving or idling for 2 minutes clears the draft.</string>
+    <string name="cipher_open_help">Paste or enter the complete ciphertext, or select it in the original field and import the selection.</string>
+</resources>

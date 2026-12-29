@@ -15,6 +15,7 @@ class AiSkill(val id: String, val name: String, val description: String, val ins
     }
     val characterCount: Int get() = name.length + description.length + instructions.length
     fun supportedBy(tools: Set<String>) = tools.containsAll(requiredTools)
+    fun missingTools(available: Set<String>): List<String> = requiredTools - available
     override fun toString() = "AiSkill(redacted)"
     companion object { const val MAX_BYTES = 16_384 }
 }

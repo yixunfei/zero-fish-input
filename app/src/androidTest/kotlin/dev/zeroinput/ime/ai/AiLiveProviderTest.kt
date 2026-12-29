@@ -85,6 +85,7 @@ class AiLiveProviderTest {
         is AiProviderError.Storage -> "storage"
         is AiProviderError.LowMemory -> "low memory"
         is AiProviderError.LocalInputLimit -> "local input limit"
+        is AiProviderError.LocalOutputLimit -> "local output limit"
         is AiProviderError.LocalTimeout -> "local timeout"
     }
 

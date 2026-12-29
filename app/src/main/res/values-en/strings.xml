@@ -109,7 +109,9 @@
     <string name="user_dictionary_export">Export phrases</string>
     <string name="user_dictionary_shortcut">Input code</string>
     <string name="user_dictionary_value">Phrase</string>
-    <string name="user_dictionary_required">Enter an input code and phrase</string>
+    <string name="language_pack_refresh_pending">Language pack changes saved. Reopen settings to refresh the list.</string>
+    <string name="ai_configuration_loading">Loading AI settings…</string>
+    <string name="ai_configuration_unavailable">Unable to confirm AI settings or the launcher icon status. Please retry.</string>
     <string name="user_dictionary_frequency">Weight</string>
     <string name="user_dictionary_weight_invalid">Enter a weight from 1 to 1,000,000</string>
     <string name="user_dictionary_edit">Edit phrase</string>
@@ -280,7 +282,6 @@
     <string name="ai_model_images">%1$s supports images</string>
     <string name="ai_model_audio">%1$s supports audio</string>
     <string name="ai_provider_save_failed">Could not save. Check the HTTPS API URL (e.g. https://example.com/v1), models and key, then retry.</string>
-    <string name="ai_provider_invalid">Enter a name and 1 to 32 models</string>
     <string name="ai_endpoint_hint">HTTPS API URL</string>
     <string name="ai_key_hint">API key</string>
     <string name="ai_save_conversations">Save AI conversations</string>

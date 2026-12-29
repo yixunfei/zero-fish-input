@@ -24,7 +24,8 @@ internal object KeyboardLayouts {
         return listOf(
             characterRow(rows[0], shifted),
             characterRow(rows[1], shifted) + if (microsoftDoublePinyin)
-                listOf(KeySpec(";", context.getString(R.string.key_semicolon), KeyboardAction.Text(";")))
+                listOf(KeySpec(";", context.getString(R.string.key_semicolon),
+                    KeyboardAction.LiteralText(";", mayExtendPinyin = true)))
             else emptyList(),
             listOf(
                 KeySpec("⇧", context.getString(R.string.key_shift), KeyboardAction.Shift, 1.35f, KeyStyle.MODIFIER),
@@ -77,7 +78,7 @@ internal object KeyboardLayouts {
 
     private fun symbolKey(value: String) = KeySpec(value, value, symbolAction(value))
 
-    private fun symbolAction(value: String): KeyboardAction = when (value) {
+    fun symbolAction(value: String): KeyboardAction = when (value) {
         "(" -> KeyboardAction.PairedText("(", ")")
         "[" -> KeyboardAction.PairedText("[", "]")
         "{" -> KeyboardAction.PairedText("{", "}")

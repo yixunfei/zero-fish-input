@@ -74,6 +74,15 @@ class AiRemoteToolsTest {
         assertTrue(runCatching { AiRemoteWire.read(StringReader("x".repeat(262_145)), false) { true } }.isFailure)
         assertTrue(runCatching { AiRemoteWire.read(StringReader(json), false) { false } }.isFailure)
     }
+    @Test fun eventAndDataFieldsAllowOnlyOneOptionalSpaceAndKeepColonsInThePayload() {
+        val json = """{"value":"a:b"}"""
+        fun read(event: String, space: String) = AiRemoteWire.read(
+            StringReader("event:$event\ndata:$space$json\n\n"), true) { true }
+        for (space in listOf("", " ")) assertEquals(json, read(space + "message", space))
+        for (invalid in listOf("  message", "message:", "command", "\tmessage", "Message")) {
+            assertThrows(IllegalArgumentException::class.java) { read(invalid, " ") }
+        }
+    }
     @Test fun streamSkipsServerRequestsAndNotificationsUntilMatchingResponse() {
         val result = """{"jsonrpc":"2.0","id":"public","result":{}}"""
         val events = listOf(

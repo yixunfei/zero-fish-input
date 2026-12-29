@@ -3,7 +3,8 @@
     <string name="private_draft_open">开启私密临时输入</string>
     <string name="private_draft_edit">使用私密临时输入</string>
     <string name="private_draft_disable">关闭默认私密临时输入</string>
-    <string name="private_draft_hint">私密临时输入</string>
+    <string name="private_draft_hint">输入私密草稿</string>
+    <string name="private_draft_blank">请输入空格或换行以外的内容</string>
     <string name="private_draft_preview">本次明文</string>
     <string name="private_draft_mask">恢复遮罩</string>
     <string name="private_draft_submit_only">仅提交</string>

@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.ai.page
 
+import dev.zeroinput.ime.ai.AiServiceConnectionChanges
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -19,16 +20,24 @@ internal class PageReferenceBroker(
     @Volatile private var source: PageTextSource? = null
     private val generation = AtomicLong()
     private val observers = CopyOnWriteArrayList<() -> Unit>()
+    private val connections = AiServiceConnectionChanges(post)
     val connected: Boolean get() = source != null
     val available: Boolean get() = connected && enabled()
 
     fun attach(value: PageTextSource): AutoCloseable {
         source = value
         invalidate()
+        connections.publish()
         return AutoCloseable {
-            if (source === value) { source = null; invalidate() }
+            if (source === value) {
+                source = null
+                invalidate()
+                connections.publish()
+            }
         }
     }
+
+    fun observeConnection(listener: () -> Unit) = connections.observe(listener)
 
     fun observeInvalidation(observer: () -> Unit): AutoCloseable {
         observers += observer

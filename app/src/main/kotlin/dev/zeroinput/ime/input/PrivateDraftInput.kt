@@ -13,6 +13,7 @@ import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.AppGraph
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.concurrency.BoundedExecutors
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputCommand
 import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
@@ -53,19 +54,26 @@ private val ordinaryDraftVariations = setOf(
     InputType.TYPE_TEXT_VARIATION_FILTER,
 )
 
+internal fun privateDraftCommitMessage(result: CommitTextResult, saved: Boolean): Int? = when (result) {
+    CommitTextResult.ACCEPTED -> null
+    CommitTextResult.REJECTED -> if (saved) R.string.private_draft_saved_only else R.string.private_draft_commit_failed
+    CommitTextResult.UNKNOWN -> if (saved) R.string.private_draft_saved_uncertain else R.string.private_draft_commit_uncertain
+}
+
 internal class PrivateDraftInput(
     private val graph: () -> AppGraph,
     private val main: Handler,
     private val canUse: (ZeroInputView) -> Boolean,
-    private val commitTarget: (ZeroInputView) -> ((String) -> Boolean)?,
+    private val commitTarget: (ZeroInputView) -> ((String) -> CommitTextResult)?,
     private val onSaved: () -> Unit,
     private val notify: (Int) -> Unit,
 ) : AutoCloseable {
     private val worker = BoundedExecutors.singleThread("zeroinput-private-draft", 1)
     private var view: ZeroInputView? = null
     @Volatile private var pending: PendingSave? = null
-    private var pendingCommit: ((String) -> Boolean)? = null
+    private var pendingCommit: ((String) -> CommitTextResult)? = null
     private var finishing = false
+    private var saveOnSubmit = true
     private val revision = AtomicLong()
     private var task: Future<*>? = null
     private val draft = LocalDraftInput(
@@ -79,7 +87,8 @@ internal class PrivateDraftInput(
 
     private fun render(text: String, preedit: String, state: dev.zeroinput.ime.core.InputSessionState) {
         view?.renderPrivateDraft(text, text.isNotEmpty() || preedit.isNotEmpty(), state,
-            busy = pending != null, showFull = draft.showFullPrivateDraft)
+            busy = pending != null, showFull = draft.showFullPrivateDraft,
+            canFinish = preedit.isNotBlank() || draft.hasNonBlankText, saveOnSubmit = saveOnSubmit)
     }
 
     fun open(owner: ZeroInputView, language: InputLanguage, options: ChineseInputOptions, resetEditor: () -> Unit = {}) {
@@ -88,6 +97,7 @@ internal class PrivateDraftInput(
         resetEditor()
         if (revision.get() != expected || !canUse(owner)) return
         view = owner
+        saveOnSubmit = graph().settings.savePrivateDraftOnSubmit
         draft.start(language, options.copy(keyboardLayout = ChineseKeyboardLayout.FULL,
             doublePinyinScheme = DoublePinyinScheme.OFF))
     }
@@ -126,6 +136,24 @@ internal class PrivateDraftInput(
 
     private fun editable(): Boolean = pending == null && view?.let(canUse) == true
 
+    /** Synchronous transfer only. Keep the source open if conversion or the byte budget fails. */
+    fun copyForEncryption(): CharArray? {
+        val owner = view ?: return null
+        if (finishing || !editable()) return null
+        val expected = revision.get()
+        finishing = true
+        try {
+            val value = draft.submittedChars() ?: return null
+            if (current(owner, expected) && pending == null) {
+                if (value.isEmpty() || dev.zeroinput.ime.textstego.StegoPastePolicy.accepts(
+                        dev.zeroinput.ime.ui.StegoField.SECRET, java.nio.CharBuffer.wrap(value))) return value
+                notify(R.string.cipher_draft_too_long)
+            }
+            value.fill('\u0000')
+            return null
+        } finally { finishing = false }
+    }
+
     fun finish(action: PrivateDraftAction) {
         val owner = view ?: return
         if (finishing || !editable()) return
@@ -151,10 +179,10 @@ internal class PrivateDraftInput(
             val value = draft.submittedText() ?: return
             if (value.isBlank() || !current(owner, expected)) return
             val edit = draft.editRevision
-            val accepted = commit?.invoke(value) == true
+            val result = commit?.invoke(value) ?: return
             if (!current(owner, expected) || draft.editRevision != edit) return
-            if (accepted) owner.returnToKeyboard()
-            else notify(R.string.private_draft_commit_failed)
+            val message = privateDraftCommitMessage(result, saved = false)
+            if (message == null) owner.returnToKeyboard() else notify(message)
             return
         }
         val vault = graph().secureClipboard
@@ -168,7 +196,7 @@ internal class PrivateDraftInput(
     }
 
     private fun enqueue(vault: SecureClipboardVault, request: PendingSave,
-                        commit: ((String) -> Boolean)?, expectedRevision: Long, generation: Long) {
+                        commit: ((String) -> CommitTextResult)?, expectedRevision: Long, generation: Long) {
         pending = request
         pendingCommit = commit
         draft.refreshDisplay()
@@ -213,14 +241,14 @@ internal class PrivateDraftInput(
             return
         }
         // Keep the save busy during commitText. A synchronous restart can open another draft on the same view.
-        val accepted = commit == null || commit(draft.committedText())
+        val result = commit?.invoke(draft.committedText())
         if (pending !== request) return
         pending = null
         if (!current(owner, expectedRevision) || generation != vault.captureGeneration()) {
             owner.closeAuxiliaryInput()
             return
         }
-        if (!accepted) notify(R.string.private_draft_saved_only)
+        if (result != null) privateDraftCommitMessage(result, saved = true)?.let(notify)
         owner.returnToKeyboard()
         onSaved()
     }

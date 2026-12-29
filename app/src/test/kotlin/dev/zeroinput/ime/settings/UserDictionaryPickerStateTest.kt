@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = ZeroInputApplication::class)
 class UserDictionaryPickerStateTest {
-    @Test fun importApprovedBeforeDeletionExpiresWhenThePickerReturns() {
+    @Test fun importApprovedBeforeDeletionExpiresWhenThePickerReturns() = withLexicon { repository ->
         val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
         val activity = page.get()
         try {
@@ -32,9 +32,7 @@ class UserDictionaryPickerStateTest {
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
             shadowOf(android.os.Looper.getMainLooper()).idle()
             val request = shadowOf(activity).nextStartedActivityForResult
-            val repo = (activity.application as ZeroInputApplication).graph.userLexicon
-            (repo.javaClass.getDeclaredField("generation").apply { isAccessible = true }.get(repo)
-                as java.util.concurrent.atomic.AtomicLong).incrementAndGet()
+            repository.clear()
             activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
                 Intent().setData(android.net.Uri.parse("content://fixture/stale")))
             assertEquals(activity.getString(dev.zeroinput.ime.R.string.user_dictionary_import_expired),
@@ -297,7 +295,7 @@ class UserDictionaryPickerStateTest {
         }
     }
 
-    @Test fun exportApprovalFromBeforeDeletionCannotWriteToNewDocument() {
+    @Test fun exportApprovalFromBeforeDeletionCannotWriteToNewDocument() = withLexicon { repository ->
         val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
         val activity = page.get()
         val target = java.io.File.createTempFile("public-picker", ".bin", activity.cacheDir)
@@ -305,11 +303,7 @@ class UserDictionaryPickerStateTest {
             val type = UserDictionaryActivity::class.java
             type.getDeclaredMethod("launchExport").apply { isAccessible = true }.invoke(activity)
             val request = shadowOf(activity).nextStartedActivityForResult
-            val graph = (activity.application as ZeroInputApplication).graph
-            val repo = graph.userLexicon
-            val generation = repo.javaClass.getDeclaredField("generation").apply { isAccessible = true }
-                .get(repo) as java.util.concurrent.atomic.AtomicLong
-            generation.incrementAndGet()
+            repository.clear()
             activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK,
                 Intent().setData(dev.zeroinput.ime.management.fixtureBackupDocument(target)))
             assertEquals(activity.getString(dev.zeroinput.ime.R.string.user_dictionary_export_expired),

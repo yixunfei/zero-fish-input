@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cipher_enhanced">增强</string>
+    <string name="cipher_jwe">基础兼容</string>
+    <string name="cipher_xianyu">咸鱼锁</string>
+    <string name="cipher_encrypt">加密</string>
+    <string name="cipher_decrypt">解密</string>
+    <string name="cipher_close">关闭并清除</string>
+    <string name="cipher_body">正文</string>
+    <string name="cipher_body_hint">输入要加密的文字</string>
+    <string name="cipher_carrier">密文</string>
+    <string name="cipher_carrier_hint">输入或粘贴密文</string>
+    <string name="cipher_paste">粘贴</string>
+    <string name="cipher_paste_text">粘贴到正文</string>
+    <string name="cipher_paste_ciphertext">粘贴到密文</string>
+    <string name="cipher_save">存入安全剪贴板</string>
+    <string name="cipher_result">解密结果</string>
+    <string name="cipher_credential">密钥</string>
+    <string name="cipher_credential_hint">输入口令或密钥</string>
+    <string name="cipher_reveal">显示明文</string>
+    <string name="cipher_mask">隐藏明文</string>
+    <string name="cipher_clear">清空此项</string>
+    <string name="cipher_credential_mode">密钥方式</string>
+    <string name="cipher_choice">%1$s · %2$s</string>
+    <string name="cipher_key_file">导入密钥文件</string>
+    <string name="cipher_key_file_ready">已载入密钥文件</string>
+    <string name="cipher_key_bits">主密钥位数</string>
+    <string name="cipher_generate_key">生成随机密钥</string>
+    <string name="cipher_random_hint">请先显示并记下随机密钥。关闭面板后无法找回。</string>
+    <string name="cipher_algorithms">选择算法</string>
+    <string name="cipher_cost">派生开销</string>
+    <string name="cipher_selection">导入选区</string>
+    <string name="cipher_run">加密并填入</string>
+    <string name="cipher_view">解密查看</string>
+    <string name="cipher_edit">重新编辑</string>
+    <string name="cipher_options">选项</string>
+    <string name="cipher_warning">该模式为了兼容场景完全靠加密算法和密钥本身保证，在高安全需求场景下请务必确保密钥的复杂度，建议优先考虑输入法的加密策略</string>
+    <string name="cipher_enhanced_help">用 ZeroInput 解密。组合多种算法时，每一层使用独立密钥。</string>
+    <string name="cipher_jwe_help">请使用支持 JWE 紧凑格式和所选密钥方式的工具解密。</string>
+    <string name="cipher_xianyu_help">可在咸鱼锁的「文本加密」中解密。请保留完整密文。</string>
+</resources>

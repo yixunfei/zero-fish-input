@@ -5,8 +5,11 @@ import java.io.RandomAccessFile
 
 /** Checks the reviewed GGUF header and split identity before publishing an installation. */
 internal object GgufMetadata {
-    fun verify(files: List<File>, expectedArchitecture: String) {
-        val headers = files.map { file -> RandomAccessFile(file, "r").use { Reader(it).readHeader() } }
+    fun verify(files: List<File>, expectedArchitecture: String, checkActive: () -> Unit = {}) {
+        val headers = files.map { file ->
+            checkActive()
+            RandomAccessFile(file, "r").use { Reader(it, checkActive).readHeader() }
+        }
         val first = headers.first()
         require(first.architecture == expectedArchitecture && first.fileType == 15L)
         if (headers.size == 1) {
@@ -25,7 +28,7 @@ internal object GgufMetadata {
     private data class Header(val tensors: Long, val architecture: String?, val fileType: Long?,
         val splitNumber: Long?, val splitCount: Long?, val splitTensors: Long?)
 
-    private class Reader(private val file: RandomAccessFile) {
+    private class Reader(private val file: RandomAccessFile, private val checkActive: () -> Unit) {
         private val limit = minOf(file.length(), 16L * 1024 * 1024)
 
         fun readHeader(): Header {
@@ -36,6 +39,7 @@ internal object GgufMetadata {
             var architecture: String? = null
             val numbers = HashMap<String, Long>()
             repeat(count) {
+                checkActive()
                 val key = string(256)
                 require(keys.add(key))
                 val type = int()
@@ -61,8 +65,12 @@ internal object GgufMetadata {
                 9 -> {
                     val element = int()
                     val count = long().also { require(it in 0..500_000) }
-                    if (element == 8) repeat(count.toInt()) { skip(long()) }
-                    else skip(width(element) * count)
+                    if (element == 8) {
+                        repeat(count.toInt()) { index ->
+                            if (index % 64 == 0) checkActive()
+                            skip(long())
+                        }
+                    } else skip(width(element) * count)
                 }
                 else -> skip(width(type))
             }

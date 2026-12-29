@@ -12,48 +12,59 @@ internal class ClipboardIndexLoader(
     private val worker: ExecutorService,
     private val handler: Handler,
     private val load: (isCurrent: () -> Boolean) -> List<SecureClipboardItemUi>,
+    private val generation: () -> Long = { 0L },
     private val render: (enabled: Boolean, items: List<SecureClipboardItemUi>, failed: Boolean, loading: Boolean) -> Unit,
 ) {
     @Volatile private var revision = 0L
     private var task: Future<*>? = null
-    private var items = emptyList<SecureClipboardItemUi>()
+    private var indexGeneration: Long? = null
+    // A verified empty index remains a valid snapshot during a same-generation refresh.
+    private var snapshot: List<SecureClipboardItemUi>? = null
     private var failed = false
 
     fun refresh(retry: Boolean, eligible: () -> Boolean) {
         if (!eligible()) { clear(); return }
-        if (retry && !failed) return
+        val expected = generation()
+        // The deletion notification may still be waiting behind this refresh on the main queue.
+        if (indexGeneration != null && indexGeneration != expected) {
+            snapshot = null
+        } else if (retry && !failed) return
         invalidate()
+        indexGeneration = expected
         val ticket = revision
-        val current = { ticket == revision }
-        if (retry) failed = false
-        render(true, items, failed, retry)
+        val current = { ticket == revision && expected == generation() }
+        fun deliver(result: List<SecureClipboardItemUi>?) {
+            if (ticket != revision) return
+            val allowed = eligible()
+            if (ticket != revision) return
+            if (allowed && expected == generation()) publish(result) else clear()
+        }
+        failed = false
+        render(true, snapshot.orEmpty(), false, snapshot == null)
         try {
             task = worker.submit {
                 if (!current()) return@submit
                 val result = runCatching { load(current) }.getOrNull()
                 if (!current()) return@submit
-                handler.post {
-                    if (current()) {
-                        if (eligible()) publish(result) else clear()
-                    }
-                }
+                handler.post { deliver(result) }
             }
         } catch (_: RejectedExecutionException) {
-            publish(null)
+            deliver(null)
         }
     }
 
     fun clear() {
         invalidate()
-        items = emptyList()
+        indexGeneration = null
+        snapshot = null
         failed = false
-        render(false, items, failed, false)
+        render(false, emptyList(), false, false)
     }
 
     private fun publish(result: List<SecureClipboardItemUi>?) {
-        items = result.orEmpty()
+        snapshot = result
         failed = result == null
-        render(true, items, failed, false)
+        render(true, result.orEmpty(), failed, false)
     }
 
     private fun invalidate() {

@@ -7,7 +7,11 @@ import java.nio.ByteOrder
 
 /** Reads bounded central-directory metadata that java.util.zip does not expose. */
 internal object ZipEntryTypePolicy {
-    fun validate(archive: File, maxEntries: Int) = RandomAccessFile(archive, "r").use { file ->
+    fun validate(
+        archive: File,
+        maxEntries: Int,
+        checkActive: () -> Unit = ::checkPackScanActive,
+    ) = RandomAccessFile(archive, "r").use { file ->
         require(file.length() >= 22) { "Invalid language pack archive" }
         val tailSize = minOf(file.length(), 65_557L).toInt()
         val tailStart = file.length() - tailSize
@@ -26,6 +30,7 @@ internal object ZipEntryTypePolicy {
         file.seek(start)
         val header = ByteArray(46)
         repeat(count) {
+            checkActive()
             require(file.filePointer + header.size <= start + size) { "Invalid archive directory" }
             file.readFully(header)
             require(u32(header, 0) == 0x02014b50L) { "Invalid archive directory" }

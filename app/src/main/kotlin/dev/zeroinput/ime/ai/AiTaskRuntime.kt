@@ -11,6 +11,7 @@ import dev.zeroinput.userdata.AiConfiguration
 import java.lang.ref.WeakReference
 
 internal interface AiTaskObserver {
+    fun started() = Unit
     fun event(value: AiToolRunEvent)
     fun cleared(interruption: AiTaskInterruption?)
 }
@@ -22,7 +23,7 @@ internal class AiTaskRuntime(private val context: Context, private val configura
     provider: AiToolProvider) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val serviceIntent = Intent(context, AiTaskForegroundService::class.java)
-    private val lease = AiTaskLease(SystemClock::elapsedRealtime)
+    private var lease = AiTaskLease(SystemClock::elapsedRealtime)
     private var observer = WeakReference<AiTaskObserver>(null)
     private var uiOwner: String? = null
     private var foreground = false
@@ -91,24 +92,30 @@ internal class AiTaskRuntime(private val context: Context, private val configura
             notifications && !this.notifications.available() || background && request.tools.any { it.origin == AiToolOrigin.FILE && it.effect != AiToolEffect.READ }) return false
         val currentConfig = configuration() ?: return false
         if (!currentConfig.enabled || !currentConfig.networkAllowed || !currentConfig.hasActiveKey()) return false
-        clearState()
-        config = currentConfig; dataToken = data.current(); connectionToken = connections.current()
-        this.remote = remote; this.notify = notifications; this.background = background
-        val token = lease.begin(owner, background); nonce = token
-        snapshot = AiTaskSnapshot(request, labels.toMap(), model); pending = request to executors.toMap()
-        main.postDelayed(expiry, lease.remaining())
+        val requestedData = data.current()
+        val requestedConnection = connections.current()
+        // Service callbacks run on main after start returns. Keep the previous lease and
+        // its expiry intact until Android accepts the replacement service request.
+        val nextLease = AiTaskLease(SystemClock::elapsedRealtime)
+        val token = nextLease.begin(owner, background)
         if (background) {
             try {
-                main.postDelayed(backgroundMonitor, 1_000)
-                ContextCompat.startForegroundService(context, Intent(serviceIntent).putExtra(AiRunNotifications.TOKEN, token))
-                main.postDelayed(serviceDeadline, 5_000)
-                changed(AiToolRunEvent(AiToolRunState.THINKING))
-            } catch (_: RuntimeException) {
-                this.remote = null
-                lease.revoke()
-                clearState()
-                return false
-            }
+                val start = Intent(serviceIntent).putExtra(AiRunNotifications.TOKEN, token)
+                if (context.startForegroundService(start) == null) return false
+            } catch (_: RuntimeException) { return false }
+        }
+        clearState(stopService = !background)
+        lease = nextLease
+        config = currentConfig; dataToken = requestedData; connectionToken = requestedConnection
+        this.remote = remote; this.notify = notifications; this.background = background
+        nonce = token
+        snapshot = AiTaskSnapshot(request, labels.toMap(), model); pending = request to executors.toMap()
+        main.postDelayed(expiry, lease.remaining())
+        observer.get()?.started()
+        if (background) {
+            main.postDelayed(backgroundMonitor, 1_000)
+            main.postDelayed(serviceDeadline, 5_000)
+            changed(AiToolRunEvent(AiToolRunState.THINKING))
         } else launch()
         return true
     }
@@ -142,7 +149,8 @@ internal class AiTaskRuntime(private val context: Context, private val configura
     private fun dispatchAllowed() = bindingAllowed() && lease.canDispatch(serviceReady) &&
         (!background || notifications.available())
     private fun changed(event: AiToolRunEvent) {
-        if (!lease.valid() || !bindingAllowed()) { revoke(); return }
+        // Delivery may itself be the first main-thread callback after the deadline.
+        if (!lease.valid() || !bindingAllowed()) { revokeWith(event.interruption); return }
         val size = event.message.length + (event.result?.content?.length ?: 0) + (event.call?.arguments?.length ?: 0)
         while (history.isNotEmpty() && (history.size >= 100 || historySize + size > 100_000)) {
             val old = history.removeAt(0); historySize -= old.message.length + (old.result?.content?.length ?: 0) + (old.call?.arguments?.length ?: 0)
@@ -160,18 +168,22 @@ internal class AiTaskRuntime(private val context: Context, private val configura
     }
     fun revoke() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { revoke() }; return }
+        revokeWith(null)
+    }
+    private fun revokeWith(delivering: AiTaskInterruption?) {
         lease.revoke()
         // The runtime reports the generic interruption after clearing private state.
-        val interruption = run.stop(report = false) ?: AiTaskInterruption.STOPPED.takeIf { pending != null }
+        val interruption = run.stop(report = false) ?: delivering ?: AiTaskInterruption.STOPPED.takeIf { pending != null }
         clearState()
         if (foreground) observer.get()?.cleared(interruption)
     }
-    private fun clearState() {
+    private fun clearState(stopService: Boolean = true) {
         main.removeCallbacks(expiry); main.removeCallbacks(serviceDeadline)
         main.removeCallbacks(backgroundMonitor)
         pending = null; snapshot = null; remote?.close(); remote = null; config = null; dataToken = -1; connectionToken = -1
         history.clear(); historySize = 0; notify = false; background = false; serviceReady = false; nonce = null
-        notifications.clear(); context.stopService(serviceIntent)
+        notifications.clear()
+        if (stopService) context.stopService(serviceIntent)
     }
     override fun close() { revoke(); run.close(); context.unregisterReceiver(lockReceiver) }
 }

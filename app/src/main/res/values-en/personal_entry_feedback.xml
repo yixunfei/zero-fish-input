@@ -1,0 +1,8 @@
+<resources>
+    <plurals name="personal_entry_too_long">
+        <item quantity="one">This edit exceeds the limit of %1$d character. The text is unchanged.</item>
+        <item quantity="other">This edit exceeds the limit of %1$d characters. The text is unchanged.</item>
+    </plurals>
+    <string name="expression_catalog_failed">Built-in expressions could not be loaded. Reload them before saving.</string>
+    <string name="expression_catalog_retry">Reload expressions</string>
+</resources>

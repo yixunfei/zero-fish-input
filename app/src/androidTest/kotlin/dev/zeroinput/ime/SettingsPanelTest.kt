@@ -26,6 +26,86 @@ import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 class SettingsPanelTest {
+    @Test fun editingPunctuationKeepsScriptChangedAfterRender() = onMain {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = ContextThemeWrapper(target, R.style.Theme_ZeroInput)
+        val panel = dev.zeroinput.ime.settings.ChineseSettingsView(context)
+        var latest = ChineseInputOptions()
+        panel.currentOptions = { latest }
+        panel.onOptionsChanged = { latest = it }
+        panel.render(latest, dev.zeroinput.engine.api.EngineCapability.entries.toSet())
+        latest = latest.copy(script = ChineseScript.TRADITIONAL)
+        descendants(panel).filterIsInstance<MaterialSwitch>().single {
+            it.text == context.getString(R.string.chinese_punctuation)
+        }.performClick()
+        assertEquals(ChineseScript.TRADITIONAL, latest.script)
+        assertTrue(!latest.chinesePunctuation)
+    }
+
+    @Test fun failedConfigurationShowsRetryAndNeverOffersEditingAnEmptyConfiguration() = onMain {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val panel = SettingsScreenView(ContextThemeWrapper(target, R.style.Theme_ZeroInput))
+        val state = SettingsScreenState(isEnabled = false, isCurrent = false, learningEnabled = true,
+            incognitoMode = false, secureClipboardEnabled = false, hapticsEnabled = true, engineStatus = "")
+        var retries = 0
+        panel.onAiRetryRequested = { retries++ }
+        panel.navigateTo(SettingsCategory.AI)
+        fun text(id: Int) = descendants(panel).filterIsInstance<TextView>().single { it.text == target.getString(id) }
+        panel.render(state)
+        panel.setAiControlsEnabled(false)
+        assertTrue(!text(R.string.ai_settings).isEnabled)
+        assertTrue(text(R.string.ai_configuration_loading).visibility == View.VISIBLE)
+        panel.setAiControlsEnabled(false, failed = true)
+        panel.render(state)
+        assertTrue(text(R.string.ai_configuration_unavailable).visibility == View.VISIBLE)
+        assertTrue(!text(R.string.ai_enabled).isEnabled && !text(R.string.ai_settings).isEnabled)
+        text(R.string.ai_library_retry).performClick()
+        assertEquals(1, retries)
+        panel.setAiControlsEnabled(true)
+        panel.render(state)
+        assertTrue(text(R.string.ai_settings).isEnabled)
+        assertTrue(text(R.string.ai_disabled).visibility == View.VISIBLE)
+        assertTrue(text(R.string.ai_library_retry).visibility == View.GONE)
+    }
+
+    @Test fun leavingSettingsDismissesAiDeletionWithoutClearingData() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val generation = graph.aiDataGeneration.current()
+        androidx.test.core.app.ActivityScenario.launch(dev.zeroinput.ime.settings.MainActivity::class.java).use { scenario ->
+            lateinit var positive: View
+            scenario.onActivity { owner ->
+                descendants(owner.window.decorView).filterIsInstance<SettingsScreenView>().single()
+                    .navigateTo(SettingsCategory.AI)
+                descendants(owner.window.decorView).filterIsInstance<TextView>().single {
+                    it.text == owner.getString(R.string.ai_clear_data)
+                }.performClick()
+                positive = android.view.inspector.WindowInspector.getGlobalWindowViews().single {
+                    it.findViewById<View>(android.R.id.button1) != null
+                }.findViewById(android.R.id.button1)
+            }
+            instrumentation.waitForIdleSync()
+            onMain { assertTrue(positive.isShown) }
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertTrue(!positive.isAttachedToWindow)
+                positive.performClick()
+            }
+            instrumentation.waitForIdleSync()
+            assertTrue(graph.aiDataGeneration.isCurrent(generation))
+            scenario.recreate()
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            scenario.onActivity {
+                assertTrue(android.view.inspector.WindowInspector.getGlobalWindowViews().none { root ->
+                    descendants(root).filterIsInstance<TextView>().any { text ->
+                        text.text == it.getString(R.string.ai_data_clear_message)
+                    }
+                })
+            }
+        }
+    }
+
     @Test fun wholeVaultClearIsSeparateFromDisableAndPersonalizationAndRequiresConfirmation() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
@@ -216,6 +296,13 @@ class SettingsPanelTest {
             View.MeasureSpec.makeMeasureSpec(width * 2, View.MeasureSpec.EXACTLY))
         panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
         val all = descendants(panel)
+        var requests = 0
+        panel.onLocalModelSettingsRequested = { requests++ }
+        val dictation = all.filterIsInstance<MaterialButton>()
+            .single { it.text == context.getString(R.string.local_dictation_settings) }
+        assertEquals(0, requests)
+        assertTrue(dictation.performClick())
+        assertEquals(1, requests)
         val association = all.filterIsInstance<com.google.android.material.materialswitch.MaterialSwitch>()
             .single { it.text == context.getString(R.string.setting_word_associations) }
         assertTrue(association.isChecked)

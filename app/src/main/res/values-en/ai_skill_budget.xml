@@ -1,0 +1,6 @@
+<resources>
+    <plurals name="ai_skill_shorten">
+        <item quantity="one">Shorten the name, description or instructions by at least %1$d character in total.</item>
+        <item quantity="other">Shorten the name, description or instructions by at least %1$d characters in total.</item>
+    </plurals>
+</resources>

@@ -16,6 +16,10 @@ class LanguagePackRegistry(
 
     @Volatile
     private var registrations: Map<String, Registration> = emptyMap()
+    private val revocations = installer.observeRevocations { key ->
+        // Scans publish under the same installer lock. A failed later scan cannot revive this key.
+        synchronized(publication) { registrations = registrations - key }
+    }
 
     /** Return the installed list that produced this exact set of registrations. */
     @Synchronized
@@ -66,6 +70,7 @@ class LanguagePackRegistry(
     fun available(): List<InstalledLanguagePack> = installer.enabled().filter { contains(it.key) }
 
     override fun close() = synchronized(publication) {
+        revocations.close()
         closed = true
         registrations = emptyMap()
     }

@@ -31,6 +31,8 @@ data class Candidate(
     val input: String = "",
     val kind: CandidateKind = CandidateKind.STANDARD,
     val pinyinMatch: PinyinCandidateMatch? = null,
+    /** Unambiguous dictionary syllables, space-delimited even when input uses a compact code. */
+    val dictionaryReading: String? = null,
 )
 
 enum class CandidateKind { STANDARD, RELATED_READING, NEXT_WORD }

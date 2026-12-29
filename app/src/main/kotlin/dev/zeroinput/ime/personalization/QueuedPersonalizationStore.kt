@@ -9,6 +9,8 @@ import dev.zeroinput.engine.api.PagedPersonalizationStore
 import dev.zeroinput.engine.api.PersonalSuggestionPage
 import dev.zeroinput.ime.concurrency.recoverable
 import dev.zeroinput.ime.concurrency.BoundedExecutors
+import dev.zeroinput.userdata.DictionaryEdits
+import java.util.IdentityHashMap
 import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
@@ -52,7 +54,7 @@ internal class QueuedPersonalizationStore(
     ) {
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<QueryKey, PersonalSuggestionPage>?,
-        ): Boolean = size > MAX_CACHED_QUERIES || values.sumOf { it.suppressedDictionaryTexts.size + it.suppressedDictionaryEntries.size } > 40000
+        ): Boolean = size > MAX_CACHED_QUERIES
     }
     private val pendingQueries = HashMap<QueryKey, QueryStamp>()
     @Volatile private var frequencyLookup: PersonalFrequencyLookup? = null
@@ -470,12 +472,7 @@ internal class QueuedPersonalizationStore(
                         var published = false
                         synchronized(stateLock) {
                             if (values != null && isQueryCurrent(queryGeneration, queryRevision)) {
-                                suggestionCache[key] = values
-                                while (suggestionCache.values.sumOf { it.suppressedDictionaryTexts.size + it.suppressedDictionaryEntries.size } > 40000) {
-                                    val oldest = suggestionCache.entries.iterator()
-                                    oldest.next(); oldest.remove()
-                                }
-                                published = true
+                                published = cachePage(key, values)
                             }
                         }
                         if (published) notifyChanges()
@@ -490,6 +487,32 @@ internal class QueuedPersonalizationStore(
                 if (pendingQueries[key] == queryStamp) pendingQueries.remove(key)
             }
         }
+    }
+
+    /** Called on the worker under stateLock. Never hash the contents of a filter set here. */
+    private fun cachePage(key: QueryKey, page: PersonalSuggestionPage): Boolean {
+        val seen = IdentityHashMap<Set<String>, Boolean>()
+        fun cost(keys: Set<String>): Long = if (seen.put(keys, true) == null) keys.size.toLong() else 0L
+        var keys = 0L
+        var canonical = 0L
+        fun retain(value: PersonalSuggestionPage): Boolean {
+            keys += cost(value.suppressedDictionaryTexts) + cost(value.suppressedDictionaryEntries)
+            canonical += cost(value.suppressedCanonicalEntries)
+            // Each legal edit contributes a text, a reading and at most one compact alias.
+            // The exact reading index reuses those strings, with at most one reference per edit.
+            return keys <= 3L * DictionaryEdits.MAX_ENTRIES && canonical <= DictionaryEdits.MAX_ENTRIES
+        }
+        if (!retain(page)) {
+            // A malformed result must not trigger an endless miss/refresh cycle.
+            suggestionCache[key] = PersonalSuggestionPage(ready = false, editsUnproven = true)
+            return false
+        }
+        val older = suggestionCache.values.toList()
+        val retained = older.asReversed().takeWhile(::retain).size
+        val oldest = suggestionCache.keys.iterator()
+        repeat(older.size - retained) { oldest.next(); oldest.remove() }
+        suggestionCache[key] = page
+        return suggestionCache.containsKey(key)
     }
 
     private fun isQueryCurrent(queryGeneration: Long, queryRevision: Long): Boolean =

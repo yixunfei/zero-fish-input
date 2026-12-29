@@ -4,7 +4,9 @@
     <string name="local_model_intro">Installed models work offline. Turn on the main AI switch before enabling local chat.</string>
     <string name="local_model_enable_ai">Enable offline chat and polishing</string>
     <string name="local_model_enable_dictation">Enable keyboard dictation</string>
-    <string name="local_model_dictation_notice">Install SenseVoiceSmall, then hold Space. Speak when the timer starts. Release to transcribe or slide off to cancel. Hold again after granting microphone access.</string>
+    <string name="local_dictation_settings">Offline dictation and local models</string>
+    <string name="local_dictation_not_offered">Offline dictation is unavailable in this version.</string>
+    <string name="local_model_dictation_notice">Dictation needs SenseVoiceSmall (about %1$s) and microphone access. After granting access, hold Space again. Speak when the timer starts. Release before 30 seconds to transcribe or slide off to cancel. Longer recordings are discarded.</string>
     <string name="local_model_check">Check local models</string>
     <string name="local_model_checking">Checking local models…</string>
     <string name="local_model_check_passed">All installed models passed verification.</string>
@@ -73,9 +75,12 @@
     <string name="local_dictation_hold_again">Hold Space again and speak when the timer starts.</string>
     <string name="local_dictation_permission_denied">Allow microphone access to dictate by holding Space.</string>
     <string name="local_dictation_no_speech">No clear speech was detected. Please try again.</string>
-    <string name="local_dictation_timed_out">The 30-second limit was reached. Release, then hold again to dictate.</string>
+    <string name="local_dictation_timed_out">Time is up. Nothing was transcribed. Hold Space again to retry.</string>
     <string name="local_dictation_busy">A local model is busy. Try holding to dictate again in a moment.</string>
     <string name="local_dictation_unavailable">Dictation could not finish. Please try again.</string>
+    <string name="local_dictation_model_unavailable">The dictation model is unavailable. Check your local model settings.</string>
+    <string name="local_dictation_commit_rejected">The text field did not accept the dictated text.</string>
+    <string name="local_dictation_commit_uncertain">Dictated text may have been inserted. Check the text field first.</string>
     <string name="local_dictation_low_memory">There isn’t enough memory for dictation right now.</string>
     <string name="local_model_stego_pending">Local model hiding and recovery are still under review. Both devices need the exact same model and hiding profile. Installing a chat model alone does not enable this format.</string>
 </resources>

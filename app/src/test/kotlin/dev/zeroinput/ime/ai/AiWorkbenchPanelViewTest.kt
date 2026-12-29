@@ -10,6 +10,13 @@ import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
 import androidx.appcompat.widget.SwitchCompat
+import dev.zeroinput.ai.api.AiAction
+import dev.zeroinput.ai.api.AiAttachment
+import dev.zeroinput.ai.api.AiConversation
+import dev.zeroinput.ai.api.AiConversationSaveState
+import dev.zeroinput.ai.api.AiConversationSummary
+import dev.zeroinput.ai.api.AiMessage
+import dev.zeroinput.ai.api.AiRole
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ui.AiWorkbenchPanelView
@@ -30,6 +37,120 @@ class AiWorkbenchPanelViewTest {
     private val context: Context = ContextThemeWrapper(
         RuntimeEnvironment.getApplication(), R.style.Theme_ZeroInput_InputMethod)
 
+    @Test fun removingAnAttachmentLeavesOnlyTheVisibleSelectionInTheRequest() {
+        val panel = AiWorkbenchPanelView(context)
+        val f = AiWorkbenchControllerTest.Fixture(save = false)
+        val files = mutableListOf(AiAttachment("text/plain", byteArrayOf(65), "a.txt"),
+            AiAttachment("text/plain", byteArrayOf(66), "b.txt"))
+        fun refresh() = panel.renderImportedContent(false, files.map { it.displayName })
+        fun removeButton(name: String) = descendants(panel).filterIsInstance<MaterialButton>().single {
+            it.text.toString() == context.getString(UiR.string.ai_remove_attachment, name)
+        }
+        panel.onRemoveAttachment = { files.removeAt(it).bytes.fill(0); refresh() }
+        refresh()
+        panel.renderLocalModelMode(true)
+        val viewport = removeButton("a.txt").parent.parent as View
+        assertEquals(View.GONE, viewport.visibility)
+        panel.renderLocalModelMode(false)
+        assertEquals(View.VISIBLE, viewport.visibility)
+        removeButton("a.txt").performClick()
+        assertEquals(View.VISIBLE, viewport.visibility)
+        f.controller.submit(AiAction.ASK, "question", null, files)
+        assertEquals(listOf("b.txt"), f.provider.requests.single().attachments.map { it.displayName })
+        removeButton("b.txt").performClick()
+        assertEquals(View.GONE, viewport.visibility)
+        f.controller.submit(AiAction.ASK, "next", null, files)
+        assertTrue(f.provider.requests.last().attachments.isEmpty())
+    }
+
+    @Test fun historyEditsAndRejectedDeletesKeepTheLastAnswerReadOnly() {
+        for (conflict in listOf(true, false)) {
+            val panel = AiWorkbenchPanelView(context)
+            val f = AiWorkbenchControllerTest.Fixture(render = panel::render, renderConversation = panel::renderConversation)
+            val saved = AiConversation(title = "fixture", messages = listOf(
+                AiMessage(AiRole.USER, "question"), AiMessage(AiRole.ASSISTANT, "answer")))
+            assertTrue(f.repository.upsert(saved))
+            val row = f.target()
+            assertTrue(f.controller.selectConversation(row.id))
+            f.flush()
+            fun assertReadOnly() {
+                assertEquals("answer", panel.findViewById<TextView>(UiR.id.ai_result_text).text.toString())
+                assertFalse(panel.findViewById<View>(UiR.id.ai_insert_result).isEnabled)
+                assertTrue(f.controller.consumeResult { error("Read-only preview committed") } == null)
+            }
+            assertReadOnly()
+            for (include in listOf(false, true)) {
+                assertTrue(f.controller.includeHistory(f.controller.contextState.revision, 0, include))
+                assertReadOnly()
+            }
+            if (conflict) assertNotNull(f.repository.rename(row, "renamed", saved)) else f.worker.reject = true
+            f.controller.deleteConversation(row)
+            f.flush()
+            assertEquals(1, if (conflict) f.listConflicts else f.storageFailures)
+            assertReadOnly()
+        }
+    }
+
+    @Test fun emptyDraftShowsTheSelectedTaskWithoutSendingOrFillingTheDraft() {
+        val panel = AiWorkbenchPanelView(context)
+        panel.setEditing(true)
+        val draft = panel.findViewById<TextView>(UiR.id.ai_draft_text)
+        val buttons = descendants(panel).filterIsInstance<MaterialButton>()
+        val submit = buttons.single { it.text == context.getString(UiR.string.ai_submit) }
+        val cancelRename = buttons.single { it.text == context.getString(UiR.string.ai_rename_cancel) }
+        assertEquals(View.GONE, cancelRename.visibility)
+        var sends = 0
+        panel.onSubmit = { _, _, _ -> sends++ }
+        val hints = listOf(UiR.string.ai_action_ask, UiR.string.ai_action_plan, UiR.string.ai_action_polish,
+            UiR.string.ai_action_rewrite, UiR.string.ai_action_translate).map { label ->
+            buttons.single { it.text == context.getString(label) }.performClick()
+            assertTrue(draft.text.isEmpty() && !submit.isEnabled)
+            draft.hint.toString()
+        }
+        assertEquals(5, hints.distinct().size)
+        panel.renderRenaming(true)
+        assertEquals(View.VISIBLE, cancelRename.visibility)
+        assertFalse(draft.hint.toString() in hints)
+        panel.renderRenaming(false)
+        assertEquals(hints.last(), draft.hint.toString())
+        panel.reset()
+        assertEquals(hints.first(), draft.hint.toString())
+        assertEquals(View.GONE, cancelRename.visibility)
+        assertEquals(0, sends)
+    }
+
+    @Test fun keyboardOnlyOffersRenameWhenTheAnswerIsIdleAndSaved() {
+        val panel = AiWorkbenchPanelView(context)
+        val row = AiConversationSummary("one", "Public fixture", 1)
+        val renames = mutableListOf<AiConversationSummary>()
+        panel.onConversationRename = { renames += it }
+        panel.renderHistoryStatus(true, false, false)
+        panel.renderConversations(listOf(row))
+        fun button(label: Int) = descendants(panel).filterIsInstance<MaterialButton>().single {
+            it.text.toString() == context.getString(label)
+        }
+        val stale = button(UiR.string.ai_conversation_rename)
+        panel.render(AiStreamEvent.Started)
+        button(UiR.string.ai_conversations_title).performClick()
+        stale.performClick()
+        assertTrue(renames.isEmpty())
+        button(UiR.string.ai_conversation_rename).performClick()
+        assertTrue(renames.isEmpty())
+        panel.renderSaveState(AiConversationSaveState.SAVING)
+        panel.render(AiStreamEvent.Completed("reply"))
+        for (state in listOf(AiConversationSaveState.SAVING, AiConversationSaveState.WAITING,
+                AiConversationSaveState.UNSAVED)) {
+            panel.renderSaveState(state)
+            val rename = button(UiR.string.ai_conversation_rename)
+            assertFalse(rename.isEnabled)
+            rename.performClick()
+        }
+        assertTrue(renames.isEmpty())
+        panel.renderSaveState(AiConversationSaveState.IDLE)
+        button(UiR.string.ai_conversation_rename).performClick()
+        assertEquals(listOf(row), renames)
+    }
+
     @Test fun localKeyboardHidesAndRejectsRemoteControlsUntilTheModeChanges() {
         val panel = AiWorkbenchPanelView(context)
         var requests = 0
@@ -46,6 +167,76 @@ class AiWorkbenchPanelViewTest {
         panel.renderLocalModelMode(false)
         buttons.forEach { assertEquals(View.VISIBLE, it.visibility); it.performClick() }
         assertEquals(2, requests)
+    }
+
+    @Test fun choosingSectionsFromEditingOrContextOpensTheAnswerAndInsertsOnlyTheSelection() {
+        for (edit in listOf(true, false)) {
+            val panel = AiWorkbenchPanelView(context)
+            val inserts = mutableListOf<Insert>()
+            panel.onInsert = { text, thinking, sections -> inserts += Insert(text, thinking, sections) }
+            val answer = "first\n\nsecond"
+            panel.render(AiStreamEvent.Completed(answer))
+            if (edit) panel.setEditing(true) else descendants(panel).filterIsInstance<MaterialButton>()
+                .single { it.text == context.getString(UiR.string.ai_context_title) }.performClick()
+            panel.findViewById<View>(UiR.id.ai_result_sections_toggle).performClick()
+            val sections = panel.findViewById<View>(UiR.id.ai_result_sections)
+            generateSequence(sections) { it.parent as? View }.forEach { assertEquals(View.VISIBLE, it.visibility) }
+            val insert = panel.findViewById<View>(UiR.id.ai_insert_result)
+            assertFalse(insert.isEnabled)
+            descendants(sections).filterIsInstance<MaterialCheckBox>().single { it.text == "second" }.performClick()
+            assertTrue(insert.isEnabled)
+            insert.performClick()
+            assertEquals(listOf(Insert(answer, false, listOf(1))), inserts)
+        }
+    }
+
+    @Test fun openingDeviceTaskRetiresPageSelectionAndRejectsLatePageResultsOrTimeouts() {
+        for (response in listOf(null, listOf("late page"))) {
+            val panel = AiWorkbenchPanelView(context)
+            var cancelled = 0
+            val tasks = mutableListOf<String>()
+            panel.onPageCancelled = { cancelled++ }
+            panel.onPageSelected = { error("Page selection replaced a device task") }
+            panel.onDeviceAgentTaskSubmitted = { tasks.add(it) }
+            panel.renderPage(null, incomplete = false, loading = true)
+            panel.setDeviceAgentMode(true)
+            assertEquals(1, cancelled)
+            panel.renderDraft("task")
+            panel.renderPage(response, incomplete = false, loading = false)
+            val start = descendants(panel).filterIsInstance<MaterialButton>().single {
+                it.text == context.getString(UiR.string.ai_device_agent_start)
+            }
+            assertTrue(start.isEnabled)
+            start.performClick()
+            assertEquals(listOf("task"), tasks)
+        }
+    }
+
+    @Test fun deviceTaskCannotCancelAPendingSaveEvenThroughAnOldClickListener() {
+        val panel = AiWorkbenchPanelView(context)
+        val f = AiWorkbenchControllerTest.Fixture()
+        val button = descendants(panel).filterIsInstance<MaterialButton>().single {
+            it.text == context.getString(UiR.string.ai_device_agent_open_task)
+        }
+        var opened = 0
+        panel.onDeviceAgent = { f.controller.stop(); opened++ }
+        f.controller.submit(AiAction.ASK, "first", null)
+        f.provider.emit(AiStreamEvent.Completed("answer"))
+        f.ui.drain()
+        panel.renderSaveState(f.saves.last())
+        assertFalse(button.isEnabled)
+        button.performClick()
+        f.controller.newConversation()
+        panel.renderSaveState(f.saves.last())
+        assertFalse(button.isEnabled)
+        button.performClick()
+        assertEquals(0, opened)
+        f.flush()
+        assertEquals(1, f.store.writes)
+        panel.renderSaveState(f.saves.last())
+        assertTrue(button.isEnabled)
+        button.performClick()
+        assertEquals(1, opened)
     }
 
     @Test fun longAnswerScrollsSelectsAndInsertsWholeOrChosenSectionsWithoutReasoning() {

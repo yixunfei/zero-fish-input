@@ -29,6 +29,7 @@ internal class AiWorkbenchController(
     private val conversationConflict: () -> Unit = storageFailed,
     private val listConflict: () -> Unit = storageFailed,
     private val renderSaveState: (AiConversationSaveState) -> Unit = {},
+    private val renderLoadState: (AiConversationLoadState) -> Unit = {},
     private val turnSettled: (Boolean) -> Unit = {},
     private val localModels: LocalModels? = null,
     private val localConversations: AiConversationRepository? = null,
@@ -39,8 +40,17 @@ internal class AiWorkbenchController(
     val contextState: AiContextState get() = context.state
     private val generation = AtomicLong()
     private val historyGeneration = AtomicLong()
-    private val renameGeneration = AtomicLong()
+    private val pendingRenames = mutableMapOf<String, AtomicLong>()
+    private val deleteGeneration = AtomicLong()
+    private enum class Output { EMPTY, HISTORY, STREAMING, COMPLETED, FAILED }
+    private var output = Output.EMPTY
+    // The next turn's selection can change while the last answer is still being saved or inserted.
+    private var turnUsesPage = false
     private var saveState = AiConversationSaveState.IDLE
+    private var loadState = AiConversationLoadState.IDLE
+    val canSubmit get() = saveState != AiConversationSaveState.WAITING && loadState == AiConversationLoadState.IDLE
+    val savingAnswer get() = saveState == AiConversationSaveState.SAVING || saveState == AiConversationSaveState.WAITING
+    val canRenameConversation get() = output != Output.STREAMING && saveState == AiConversationSaveState.IDLE
     private var afterSave: (() -> Unit)? = null
     private var selected: AiConversation? = null
     private var binding: ConversationBinding? = null
@@ -100,7 +110,6 @@ internal class AiWorkbenchController(
     private val activeConversations get() = if (localMode) checkNotNull(localConversations) else conversations
     val canSubmitLocal: Boolean get() = localMode && localEnabled() && configuration()?.enabled == true &&
         selectedLocalModel?.let { localModels?.isInstalled(it) } == true
-    private var outputNeedsReset = false
     private var reasoningMode = AiReasoningMode.DEFAULT
     private var compactionUndo: Pair<Long, AiContextState>? = null
     private var compactionUndoData = -1L
@@ -110,12 +119,12 @@ internal class AiWorkbenchController(
     val canUndoCompaction: Boolean get() = compactionUndo?.first == context.state.revision && dataGeneration.isCurrent(compactionUndoData)
 
     fun setReasoningMode(value: AiReasoningMode) {
-        if (!localMode && reasoningMode != value) { stop(); reasoningMode = value }
+        if (!localMode && reasoningMode != value) { stopForEdit(); reasoningMode = value }
     }
 
     fun invalidate() {
         historyGeneration.incrementAndGet()
-        renameGeneration.incrementAndGet()
+        revokeHistoryEdits()
         compactionUndo = null
         releaseBinding()
         reasoningMode = AiReasoningMode.DEFAULT
@@ -132,13 +141,20 @@ internal class AiWorkbenchController(
         renderHistoryStatus(false, false, false)
     }
 
+    /** Draft edits can cancel generation, but cannot redirect a pending selection or abandon a completed save. */
+    fun stopForEdit() {
+        if (canSubmit && !savingAnswer && output != Output.HISTORY) stop()
+    }
+
     fun stop() {
         afterSave = null
-        if (saveState == AiConversationSaveState.WAITING || saveState == AiConversationSaveState.SAVING) {
+        turnUsesPage = false
+        if (savingAnswer) {
             updateSaveState(AiConversationSaveState.UNSAVED)
         }
         // A cancelled load never became the selected chat and must not revoke an unrelated new turn.
         if (selected == null) releaseBinding()
+        updateLoadState(AiConversationLoadState.IDLE)
         pendingCompaction = null
         // Generation revocation is required even when only a storage task is pending.
         generation.incrementAndGet()
@@ -147,7 +163,7 @@ internal class AiWorkbenchController(
         handle?.cancel()
         handle = null
         result = null
-        if (outputNeedsReset) renderOutput(AiStreamEvent.Cancelled)
+        if (output != Output.EMPTY) renderOutput(AiStreamEvent.Cancelled)
     }
 
     /** Explicit user cancellation ends the request and clears transient context choices. */
@@ -162,21 +178,26 @@ internal class AiWorkbenchController(
 
     /** A user-requested transition waits for the completed answer. Revocation always bypasses this wait. */
     fun newConversation(onStarted: () -> Unit = {}) {
-        if (deferTransition { newConversation(onStarted) }) return
+        if (saveState == AiConversationSaveState.WAITING || deferTransition { newConversation(onStarted) }) return
         resetConversation()
         onStarted()
     }
 
     private fun deferTransition(action: () -> Unit): Boolean {
-        if (saveState == AiConversationSaveState.WAITING) return true
         if (saveState != AiConversationSaveState.SAVING) return false
         afterSave = action
         updateSaveState(AiConversationSaveState.WAITING)
         return true
     }
 
+    private fun revokeHistoryEdits() {
+        pendingRenames.values.forEach { it.incrementAndGet() }
+        pendingRenames.clear()
+        deleteGeneration.incrementAndGet()
+    }
+
     private fun resetConversation() {
-        renameGeneration.incrementAndGet()
+        revokeHistoryEdits()
         compactionUndo = null
         releaseBinding()
         stop()
@@ -191,6 +212,12 @@ internal class AiWorkbenchController(
         if (value == saveState) return
         saveState = value
         renderSaveState(value)
+    }
+
+    private fun updateLoadState(value: AiConversationLoadState) {
+        if (loadState == value) return
+        loadState = value
+        renderLoadState(value)
     }
 
     private fun finishSave(saved: Boolean) {
@@ -214,14 +241,19 @@ internal class AiWorkbenchController(
     }
 
     fun clearPageReferences() {
-        if (context.clearPages()) { compactionUndo = null; stop(); renderContext(context.state) }
+        val changed = context.clearPages()
+        if (!changed && !turnUsesPage) return
+        compactionUndo = null
+        if (turnUsesPage || output != Output.HISTORY) stop()
+        if (changed) renderContext(context.state)
     }
 
     private fun changeContext(change: () -> Boolean): Boolean {
         reconcilePersistence()
-        if (!allowed() || !change()) return false
+        if (!allowed() || !canSubmit || !change()) return false
         compactionUndo = null
-        stop()
+        // The saved transcript and insertion preview belong to the completed turn.
+        if (result == null) stopForEdit()
         renderContext(context.state)
         return true
     }
@@ -254,6 +286,7 @@ internal class AiWorkbenchController(
     /** Explicit summarization uses the same provider gates but never appends or persists a chat turn. */
     fun requestCompaction(inputRevision: Long, completed: (Result<AiCompactionProposal>) -> Unit): Boolean {
         reconcilePersistence()
+        if (!canSubmit || savingAnswer) return false
         val input = compactionInput() ?: return false
         val config = configuration() ?: return false
         if (!allowed() || !contextCurrent() || inputRevision != context.state.revision ||
@@ -375,66 +408,86 @@ internal class AiWorkbenchController(
         }, token = token, historyRead = true, owner = historyGeneration)
     }
 
-    fun selectConversation(id: String, onStarted: () -> Unit = {}) {
+    private fun canChooseHistory(): Boolean {
         reconcilePersistence()
-        if (!allowed()) return
-        if (configuration()?.saveConversations != true) {
-            return
-        }
-        if (saveState == AiConversationSaveState.UNSAVED || deferTransition { selectConversation(id, onStarted) }) return
+        return allowed() && configuration()?.saveConversations == true &&
+            (saveState == AiConversationSaveState.IDLE || saveState == AiConversationSaveState.SAVING)
+    }
+
+    /** True only when the selection starts now or occupies the pending slot. */
+    fun selectConversation(id: String, onLoaded: () -> Unit = {}, onStarted: () -> Unit = {}): Boolean {
+        if (!canChooseHistory()) return false
+        if (deferTransition { selectConversation(id, onLoaded, onStarted) }) return true
         onStarted()
         resetConversation()
         val repository = activeConversations
         val active = bindConversation(id)
+        updateLoadState(AiConversationLoadState.LOADING)
+        fun selectionFailed() {
+            releaseBinding()
+            updateLoadState(AiConversationLoadState.FAILED)
+        }
         storage({ current -> repository.find(id, current).also { active.saved = it } }, deliver = {
-            if (it == null) releaseBinding()
+            if (it == null) return@storage selectionFailed()
             selected = it
             // Opening a saved chat is an explicit choice to continue it. Include
             // only the bounded recent history; users can uncheck individual turns.
-            context.reset(it?.messages.orEmpty(), includeRecent = true)
+            context.reset(it.messages, includeRecent = true)
             renderContext(context.state)
             showConversation(it)
-        }, onFailure = ::releaseBinding)
+            onLoaded()
+            updateLoadState(AiConversationLoadState.IDLE)
+        }, onFailure = ::selectionFailed)
+        return true
     }
 
-    fun deleteConversation(target: AiConversationSummary, onStarted: () -> Unit = {}) {
-        reconcilePersistence()
-        if (!allowed() || configuration()?.saveConversations != true) return
-        if (saveState == AiConversationSaveState.UNSAVED || deferTransition { deleteConversation(target, onStarted) }) return
-        onStarted()
-        renameGeneration.incrementAndGet()
-        stop()
+    fun deleteConversation(target: AiConversationSummary, onActiveDelete: () -> Unit = {}) {
+        if (!canChooseHistory() || deferTransition { deleteConversation(target, onActiveDelete) }) return
+        val active = selected?.id == target.id || binding?.id == target.id
+        if (active) {
+            onActiveDelete()
+            stop()
+        }
+        pendingRenames.remove(target.id)?.incrementAndGet()
+        // An unrelated deletion can outlive the next queued prompt, but never a workspace reset.
+        val owner = if (active) generation else deleteGeneration
         val repository = activeConversations
+        fun restorePreview() {
+            if (active) selected?.takeIf { it.id == target.id }?.let(::showConversation)
+        }
         storage({ current -> repository.delete(target, current) }, deliver = { deleted ->
-            if (!deleted) listConflict()
-            else if (selected?.id == target.id) resetConversation()
+            if (!deleted) {
+                restorePreview()
+                listConflict()
+            } else if (selected?.id == target.id) resetConversation()
             refreshConversations()
-        }, onFailure = {
-            selected?.takeIf { it.id == target.id }?.let(::showConversation)
-        })
+        }, token = owner.get(), owner = owner, onFailure = ::restorePreview)
     }
 
     fun renameConversation(target: AiConversationSummary, title: String) {
         reconcilePersistence()
-        if (!allowed() || configuration()?.saveConversations != true) return
-        stop()
+        if (!canRenameConversation || !allowed() || configuration()?.saveConversations != true) return
         val repository = activeConversations
         val active = binding?.takeIf { it.id == target.id }
-        val turn = generation.get()
-        val token = renameGeneration.incrementAndGet()
+        // Never overwrite an edit of this row while its reviewed revision is in flight.
+        if (target.id in pendingRenames) return listConflict()
+        val owner = AtomicLong()
+        pendingRenames[target.id] = owner
         storage({ current ->
             repository.rename(target, title, active?.saved, current)?.also { active?.saved = it }
         }, { renamed ->
+            pendingRenames.remove(target.id)
             if (renamed == null) listConflict()
             else if (active != null && binding === active) {
+                // The title belongs to the list. Replaying the transcript would reset answer insertion.
                 selected = selected?.copy(title = renamed.title)
-                if (turn == generation.get()) showConversation(selected)
             }
             refreshConversations(showLoading = false)
-        }, token = token, owner = renameGeneration)
+        }, token = owner.get(), owner = owner, onFailure = { pendingRenames.remove(target.id) })
     }
 
     fun submit(action: AiAction, input: String, target: String?, attachments: List<AiAttachment> = emptyList()) {
+        if (!canSubmit) return
         compactionUndo = null
         if (discardDeletedSelection()) {
             fail()
@@ -471,6 +524,7 @@ internal class AiWorkbenchController(
         }
         val token = generation.get()
         val data = dataGeneration.current()
+        turnUsesPage = request.references.any { it.source == AiReference.Source.PAGE }
         val reasoningStream = AiThinkingText.Stream()
         val sink = AiStreamDelivery(post) { event ->
             reconcilePersistence()
@@ -622,7 +676,7 @@ internal class AiWorkbenchController(
             if (!saved) discardConflict(active)
             refreshConversations()
             finishSave(saved)
-        }, token, data, onFailure = { finishSave(false) })
+        }, token, data, onFailure = { finishSave(false) }, onExpired = ::stop)
     }
 
     private fun <T> storage(
@@ -633,12 +687,16 @@ internal class AiWorkbenchController(
         historyRead: Boolean = false,
         owner: AtomicLong = generation,
         onFailure: () -> Unit = {},
+        onExpired: (() -> Unit)? = null,
     ) {
         val config = configuration()
+        // Dropping an invalid page binding revokes its turn before releasing the token.
         val current = { owner.get() == token && dataGeneration.isCurrent(data) && contextCurrent() &&
-            config?.saveConversations == true && configuration() == config }
-        fun closeExpiredHistory() {
-            if (!historyRead || owner.get() != token) return
+            config?.saveConversations == true && configuration() == config && owner.get() == token }
+        fun closeExpired() {
+            if (owner.get() != token) return
+            onExpired?.invoke()
+            if (!historyRead) return
             renderList(emptyList())
             val retry = allowed() && dataGeneration.isCurrent(data) && configuration() == config &&
                 config?.saveConversations == true
@@ -647,7 +705,7 @@ internal class AiWorkbenchController(
         try {
             executor.execute {
                 if (!current()) {
-                    if (historyRead && owner.get() == token) post { closeExpiredHistory() }
+                    if ((historyRead || onExpired != null) && owner.get() == token) post { closeExpired() }
                     return@execute
                 }
                 val value = runCatching { work(current) }
@@ -656,14 +714,14 @@ internal class AiWorkbenchController(
                     if (current() && allowed()) value.fold(deliver) {
                         reportStorageFailure(historyRead)
                         onFailure()
-                    } else closeExpiredHistory()
+                    } else closeExpired()
                 }
             }
         } catch (_: RejectedExecutionException) {
             if (current() && allowed()) {
                 reportStorageFailure(historyRead)
                 onFailure()
-            } else closeExpiredHistory()
+            } else closeExpired()
         }
     }
 
@@ -700,12 +758,18 @@ internal class AiWorkbenchController(
     }
 
     private fun renderOutput(event: AiStreamEvent) {
-        outputNeedsReset = event != AiStreamEvent.Cancelled
+        output = when (event) {
+            AiStreamEvent.Started, AiStreamEvent.LocalGenerating, is AiStreamEvent.Delta -> Output.STREAMING
+            is AiStreamEvent.Completed -> Output.COMPLETED
+            is AiStreamEvent.Failed -> Output.FAILED
+            AiStreamEvent.Cancelled -> Output.EMPTY
+        }
         render(event)
     }
 
     private fun showConversation(value: AiConversation?) {
-        outputNeedsReset = value != null
+        if (value == null) output = Output.EMPTY
+        else if (result == null) output = Output.HISTORY
         renderConversation(value)
     }
 

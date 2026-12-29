@@ -15,6 +15,9 @@ internal class AiContextLibrarySession(
     private val session = AiLibrarySession(executor, data, post, deliver)
 
     fun read() = session.run { current -> repository.read(current) }
-    fun write(expectedRevision: Long, value: AiContextLibrary) = session.run { current -> repository.write(expectedRevision, value, current) }
+    fun write(expectedRevision: Long, value: AiContextLibrary) =
+        session.write(expectedRevision, value, repository::read, repository::write, { it.revision }) { a, b ->
+            a.personas == b.personas && a.memories == b.memories
+        }
     override fun close() = session.close()
 }

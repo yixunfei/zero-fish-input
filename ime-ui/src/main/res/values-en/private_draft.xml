@@ -3,7 +3,8 @@
     <string name="private_draft_open">Enable private temporary input</string>
     <string name="private_draft_edit">Use private temporary input</string>
     <string name="private_draft_disable">Turn off private temporary input by default</string>
-    <string name="private_draft_hint">Private temporary input</string>
+    <string name="private_draft_hint">Write a private draft</string>
+    <string name="private_draft_blank">Enter more than spaces or line breaks.</string>
     <string name="private_draft_preview">Show this draft</string>
     <string name="private_draft_mask">Mask draft</string>
     <string name="private_draft_submit_only">Submit only</string>

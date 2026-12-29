@@ -130,7 +130,7 @@ class LocalDraftInputTest {
         val draft = LocalDraftInput({ graph }, { false }, {}, { text, code, _ -> rendered = text + code },
             maxChars = 4, renderCaret = { caret = it })
         val editor = dev.zeroinput.ime.ai.AiConversationNameEditor(draft::submittedText, draft::replaceCommittedText,
-            stopRequest = {}, renameConversation = { _, _ -> fail() }, render = {}, rejected = {})
+            renameConversation = { _, _ -> fail() }, render = {}, rejected = {})
         draft.use {
             draft.start(InputLanguage.ENGLISH)
             assertEquals("", draft.submittedText())

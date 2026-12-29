@@ -13,6 +13,58 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [28])
 class DictionaryPersonalizationStoreTest {
+    @Test fun splitAndJoinedNativeReadingsRemainDistinctAcrossPreparedAndResolvedPages() {
+        for (reading in listOf("xi an", "xian")) {
+            val edits = DictionaryEditRepository(MemoryStore())
+            edits.save(DictionaryEdit("fixture", DictionaryWord("西安", reading, 1), null))
+            val delegate = DictionaryPersonalizationStore(UserLexiconRepository(MemoryStore()), edits,
+                { setOf("fixture") }, { ChineseInputOptions() })
+            val worker = QueuedPersonalizationStoreTest.TestExecutorService()
+            QueuedPersonalizationStore(delegate, { delegate.prepare() }, worker).use { store ->
+                store.warmFrequencyLookup()
+                worker.runNext()
+                fun page(prefix: String) = store.suggestionPage(prefix, InputLanguage.CHINESE, 0, 8)
+                val prepared = page("x")
+                assertFalse(prepared.ready)
+                worker.runNext()
+                val resolved = page("x")
+                assertTrue(resolved.ready)
+                assertSame(prepared.suppressedDictionaryEntries, resolved.suppressedDictionaryEntries)
+                assertSame(prepared.suppressedDictionaryTexts, resolved.suppressedDictionaryTexts)
+                val waiting = page("xi'an")
+                worker.runNext()
+                val splitPage = page("xi'an")
+                for (page in listOf(prepared, resolved, waiting, splitPage)) {
+                    assertSame(prepared.suppressedCanonicalEntries, page.suppressedCanonicalEntries)
+                    for (candidateReading in listOf("xi an", "xian")) {
+                        val candidate = Candidate("fixture", "西安", input = "xian", dictionaryReading = candidateReading)
+                        assertEquals(candidateReading == reading, page.suppresses(candidate))
+                    }
+                }
+                assertEquals(reading == "xi an", splitPage.suppresses(Candidate("unknown", "西安")))
+                store.invalidatePreparedData()
+                assertTrue(page("x").editsUnproven)
+            }
+        }
+    }
+
+    @Test fun exactLearnedReadingSurvivesAHigherWeightedPrefixEditAndKeepsItsSelectionId() {
+        for (script in ChineseScript.entries) {
+            val lexicon = UserLexiconRepository(MemoryStore())
+            val edits = DictionaryEditRepository(MemoryStore())
+            val exact = lexicon.addPhrase("cha", "差", InputLanguage.CHINESE, 20)
+            edits.save(DictionaryEdit("fixture", null, DictionaryWord("差", "chai", 90)))
+            val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") }, { ChineseInputOptions(script) })
+            val selected = store.suggestionsFor("cha", InputLanguage.CHINESE, 8).single()
+            assertEquals(true, selected.exactMatch)
+            assertEquals(exact.id, selected.id)
+            assertEquals("cha", selected.input)
+            store.recordUse(selected.id, true)
+            assertEquals(21, lexicon.list().single().frequency)
+            assertEquals("chai", store.suggestionsFor("chai", InputLanguage.CHINESE, 8).single().input)
+        }
+    }
+
     @Test fun localSelectionLearnsCanonicalReadingButReopensTheEntirePhysicalCode() {
         val graph = (org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication).graph
         for ((layout, code) in listOf(

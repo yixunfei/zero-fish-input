@@ -25,6 +25,100 @@ import dev.zeroinput.ime.ui.R as UiR
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class AiAssistantPanelViewTest {
+    @Test fun aRejectedPasteCannotBeSentOrInterruptTheCurrentAnswerWithAPartialQuestion() {
+        val assistant = panel()
+        assistant.ready("Ready", true, true)
+        assistant.renderQueue(listOf("pending"), busy = true)
+        val prompt = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+        assistant.onSubmit = { _, _, _ -> fail() }
+        assistant.onInterrupt = { _, _, _ -> fail() }
+        val tooLong = "x".repeat(AiLimits.MAX_INPUT_CHARS) + " only preview"
+        for (id in listOf(UiR.id.ai_assistant_send, UiR.id.ai_assistant_interrupt)) {
+            prompt.text.append(tooLong)
+            assertTrue(prompt.text.isEmpty())
+            assertEquals(assistant.context.getString(UiR.string.ai_draft_too_long, AiLimits.MAX_INPUT_CHARS),
+                prompt.error.toString())
+            assistant.findViewById<View>(id).performClick()
+        }
+    }
+
+    @Test fun overlongLocalDraftStaysEditableWhenSendingOrInterrupting() {
+        val assistant = panel()
+        assistant.ready("Ready", true, true)
+        assistant.renderLocalModelMode(true)
+        assistant.renderQueue(listOf("pending"), busy = true)
+        val prompt = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+        val limit = LocalTextRequest.MAX_DRAFT_CHARS
+        val draft = "x".repeat(limit + 1)
+        val sent = mutableListOf<Int>()
+        assistant.onSubmit = { _, input, _ -> sent += input.length }
+        assistant.onInterrupt = { _, input, _ -> sent += input.length }
+        for (id in listOf(UiR.id.ai_assistant_send, UiR.id.ai_assistant_interrupt)) {
+            prompt.setText(draft)
+            assistant.findViewById<View>(id).performClick()
+            assertEquals(draft, prompt.text.toString())
+            assertEquals(assistant.context.getString(UiR.string.ai_local_draft_too_long, limit), prompt.error.toString())
+        }
+        assertTrue(sent.isEmpty())
+        prompt.setText(draft.take(limit))
+        assistant.findViewById<View>(UiR.id.ai_assistant_interrupt).performClick()
+        assistant.renderLocalModelMode(false)
+        prompt.setText(draft)
+        assistant.findViewById<View>(UiR.id.ai_assistant_send).performClick()
+        assertEquals(listOf(limit, limit + 1), sent)
+    }
+
+    @Test fun loadingAndMissingHistoryKeepBothDraftsEditableUntilADestinationIsReady() {
+        val assistant = panel()
+        val keyboard = AiWorkbenchPanelView(assistant.context)
+        val draft = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+        val send = assistant.findViewById<MaterialButton>(UiR.id.ai_assistant_send)
+        val keyboardSend = descendants(keyboard).filterIsInstance<MaterialButton>().single {
+            it.text == keyboard.context.getString(UiR.string.ai_submit)
+        }
+        for (state in listOf(AiConversationLoadState.LOADING, AiConversationLoadState.FAILED)) {
+            assistant.renderLoadState(state)
+            keyboard.renderLoadState(state)
+            assistant.ready("Ready", true, true)
+            assertTrue(draft.isEnabled)
+            draft.setText("draft")
+            keyboard.renderDraft("draft")
+            assertFalse(send.isEnabled)
+            assertFalse(keyboardSend.isEnabled)
+        }
+        val failure = assistant.context.getString(UiR.string.ai_chat_load_failed)
+        for (view in listOf(assistant, keyboard)) {
+            assertTrue(descendants(view).filterIsInstance<TextView>().any { it.text.toString() == failure })
+        }
+        assistant.renderLoadState(AiConversationLoadState.IDLE)
+        keyboard.renderLoadState(AiConversationLoadState.IDLE)
+        assertTrue(send.isEnabled)
+        assertTrue(keyboardSend.isEnabled)
+        assertEquals("draft", draft.text.toString())
+    }
+
+    @Test fun waitingForASwitchBlocksBothSendCallbacksAndPreservesTheDraft() {
+        val assistant = panel()
+        val keyboard = AiWorkbenchPanelView(assistant.context)
+        assistant.ready("Ready", true, true)
+        assistant.onSubmit = { _, _, _ -> fail() }
+        keyboard.onSubmit = { _, _, _ -> fail() }
+        val prompt = assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt)
+        prompt.setText("pending")
+        assistant.renderSaveState(AiConversationSaveState.WAITING)
+        keyboard.renderSaveState(AiConversationSaveState.WAITING)
+        keyboard.renderDraft("pending")
+        for (view in listOf(assistant, keyboard)) {
+            val send = descendants(view).filterIsInstance<MaterialButton>().single {
+                it.text == view.context.getString(UiR.string.ai_submit)
+            }
+            assertFalse(send.isEnabled)
+            send.performClick()
+        }
+        assertEquals("pending", prompt.text.toString())
+        assertEquals("pending", keyboard.findViewById<TextView>(UiR.id.ai_draft_text).text.toString())
+    }
+
     @Test fun aDeferredNewChatKeepsTheDraftAndFailureOffersExplicitDiscardInBothPanels() {
         val assistant = panel()
         val keyboard = AiWorkbenchPanelView(assistant.context)
@@ -40,6 +134,58 @@ class AiAssistantPanelViewTest {
         val discard = assistant.context.getString(UiR.string.ai_discard_and_start)
         assertTrue(descendants(assistant).filterIsInstance<MaterialButton>().any { it.text == discard && it.isEnabled })
         assertTrue(descendants(keyboard).filterIsInstance<MaterialButton>().any { it.contentDescription == discard && it.isEnabled })
+    }
+
+    @Test fun waitingOrUnsavedHistoryCannotAcceptASecondActionOrHideEitherList() {
+        val assistant = panel()
+        val keyboard = AiWorkbenchPanelView(assistant.context)
+        val row = AiConversationSummary("one", "Public fixture", 1)
+        for (view in listOf(assistant, keyboard)) {
+            val renderState = if (view === assistant) assistant::renderSaveState else keyboard::renderSaveState
+            fun button(label: String) = descendants(view).filterIsInstance<MaterialButton>().single {
+                it.text.toString() == label
+            }
+            fun command(id: Int) = button(view.context.getString(id))
+            if (view === assistant) {
+                assistant.renderHistoryStatus(true, false, false)
+                assistant.renderConversations(listOf(row))
+                assistant.onConversationSelected = { error("Unexpected selection") }
+                assistant.onConversationDeleted = { fail() }
+            } else {
+                keyboard.renderHistoryStatus(true, false, false)
+                keyboard.renderConversations(listOf(row))
+                keyboard.onConversationSelected = { error("Unexpected selection") }
+                keyboard.onConversationDeleted = { fail() }
+            }
+            command(UiR.string.ai_conversations_title).performClick()
+            renderState(AiConversationSaveState.SAVING)
+            assertTrue(button(row.title).isEnabled)
+            command(UiR.string.ai_delete_conversation).performClick()
+            val staleConfirmation = command(UiR.string.ai_confirm_delete)
+            val staleSelection = button(row.title)
+            for (state in listOf(AiConversationSaveState.WAITING, AiConversationSaveState.UNSAVED)) {
+                renderState(state)
+                staleConfirmation.performClick()
+                staleSelection.performClick()
+                val select = button(row.title)
+                assertFalse(select.isEnabled)
+                assertFalse(command(UiR.string.ai_delete_conversation).isEnabled)
+                select.performClick()
+                assertEquals(View.VISIBLE, (select.parent as View).visibility)
+            }
+            renderState(AiConversationSaveState.IDLE)
+            assertTrue(button(row.title).isEnabled)
+            assertTrue(command(UiR.string.ai_delete_conversation).isEnabled)
+            var accepted = false
+            if (view === assistant) assistant.onConversationSelected = { accepted }
+            else keyboard.onConversationSelected = { accepted }
+            val list = button(row.title).parent as View
+            button(row.title).performClick()
+            assertEquals(View.VISIBLE, list.visibility)
+            accepted = true
+            button(row.title).performClick()
+            assertEquals(View.GONE, list.visibility)
+        }
     }
 
     @Test fun deleteConfirmationIsAccessibleAndIsRevokedByClosingRefreshingAndClearingHistory() {

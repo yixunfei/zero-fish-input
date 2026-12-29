@@ -23,6 +23,9 @@ constexpr int kOutputTokens = 256;
 constexpr int kContextSize = 2048;
 constexpr int kBatchSize = 256;
 constexpr int kMaxTextBytes = 32768;
+// JNI returns the byte count only for complete replies. Zero means failure or cancellation.
+constexpr jint kInputLimit = -1;
+constexpr jint kOutputLimit = -2;
 
 // The entire prompt is tokenized before the single-sequence context is created.
 // Keep the full reply budget without reserving the longest history for every turn.
@@ -34,6 +37,28 @@ constexpr int context_capacity(int prompt_tokens) {
 static_assert(context_capacity(1) == 512);
 static_assert(context_capacity(256) == 512 && context_capacity(257) == 1024);
 static_assert(context_capacity(kInputTokens) == kContextSize);
+
+enum class ReplyStep { Token, End, Limit, Failed };
+
+template <typename Sample>
+constexpr ReplyStep sample_reply(Sample sample) {
+    for (int index = 0; index < kOutputTokens; ++index) {
+        const auto step = sample(index);
+        if (step != ReplyStep::Token) return step;
+    }
+    return ReplyStep::Limit;
+}
+
+// An end marker in the final slot is valid. A final text token alone cannot imply completion.
+static_assert(sample_reply([](int i) {
+    return i == kOutputTokens - 1 ? ReplyStep::End : ReplyStep::Token;
+}) == ReplyStep::End);
+static_assert(sample_reply([](int i) {
+    return i == kOutputTokens ? ReplyStep::End : ReplyStep::Token;
+}) == ReplyStep::Limit);
+static_assert(sample_reply([](int i) {
+    return i == 1 ? ReplyStep::Failed : ReplyStep::Token;
+}) == ReplyStep::Failed);
 
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
 using ProbeClock = std::chrono::steady_clock;
@@ -137,7 +162,7 @@ Tokenization tokenize(JNIEnv *env, const llama_vocab *vocab, jobjectArray parts,
     return tokens.empty() ? Tokenization::Failed : Tokenization::Ready;
 }
 
-jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
+jint generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens, jbyteArray answer) {
     const llama_vocab *vocab = llama_model_get_vocab(task->model.get());
     auto params = llama_context_default_params();
     params.n_ctx = context_capacity(static_cast<int>(tokens.size()));
@@ -149,7 +174,7 @@ jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
     params.abort_callback_data = task;
     std::unique_ptr<llama_context, decltype(&llama_free)> context(
         llama_init_from_model(task->model.get(), params), &llama_free);
-    if (!context || stopped(task)) return nullptr;
+    if (!context || stopped(task)) return 0;
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
     if (public_text_timing) {
         public_text_timing->prompt_tokens = static_cast<jlong>(tokens.size());
@@ -159,38 +184,40 @@ jbyteArray generate(JNIEnv *env, Task *task, std::vector<llama_token> &tokens) {
     for (size_t start = 0; start < tokens.size(); start += kBatchSize) {
         const int count = static_cast<int>(std::min(tokens.size() - start, static_cast<size_t>(kBatchSize)));
         if (stopped(task) || llama_decode(context.get(), llama_batch_get_one(tokens.data() + start, count)) != 0) {
-            return nullptr;
+            return 0;
         }
     }
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_init_greedy(), &llama_sampler_free);
-    if (!sampler) return nullptr;
+    if (!sampler) return 0;
     Cleared<std::string> output;
     output.value.reserve(kMaxTextBytes);
-    std::array<char, 512> piece{};
-    bool valid = true;
-    for (int index = 0; index < kOutputTokens && !stopped(task); ++index) {
+    Cleared<std::array<char, 512>> piece{};
+    const auto end = sample_reply([&](int index) {
+        if (stopped(task)) return ReplyStep::Failed;
         llama_token token = llama_sampler_sample(sampler.get(), context.get(), -1);
-        if (llama_vocab_is_eog(vocab, token)) break;
-        const int size = llama_token_to_piece(vocab, token, piece.data(), piece.size(), 0, false);
-        if (size < 0 || output.value.size() + static_cast<size_t>(size) > kMaxTextBytes) { valid = false; break; }
-        output.value.append(piece.data(), static_cast<size_t>(size));
+        if (llama_vocab_is_eog(vocab, token)) return ReplyStep::End;
+        const int size = llama_token_to_piece(vocab, token, piece.value.data(), piece.value.size(), 0, false);
+        if (size < 0) return ReplyStep::Failed;
+        if (output.value.size() + static_cast<size_t>(size) > kMaxTextBytes) return ReplyStep::Limit;
+        output.value.append(piece.value.data(), static_cast<size_t>(size));
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
         if (public_text_timing) public_text_timing->record_token();
 #endif
         if (index + 1 < kOutputTokens && llama_decode(context.get(), llama_batch_get_one(&token, 1)) != 0) {
-            valid = false;
-            break;
+            return ReplyStep::Failed;
         }
-    }
-    clear(piece.data(), piece.size());
-    if (!valid || stopped(task) || output.value.empty()) return nullptr;
+        return ReplyStep::Token;
+    });
+    if (stopped(task)) return 0;
+    if (end == ReplyStep::Limit) return kOutputLimit;
+    if (end != ReplyStep::End || output.value.empty()) return 0;
     const jsize size = static_cast<jsize>(output.value.size());
-    jbyteArray result = env->NewByteArray(size);
-    if (result != nullptr) env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte *>(output.value.data()));
+    env->SetByteArrayRegion(answer, 0, size, reinterpret_cast<const jbyte *>(output.value.data()));
+    if (env->ExceptionCheck()) return 0;
 #ifdef ZI_PUBLIC_TEXT_BENCHMARK
-    if (public_text_timing) public_text_timing->completed = result != nullptr && !env->ExceptionCheck();
+    if (public_text_timing) public_text_timing->completed = true;
 #endif
-    return result;
+    return size;
 }
 
 } // namespace
@@ -264,21 +291,22 @@ Java_dev_zeroinput_ime_localmodel_PublicLocalTextTiming_finish(JNIEnv *env, jobj
 }
 #endif
 
-extern "C" JNIEXPORT jbyteArray JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_dev_zeroinput_ime_localmodel_LlamaTextRuntime_nativeGenerate(JNIEnv *env, jobject, jlong handle,
-                                                               jobjectArray parts, jbooleanArray controls) {
+        jobjectArray parts, jbooleanArray controls, jbyteArray answer) {
     auto *task = reinterpret_cast<Task *>(handle);
-    if (task == nullptr || !task->model || stopped(task)) return nullptr;
+    if (task == nullptr || !task->model || stopped(task) || !answer || env->GetArrayLength(answer) < kMaxTextBytes) {
+        return 0;
+    }
     try {
         Cleared<std::vector<llama_token>> tokens;
         tokens.value.reserve(kInputTokens);
         const llama_vocab *vocab = llama_model_get_vocab(task->model.get());
         const auto status = tokenize(env, vocab, parts, controls, tokens.value, task);
-        if (status == Tokenization::Failed || stopped(task)) return nullptr;
-        // A successful answer is never empty. Reserve an empty array for prompt overflow.
-        if (status == Tokenization::TooLong) return env->NewByteArray(0);
-        return generate(env, task, tokens.value);
+        if (status == Tokenization::Failed || stopped(task)) return 0;
+        if (status == Tokenization::TooLong) return kInputLimit;
+        return generate(env, task, tokens.value, answer);
     } catch (...) {
-        return nullptr;
+        return 0;
     }
 }

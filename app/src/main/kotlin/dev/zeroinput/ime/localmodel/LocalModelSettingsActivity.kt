@@ -31,7 +31,6 @@ class LocalModelSettingsActivity : AppCompatActivity() {
     private var observer: AutoCloseable? = null
     private var usageObserver: AutoCloseable? = null
     private var verification: AutoCloseable? = null
-    private var removingId: String? = null
     private var confirmation: androidx.appcompat.app.AlertDialog? = null
     private var download: LocalModelTransfer? = null
     private var keepAwakeFor: LocalModelTransfer? = null
@@ -71,15 +70,22 @@ class LocalModelSettingsActivity : AppCompatActivity() {
                 if (!enabled) graph.localModels.cancelChat()
             }
         })
+        val speech = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
+        content.addView(TextView(this).apply {
+            text = if (speech.openForDownloads) {
+                val size = getString(R.string.local_model_size_mb, speech.release.downloadBytes / 1e6)
+                getString(R.string.local_model_dictation_notice, size)
+            } else getString(R.string.local_dictation_not_offered)
+        })
         content.addView(modelSwitch().apply {
             setText(R.string.local_model_enable_dictation)
+            isEnabled = speech.openForDownloads
             isChecked = graph.settings.localDictationEnabled
             setOnCheckedChangeListener { _, enabled ->
                 graph.settings.localDictationEnabled = enabled
                 if (!enabled) graph.localModels.worker.cancel(LocalModelCatalog.DICTATION_ID)
             }
         })
-        content.addView(TextView(this).apply { setText(R.string.local_model_dictation_notice) })
         checkButton = outlineButton().apply {
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
             setText(R.string.local_model_check)
@@ -127,7 +133,6 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         revision++
         verification?.close()
         verification = null
-        removingId = null
         usageObserver?.close()
         usageObserver = null
         graph.localModels.discard(retries.values)
@@ -146,7 +151,8 @@ class LocalModelSettingsActivity : AppCompatActivity() {
         list.removeAllViews()
         progressLabel = null
         progressView = null
-        val available = download == null && removingId == null && verification == null
+        val removals = graph.localModels.removalStates
+        val available = download == null && LocalModels.Removal.REMOVING !in removals.values && verification == null
         checkButton.isEnabled = available
         checkButton.setText(if (verification == null) R.string.local_model_check else R.string.local_model_checking)
         val inUse = graph.localModels.worker.activeModelId()
@@ -171,7 +177,7 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             list.addView(TextView(this).apply {
                 val status = when {
                     downloadingId == release.id -> getString(R.string.local_model_connecting)
-                    removingId == release.id -> getString(R.string.local_model_removing)
+                    removals[release.id] == LocalModels.Removal.REMOVING -> getString(R.string.local_model_removing)
                     state == null -> getString(R.string.local_model_checking)
                     damaged -> getString(R.string.local_model_damaged)
                     inUse == release.id -> getString(R.string.local_model_in_use)
@@ -203,6 +209,9 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             actions.addView(android.widget.Space(this), LayoutParams(0, 1, 1f))
             downloadFeedback[release.id]?.let { message ->
                 list.addView(TextView(this).apply { setText(message) })
+            }
+            if (removals[release.id] == LocalModels.Removal.FAILED) {
+                list.addView(TextView(this).apply { setText(R.string.local_model_remove_failed) })
             }
             val retained = retries[release.id]?.bytes ?: 0L
             if (retained > 0 && downloadingId != release.id) {
@@ -465,22 +474,16 @@ class LocalModelSettingsActivity : AppCompatActivity() {
             .setMessage(getString(R.string.local_model_remove_question, entry.name))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.local_model_remove) { _, _ ->
+                if (!foreground || observer == null || LocalModels.Removal.REMOVING in graph.localModels.removalStates.values) {
+                    return@setPositiveButton
+                }
                 discard(entry.release.id)
-                val token = ++revision
-                removingId = entry.release.id
-                render()
                 val settings = graph.settings
+                val main = android.os.Handler(mainLooper)
                 graph.localModels.remove(entry.release.id) { removed ->
-                    runOnUiThread {
-                        if (removed) {
-                            settings.keyboardModel.forget(entry.release.id)
-                            settings.assistantModel.forget(entry.release.id)
-                        }
-                        if (revision != token) return@runOnUiThread
-                        removingId = null
-                        if (removed) downloadFeedback.remove(entry.release.id)
-                        else Toast.makeText(this, R.string.local_model_remove_failed, Toast.LENGTH_SHORT).show()
-                        render()
+                    if (removed) main.post {
+                        settings.keyboardModel.forget(entry.release.id)
+                        settings.assistantModel.forget(entry.release.id)
                     }
                 }
             }.show()

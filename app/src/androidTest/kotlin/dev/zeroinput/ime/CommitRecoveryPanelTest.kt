@@ -166,7 +166,7 @@ class CommitRecoveryPanelTest {
                 assertFalse(panel.dictationSurfaceAvailable)
                 val pending = controller.state
                 val attempts = editor.attempts
-                assertFalse(controller.commitLocalDictation("听写"))
+                assertEquals(CommitTextResult.REJECTED, controller.commitLocalDictation("听写"))
                 assertSame(pending, controller.state)
                 assertEquals(attempts, editor.attempts)
                 panel.renderDictationAvailability(false)

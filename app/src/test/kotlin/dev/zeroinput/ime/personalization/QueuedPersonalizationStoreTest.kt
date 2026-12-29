@@ -1,9 +1,11 @@
 package dev.zeroinput.ime.personalization
 
 import dev.zeroinput.engine.api.InputLanguage
+import dev.zeroinput.engine.api.PagedPersonalizationStore
 import dev.zeroinput.engine.api.PersonalFrequencyLookup
 import dev.zeroinput.engine.api.PersonalFrequencyStore
 import dev.zeroinput.engine.api.PersonalSuggestion
+import dev.zeroinput.engine.api.PersonalSuggestionPage
 import dev.zeroinput.engine.api.PersonalizationStore
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import org.junit.Assert.assertEquals
@@ -17,6 +19,66 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 class QueuedPersonalizationStoreTest {
+    @Test fun legalFilterPagesStayReadableAfterPublicationAndShareKeysAcrossOffsets() {
+        for (count in listOf(39_999, 40_000, 40_002, 60_000)) {
+            val texts = (0 until count / 3).mapTo(HashSet()) { "fixture$it" }
+            val entries = (0 until count - texts.size).mapTo(HashSet()) { "key$it" }
+            val worker = TestExecutorService()
+            val delegate = object : PagedPersonalizationStore, PersonalizationStore by FakeStore() {
+                override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                    PersonalSuggestionPage(dictionaryEditsApplied = true, suppressedDictionaryTexts = texts,
+                        suppressedDictionaryEntries = entries)
+            }
+            QueuedPersonalizationStore(delegate, {}, worker).use { store ->
+                var notifications = 0
+                store.warmFrequencyLookup()
+                worker.runNext()
+                store.observeChanges { notifications++ }
+                fun page(offset: Int) = store.suggestionPage("x", InputLanguage.CHINESE, offset, 8)
+                for (offset in listOf(0, 8)) {
+                    assertFalse(page(offset).ready)
+                    worker.runNext()
+                    assertTrue(page(offset).ready)
+                }
+                repeat(3) {
+                    assertTrue(page(0).suppressedDictionaryEntries === entries)
+                    assertTrue(page(8).suppressedDictionaryTexts === texts)
+                }
+                assertEquals(2, notifications)
+                assertFalse(worker.hasTasks())
+            }
+        }
+    }
+
+    @Test fun oversizedFilterPageFailsClosedWithoutPublishingOrRepeatedlyEnqueueing() {
+        val worker = TestExecutorService()
+        val delegate = object : PagedPersonalizationStore, PersonalizationStore by FakeStore() {
+            override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
+                PersonalSuggestionPage(suppressedDictionaryEntries = (0..60_000).mapTo(HashSet()) { "key$it" })
+        }
+        QueuedPersonalizationStore(delegate, {}, worker).use { store ->
+            store.warmFrequencyLookup()
+            worker.runNext()
+            var notifications = 0
+            store.observeChanges { notifications++ }
+            fun page() = store.suggestionPage("x", InputLanguage.CHINESE, 0, 8)
+            assertFalse(page().ready)
+            worker.runNext()
+            repeat(3) {
+                val failure = page()
+                assertTrue(failure.editsUnproven)
+                assertTrue(failure.suppressedDictionaryEntries.isEmpty())
+            }
+            assertFalse(worker.hasTasks())
+            assertEquals(0, notifications)
+            store.invalidatePreparedData()
+            store.warmFrequencyLookup()
+            worker.runNext()
+            assertFalse(page().ready)
+            assertTrue(worker.hasTasks())
+        }
+    }
+
     @Test fun revocationDuringAnExactLookupDiscardsTheResultEvenAfterImmediateWarmup() {
         for (operation in listOf("privacy", "dictionary", "clear", "close")) {
             val executor = TestExecutorService()

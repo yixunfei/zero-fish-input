@@ -27,7 +27,7 @@
     <string name="appearance_delete_failed">Image deletion failed. Please retry.</string>
     <string name="appearance_reset">Reset appearance</string>
     <string name="appearance_reset_title">Reset appearance?</string>
-    <string name="appearance_reset_message">Restore the default palette and key style, and delete the imported background image.</string>
+    <string name="appearance_reset_message">Reset all keyboard appearance settings, including toolbar buttons and their order, and delete the imported background image.</string>
     <string name="appearance_color">Background color</string>
     <string name="appearance_color_auto">Match palette</string>
     <string name="appearance_color_blue">Mist blue</string>

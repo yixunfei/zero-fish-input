@@ -1,0 +1,3 @@
+<resources>
+    <string name="clipboard_guard_inspection_busy">The clipboard is busy. Try checking again in a moment.</string>
+</resources>

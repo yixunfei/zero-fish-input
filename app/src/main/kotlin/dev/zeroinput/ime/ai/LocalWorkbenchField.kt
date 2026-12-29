@@ -11,6 +11,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.inputmethod.EditorInfo
 import androidx.core.view.children
+import androidx.core.widget.addTextChangedListener
 import com.google.android.material.textfield.TextInputEditText
 
 internal class LocalWorkbenchField(context: Context) : TextInputEditText(context) {
@@ -36,6 +37,23 @@ internal class LocalWorkbenchField(context: Context) : TextInputEditText(context
                 destination.subSequence(from, to)
             }
         })
+    }
+
+    /** A rejected replacement can still notify watchers with the original selection. */
+    fun onContentChange(onEdit: () -> Unit) {
+        var replaced: String? = null
+        var changed = false
+        addTextChangedListener(
+            beforeTextChanged = { text, start, count, after ->
+                replaced = if (count == after) text?.substring(start, start + count) else null
+            },
+            onTextChanged = { text, start, _, count ->
+                val previous = replaced
+                replaced = null
+                changed = previous == null || text?.regionMatches(start, previous, 0, count) != true
+            },
+            afterTextChanged = { if (changed) onEdit() },
+        )
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean =

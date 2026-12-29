@@ -1,5 +1,70 @@
 # Threat model
 
+## Worktree review (2026-12-29)
+
+- Restore checks a process-local token for the displayed dictionary under
+  the same lock that publishes edits. A conflicting edit survives even
+  when replacing the bundled table has already succeeded. Global deletion
+  keeps its separate revocation generation.
+- An editor exception can follow a successful write. Private drafts and
+  dictation report uncertainty separately from refusal, with no automatic
+  replay. An accepted vault save has its own outcome. A keyboard copy
+  receipt retains no text, grant or editor identity. Deletion and service
+  destruction retire the receipt. Changed settings revoke first-time
+  enablement. A detached guard listener cannot advance the change counter.
+- The text dictionary reader accepts one initial UTF-8 BOM, keeps strict
+  decoding and observes interruption during comments. Resource updates
+  retain the disabled state of recognized installations. Download cleanup
+  targets known staging names on first use and leaves active downloads
+  alone. Local model cancellation includes metadata and shard checks.
+- Leaving a key-file operation revokes delivery immediately. Cancellation
+  runs off the main thread. A provider that ignores cancellation can still
+  occupy an I/O worker. A dispatched write may be partial. Only a one-time
+  in-process flag survives to prompt a check in steganography settings.
+  It contains no path or key. A timed-out workflow picker cannot attach
+  its document to a new approval.
+- Overlong AI drafts are rejected as a whole. Assistant answer parsing
+  distinguishes inline backticks from fenced code. An explicit chat choice
+  index must be integer zero. A conflicting terminal reasoning summary
+  fails the response. An uncertain library write is checked without replay.
+  Missing Skill requirements never select tools automatically.
+- An active conversation save blocks device-task entry. Page capture and
+  its expiry cannot replace the device draft. Reconnecting an accessibility
+  service refreshes readiness without granting any scope or starting work.
+  No permission, network route or exported component was added.
+
+## Review follow-up (2026-12-29)
+
+- An explicit pack disable or removal revokes its in-memory engine before
+  another scan. Restoring a dictionary checks the original edit revision,
+  distinguishing its own publications from an external clear. Imported
+  weights are checked as bounded decimals before truncation.
+- Backup exports and imports have separate bounded workers. A 120-second
+  timeout revokes delivery and requests cancellation off the UI thread.
+  A provider can ignore interruption and close, occupying up to two I/O
+  workers per direction. After write dispatch the destination may be partial.
+  The app requests verification and never retries the write automatically.
+- Clipboard guard registration is independent of foreground metadata checks.
+  A new focus can request one replacement check after validating eligibility.
+  An uncertain cleanup is not replayed for the same timestamp in that session.
+  The vault still exposes only the non-content index before authentication.
+  Ties use the entry ID in both views. Overlong edits are rejected in full,
+  and capacity failure grants no new authorization.
+- The attachment list follows the sendable selection. Removing the last page
+  reference permits a later page-free request to retire the stale binding.
+  Revocation still fences page-dependent saves and insertion. A history
+  preview never grants insertion. Local generation must reach an end marker
+  within its budget before any answer can be inserted or saved.
+- Leaving AI settings dismisses pending deletion. A failed configuration
+  read or launcher update permits retry without editing a default profile.
+  Skill reads revoke delivery immediately and cancel off the main thread.
+  A stale file-name lookup cannot attach to or stop a newer tool task.
+  Interrupted tool writes retain only a generic warning after revocation.
+- Observation requires an explicit selection. Screenshot consent also
+  requires API 30 or newer and an image-capable model. Hidden scope fields
+  cannot change an allowlist. Consumed approvals survive executor rejection
+  until their owning task ends. No permissions or network routes were added.
+
 Personalization writes carry the originating session or management authorization through encryption to the pre-publication check. A deletion invalidates a pending form or export even when the picker returns later. Export approval lives in the current process. An uncertain document write prompts the user to inspect the destination. Password and unknown-field deletion dispatches a host Delete gesture without reading surrounding text. Ordinary AI configuration callbacks carry redacted profiles.
 
 The bundled reading-map decoder bounds map entries, reading and row lengths, restored bytes and XZ memory. A row may span several reads, but must end with a newline within 8,192 bytes. An incomplete or oversized row aborts deployment. Before activation the archive must match its manifest and the restored table must match the reviewed source hash.
@@ -168,7 +233,8 @@ The score tensor contains speech-derived data. Its native storage is limited
 to 504 rows of 25,055 floats and cannot outlive the synchronous decoder call.
 The borrowed view must never escape. The caller closes the result and tensor
 before native cleanup wipes the storage, including after a Java exception.
-The recorder stops at release, interruption
+The countdown is display-only. It cannot extend the capture, authorize a new
+hold or deliver an expired transcript. The recorder stops at release, interruption
 or 30 seconds. A failed capture check ends the attempt even if eligibility
 returns while the recorder is closing. App-owned PCM is cleared on failure
 or cancellation. Only a normal release that remains valid after audio
@@ -251,6 +317,17 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 
 ## Enforced controls
 
+### Worktree review (2026-12-28)
+
+| Attack or failure | Control and remaining limits |
+| --- | --- |
+| An outgoing SMS is included in an approved incoming-message read | Query the inbox for the specified address only, ordered by descending date and row ID. An empty inbox yields no message. Existing one-use approval, cancellation and delivery checks still apply. |
+| A draft reaches the old chat or a new chat while history is loading | Both hosts and the controller block sending during a pending transition or unresolved selection. A failed load requires a fresh choice. Ordinary context edits preserve the completed save. Privacy revocation still invalidates it. Rename cancellation is scoped to the affected row. |
+| A pre-clear index is stamped with the post-clear generation | Publish the new generation and read barrier atomically in the clipboard, expression and lexicon stores. Retire requests again on completion and reject stale caches, including frequency lookups and keyboard clipboard rows. Failed deletion keeps the store closed until a successful clear. |
+| A late import overwrites data or occupies the page worker | Cancel the picker open or close its stream asynchronously, cap reads at 120 seconds, wipe discarded backup bytes and recheck eligibility before publishing. A provider ignoring both interruption and close may still occupy up to two reader threads. |
+| A catalog update changes identity or drops installed words | Count ambiguous names before size filtering, reject unrepresentable comment-like entries before publication and strictly parse supported language tags. Check registered files before offering same-version repair. Deleted built-ins require explicit offline restoration. |
+| A stale dialog enables foreground clipboard import | Dismiss on pause. Require the active resumed dialog, an enabled vault and the same guard preference revision before publishing consent. |
+
 ### Review follow-up (2026-12-26)
 
 | Attack or failure | Control and remaining limits |
@@ -265,6 +342,7 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 | An unlabeled vault entry is mistaken for another | The authenticated list, accessibility action and delete confirmation share the current ordinal, time and available length. The ordinal can change on refresh. Deletion still requires the original entry ID, generation and fresh authentication. Cancelling the stego vault picker or failing to display it ends that request. |
 | A second chat window saves over a changed or deleted record | Check the saved snapshot inside the storage lock. Retire the matching selection on deletion. The handoff timer wipes unclaimed text and attachments. Sleep or a busy main loop can delay cleanup, so claims independently check elapsed time. |
 | A stale history row authorizes deletion or rename | Bind both actions to the reviewed repository revision, retire it on every successful mutation and recheck under lock. Hiding the list cancels pending confirmation. New chat can await saving without delaying privacy revocation. |
+| A history action discards an unrelated reply or queued questions | Only a matching selection or pending load triggers cleanup on deletion. Unrelated deletion checks workspace, data and configuration validity before commit. Block rename during generation and saving. Disable stale controls when a transition is pending or saving fails. |
 | An old appearance control restores an obsolete image reference | Merge only the requested edit into current settings. Image publication and removal update the reference and background mode together. |
 | Attachment verification is interrupted or the target is too long | Retire the previous selection on a new URI. Reject invalid targets before approval. Require reselection or explicit removal after interruption. Never truncate a URI. |
 | Stopping an approved read blocks the UI | Revoke delivery immediately and cancel the provider off the UI thread. A saturated cancellation queue or an unresponsive provider can delay resource release until the reader exits. Merged notification text is bounded at a code point boundary. |
@@ -545,6 +623,8 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
 - 导入器对归档和展开内容限制文件大小、条目数、路径、扩展名和校验和；manifest
   通过有界字节流严格按 UTF-8 解码，实际读取字节仍会在激活前复核，防止 zip slip、zip
   bomb 和压缩条目元数据失真。
+  归档复制结束后，解压、文件校验和词典读取仍分块检查导入请求。若在替换前检测到取消，
+  安装器清理暂存文件，保留旧目录和已发布的快照。
   替换已安装语言包时，只有成功暂存旧包后
   才允许恢复备份；暂存失败保留原目录，新包激活后的备份清理失败不会回滚有效新包。
   注册表后台刷新期间，校验文件和加载词典与安装、启停、删除操作互斥。若在发布前取消，
@@ -732,7 +812,10 @@ CPU-runtime issues. [ADR 0048](adr/0048-optional-local-models.md)
   filtering unverified. The controller discards cached personal pages so an
   unresolved follow-up query cannot restore stale rows.
 - Default-off typo rules and related-reading enumeration use only public Rime
-  resources. Temporary alternate input belongs to an isolated session and is
+  resources. The correction-only initials lookup uses the current public prism,
+  checks canonical readings and has a fixed input and result bound. It never
+  inspects editor contents or private frequencies.
+  Temporary alternate input belongs to an isolated session and is
   cleared on reset/close. No coordinates, key history, model context, private
   training corpus or new permission is persisted. Canonical reading metadata
   prevents learning corrected output under the misspelled input.
@@ -1071,6 +1154,15 @@ callbacks have been delayed.
   clear/write race and privacy-revocation tests use constructed public fixtures.
 
 ## Keyboard appearance and editor layout
+
+The toolbar stores a bounded choice of built-in actions, order, visibility
+and spacing. A saved layout cannot make a restricted action eligible, hide
+More or replace the fixed keyboard dismissal control. Reordering or hiding
+an action cannot confer access to a clipboard, AI, microphone or resource.
+An eligible setup prompt for disabled AI, missing handwriting resources
+or unavailable lightweight dictation can navigate to its designated settings
+page only after confirmation. The route cannot start a download, send a
+request or open the microphone. Leaving the session revokes the prompt.
 
 Appearance preferences contain nonsensitive style values and an opaque image UUID.
 An explicit system-picker grant permits one content URI; no URI is retained and no
@@ -2028,6 +2120,9 @@ inside the service boundary. Idle events retain only bounded window ID and
 package metadata in memory. Task start and action validation still resolve the
 live window. Revocation during the initial window lookup prevents lease creation.
 An observation tied to an old lease cannot revoke a new lease.
+The IME ignores outcomes for a retired handle or draft session. A newly
+attached timeline receives only the bounded replay for prior events. A queued
+answer, approval prompt or action result cannot cross that registration boundary.
 Visible leaf text and notification title/text are
 screened for credential nouns before entering the model request; an incomplete
 snapshot cannot drive coordinate swipes. A locally denied action is returned as a
@@ -2351,6 +2446,34 @@ authentication change is introduced.
   remain platform limitations.
 - Packaging checks the complete required library set for each explicitly
   requested ABI. ABI presence alone does not establish native Rime availability.
+
+## Direct text encryption (2026-12-28)
+
+[ADR 0049](adr/0049-direct-text-encryption.md) protects the local draft,
+credential, derived file factor and decrypted result. The destination sees
+the ciphertext and its length. It can change, discard or replay that text.
+Authentication of a message does not authenticate an individual sender.
+
+| Threat | Control and remaining exposure |
+| --- | --- |
+| A private draft reaches the host or vault before encryption | Only the dedicated action transfers an eligible draft within the IME. Finish composition and reject oversized transfers before closing the original. The normal private submit actions still disclose plaintext, which the private guide explains. |
+| Selection reads unrelated text or a delayed result replaces another draft | Require explicit selection import in decrypt mode, bound length and format checks, and a current session, connection, interaction and workspace. This action reads neither surrounding text nor the system clipboard. |
+| A third-party copy changes before paste, or a credential becomes the target | Read only the current single plain-text item after an explicit source choice. Reject URI, Intent, malformed and oversized payloads. Bind the result to the requested plaintext or ciphertext field. Reject stale results. The current item can change before acquisition and may already exist in system history. |
+| A vault read crosses between workspaces or file requests | Require a fresh read grant and a foreground click. Retire prior drafts and credentials. Bind format, direction, target, editor identity and deletion generation. For a combined request deliver the entry and factor together or neither. Accept once within 30 seconds into a new direct panel. |
+| Revealing a result accidentally saves it or renews its lifetime | Saving requires a separate command, fresh authentication and foreground confirmation within the original result deadline. An explicitly saved entry remains in the encrypted vault until deleted. Neither system clipboard output nor an editor plaintext command is available. |
+| An attacker substitutes an algorithm or requests excessive derivation work | A single selected codec checks its envelope and cost profile before derivation. Limit JWE iterations and Argon2id profiles, check heap headroom and serialize work. Authenticate every required layer before publishing. Reject unsupported parameters and incomplete data without trying another format. |
+| An older picker returns into a different workflow | One temporary URI, one bounded stream and an owner check before publishing the factor. Separate direct and stego purposes, require a matching editor identity and a fresh panel opening within 30 seconds. Revoke on lock, settings or generation change. Treat the factor as a secret. |
+| A late or duplicate completion writes into the wrong editor | Check the live binding again and consume the encryption operation before the editor call. Never retry uncertain insertion. The decrypted result is masked until explicitly shown. |
+| A physical key edits a hidden field behind a pending choice | The shared IME route for encryption and steganography dismisses the dialog and consumes the press and its repeats. The dialog still checks its identity and opening interaction before applying a choice. |
+| A short password, public file or lost random key defeats the user's intent | Allow nonempty passwords with an advisory. Salts cannot supply missing entropy. A shared file must remain secret. The IME has no credential recovery path. |
+
+The source switches in [ADR 0050](adr/0050-cipher-clipboard.md) are shared
+with steganography. Disabling either source applies to both workspaces.
+The secure window reduces capture by ordinary Android screenshot paths.
+Composition, candidates and explicitly revealed text can be visible nearby.
+Managed strings, engine state and crypto library copies can outlive the
+mutable buffers that the app clears. A compromised device remains outside
+the protection boundary.
 
 ## Text steganography (ADR 0039, 2026-11-18)
 

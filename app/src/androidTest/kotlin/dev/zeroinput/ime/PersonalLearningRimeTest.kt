@@ -24,6 +24,41 @@ import java.util.concurrent.TimeUnit
 /** Public fixture through real Rime and the production asynchronous learning adapter. */
 @RunWith(AndroidJUnit4::class)
 class PersonalLearningRimeTest {
+    @Test fun mergedScriptVariantsKeepTheExactReadingAndItsExplicitOverride() {
+        val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
+        graph.engineExecutor.submit {
+            check(graph.rime.warmUp())
+            for (script in ChineseScript.entries) {
+                val display = if (script == ChineseScript.TRADITIONAL) "中國" else "中国"
+                val original = if (script == ChineseScript.TRADITIONAL) "中国" else "中國"
+                val termsDisk = MemoryStore()
+                val editsDisk = MemoryStore()
+                try {
+                    val lexicon = UserLexiconRepository(termsDisk)
+                    val edits = DictionaryEditRepository(editsDisk)
+                    val store = DictionaryPersonalizationStore(lexicon, edits, { setOf("fixture") },
+                        { ChineseInputOptions(script = script) })
+                    val exact = lexicon.addPhrase("zhongguo", original, InputLanguage.CHINESE, 20)
+                    edits.save(DictionaryEdit("fixture", null, DictionaryWord(display, "zhong guo ren", 90)))
+                    fun query() = store.suggestionsFor("zhongguo", InputLanguage.CHINESE, 8).single()
+                    val selected = query()
+                    assertEquals(display, selected.text)
+                    assertEquals(exact.id, selected.id)
+                    store.recordUse(selected.id, true)
+                    assertEquals(21, lexicon.list().single().frequency)
+                    edits.save(DictionaryEdit("fixture", null, DictionaryWord(display, "zhong guo", 1)))
+                    val edited = query()
+                    assertTrue(edited.id.startsWith("dictionary:"))
+                    assertEquals("zhongguo", edited.input)
+                    assertEquals(true, edited.exactMatch)
+                } finally {
+                    termsDisk.delete(true)
+                    editsDisk.delete(true)
+                }
+            }
+        }.get(300, TimeUnit.SECONDS)
+    }
+
     @Test fun deletionMatchesTheDisplayedScriptAndWholeDoublePinyinCode() {
         val graph = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZeroInputApplication).graph
         graph.engineExecutor.submit {

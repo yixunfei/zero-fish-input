@@ -33,18 +33,24 @@ internal class AiConversationListView(context: Context) : LinearLayout(context) 
     private var current: String? = null
     private var pendingDelete: AiConversationSummary? = null
     private var revision = 0L
-    var renameAllowed: Boolean = true
-        set(value) {
-            if (field == value) return
-            field = value
-            pendingDelete = null
-            rebuild()
-        }
+    private var saveState = AiConversationSaveState.IDLE
+    private var streaming = false
+    private var queued = false
     private var saving = false
     private var loading = false
     private var failed = false
 
     init { orientation = VERTICAL; isSaveEnabled = false }
+
+    fun actions(state: AiConversationSaveState = saveState, streaming: Boolean = this.streaming,
+        queued: Boolean = this.queued) {
+        if (saveState == state && this.streaming == streaming && this.queued == queued) return
+        saveState = state
+        this.streaming = streaming
+        this.queued = queued
+        pendingDelete = null
+        rebuild()
+    }
 
     fun render(values: List<AiConversationSummary>) {
         if (isNotEmpty() && this.values == values) return
@@ -84,32 +90,37 @@ internal class AiConversationListView(context: Context) : LinearLayout(context) 
                 !saving -> R.string.ai_conversations_temporary
                 loading -> R.string.ai_conversations_loading
                 failed -> R.string.ai_conversations_failed
+                saveState == AiConversationSaveState.WAITING -> R.string.ai_waiting_to_start
+                saveState == AiConversationSaveState.UNSAVED -> R.string.ai_history_unsaved
                 values.isEmpty() -> R.string.ai_conversations_empty
                 else -> R.string.ai_conversations_saved
             })
         })
         if (failed) addView(button(context.getString(R.string.ai_conversations_retry), onRefresh))
         if (!saving || loading || failed) return
+        val canChoose = saveState == AiConversationSaveState.IDLE || saveState == AiConversationSaveState.SAVING
+        val canRename = !streaming && !queued && saveState == AiConversationSaveState.IDLE
         values.forEach { value ->
             val confirming = pendingDelete == value
             addView(button(if (value.id == current) context.getString(R.string.ai_conversation_current, value.title)
                 else value.title) {
                 cancelConfirmation()
                 onSelect(value.id)
-            })
+            }.apply { isEnabled = canChoose })
             addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
-                val rename = if (renameAllowed) R.string.ai_conversation_rename else R.string.ai_rename_after_queue
+                val rename = if (queued) R.string.ai_rename_after_queue else R.string.ai_conversation_rename
                 addView(button(context.getString(rename)) {
                     cancelConfirmation()
                     onRename(value)
-                }.apply { isEnabled = renameAllowed },
+                }.apply { isEnabled = canRename },
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 addView(button(context.getString(if (confirming) R.string.ai_confirm_delete
                     else R.string.ai_delete_conversation)) {
                     if (confirming) { cancelConfirmation(); onDelete(value) }
                     else { pendingDelete = value; rebuild() }
                 }.apply {
+                    isEnabled = canChoose
                     contentDescription = context.getString(
                         if (confirming) R.string.ai_confirm_delete_named else R.string.ai_delete_named, value.title)
                 },

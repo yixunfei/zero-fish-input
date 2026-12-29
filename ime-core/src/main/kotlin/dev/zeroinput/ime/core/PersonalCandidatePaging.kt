@@ -138,11 +138,7 @@ internal class PersonalCandidatePaging {
         // Once the merged first page leaves the window, engine rows are kept only
         // for backward navigation. They must not hide matching personal choices.
         val includesNative = pages.isEmpty() || pages.firstKey() == 0
-        val visibleNative = if (!includesNative) emptyList() else native.candidates.filterNot {
-            if (it.input.isBlank()) it.text in loaded.suppressedDictionaryTexts else
-                "${it.text}\t${it.input.replace('\'', ' ').trim()}" in loaded.suppressedDictionaryEntries ||
-                    "${it.text}\t" in loaded.suppressedDictionaryEntries
-        }
+        val visibleNative = if (!includesNative) emptyList() else native.candidates.filterNot(loaded::suppresses)
         // Rerank the initial personal page with the native window. A later
         // personal page appends rows without moving earlier choices.
         val items = if (includesNative) {

@@ -1,7 +1,7 @@
 <resources>
-    <string name="stego_settings_title">Steganography</string>
-    <string name="stego_settings_summary">Default key length, cipher cascade and paste sources</string>
-    <string name="stego_settings_help">Defaults apply to new operations and can be adjusted for one operation. Keys, passphrases and message text are never saved here.</string>
+    <string name="stego_settings_title">Steganography and encrypted input</string>
+    <string name="stego_settings_summary">Paste sources, default key length and cipher cascade for steganography</string>
+    <string name="stego_settings_help">Both features read only the paste source you select. Keys and passphrases cannot be pasted. Other defaults apply only to new steganography operations. Keys, passphrases and messages are never saved here.</string>
     <string name="stego_settings_bits">Default random master key length</string>
     <string name="stego_settings_bits_value">Default random master key (bits): %1$d</string>
     <string name="stego_settings_bit_choice">Bits: %1$d</string>
@@ -31,7 +31,7 @@
     <string name="stego_credential_mode">Master credential mode</string>
     <string name="stego_kdf">Passphrase derivation cost</string>
     <string name="stego_transport">Text carrier</string>
-    <string name="stego_dense">Unicode steganography</string>
+    <string name="stego_dense">Hidden Unicode</string>
     <string name="stego_visible">Visible Base64url</string>
     <string name="stego_wording_unavailable">Natural wording · unavailable</string>
     <string name="stego_wording">Five-character verse</string>
@@ -139,6 +139,7 @@
     <string name="stego_receive_help">For Unicode or Base64url, paste the entire message and use auto-detect. For verse or prose, select the style used by the sender. A detached ciphertext also needs the exact original cover. Built-in mapped themes are detected automatically. Custom mappings need the same four tokens in the same order.</string>
     <string name="stego_mapping">Language mapping</string>
     <string name="stego_mapping_manage">Manage mapping dictionaries</string>
+    <string name="stego_mapping_custom">Custom · %1$s</string>
     <string name="stego_mapping_add">Add dictionary</string>
     <string name="stego_mapping_delete">Delete dictionary</string>
     <string name="stego_mapping_delete_warning">Older messages require the same ordered tokens to be configured again.</string>

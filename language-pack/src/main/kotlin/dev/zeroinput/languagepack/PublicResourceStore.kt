@@ -14,7 +14,10 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
 
 data class PublicResourceStatus(val pack: PublicResourcePack, val enabled: Boolean,
-    val downloaded: Boolean, val bundled: Boolean)
+    val downloaded: Boolean, val bundled: Boolean, val damaged: Boolean = false) {
+    // A registered download takes precedence over the APK copy until it is removed or repaired.
+    val available: Boolean get() = !damaged && (downloaded || bundled)
+}
 
 /** Worker-only disk operations. Immutable content is shared by bundled and downloaded resources. */
 class PublicResourceStore(context: Context) : PublicResourceSource {
@@ -33,12 +36,24 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
 
     fun list(): List<PublicResourceStatus> = synchronized(monitor) {
         val state = stateForRead()
-        bundledCatalog().map { base ->
-            val row = state.optJSONObject(base.id)
-            val installed = row?.optJSONObject("pack")?.let(PublicResourceCatalog::pack)
-            PublicResourceStatus(installed ?: base, row?.optBoolean("enabled", true) ?: true,
-                installed != null, isBundled(base))
+        bundledCatalog().map { status(it, state) }
+    }
+
+    /** Check only the requested pack so handwriting never scans unrelated model files. */
+    fun status(id: String): PublicResourceStatus = synchronized(monitor) {
+        status(bundledCatalog().single { it.id == id }, stateForRead())
+    }
+
+    private fun status(base: PublicResourcePack, state: JSONObject): PublicResourceStatus {
+        val row = state.optJSONObject(base.id)
+        val installed = row?.optJSONObject("pack")?.let(PublicResourceCatalog::pack)
+        val downloaded = installed != null && try {
+            installed.files.all { valid(File(root, it.sha256), it) }
+        } catch (_: java.io.IOException) {
+            false
         }
+        return PublicResourceStatus(installed ?: base, row?.optBoolean("enabled", true) ?: true,
+            downloaded, isBundled(base), damaged = installed != null && !downloaded)
     }
 
     override fun acquire(id: String): PublicResourceLease? = synchronized(monitor) {
@@ -87,8 +102,12 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
             active()
             pack.files.forEach { publishBlob(File(staging, it.sha256), blob(it.sha256)) }
             val previous = readState()
+            // A removed download has no pack. Reinstalling it is a fresh choice unless a bundled copy remains.
+            val enabled = previous?.optJSONObject(pack.id)
+                ?.takeIf { it.has("pack") || isBundled(pack) }
+                ?.getBoolean("enabled") ?: true
             val state = previous ?: disabledRegistry()
-            state.put(pack.id, JSONObject().put("enabled", true).put("pack", pack.json()))
+            state.put(pack.id, JSONObject().put("enabled", enabled).put("pack", pack.json()))
             active()
             publish(state, collect = previous != null)
         } finally { staging.deleteRecursively() }

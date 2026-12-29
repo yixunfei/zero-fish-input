@@ -154,7 +154,12 @@ class SecureClipboardPanelView @JvmOverloads constructor(
                 addStatus(context.getString(R.string.secure_clipboard_copy_save_hint))
                 addCommand(R.string.secure_clipboard_copy_save) { onCopyConfirmationAction() }
             }
-            ClipboardCopyUi.Saving -> addStatus(context.getString(R.string.secure_clipboard_copy_saving))
+            ClipboardCopyUi.Saving -> {
+                addStatus(context.getString(R.string.secure_clipboard_copy_saving) + "\n" +
+                    context.getString(R.string.secure_clipboard_copy_verify))
+                addCommand(R.string.secure_clipboard_copy_close) { onCopyConfirmationCancelled() }
+                return
+            }
         }
         addCommand(R.string.secure_clipboard_copy_cancel) { onCopyConfirmationCancelled() }
     }

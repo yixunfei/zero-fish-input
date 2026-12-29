@@ -1,11 +1,12 @@
 <resources>
     <string name="trust_about">About and feedback</string>
     <string name="trust_releases">View releases</string>
-    <string name="trust_feedback">Report an issue</string>
+    <string name="trust_feedback">General feedback (public)</string>
+    <string name="trust_private_report">Report a security issue privately</string>
     <string name="trust_security">Security information</string>
     <string name="trust_license">Open-source license</string>
     <string name="trust_version">ZeroInput %1$s (%2$d)</string>
-    <string name="trust_summary">Licensed under Apache License 2.0. Ordinary typing works offline and needs no SMS, phone, contacts, calendar, camera or microphone permissions. The AI device agent is off by default. Android permission is requested only after you enable the capability, choose an operation and confirm. Each subsequent read or action still needs approval.</string>
+    <string name="trust_summary">ZeroInput appears as zero fish input on your device. Licensed under Apache 2.0. Ordinary typing works offline without microphone or other sensitive permissions. Dictation needs a model download and microphone access. Audio stays on this device. Online AI and the device agent are off by default. The agent requests permissions per operation and requires confirmation for each read or action.\n\nKeep the beta installed. The two editions store data separately. Encrypted exports work only in the original installation. Uninstalling deletes local data.\n\nUse made-up examples for public feedback. Report security issues privately.</string>
     <string name="trust_links">Project links (browser)</string>
     <string name="trust_no_browser">No browser available</string>
     <string name="agent_permission_confirm">Request system permission for %2$s under %1$s? Each actual operation still requires separate approval.</string>

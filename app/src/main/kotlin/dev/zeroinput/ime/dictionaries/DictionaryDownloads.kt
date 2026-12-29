@@ -27,8 +27,7 @@ internal class DictionaryDownloads(
         require(item.title.length in 1..160 && item.version.length <= 80)
         require(item.title.none(Char::isISOControl) && item.version.none(Char::isISOControl))
         DictionaryDownloadTransport.validate(item.address)
-        val file = File.createTempFile("public-download-", ".tmp", context.cacheDir)
-        try {
+        return PublicDownloadFiles.use(context.cacheDir) { file ->
             transport.download(catalog.resolve(source, item), file, source.downloadLimit, progress = progress)
             val parser = when (source) {
                 DictionarySource.QQ -> CellDictionaryParser(CellDictionaryParser.Source.QQ)
@@ -37,7 +36,7 @@ internal class DictionaryDownloads(
             }
             val installed = file.inputStream().use { store.install(identity(source, item), item.title, source.name, item.version, it, parser) }
             // Publication in the store is the commit point. A missing receipt cannot undo it.
-            return try {
+            try {
                 saveReceipt(source, item, installed.sha256)
                 InstallResult.INSTALLED
             } catch (cancelled: java.util.concurrent.CancellationException) {
@@ -45,7 +44,7 @@ internal class DictionaryDownloads(
             } catch (_: Exception) {
                 InstallResult.SOURCE_NOT_SAVED
             }
-        } finally { file.delete() }
+        }
     }
 
     fun redownload(item: InstalledPublicDictionary, progress: (Long, Long) -> Unit): InstallResult {
@@ -61,14 +60,13 @@ internal class DictionaryDownloads(
     }
 
     fun redownloadBuiltIn(table: String, progress: (Long, Long) -> Unit) {
-        require(table in bundled.tables())
-        val archive = File.createTempFile("public-builtin-", ".zip", context.cacheDir)
-        try {
+        bundled.checkDownloadable(table)
+        PublicDownloadFiles.use(context.cacheDir) { archive ->
             transport.download(bundled.archiveAddress(), archive, 512L * 1024 * 1024, progress = progress)
             withVerifiedEntry(archive, bundled.archiveSha256(), bundled.revision(), table) {
-                store.install("builtin_$table", table, DictionarySource.WANXIANG.name, bundled.revision(), it, RimeTextDictionaryParser())
+                bundled.installReplacement(table, it)
             }
-        } finally { archive.delete() }
+        }
     }
 
     private fun receiptFile(id: String): AtomicFile {

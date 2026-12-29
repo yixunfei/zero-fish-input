@@ -6,6 +6,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import androidx.core.view.descendants
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputLayout
 import dev.zeroinput.ai.api.AiProtocol
 import androidx.appcompat.app.AlertDialog
@@ -15,6 +17,7 @@ import dev.zeroinput.ai.api.AiNetworkOperation
 import dev.zeroinput.ai.api.AiProviderError
 import dev.zeroinput.ime.R
 import dev.zeroinput.userdata.AiConfiguration
+import dev.zeroinput.userdata.AiProviderProfile
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.Assume.assumeTrue
@@ -27,6 +30,73 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class AiProviderEditorTest {
+    @Test fun pendingSaveFreezesTheWholeDraftAndFailureAllowsCorrectionAndRetry() {
+        val callbacks = ArrayDeque<(Boolean) -> Unit>()
+        Fixture(completeSave = { callbacks.addLast(it) }).use { f ->
+            f.field(R.string.ai_provider_name).setText("Fixture")
+            f.fillConnection("https://example.test/v1", "public-key")
+            f.field(R.string.ai_models_hint).setText("one, two")
+            val dialog = f.dialogs.first()
+            val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            val controls = f.views().filter {
+                it.isShown && it.isEnabled && (it is EditText || it is MaterialSwitch ||
+                    it is TextView && it.text.toString() in listOf(f.text(R.string.ai_test_draft), f.text(R.string.ai_fetch_models)))
+            }
+            assertTrue(controls.size >= 8)
+            save.performClick()
+            assertFalse(save.isEnabled)
+            assertTrue(controls.none { it.isEnabled })
+            save.performClick()
+            assertEquals(1, callbacks.size)
+            callbacks.removeFirst()(false)
+            assertTrue(dialog.isShowing && save.isEnabled)
+            assertTrue(controls.all { it.isEnabled })
+            assertEquals("one, two", f.field(R.string.ai_models_hint).text.toString())
+            f.field(R.string.ai_provider_name).setText("Edited")
+            save.performClick()
+            assertEquals("Edited", f.saved.last().activeProvider()?.name)
+            callbacks.removeFirst()(true)
+            assertFalse(dialog.isShowing)
+        }
+    }
+
+    @Test fun settingsWritePreventsOpeningModelAndDeletionMenusUntilItSettles() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get().apply {
+            setTheme(R.style.Theme_ZeroInput)
+        }
+        val profile = AiProviderProfile("fixture", "Fixture", "https://example.test/v1", "public-key",
+            listOf("one", "two"), "one")
+        var config = AiConfiguration(enabled = true, providers = listOf(profile), selectedProviderId = profile.id)
+        val callbacks = ArrayDeque<(Boolean) -> Unit>()
+        val editor = AiProviderSettingsDialog(activity, { config }, { next, done ->
+            callbacks.addLast { success -> if (success) config = next; done(success) }
+        })
+        try {
+            val menu = editor.show()
+            val controls = checkNotNull(menu.window).decorView as ViewGroup
+            val toggles = controls.descendants.filterIsInstance<MaterialSwitch>().toList()
+            val history = toggles.single { it.text == activity.getString(R.string.ai_save_conversations) }
+            val add = menu.getButton(AlertDialog.BUTTON_POSITIVE)
+            val list = menu.listView
+            for (success in listOf(false, true)) {
+                history.performClick()
+                assertFalse(list.isEnabled || add.isEnabled || toggles.any { it.isEnabled })
+                list.performItemClick(list.adapter.getView(0, null, list), 0, 0)
+                add.performClick()
+                assertTrue(menu.isShowing)
+                assertEquals(1, callbacks.size)
+                callbacks.removeFirst()(success)
+                assertTrue(list.isEnabled && add.isEnabled && toggles.all { it.isEnabled })
+                assertEquals(success, history.isChecked)
+                assertEquals(success, config.saveConversations)
+            }
+            list.performItemClick(list.adapter.getView(0, null, list), 0, 0)
+            assertFalse(menu.isShowing)
+            assertTrue(editor.isShowing)
+            assertEquals("one", config.activeModel())
+        } finally { editor.dismiss(); activity.finish() }
+    }
+
     @Test fun liveEditorFetchesSelectsAndSavesOnlyAfterExplicitActions() {
         val key = System.getenv("ZEROINPUT_AI_TEST_KEY")
         assumeTrue("Explicit temporary test credential required", !key.isNullOrBlank())
@@ -152,6 +222,70 @@ class AiProviderEditorTest {
         assertEquals(View.GONE, f.choice(R.string.ai_choose_model).visibility)
     }
 
+    @Test fun catalogIdsWithCommasAndQuotesSurviveRepeatedSelectionManualEditsAndReopening() {
+        val catalog = listOf("team,small", "team，large", "a\"b,c")
+        val profile = Fixture().use { f ->
+            f.field(R.string.ai_provider_name).setText("Fixture")
+            f.fillConnection("https://example.test/v1", "public-key")
+            repeat(2) { round ->
+                f.tap(R.string.ai_fetch_models)
+                f.callbacks.last()(AiModelCatalogEvent.Completed(catalog))
+                val dialog = f.dialogs.last()
+                val list = dialog.listView
+                assertEquals(catalog, (0 until list.adapter.count).map { list.adapter.getItem(it) })
+                catalog.indices.forEach { index ->
+                    val row = list.adapter.getView(index, null, list)
+                    if (round == 0) list.performItemClick(row, index, index.toLong())
+                    else assertTrue(list.isItemChecked(index))
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                assertEquals(catalog.first(), f.choice(R.string.ai_choose_model).input.text.toString())
+            }
+            f.choose(R.string.ai_choose_model, 1)
+            f.field(R.string.ai_models_hint).append(", manual，second\n\"team,")
+            f.field(R.string.ai_models_hint).append("small\"")
+            assertTrue(f.saved.isEmpty())
+            f.dialogs.first().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            checkNotNull(f.saved.single().activeProvider())
+        }
+        assertEquals(catalog + listOf("manual", "second"), profile.models)
+        assertEquals(catalog[1], profile.selectedModel)
+        assertTrue(profile.imageModels.isEmpty() && profile.audioModels.isEmpty())
+        Fixture(existing = profile.copy(imageModels = setOf(catalog[1]))).use { f ->
+            f.dialogs.first().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            val saved = checkNotNull(f.saved.single().activeProvider())
+            assertEquals(profile.models, saved.models)
+            assertEquals(profile.selectedModel, saved.selectedModel)
+            assertEquals(setOf(catalog[1]), saved.imageModels)
+        }
+    }
+
+    @Test fun incompleteQuotedIdsCannotBeSavedTestedOrReplacedByDiscovery() = Fixture().use { f ->
+        f.field(R.string.ai_provider_name).setText("Fixture")
+        f.fillConnection("https://example.test/v1", "public-key")
+        for (broken in listOf("\"team,small", "\"team,small\"extra", "team\"small", "\"\"")) {
+            f.field(R.string.ai_models_hint).setText(broken)
+            f.tap(R.string.ai_fetch_models)
+            f.tap(R.string.ai_test_draft)
+            f.dialogs.first().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertNotNull(f.layout(R.string.ai_models_hint).error)
+            assertTrue(f.requests.isEmpty() && f.probes.isEmpty() && f.saved.isEmpty())
+        }
+        f.field(R.string.ai_models_hint).setText("\"team,small\", \"team，large\"")
+        f.tap(R.string.ai_test_draft)
+        assertEquals("team,small", f.probes.single().activeModel())
+    }
+
+    @Test fun maximumSizedSavedListCannotBeTruncatedByEscapingQuotes() {
+        val names = List(32) { it.toString().padEnd(128, '"') }
+        val profile = AiProviderProfile("fixture", "Fixture", "https://example.test/v1", "public-key", names, names.last())
+        Fixture(existing = profile).use { f ->
+            f.dialogs.first().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(names, f.saved.single().activeProvider()?.models)
+            assertEquals(names.last(), f.saved.single().activeModel())
+        }
+    }
+
     @Test fun changingProtocolCancelsTheOldCatalogAndNewDraftUsesTheSelectedProtocol() = Fixture().use { f ->
         f.fillConnection("https://example.test/v1", "public-key")
         f.tap(R.string.ai_fetch_models)
@@ -189,6 +323,8 @@ class AiProviderEditorTest {
 
     private class Fixture(
         private val startDiscovery: ((AiConfiguration, (AiModelCatalogEvent) -> Unit) -> AutoCloseable)? = null,
+        existing: AiProviderProfile? = null,
+        completeSave: ((Boolean) -> Unit) -> Unit = { it(true) },
     ) : AutoCloseable {
         private val activity = Robolectric.buildActivity(Activity::class.java).setup().get().apply {
             setTheme(R.style.Theme_ZeroInput)
@@ -197,13 +333,14 @@ class AiProviderEditorTest {
         val requests = mutableListOf<AiConfiguration>()
         val callbacks = mutableListOf<(AiModelCatalogEvent) -> Unit>()
         val saved = mutableListOf<AiConfiguration>()
-        private val editor = AiProviderEditor(activity, null,
+        val probes = mutableListOf<AiConfiguration>()
+        private val editor = AiProviderEditor(activity, existing,
             { AiConfiguration(enabled = true, networkAllowed = true) },
-            { value, done -> saved += value; done(true) },
+            { value, done -> saved += value; completeSave(done) },
             { value, callback ->
                 requests += value; callbacks += callback; callback(AiModelCatalogEvent.Started)
                 startDiscovery?.invoke(value, callback) ?: AutoCloseable {}
-            }, {}, {}, { dialog, clear ->
+            }, { probes += it() }, {}, { dialog, clear ->
                 dialogs += dialog
                 dialog.setOnDismissListener { clear() }
                 dialog.show()

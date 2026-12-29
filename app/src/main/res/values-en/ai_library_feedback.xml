@@ -1,0 +1,8 @@
+<resources>
+    <string name="ai_library_not_saved">Couldn’t save. Your changes are still here. Try again.</string>
+    <string name="ai_library_save_conflict">Couldn’t confirm whether your changes were saved. Close the editor and reload to check.</string>
+    <plurals name="ai_library_over_budget">
+        <item quantity="one">Over the limit by %1$d character. Select fewer memories or shorten the context to preview and apply.</item>
+        <item quantity="other">Over the limit by %1$d characters. Select fewer memories or shorten the context to preview and apply.</item>
+    </plurals>
+</resources>

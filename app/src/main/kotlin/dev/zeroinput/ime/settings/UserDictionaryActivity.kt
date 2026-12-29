@@ -30,6 +30,8 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.management.ManagementStatusView
 import dev.zeroinput.ime.management.ManagementTaskRunner
+import dev.zeroinput.ime.management.setEditorSaving
+import dev.zeroinput.ime.management.ImportDocument
 import dev.zeroinput.userdata.UserTerm
 import dev.zeroinput.userdata.UserDictionaryException
 import dev.zeroinput.userdata.UserDictionaryFailure
@@ -96,16 +98,17 @@ class UserDictionaryActivity : AppCompatActivity() {
         }
         runOperation(
             operation = { current ->
-                val active = { current() && expected == graph.userLexicon.generation() }
+                val lexicon = graph.userLexicon
+                val active = { current() && expected == lexicon.generation() }
                 check(active())
-                val input = contentResolver.openInputStream(uri) ?: error("Unable to open import")
+                val input = ImportDocument.selected(applicationContext.contentResolver, uri)
                 val bytes = try {
                     input.readBoundedBytesAndClose(MAX_LEXICON_BACKUP_BYTES, active)
                 } catch (_: BoundedInputTooLargeException) {
                     throw UserDictionaryException(UserDictionaryFailure.IMPORT_TOO_LARGE)
                 }
                 try {
-                    graph.userLexicon.importEncrypted(bytes, replace = false, expected = expected, isCurrent = current)
+                    lexicon.importEncrypted(bytes, replace = false, expected = expected, isCurrent = current)
                 } finally {
                     bytes.fill(0)
                 }
@@ -322,12 +325,10 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private fun exportTo(uri: Uri, expected: Long, current: () -> Boolean) {
-        val bytes = graph.userLexicon.exportEncrypted(expected, current)
-        try {
-            writeNewBackup(contentResolver, uri, bytes) { current() && expected == graph.userLexicon.generation() }
-        } finally {
-            bytes.fill(0)
-        }
+        val lexicon = graph.userLexicon
+        val resolver = applicationContext.contentResolver
+        val bytes = lexicon.exportEncrypted(expected, current)
+        writeNewBackup(resolver, uri, bytes) { current() && expected == lexicon.generation() }
     }
 
     private fun showAddDialog() = showPhraseEditor(null)
@@ -418,6 +419,7 @@ class UserDictionaryActivity : AppCompatActivity() {
 
     private fun setBusy(value: Boolean) {
         busy = value
+        if (loadingRevision == null) phraseDialog?.setEditorSaving(value)
         toolbar.menu.forEach { it.isEnabled = !value }
         updatePaging()
     }

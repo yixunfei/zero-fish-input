@@ -1,0 +1,7 @@
+<resources>
+    <item name="management_editor_fields" type="id" />
+    <string name="management_editor_saving">正在保存…</string>
+    <string name="user_dictionary_shortcut_required">请输入输入码</string>
+    <string name="user_dictionary_phrase_required">请输入词组</string>
+    <string name="user_dictionary_text_invalid">请移除换行、制表符或其他无效字符</string>
+</resources>

@@ -311,7 +311,7 @@ class EditorReentryTest {
                     "refresh" -> controller.refreshPersonalization()
                     "restart" -> restartWithNewInput(controller)
                     "key" -> controller.handle(InputCommand.Text("ma"))
-                    "dictation" -> assertFalse(controller.commitLocalDictation("后文"))
+                    "dictation" -> assertEquals(CommitTextResult.REJECTED, controller.commitLocalDictation("后文"))
                     "privacy" -> controller.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
                     "close" -> controller.close()
                 }

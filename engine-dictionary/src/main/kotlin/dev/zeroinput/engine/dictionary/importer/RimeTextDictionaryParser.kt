@@ -6,6 +6,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.CancellationException
 
 /** Parses a bounded data dictionary, never Rime schemas, custom tags or executable configuration. */
 class RimeTextDictionaryParser : PublicDictionaryParser {
@@ -15,6 +16,9 @@ class RimeTextDictionaryParser : PublicDictionaryParser {
         val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
         val reader = InputStreamReader(input, decoder).buffered()
+        checkActive()
+        reader.mark(1)
+        if (reader.read() != '\uFEFF'.code) reader.reset()
         val header = StringBuilder()
         var started = false
         var ended = false
@@ -44,36 +48,36 @@ class RimeTextDictionaryParser : PublicDictionaryParser {
             val line = boundedLine(reader) ?: break
             if (line.isBlank() || line.startsWith('#')) continue
             require(++count <= MAX_ENTRIES) { "Dictionary entry limit" }
-            if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
+            checkActive()
             val fields = line.split('\t')
             require(fields.size <= columns.size)
             fun field(name: String) = columns.indexOf(name).takeIf { it >= 0 }?.let(fields::getOrNull).orEmpty()
-            val weightText = field("weight")
-            val weight = when {
-                weightText.isEmpty() -> 1L
-                weightText.endsWith('%') -> percentageWeight(weightText.dropLast(1))
-                else -> {
-                    val number = weightText.toDoubleOrNull() ?: error("Invalid dictionary weight")
-                    require(number.isFinite() && number >= 0 && number <= Int.MAX_VALUE)
-                    number.toLong()
-                }
-            }
+            val weight = parseWeight(field("weight"))
             emit(PublicDictionaryEntry(field("text"), PublicPinyin.normalize(field("code")), weight))
         }
         require(count > 0) { "Empty dictionary" }
     }
 
-    private fun percentageWeight(text: String): Long {
-        require(text.length in 1..64) { "Invalid percentage weight" }
-        val percent = text.toBigDecimalOrNull() ?: throw IllegalArgumentException("Invalid percentage weight")
-        require(percent.scale() in -64..64 && percent.signum() >= 0)
-        // Drop sub-unit precision only after exact scaling, never round up.
-        val scaled = percent.movePointRight(2)
+    private fun parseWeight(raw: String): Long {
+        if (raw.isEmpty()) return 1L
+        // Normalized dictionaries contain millions of already integral weights.
+        if (raw.length <= 10 && raw.all { it in '0'..'9' }) return raw.toLong().also { require(it <= Int.MAX_VALUE) }
+        val text = raw.removeSuffix("%")
+        require(text.length in 1..64) { "Invalid dictionary weight" }
+        val number = text.toBigDecimalOrNull() ?: throw IllegalArgumentException("Invalid dictionary weight")
+        require(number.scale() in -64..64 && number.signum() >= 0)
+        // Validate before truncating. Binary rounding can conceal an out-of-range value.
+        val scaled = if (raw.endsWith('%')) number.movePointRight(2) else number
         require(scaled <= Int.MAX_VALUE.toBigDecimal())
         return scaled.toLong()
     }
 
+    private fun checkActive() {
+        if (Thread.currentThread().isInterrupted) throw CancellationException()
+    }
+
     private fun boundedLine(reader: java.io.Reader): String? {
+        checkActive()
         val line = StringBuilder()
         while (true) {
             val value = reader.read()

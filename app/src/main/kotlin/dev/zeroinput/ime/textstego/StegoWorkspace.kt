@@ -41,6 +41,7 @@ internal class StegoWorkspace(
             field = value
         }
     private var decrypt = false
+    private var canEncrypt = false
     private var reveal = false
     private var notice: Int? = null
     private val credential = StringBuilder(1024)
@@ -54,9 +55,9 @@ internal class StegoWorkspace(
     private var insertOnReady = false
     private var result: CharArray? = null
     private var outputs: StegoOutputs? = null
-    private var mappingChoices = emptyList<Pair<String, LanguageMapping>>()
+    private var mappingChoices = emptyList<MappingCatalog.Choice>()
     private var dictionaries = emptyList<LanguageMapping>()
-    private var selectedMapping: Pair<String, LanguageMapping>? = null
+    private var selectedMapping: MappingCatalog.Choice? = null
     private val options = StegoOptions()
     var wordingProfile: StegoWordingProfile? = null
         private set
@@ -99,7 +100,7 @@ internal class StegoWorkspace(
         gate.open()
         valid = AtomicBoolean(true)
         val defaults = graph().settings.stegoDefaults
-        mappingChoices = MappingCatalog.choices(view.context, defaults.mappings).map { it.name to it.codec }
+        mappingChoices = MappingCatalog.choices(view.context, defaults.mappings)
         dictionaries = MappingCatalog.dictionaries(view.context, defaults.mappings)
         options.stages = defaults.stages.toList()
         options.mode = if (localNote) MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD else MessageCredentialMode.PASSPHRASE
@@ -110,6 +111,8 @@ internal class StegoWorkspace(
         keyBits = defaults.masterBits.toString(); replaceBits = true
         vaultGeneration = graph().secureClipboard.captureGeneration()
         decrypt = carrier != null || fileUse?.decrypt == true
+        // Shared text opens a receive-only host. Private notes have both directions but no editor.
+        canEncrypt = isKeyboard || localNote || !decrypt
         reveal = false
         notice = null
         factor = file?.copyOf()
@@ -241,7 +244,7 @@ internal class StegoWorkspace(
         if (editable() && field != StegoField.CREDENTIAL) { notice = null; touch(); drafts[field]?.command(command) }
     }
     fun clearComposition(): Boolean {
-        if (!editable()) return false
+        if (!editable() || states[field]?.snapshot?.isComposing != true) return false
         notice = null; touch()
         return drafts[field]?.clearComposition() == true
     }
@@ -310,27 +313,25 @@ internal class StegoWorkspace(
         val expectedVaultGeneration = vaultGeneration
         render()
         try {
-            StegoSourceWorker.executor.execute {
-                val value = StegoSystemPaste(context).read(target) {
-                    lease.current() && alive.get() && expectedVaultGeneration == vault.captureGeneration() &&
-                        dev.zeroinput.ime.input.isPrivateDraftDeviceAvailable(context)
-                }
-                if (!handler.post { owner.get()?.acceptSystemPaste(lease, target, value) ?: lease.close() }) lease.close()
-            }
+            StegoSystemPaste.enqueue(context, target, lease, handler, owner,
+                { alive.get() && expectedVaultGeneration == vault.captureGeneration() }, StegoWorkspace::acceptSystemPaste)
         } catch (_: RejectedExecutionException) {
             lease.close(); pending = null; gate.fail(token); notify(R.string.stego_worker_busy); render()
         }
     }
 
-    private fun acceptSystemPaste(lease: StegoCryptoOperation, target: StegoField, value: String?) {
+    private fun acceptSystemPaste(lease: StegoCryptoOperation, target: StegoField) {
         if (pending !== lease) { lease.close(); return }
         if (!current() || !gate.accepts(lease.token)) { closeInactiveWorkspace(); return }
-        val timely = lease.current()
+        val delivery = lease.take()
         pending = null; gate.fail(lease.token); lease.close()
-        when {
-            !timely || !graph().settings.stegoDefaults.systemPaste -> notify(R.string.stego_paste_failed)
-            value == null -> notify(R.string.stego_system_paste_no_text)
-            !pasteText(target, value) && target != StegoField.CARRIER -> notify(R.string.stego_paste_failed)
+        delivery.use {
+            val value = it?.result
+            when {
+                it == null || !graph().settings.stegoDefaults.systemPaste -> notify(R.string.stego_paste_failed)
+                value == null -> notify(R.string.stego_system_paste_no_text)
+                !pasteText(target, String(value)) && target != StegoField.CARRIER -> notify(R.string.stego_paste_failed)
+            }
         }
         render()
     }
@@ -478,6 +479,7 @@ internal class StegoWorkspace(
         notice = null
         when (action) {
             StegoAction.ENCRYPT, StegoAction.DECRYPT -> {
+                if (action == StegoAction.ENCRYPT && !canEncrypt) return
                 if (decrypt == (action == StegoAction.DECRYPT)) return
                 decrypt = action == StegoAction.DECRYPT
                 field = if (decrypt) StegoField.CARRIER else firstSendField
@@ -491,24 +493,17 @@ internal class StegoWorkspace(
                     notify(R.string.stego_length_limit)
             }
             StegoAction.SECRET -> field = StegoField.SECRET
-            StegoAction.CREDENTIAL -> field = StegoField.CREDENTIAL
-            StegoAction.KEY_BITS -> { field = StegoField.KEY_BITS; replaceBits = true }
+            StegoAction.CREDENTIAL -> if (mode != MessageCredentialMode.KEY_FILE) field = StegoField.CREDENTIAL
+            StegoAction.KEY_BITS -> if (!decrypt && isRandomMode()) { field = StegoField.KEY_BITS; replaceBits = true }
             StegoAction.GENERATE_KEY -> generateKey()
-            StegoAction.CREDENTIAL_MODE -> if (!decrypt) dialogs.mode(options, portableOnly = naturalWordingSelected) {
-                clearCredential()
-                field = if (mode != MessageCredentialMode.KEY_FILE) StegoField.CREDENTIAL
-                    else firstSendField
-                render()
-            }
+            StegoAction.CREDENTIAL_MODE -> if (!decrypt) dialogs.mode(options, naturalWordingSelected, ::credentialChanged)
             StegoAction.CARRIER -> field = StegoField.CARRIER
             StegoAction.TRANSPORT -> chooseCarrier()
             StegoAction.OPTIONS -> if (naturalWordingSelected) {
                 if (!decrypt && mode.password) dialogs.cost(options, ::render)
             } else dialogs.show(options, decrypt, ::chooseCarrier, ::render) {
-                clearCredential()
-                if (mode == MessageCredentialMode.KEY_FILE && field == StegoField.CREDENTIAL)
-                    field = if (decrypt) StegoField.CARRIER else firstSendField
                 notify(R.string.stego_credentials_changed)
+                credentialChanged()
             }
             StegoAction.RANDOM_STAGE_WIDTHS -> if (naturalWordingSelected && !decrypt) randomStageWidths = !randomStageWidths
             StegoAction.NEXT -> nextField()
@@ -522,6 +517,12 @@ internal class StegoWorkspace(
             else -> Unit
         }
         reveal = false
+        render()
+    }
+
+    private fun credentialChanged() {
+        clearCredential()
+        field = if (mode == MessageCredentialMode.KEY_FILE) firstSendField else StegoField.CREDENTIAL
         render()
     }
 
@@ -541,7 +542,7 @@ internal class StegoWorkspace(
                 R.string.stego_wording_unavailable -> dialogs.message(
                     if (localNoteSelected && StegoWordingCodec.available) R.string.stego_wording_local_note
                     else R.string.stego_wording_explanation)
-                R.string.stego_mapping -> dialogs.choose(R.string.stego_mapping, mappingChoices.map { it.first }) { i ->
+                R.string.stego_mapping -> dialogs.choose(R.string.stego_mapping, mappingChoices.map { it.name }) { i ->
                     setWording(null)
                     touch()
                     selectedMapping = mappingChoices[i]
@@ -697,9 +698,7 @@ internal class StegoWorkspace(
         } catch (failure: Exception) { notify(carrierError(failure)); render(); return }
         if (options.mode.file && factor == null) { notify(R.string.stego_file_missing); return }
         if (isKeyboard && options.mode == MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD) {
-            dialogs.confirm(R.string.stego_local_move) {
-                moveEncryptedNote()
-            }
+            dialogs.confirm(R.string.stego_local_move, ::moveLocalNote)
             return
         }
         if (kdf != MessageKdf.NONE && !StegoOptions.available(kdf)) { notify(R.string.stego_memory_unavailable); return }
@@ -747,9 +746,11 @@ internal class StegoWorkspace(
         return if (decrypt) R.string.stego_wording_receive_key else R.string.stego_wording_send_key
     }
 
-    private fun moveEncryptedNote() {
+    private fun moveLocalNote() {
         val launch = openLocalNote ?: return
-        if (!editable() || !decrypt) return
+        if (!editable() || !localNoteSelected) return
+        // The receive draft may still contain a previous note. A new note always starts empty.
+        if (!decrypt) return launch(null)
         val carrier = submittedField(StegoField.CARRIER) ?: return
         val verified = try { inspectCarrier(carrier).mode == MessageCredentialMode.LOCAL_BIOMETRIC_PASSWORD }
             catch (_: Exception) { false }
@@ -775,7 +776,7 @@ internal class StegoWorkspace(
         if (!editable()) return
         val cover = when {
             naturalWordingSelected || decrypt && !pasteTargetAllowed(StegoField.COVER) -> CharArray(0)
-            mappedSend -> requireNotNull(selectedMapping).second.binding.toCharArray()
+            mappedSend -> requireNotNull(selectedMapping).codec.binding.toCharArray()
             else -> submittedField(StegoField.COVER) ?: return
         }
         val secret = (if (decrypt) CharArray(0) else submittedField(StegoField.SECRET)) ?: run {
@@ -827,7 +828,7 @@ internal class StegoWorkspace(
         val wordingAssets = if (naturalWordingSelected) view.context.applicationContext.assets else null
         val task = StegoCryptoTask(lease, WeakReference(this), main, isDecrypt, stages, transport, kdf,
             cover, secret, carrier, master, wordingProfile, wordingAssets, randomStageWidths,
-            if (naturalWordingSelected && !inspectWording) wordingCredentialIssue() else null, inspectWording, selectedMapping?.second, dictionaries)
+            if (naturalWordingSelected && !inspectWording) wordingCredentialIssue() else null, inspectWording, selectedMapping?.codec, dictionaries)
         render()
         try {
             StegoCryptoWorker.executor.execute(task)
@@ -944,7 +945,7 @@ internal class StegoWorkspace(
             busy -> view.context.getString(if (notice == R.string.stego_local_touch) R.string.stego_local_touch else R.string.stego_busy)
             preview && naturalWordingSelected -> wordingPreview?.let(::wordingStatus).orEmpty()
             preview && selectedMapping != null -> view.context.getString(R.string.stego_mapping_preview,
-                selectedMapping?.first, prepared.orEmpty().substringAfter(']').take(96).dropLastWhile(Char::isHighSurrogate),
+                selectedMapping?.name, prepared.orEmpty().substringAfter(']').take(96).dropLastWhile(Char::isHighSurrogate),
                 prepared.orEmpty().length)
             preview -> view.context.getString(R.string.stego_preview, text, prepared?.length ?: 0,
                 prepared?.let(StegoCarrierCodec::utf8Length) ?: 0)
@@ -979,8 +980,8 @@ internal class StegoWorkspace(
             mappedSend = mappedSend, outputHasCover = outputs?.hasCover ?: true,
             naturalWording = naturalWordingSelected,
             wordingPassword = mode.password, randomStageWidths = randomStageWidths,
-            carrierChoice = if (decrypt && !canChooseWording) "" else if (decrypt) carrierLabel() else selectedMapping?.first ?: carrierLabel(),
-            actionNotice = actionNotice, fileReady = factor != null),
+            carrierChoice = if (decrypt && !canChooseWording) "" else if (decrypt) carrierLabel() else selectedMapping?.name ?: carrierLabel(),
+            actionNotice = actionNotice, fileReady = factor != null, canEncrypt = canEncrypt),
             if (hidden && !reveal) null else carets[field])
         view.renderTextStegoInput(if (busy || preview || hasResult || field == StegoField.CREDENTIAL) null else states[field],
             readOnly = naturalWordingSelected && (preview || hasResult))

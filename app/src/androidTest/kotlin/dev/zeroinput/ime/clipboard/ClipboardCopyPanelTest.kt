@@ -19,6 +19,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ClipboardCopyPanelTest {
+    @Test fun dispatchedCopyOffersCloseAndVerificationInsteadOfCancellation() = Device.onMain {
+        val context = ContextThemeWrapper(Device.context, R.style.Theme_ZeroInput)
+        val panel = SecureClipboardPanelView(context)
+        var closes = 0
+        panel.onCopyConfirmationCancelled = { closes++ }
+        panel.renderCopyConfirmation(ClipboardCopyUi.ConfirmSave)
+        val cancel = descendants(panel).filterIsInstance<MaterialButton>().last()
+        assertEquals(context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_copy_cancel), cancel.text.toString())
+        panel.renderCopyConfirmation(ClipboardCopyUi.Saving)
+        val close = descendants(panel).filterIsInstance<MaterialButton>().single()
+        assertEquals(context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_copy_close), close.text.toString())
+        assertTrue(descendants(panel).filterIsInstance<TextView>().any {
+            it.text.contains(context.getString(dev.zeroinput.ime.ui.R.string.secure_clipboard_copy_verify))
+        })
+        cancel.performClick()
+        close.performClick()
+        assertEquals(1, closes)
+    }
+
     @Test fun onlyCurrentButtonsCanSelectCopyOrConfirmAfterPanelChanges() = Device.onMain {
         val panel = SecureClipboardPanelView(ContextThemeWrapper(Device.context, R.style.Theme_ZeroInput))
         val actions = mutableListOf<String>()

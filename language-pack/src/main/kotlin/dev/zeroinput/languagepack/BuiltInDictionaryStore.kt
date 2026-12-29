@@ -2,11 +2,13 @@ package dev.zeroinput.languagepack
 
 import android.content.Context
 import android.util.AtomicFile
+import dev.zeroinput.engine.dictionary.importer.RimeTextDictionaryParser
 import dev.zeroinput.engine.api.PublicDictionaryFile
 import dev.zeroinput.engine.api.PublicDictionarySnapshot
 import dev.zeroinput.engine.api.PublicDictionarySource
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 
 data class BuiltInDictionary(
     val table: String, val version: String, val enabled: Boolean, val deleted: Boolean,
@@ -48,6 +50,17 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
     }
 
     fun setEnabled(table: String, enabled: Boolean) = mutate(table, if (enabled) "enabled" else "disabled")
+
+    fun checkDownloadable(table: String) = synchronized(lock) {
+        require(table in tables())
+        check(readState()[table] != "deleted") { "Restore the bundled table first" }
+    }
+
+    /** Recheck under the selection lock in case the table was removed while the archive downloaded. */
+    fun installReplacement(table: String, input: InputStream) = synchronized(lock) {
+        checkDownloadable(table)
+        downloads.install("builtin_$table", table, "WANXIANG", revision(), input, RimeTextDictionaryParser())
+    }
 
     fun remove(table: String) = synchronized(lock) {
         require(table != "zi")
@@ -106,6 +119,7 @@ class BuiltInDictionaryStore(context: Context, private val downloads: PublicDict
     private fun mutate(table: String, value: String) = synchronized(lock) {
         require(table in tables() && (table != "zi" || value == "enabled"))
         val current = readState().toMutableMap()
+        check(current[table] != "deleted" || value == "deleted") { "Restore the bundled table first" }
         if (value == "enabled") current.remove(table) else current[table] = value
         saveSelection(current)
         onPublished()

@@ -25,7 +25,8 @@ class NewBackupDocumentTest {
             var declared = AssetFileDescriptor.UNKNOWN_LENGTH
             var opens = 0
             val resolver = ContentResolver.wrap(object : ContentProvider() {
-                override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor {
+                override fun openAssetFile(uri: Uri, mode: String, signal: android.os.CancellationSignal?): AssetFileDescriptor {
+                    assertNotNull(signal)
                     opens++
                     val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
                     if (revokeOnOpen) current = false
@@ -39,27 +40,32 @@ class NewBackupDocumentTest {
                 override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
             })
             val replacement = byteArrayOf(8, 9)
+            fun write(active: () -> Boolean) {
+                val payload = replacement.copyOf()
+                try { writeNewBackup(resolver, uri, payload, active) }
+                finally { assertTrue(payload.all { it == 0.toByte() }) }
+            }
             for (original in listOf(byteArrayOf(3, 4), byteArrayOf())) {
                 file.writeBytes(original)
                 current = true
                 revokeOnOpen = true
-                assertThrows(IllegalStateException::class.java) { writeNewBackup(resolver, uri, replacement) { current } }
+                assertThrows(IllegalStateException::class.java) { write { current } }
                 assertArrayEquals(original, file.readBytes())
             }
             current = true
             revokeOnOpen = false
             for (length in listOf(0L, 1L)) {
                 declared = length
-                assertThrows(IllegalStateException::class.java) { writeNewBackup(resolver, uri, replacement) { current } }
+                assertThrows(IllegalStateException::class.java) { write { current } }
                 assertEquals(0L, file.length())
             }
             declared = AssetFileDescriptor.UNKNOWN_LENGTH
-            writeNewBackup(resolver, uri, replacement) { current }
+            write { current }
             assertArrayEquals(replacement, file.readBytes())
             assertEquals(5, opens)
             file.writeBytes(byteArrayOf())
             assertThrows(UncertainBackupWrite::class.java) {
-                writeNewBackup(resolver, uri, replacement) { file.length() == 0L }
+                write { file.length() == 0L }
             }
             assertArrayEquals(replacement, file.readBytes())
             assertEquals(6, opens)

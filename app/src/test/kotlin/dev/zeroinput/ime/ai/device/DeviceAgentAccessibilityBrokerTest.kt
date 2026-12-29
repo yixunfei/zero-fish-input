@@ -19,6 +19,26 @@ class DeviceAgentAccessibilityBrokerTest {
     )
     private val target = DeviceWindowIdentity("com.example.app", 7)
 
+    @Test fun queuedConnectionChangesReadTheCurrentPortAndForgetDetachedObservers() {
+        val states = mutableListOf<Boolean>()
+        val observer = broker.observeConnection { states += broker.connected }
+        val old = broker.attach(FakePort(target))
+        drainMainQueue()
+        assertEquals(listOf(true), states)
+        val current = broker.attach(FakePort(target))
+        old.close()
+        broker.invalidate()
+        drainMainQueue()
+        assertEquals(listOf(true, true), states)
+        current.close()
+        drainMainQueue()
+        assertEquals(listOf(true, true, false), states)
+        broker.attach(FakePort(target))
+        observer.close()
+        drainMainQueue()
+        assertEquals(listOf(true, true, false), states)
+    }
+
     @Test
     fun taskCannotStartUntilDisclosureAndTargetAreValid() {
         val port = FakePort(target)

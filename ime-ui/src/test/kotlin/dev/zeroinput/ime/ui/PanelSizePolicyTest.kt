@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PanelSizePolicyTest {
+    @Test fun stackedLookupKeepsOneResultRowWithoutGrowingPastItsBody() {
+        assertEquals(80, PanelSizePolicy.lookupHeight(body = 272, keyboard = 208, resultRow = 80))
+        assertEquals(80, PanelSizePolicy.lookupHeight(body = 224, keyboard = 192, resultRow = 80))
+        assertEquals(224, PanelSizePolicy.lookupHeight(body = 432, keyboard = 208, resultRow = 80))
+        assertEquals(64, PanelSizePolicy.lookupHeight(body = 128, keyboard = 208, resultRow = 80))
+        assertEquals(0, PanelSizePolicy.lookupHeight(body = 0, keyboard = 208, resultRow = 80))
+    }
+
     @Test fun minimumInputHeightFitsAShortDraftAndTallerCandidateRow() {
         val size = WorkPanelSize(detail = 80, minimumDetail = 48, draft = 24, row = 48, keyboard = 160)
         assertEquals(WorkPanelHeights(detail = 180, input = 72, keys = 108), size.fit(180, split = true))

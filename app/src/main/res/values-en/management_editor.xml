@@ -1,0 +1,6 @@
+<resources>
+    <string name="management_editor_saving">Saving…</string>
+    <string name="user_dictionary_shortcut_required">Enter an input code</string>
+    <string name="user_dictionary_phrase_required">Enter a phrase</string>
+    <string name="user_dictionary_text_invalid">Remove line breaks, tabs or other invalid characters</string>
+</resources>

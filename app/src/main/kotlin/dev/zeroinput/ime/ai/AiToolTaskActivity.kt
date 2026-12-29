@@ -22,6 +22,9 @@ import dev.zeroinput.ime.launchSystemPage
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun AiWorkspaceContext.withoutTools(ids: Set<String>) =
+    AiWorkspaceContext(persona, memories, skills.filterNot { skill -> skill.requiredTools.any { it in ids } })
+
 /** Independent user-authored task. No IME session or device broker is available here. */
 class AiToolTaskActivity : AppCompatActivity() {
     private val graph get() = (application as ZeroInputApplication).graph
@@ -58,8 +61,14 @@ class AiToolTaskActivity : AppCompatActivity() {
     }
     private val run get() = graph.aiTaskRuntime
     private val taskObserver = object : AiTaskObserver {
+        override fun started() {
+            interruption = null
+            panel.newRun()
+        }
         override fun event(value: AiToolRunEvent) {
             val event = value
+            interruption = event.interruption
+            picker.cancelSource()
             if (event.state in setOf(AiToolRunState.COMPLETED, AiToolRunState.FAILED, AiToolRunState.STOPPED)) {
                 clearBindings()
             }
@@ -70,11 +79,12 @@ class AiToolTaskActivity : AppCompatActivity() {
             if (!::panel.isInitialized) return
             if (interruption != null) {
                 val outcome = if (picker.hasPendingDestination) AiTaskInterruption.STOPPED else interruption
+                this@AiToolTaskActivity.interruption = outcome
                 picker.close()
                 clearBindings()
                 panel.clear()
-                if (visible()) panel.event(outcome.event())
             } else panel.clearHistory()
+            if (visible()) this@AiToolTaskActivity.interruption?.let { panel.event(it.event()) }
             refresh()
         }
     }
@@ -107,24 +117,19 @@ class AiToolTaskActivity : AppCompatActivity() {
     private fun bind() {
         panel.onStart = ::start
         panel.onStop = { run.stop(); picker.close(); clearBindings(); refresh() }
-        panel.onPick = {
-            if (visible() && !run.running && files.size < 8) picker.select { uri, label ->
-                if (files.values.none { it == uri }) {
-                    val id = "file${files.size + 1}"; files[id] = uri; labels[id] = getString(R.string.ai_tool_file_label, id, AiFileTools.previewLiteral(label))
-                }
-                refresh()
-            }
-        }
+        panel.onPick = ::pickSource
         panel.onClearFiles = {
-            if (!run.running) {
-                files.clear(); labels.clear(); selected.removeAll(setOf("files/read", "files/search"))
-                workspace = AiWorkspaceContext(workspace.persona, workspace.memories); contextRevision++; refresh()
+            if (!run.running && (files.isNotEmpty() || picker.hasPendingSource)) {
+                picker.cancelSource()
+                files.clear(); labels.clear()
+                removeTools(setOf("files/read", "files/search"))
             }
         }
         panel.onSelect = { id, enabled ->
             if (!run.running) {
-                if (enabled) selected += id else selected -= id
-                contextRevision++; refresh()
+                val changed = if (enabled) hasToolCapacity(selected.size) && selected.add(id) else selected.remove(id)
+                if (changed) contextRevision++
+                refresh()
             }
         }
         panel.onContext = ::context
@@ -149,6 +154,25 @@ class AiToolTaskActivity : AppCompatActivity() {
         }
         panel.onApprove = { token, accepted -> if (visible()) { if (!run.approve(owner, token, accepted)) panel.error(); refresh() } }
     }
+    private fun pickSource() {
+        if (!visible() || run.running || picker.hasPendingSource || files.size >= 8) return
+        picker.select(cancelled = ::refresh, failed = {
+            if (!run.running) {
+                if (!visible()) clearLocal()
+                else android.widget.Toast.makeText(this, R.string.ai_task_file_failed, android.widget.Toast.LENGTH_LONG).show()
+                refresh()
+            }
+        }) { uri, label ->
+            if (!visible() || run.running) return@select
+            if (files.values.none { it == uri }) {
+                val id = "file${files.size + 1}"
+                files[id] = uri
+                labels[id] = getString(R.string.ai_tool_file_label, id, AiFileTools.previewLiteral(label))
+            }
+            refresh()
+        }
+        refresh()
+    }
     private fun baseAllowed() = !isFinishing && !isDestroyed && graph.settings.learningEnabled && !graph.settings.incognitoMode &&
         !getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private fun visible() = foreground.get() && baseAllowed()
@@ -156,6 +180,7 @@ class AiToolTaskActivity : AppCompatActivity() {
     private fun chosen() = definitions().filter { it.id in selected }
 
     private fun start(text: String) {
+        if (picker.hasPendingSource) return
         val config = graph.aiConfigurationSnapshot()
         if (!visible() || run.running || text.isBlank() || config?.enabled != true || !config.networkAllowed || !config.hasActiveKey()) {
             panel.error(); return
@@ -172,7 +197,6 @@ class AiToolTaskActivity : AppCompatActivity() {
             AiToolOrigin.FILE -> if (it.name == AiFileTools.SAVE) writer else reader
             else -> requireNotNull(remote)
         } }
-        panel.newRun()
         val model = config.activeProvider()?.let { getString(R.string.ai_tool_provider_model, it.name, config.activeModel()) }.orEmpty()
         val accepted = run.start(owner, request, executors, labels, model, remote, notificationOptIn, backgroundOptIn)
         if (accepted) {
@@ -244,14 +268,20 @@ class AiToolTaskActivity : AppCompatActivity() {
             { visible() && graph.aiConfigurationSnapshot()?.let { it.enabled && it.networkAllowed } == true },
             changing = {
                 val ids = remote?.definitions?.map { it.id }?.toSet().orEmpty()
-                selected.removeAll(ids); remote?.close(); remote = null; connectionRevision = -1
-                workspace = AiWorkspaceContext(workspace.persona, workspace.memories); contextRevision++; refresh()
+                remote?.close(); remote = null; connectionRevision = -1
+                removeTools(ids)
             }, apply = { value, ids ->
-                if (!visible() || run.running || selected.size + ids.size > 32) false else {
+                if (!visible() || run.running || !hasToolCapacity(selected.size, ids.size)) false else {
                     remote = value; connectionRevision = graph.aiConnectionGeneration.current(); selected += ids
                     contextRevision++; refresh(); true
                 }
-            }).also { it.show() }
+            }, selectedToolCount = { selected.size }).also { it.show() }
+    }
+    private fun removeTools(ids: Set<String>) {
+        selected.removeAll(ids)
+        workspace = workspace.withoutTools(ids)
+        contextRevision++
+        refresh()
     }
     private fun refresh() {
         if (!::panel.isInitialized) return
@@ -261,7 +291,7 @@ class AiToolTaskActivity : AppCompatActivity() {
             (snapshot?.labels ?: labels).values.toList(), snapshot?.request?.workspace ?: workspace, run.running,
             visible() && config?.enabled == true && config.networkAllowed && config.hasActiveKey(),
             config?.activeProvider()?.let { getString(R.string.ai_tool_provider_model, it.name, config.activeModel()) }
-                ?: getString(R.string.ai_tool_model_missing))
+                ?: getString(R.string.ai_tool_model_missing), pickingSource = picker.hasPendingSource)
         val canBackground = chosen().none { it.origin == AiToolOrigin.FILE && it.effect != AiToolEffect.READ }
         if (!canBackground) backgroundOptIn = false
         panel.modes(if (run.running) run.notificationEnabled else notificationOptIn,
@@ -279,6 +309,7 @@ class AiToolTaskActivity : AppCompatActivity() {
         refresh()
     }
     private fun clearBindings() {
+        picker.cancelSource()
         remote?.close(); remote = null; connectionRevision = -1
         files.clear(); labels.clear(); selected.clear(); workspace = AiWorkspaceContext(); contextRevision++
         notificationOptIn = false; backgroundOptIn = false
@@ -287,10 +318,14 @@ class AiToolTaskActivity : AppCompatActivity() {
         super.onStart(); foreground.set(true)
         if (rejectedEntry) return
         run.attach(owner, taskObserver)
+        if (run.running) picker.cancelSource()
         run.snapshot?.let { panel.restoreDraft(it.request.input) }
-        if (run.events.isNotEmpty()) { panel.newRun(); run.events.forEach { panel.event(it, run.snapshot) } }
-        else interruption?.event()?.let { panel.event(it) }
-        interruption = null
+        val events = run.events
+        if (events.isNotEmpty()) {
+            interruption = events.last().interruption
+            panel.newRun()
+            events.forEach { panel.event(it, run.snapshot) }
+        } else interruption?.event()?.let { panel.event(it) }
         graph.readAiConfiguration { main.post { if (foreground.get()) refresh() } }
         refresh()
     }
@@ -298,7 +333,7 @@ class AiToolTaskActivity : AppCompatActivity() {
     override fun onStop() {
         foreground.set(false)
         if (!rejectedEntry) {
-            if (!picker.external) interruption = foregroundInterruption()
+            if (!picker.external) interruption = foregroundInterruption() ?: interruption
             run.leave(owner, picker.external)
         }
         if (!picker.external || !baseAllowed()) clearLocal()
@@ -321,7 +356,9 @@ class AiToolTaskActivity : AppCompatActivity() {
         val valid = intent.action != AiRunNotifications.OPEN || run.validOpen(token) && intent.dataString == "zeroinput-task://$token"
         this.intent = Intent()
         if (valid && visible()) {
+            picker.cancelSource()
             run.attach(owner, taskObserver); run.snapshot?.let { panel.restoreDraft(it.request.input) }
+            interruption = run.events.lastOrNull()?.interruption
             panel.newRun(); run.events.forEach { panel.event(it, run.snapshot) }; refresh()
         }
     }
@@ -329,7 +366,7 @@ class AiToolTaskActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.clear()
         // The previous owner still revokes its task. Only generic feedback survives.
-        val stopped = interruption ?: foregroundInterruption() ?:
+        val stopped = foregroundInterruption() ?: interruption ?:
             AiTaskInterruption.STOPPED.takeIf { picker.external && !run.running }
         if (stopped != null) outState.putString(INTERRUPTION_STATE, stopped.name)
     }

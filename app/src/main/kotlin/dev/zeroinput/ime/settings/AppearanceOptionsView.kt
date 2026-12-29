@@ -13,10 +13,13 @@ import dev.zeroinput.ime.ui.KeyboardBackground
 import dev.zeroinput.ime.ui.KeyboardHeight
 import dev.zeroinput.ime.ui.KeyboardMaterial
 import dev.zeroinput.ime.ui.KeyboardTheme
+import dev.zeroinput.ime.ui.ToolbarLayout
+import dev.zeroinput.ime.ui.ToolbarSpacing
 import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateDensity
 import dev.zeroinput.ime.ui.ExpandedCandidateLayout
 import dev.zeroinput.ime.ui.R
+import dev.zeroinput.ime.R as AppR
 
 /** Controls describe an edit so the owner can apply it to the latest saved appearance. */
 internal class AppearanceOptionsView(
@@ -76,6 +79,7 @@ internal class AppearanceOptionsView(
             AppearanceSection.CANDIDATES -> candidateOptions(value)
             AppearanceSection.BACKGROUND -> backgroundOptions(value)
             AppearanceSection.WORK_PANELS -> workPanelOptions()
+            AppearanceSection.TOOLBAR -> toolbarOptions()
         }
         button(R.string.appearance_reset, reset)
     }
@@ -143,8 +147,18 @@ internal class AppearanceOptionsView(
     private fun backgroundOptions(initial: KeyboardAppearance) {
         group(R.string.appearance_background, KeyboardBackground.entries.map { it.label }, initial.background.ordinal) {
             val mode = KeyboardBackground.entries[it]
-            update { copy(background = mode) }
-            if (mode == KeyboardBackground.IMAGE && value.imageRevision.isEmpty()) chooseImage()
+            if (mode != KeyboardBackground.IMAGE) {
+                update { copy(background = mode) }
+            } else {
+                // A different settings page may have removed the image since these controls were rendered.
+                if (value.imageRevision.isNotEmpty()) update {
+                    if (imageRevision.isEmpty()) this else copy(background = mode)
+                }
+                if (value.imageRevision.isEmpty()) {
+                    renderSection()
+                    chooseImage()
+                }
+            }
         }
         val colors = listOf(null, 0xffbed5ef.toInt(), 0xff343c49.toInt(), 0xffe8d8bc.toInt(), 0xffebcfdb.toInt())
         group(R.string.appearance_color, listOf(R.string.appearance_color_auto, R.string.appearance_color_blue,
@@ -212,6 +226,25 @@ internal class AppearanceOptionsView(
         group(R.string.work_panel_density, WorkPanelDensity.entries.map { it.label }, value.workPanelDensity.ordinal) {
             update { copy(workPanelDensity = WorkPanelDensity.entries[it]) }
         }
+    }
+
+    private fun toolbarOptions() {
+        group(AppR.string.toolbar_spacing, listOf(AppR.string.toolbar_spacing_compact,
+            AppR.string.toolbar_spacing_standard, AppR.string.toolbar_spacing_relaxed), value.toolbar.spacing.ordinal) {
+            update { copy(toolbar = toolbar.copy(spacing = ToolbarSpacing.entries[it])) }
+        }
+        button(AppR.string.toolbar_restore) {
+            update { copy(toolbar = ToolbarLayout()) }
+            renderSection()
+        }
+        heading(AppR.string.toolbar_shortcuts)
+        description(AppR.string.toolbar_shortcuts_hint)
+        val editor = ToolbarOrderView(context)
+        editor.bind(value.toolbar) { edit ->
+            update { copy(toolbar = toolbar.edit()) }
+            value.toolbar
+        }
+        addView(editor)
     }
 
     private fun group(title: Int, labels: List<Int>, selected: Int, onSelected: (Int) -> Unit) {
@@ -285,4 +318,5 @@ enum class AppearanceSection(val label: Int) {
     CANDIDATES(R.string.expanded_candidates_heading),
     WORK_PANELS(R.string.work_panel_appearance),
     BACKGROUND(R.string.appearance_background),
+    TOOLBAR(AppR.string.appearance_section_toolbar),
 }

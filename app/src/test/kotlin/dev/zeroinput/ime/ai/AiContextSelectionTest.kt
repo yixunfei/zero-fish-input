@@ -5,6 +5,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiContextSelectionTest {
+    @Test fun reopeningOrChoosingRecentWarnsWhenOnlyTheLastAnswerFits() {
+        val selection = AiContextSelection()
+        for (local in listOf(false, true)) {
+            val limit = if (local) LocalTextRequest.MAX_HISTORY_CHARS else AiReference.MAX_CONTEXT_CHARS
+            val answer = AiMessage(AiRole.ASSISTANT, "a".repeat(limit - 4))
+            val pair = listOf(AiMessage(AiRole.USER, "q".repeat(10)), answer)
+            selection.reset(pair, includeRecent = true, localMode = local)
+            assertEquals(listOf(answer), selection.history())
+            assertTrue(selection.state.latestTurnOmitted)
+            assertTrue(selection.clear(selection.state.revision))
+            assertFalse(selection.state.latestTurnOmitted)
+            assertTrue(selection.recent(selection.state.revision))
+            assertTrue(selection.state.latestTurnOmitted)
+
+            selection.reset(listOf(AiMessage(AiRole.USER, "q".repeat(4)), answer), includeRecent = true)
+            assertFalse(selection.state.latestTurnOmitted)
+            assertTrue(selection.include(selection.state.revision, 0, false))
+            assertEquals(listOf(answer), selection.history())
+            assertFalse(selection.state.latestTurnOmitted)
+        }
+    }
+
+    @Test fun automaticSelectionWarnsEvenIfTheAnswerAloneExceedsTheBudget() {
+        val selection = AiContextSelection()
+        val pair = listOf(AiMessage(AiRole.USER, "q"), AiMessage(AiRole.SYSTEM, "ignored"),
+            AiMessage(AiRole.ASSISTANT, "a".repeat(AiReference.MAX_CONTEXT_CHARS + 1)))
+        selection.reset(pair, includeRecent = true)
+        assertTrue(selection.history().isEmpty())
+        assertTrue(selection.state.latestTurnOmitted)
+    }
+
     @Test fun localSelectionHonorsTheRequestBudgetWithoutDiscardingEarlierChoices() {
         val selection = AiContextSelection()
         val first = listOf(AiMessage(AiRole.USER, "x".repeat(4095)), AiMessage(AiRole.ASSISTANT, "a"))

@@ -10,6 +10,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiToolRunTest {
+    @Test fun queuedTerminalKeepsOnlyItsInterruptionOnRevocationAndNeverReplaysTheAction() {
+        for ((effect, outcome) in listOf(AiToolEffect.WRITE to AiTaskInterruption.UNCERTAIN,
+            AiToolEffect.REMOTE to AiTaskInterruption.REMOTE_UNCERTAIN)) {
+            for (stop in listOf(false, true)) {
+                val ui = ArrayDeque<() -> Unit>()
+                fun drain() { while (ui.isNotEmpty()) ui.removeFirst()() }
+                val f = Fixture(effect) { ui.add(it); true }
+                f.start(); drain()
+                f.reply(AiToolResponse("", f.call())); drain()
+                assertTrue(f.run.approve(requireNotNull(f.events.last().approval), true)); drain()
+                if (stop) assertEquals(outcome, f.run.stop()) else {
+                    requireNotNull(f.deliver).invoke(AiToolResult("call", AiToolResultStatus.UNKNOWN, "Public fixture"))
+                    ui.removeFirst()()
+                }
+                assertTrue(f.run.running)
+                assertEquals(outcome, f.run.interruption())
+                f.run.stop()
+                assertEquals(outcome, f.run.stop(report = false))
+                assertNull(f.run.stop(report = false))
+                assertNull(f.run.interruption())
+                f.events.clear()
+                f.start()
+                drain()
+                assertEquals(listOf(AiToolRunState.THINKING), f.events.map { it.state })
+                assertEquals(1, f.executions)
+                assertEquals(2, f.requests.size)
+                f.run.close()
+            }
+        }
+    }
+
     @Test fun stoppedDocumentRunReturnsBeforeProviderCloseAndDropsLateResults() {
         val work = ArrayDeque<Runnable>()
         val handle = AiDocumentToolHandle(java.util.concurrent.Executor { work.add(it) })
@@ -221,7 +252,7 @@ class AiToolRunTest {
         assertEquals(20, loops.requests.size); assertEquals(AiToolRunFailure.LIMIT, loops.events.last().failure)
     }
 
-    private class Fixture(effect: AiToolEffect = AiToolEffect.READ) {
+    private class Fixture(effect: AiToolEffect = AiToolEffect.READ, post: (() -> Unit) -> Boolean = { it(); true }) {
         var allowed = true
         val events = mutableListOf<AiToolRunEvent>()
         val requests = mutableListOf<AiToolRequest>()
@@ -238,7 +269,7 @@ class AiToolRunTest {
             override fun request(request: AiToolRequest, completed: (Result<AiToolResponse>) -> Unit): AiRequestHandle {
                 requests += request; reply = completed; return handle()
             }
-        }, { allowed }, { it(); true }, { _, callback -> timeout = callback; AutoCloseable {} }, events::add)
+        }, { allowed }, post, { _, callback -> timeout = callback; AutoCloseable {} }, events::add)
         fun call(id: String = "call") = AiToolCall(id, "read", """{"file":"x"}""")
         fun reply(value: AiToolResponse) = reply(Result.success(value))
         fun start(tool: AiToolDefinition = definition) {

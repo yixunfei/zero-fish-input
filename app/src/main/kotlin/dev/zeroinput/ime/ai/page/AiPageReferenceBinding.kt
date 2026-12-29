@@ -31,14 +31,16 @@ internal class AiPageReferenceBinding(
         }
     }
 
+    private fun canReview() = allowed() && view()?.isAiDeviceAgentMode != true
+
     fun request() {
-        if (!allowed()) return
+        if (!canReview() || !workbench.canSubmit || workbench.savingAnswer) return
         if (!broker.available) {
             openSettings()
             return
         }
         val source = sourcePackage()?.takeIf(String::isNotBlank) ?: return
-        workbench.stop()
+        workbench.stopForEdit()
         invalidate()
         contextRevision = workbench.contextState.revision
         val ticket = ++operation
@@ -47,7 +49,7 @@ internal class AiPageReferenceBinding(
         val captureTimeout = Runnable {
             if (ticket == operation && pending) {
                 cancelReview()
-                view()?.renderAiPage(null)
+                if (canReview()) view()?.renderAiPage(null) else view()?.clearAiPage()
             }
         }.also { expires = it }
         handler.postDelayed(captureTimeout, PageReferenceBroker.CAPTURE_TIMEOUT_MS)
@@ -59,7 +61,7 @@ internal class AiPageReferenceBinding(
 
     private fun deliver(ticket: Long, token: Long, value: PageTextSnapshot?) {
         if (ticket != operation) return
-        if (!allowed() || contextRevision != workbench.contextState.revision || !broker.isCurrent(token)) {
+        if (!canReview() || contextRevision != workbench.contextState.revision || !broker.isCurrent(token)) {
             cancelReview()
             view()?.clearAiPage()
             return
@@ -78,7 +80,7 @@ internal class AiPageReferenceBinding(
     fun apply(indices: List<Int>) {
         val token = reviewToken ?: return
         val value = snapshot ?: return
-        if (!allowed() || !broker.isCurrent(token) ||
+        if (!canReview() || !broker.isCurrent(token) ||
             contextRevision != workbench.contextState.revision) { invalidate(); rejected(); return }
         if (indices.isEmpty() || indices.size > AiReference.MAX_REFERENCES ||
             indices.distinct().size != indices.size || indices.any { it !in value.texts.indices }) {
@@ -91,7 +93,23 @@ internal class AiPageReferenceBinding(
         view()?.clearAiPage()
     }
 
-    /** Submit rechecks synchronously, including before queued invalidation UI callbacks run. */
+    /** Retire an unused page only at the next send, never during a page-dependent save. */
+    fun prepareSubmission(): Boolean {
+        if (!allowed() || !workbench.canSubmit || workbench.savingAnswer) return false
+        if (workbench.contextState.references.none { it.source == AiReference.Source.PAGE }) {
+            if (referenceToken != null) {
+                workbench.clearPageReferences()
+                referenceToken = null
+            }
+            return true
+        }
+        if (referenceToken != null) return ensureCurrent()
+        invalidate()
+        rejected()
+        return false
+    }
+
+    /** Recheck synchronously, including before queued invalidation UI callbacks run. */
     fun ensureCurrent(): Boolean {
         val token = referenceToken ?: return true
         if (broker.isCurrent(token)) return true

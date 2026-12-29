@@ -63,6 +63,11 @@ class LanguagePackParserTest {
     fun `language tags are mapped only to implemented languages`() {
         assertEquals(InputLanguage.CHINESE, LanguagePackLanguage.fromTag("zh-Hant"))
         assertEquals(InputLanguage.ENGLISH, LanguagePackLanguage.fromTag("EN-us"))
+        assertEquals(InputLanguage.CHINESE, LanguagePackLanguage.fromTag("zh-Hans-CN"))
+        assertEquals(InputLanguage.ENGLISH, LanguagePackLanguage.fromTag("en-US-u-ca-gregory"))
+        for (bad in listOf("en-a", "zh-x", "zh-CN-CN", "en-US-", "en--US", "zh-Hans-Hant", "ja-en-US")) {
+            assertNull(LanguagePackLanguage.fromTag(bad))
+        }
         assertNull(LanguagePackLanguage.fromTag("ja-JP"))
     }
 

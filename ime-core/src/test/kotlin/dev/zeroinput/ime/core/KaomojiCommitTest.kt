@@ -45,6 +45,39 @@ class KaomojiCommitTest {
         }
     }
 
+    @Test fun punctuationCommitsTheVisibleExpressionWithOrWithoutDictionaryEdits() {
+        for (edits in listOf(false, true)) {
+            for (command in listOf(InputCommand.Text(","), InputCommand.LiteralText(","))) {
+                attempts.clear()
+                composing(edits = edits).use { controller ->
+                    controller.handle(command)
+                    assertEquals(listOf("(o_o)", ","), attempts)
+                    assertFalse(controller.state.snapshot.isComposing)
+                    assertEquals(0, controller.learningFailureCount)
+                }
+            }
+        }
+    }
+
+    @Test fun staleExpressionOrRejectedCommitStopsTheFollowingPunctuation() {
+        for (command in listOf(InputCommand.Text(","), InputCommand.LiteralText(","))) {
+            attempts.clear()
+            accept = true
+            custom = "(o_o)"
+            composing().use { controller ->
+                custom = "(O_O)"
+                controller.handle(command)
+                assertTrue(attempts.isEmpty())
+                assertEquals("(O_O)", controller.state.snapshot.candidates.first().text)
+                accept = false
+                controller.handle(command)
+                assertEquals(listOf("(O_O)"), attempts)
+                assertEquals(CommitTextResult.REJECTED, controller.state.directCommitFailure)
+                assertEquals("vv", controller.state.snapshot.rawInput)
+            }
+        }
+    }
+
     @Test fun rejectedSpacePreservesTheReadingAndRechecksTheExpressionOnRetry() {
         composing().use { controller ->
             val before = controller.state.snapshot
@@ -74,7 +107,7 @@ class KaomojiCommitTest {
         }
     }
 
-    private fun composing(personal: Boolean = true): InputSessionController {
+    private fun composing(personal: Boolean = true, edits: Boolean = false): InputSessionController {
         val source = KaomojiCandidateSource { input, allowed ->
             buildList {
                 if (input == "vv") {
@@ -93,7 +126,7 @@ class KaomojiCommitTest {
         }
         val store = object : PagedPersonalizationStore {
             override fun suggestionPage(prefix: String, language: InputLanguage, offset: Int, limit: Int) =
-                PersonalSuggestionPage(ready = !pending, dictionaryEditsApplied = pending, editsUnproven = pending)
+                PersonalSuggestionPage(ready = !pending, dictionaryEditsApplied = edits || pending, editsUnproven = pending)
             override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) = emptyList<PersonalSuggestion>()
             override fun learn(shortcut: String, value: String, language: InputLanguage, learningAllowed: Boolean) =
                 fail("Expression must not be learned as a conversion")

@@ -31,8 +31,8 @@ internal class AiProviderProbe(
         val sink = AiStreamDelivery(post) { event ->
             if (token != generation || !current()) return@AiStreamDelivery
             when (event) {
-                is AiStreamEvent.Completed -> render(if (event.text.isNotBlank() && event.text.length <= AiLimits.MAX_OUTPUT_CHARS)
-                    AiProbeState.Available else AiProbeState.Failed(AiProviderError.Response("Empty probe response")))
+                is AiStreamEvent.Completed -> render(if (AiThinkingText.completed(event) != null)
+                    AiProbeState.Available else AiProbeState.Failed(AiProviderError.Response("Invalid probe response")))
                 is AiStreamEvent.Failed -> render(AiProbeState.Failed(event.error))
                 AiStreamEvent.Cancelled -> render(AiProbeState.Cancelled)
                 else -> Unit

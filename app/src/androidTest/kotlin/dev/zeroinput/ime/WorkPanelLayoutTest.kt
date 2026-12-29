@@ -6,7 +6,9 @@ import android.graphics.Rect
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.api.Candidate
@@ -16,11 +18,15 @@ import dev.zeroinput.ime.core.privacy.PrivacyReason
 import dev.zeroinput.ime.core.privacy.SessionPrivacy
 import dev.zeroinput.ime.ui.KeyboardAppearance
 import dev.zeroinput.ime.ui.KeyboardPanel
+import dev.zeroinput.ime.ui.CipherAction
+import dev.zeroinput.ime.ui.CipherFormat
+import dev.zeroinput.ime.ui.CipherUiState
 import dev.zeroinput.ime.ui.StegoField
 import dev.zeroinput.ime.ui.StegoFieldUi
 import dev.zeroinput.ime.ui.StegoUiState
 import dev.zeroinput.ime.ui.WorkPanelDensity
 import dev.zeroinput.ime.ui.ZeroInputView
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,10 +38,153 @@ class WorkPanelLayoutTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val snapshot = EngineSnapshot("nihao", "nihao", listOf(Candidate("sample", "你好")))
 
+    @Test fun directCipherChoicesAndSubmissionStayReachableAboveTheKeys() = instrumentation.runOnMainSync {
+        for (landscape in listOf(false, true)) for (night in listOf(false, true)) {
+            val context = styledContext(night, landscape, if (night) Locale.SIMPLIFIED_CHINESE else Locale.US)
+            val panel = ZeroInputView(context)
+            try {
+                panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE)))
+                panel.openCipher()
+                val form = panel.cipherPanel
+                for (density in WorkPanelDensity.entries) {
+                    panel.applyAppearance(KeyboardAppearance(workPanelDensity = density))
+                    form.render(CipherUiState(format = CipherFormat.JWE, body = StegoFieldUi("•••")))
+                    panel.renderTextStegoInput(InputSessionState(snapshot = snapshot))
+                    layout(panel, if (landscape) 640 else 320, if (landscape) 320 else 590)
+                    assertCandidateAboveKeys(panel)
+                    val keys = keyBounds(panel)
+                    val scroll = form.descendants.filterIsInstance<ScrollView>().first()
+                    assertTrue(scroll.height >= dp(context, 48))
+                    val actions = listOf(UiR.string.cipher_enhanced, UiR.string.cipher_jwe,
+                        UiR.string.cipher_xianyu, UiR.string.cipher_run)
+                    val controls = visible(panel).filterIsInstance<TextView>()
+                    for (id in actions) {
+                        val control = controls.single { it.text.toString() == context.getString(id) }
+                        val rect = bounds(panel, control)
+                        assertTrue(Rect(0, 0, panel.width, panel.height).contains(rect))
+                        assertTrue(rect.width() >= dp(context, 48) && rect.height() >= dp(context, 48))
+                        assertTrue(!Rect.intersects(rect, keys))
+                        assertTrue(control.isEnabled)
+                    }
+                    assertTrue(controls.any { it.text.toString() == context.getString(UiR.string.cipher_warning) })
+                }
+            } finally { panel.release() }
+        }
+    }
+
+    @Test fun cipherPasteBelongsToTheMessageAndOnlyResultsOfferSecureSave() = instrumentation.runOnMainSync {
+        for (landscape in listOf(false, true)) for (night in listOf(false, true)) {
+            val context = styledContext(night, landscape, if (night) Locale.SIMPLIFIED_CHINESE else Locale.US)
+            val panel = ZeroInputView(context)
+            try {
+                panel.renderSession(InputSessionState(privacy = SessionPrivacy(false, true, true, PrivacyReason.NONE)))
+                panel.openCipher()
+                val form = panel.cipherPanel
+                val actions = mutableListOf<CipherAction>()
+                form.onAction = { actions.add(it) }
+                fun show(state: CipherUiState) {
+                    form.render(state)
+                    panel.renderTextStegoInput(null, readOnly = state.result)
+                    layout(panel, if (landscape) 640 else 240, if (landscape) 320 else 590)
+                }
+                fun find(label: Int) = visible(form).filterIsInstance<TextView>().singleOrNull {
+                    it.text.toString() == context.getString(label)
+                }
+                fun checkCommand(control: TextView) {
+                    val area = bounds(panel, control)
+                    assertTrue(bounds(panel, form).contains(area))
+                    assertTrue(area.width() >= dp(context, 48) && area.height() >= dp(context, 48))
+                    assertTrue(control.isEnabled && control.isClickable && control.filterTouchesWhenObscured)
+                    val lines = checkNotNull(control.layout)
+                    assertTrue((0 until lines.lineCount).all { lines.getEllipsisCount(it) == 0 })
+                }
+                for (decrypt in listOf(false, true)) {
+                    val state = CipherUiState(decrypt = decrypt, field = StegoField.CREDENTIAL)
+                    show(state)
+                    val paste = checkNotNull(find(UiR.string.cipher_paste))
+                    checkCommand(paste)
+                    assertEquals(context.getString(if (decrypt) UiR.string.cipher_paste_ciphertext
+                        else UiR.string.cipher_paste_text), paste.contentDescription)
+                    val label = checkNotNull(find(if (decrypt) UiR.string.cipher_carrier else UiR.string.cipher_body))
+                    assertEquals(bounds(panel, label).top, bounds(panel, paste).top)
+                    assertTrue(bounds(panel, label).right <= bounds(panel, paste).left)
+                    assertTrue(find(UiR.string.cipher_save) == null)
+                    paste.isPressed = true
+                    show(state.copy(busy = true))
+                    assertTrue(!paste.isPressed && !paste.isEnabled)
+                    paste.performClick()
+                }
+                val result = CipherUiState(decrypt = true, result = true, body = StegoFieldUi("•••"))
+                show(result)
+                assertTrue(find(UiR.string.cipher_paste) == null && find(UiR.string.cipher_view) == null)
+                val save = checkNotNull(find(UiR.string.cipher_save))
+                checkCommand(save)
+                save.isPressed = true
+                form.clear()
+                assertTrue(!save.isPressed && !save.isEnabled)
+                save.performClick()
+                assertTrue(actions.isEmpty())
+            } finally { panel.release() }
+        }
+    }
+
+    @Test fun stegoStartsWithConsecutiveFullSizeInputsBeforeOptionalCommands() = instrumentation.runOnMainSync {
+        for (night in listOf(false, true)) {
+            val context = styledContext(night, landscape = false, locale = if (night) Locale.SIMPLIFIED_CHINESE else Locale.US)
+            val panel = ZeroInputView(context)
+            try {
+                panel.openTextStego()
+                val form = panel.textStegoPanel
+                val carrier = context.getString(R.string.stego_dense)
+                val credential = context.getString(R.string.stego_passphrase)
+                form.render(StegoUiState(canInsert = true, carrierChoice = carrier, credentialMode = credential), null)
+                panel.renderTextStegoInput(InputSessionState())
+                val viewport = form.descendants.filterIsInstance<ScrollView>().first()
+                for (density in WorkPanelDensity.entries) {
+                    panel.applyAppearance(KeyboardAppearance(workPanelDensity = density))
+                    layout(panel, 320, 760)
+                    val inputs = listOf(UiR.string.stego_cover_hint, UiR.string.stego_secret_hint,
+                        UiR.string.stego_credential_hint).map { hint ->
+                        visible(form).filterIsInstance<TextView>().single { it.hint == context.getString(hint) }
+                    }
+                    val count = if (density == WorkPanelDensity.STANDARD) 3 else 2
+                    val area = bounds(form, viewport)
+                    inputs.take(count).forEach {
+                        assertTrue("An entire input should fit without scrolling at $density", area.contains(bounds(form, it)))
+                        assertTrue(it.height >= dp(context, 48))
+                        assertTrue(it.text.isEmpty() && !it.isFocusable)
+                    }
+                    assertEquals(0, viewport.scrollY)
+                    listOf(carrier, credential).forEach { choice ->
+                        val selector = visible(panel).filterIsInstance<TextView>().single {
+                            it.text == context.getString(UiR.string.stego_current_choice, choice)
+                        }
+                        assertTrue(bounds(panel, selector).bottom <= bounds(panel, form).top)
+                        assertTrue(selector.height >= dp(context, 48))
+                        val lines = checkNotNull(selector.layout)
+                        assertTrue("Default choice and arrow must be readable",
+                            (0 until lines.lineCount).all { lines.getEllipsisCount(it) == 0 })
+                    }
+                }
+                panel.returnToKeyboard()
+                assertTrue(panel.descendants.filterIsInstance<TextView>().none {
+                    it.contentDescription == context.getString(UiR.string.stego_carrier_choice, carrier) ||
+                        it.contentDescription == context.getString(UiR.string.stego_credential_choice, credential)
+                })
+            } finally { panel.release() }
+        }
+    }
+
     @Test fun privateCandidatesSitImmediatelyAboveTheKeysInPortrait() = instrumentation.runOnMainSync {
         val panel = ZeroInputView(ContextThemeWrapper(instrumentation.targetContext, R.style.Theme_ZeroInput_InputMethod))
         try {
             panel.openPrivateDraft()
+            panel.renderPrivateDraft("", false, InputSessionState(), busy = false, showFull = false)
+            val emptyDraft = visible(panel).filterIsInstance<TextView>().single {
+                it.hint == panel.context.getString(UiR.string.private_draft_hint)
+            }
+            assertTrue(emptyDraft.text.isEmpty())
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, emptyDraft.importantForAccessibility)
             panel.renderPrivateDraft("••••", true, InputSessionState(snapshot = snapshot), busy = false, showFull = false)
             layout(panel, 360, 680)
             var selected: Pair<Int, String>? = null
@@ -134,9 +283,10 @@ class WorkPanelLayoutTest {
         }
     }
 
-    private fun styledContext(night: Boolean, landscape: Boolean): Context {
+    private fun styledContext(night: Boolean, landscape: Boolean, locale: Locale? = null): Context {
         val target = instrumentation.targetContext
         val config = Configuration(target.resources.configuration).apply {
+            if (locale != null) setLocale(locale)
             fontScale = 1.3f
             orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or

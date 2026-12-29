@@ -24,6 +24,33 @@ internal class AiDraftInputBinding(
         view.onAiCandidatePageChanged = { command(view, InputCommand.ChangeCandidatePage(it)) }
     }
 
+    fun bindHistory(view: ZeroInputView, workbench: AiWorkbenchController, names: AiConversationNameEditor,
+        invalidatePages: () -> Unit, clearAttachments: () -> Unit) {
+        // A failed load leaves the question available for a retry. A later edit always wins.
+        fun retireSources() {
+            if (names.active) names.cancel()
+            invalidatePages()
+            clearAttachments()
+        }
+        view.onAiConversationsRequested = { workbench.refreshConversations() }
+        view.onAiConversationSelected = { id ->
+            val previousDraft = chat.editRevision.takeIf { workbench.canSubmit }
+            workbench.selectConversation(id, onLoaded = {
+                if (chat.editRevision == previousDraft) chat.clear()
+            }, onStarted = ::retireSources)
+        }
+        view.onAiConversationDeleted = { workbench.deleteConversation(it) { names.cancel(); invalidatePages() } }
+        view.onAiNewConversation = {
+            syncPrivacy()
+            val previousDraft = chat.editRevision.takeIf { workbench.canSubmit }
+            if (allowed(view)) workbench.newConversation {
+                retireSources()
+                if (chat.editRevision == previousDraft) chat.clear()
+                view.startAiChatDraft()
+            }
+        }
+    }
+
     fun openChat(view: ZeroInputView, language: InputLanguage, options: ChineseInputOptions,
         transfer: ((String) -> Boolean) -> Boolean): Boolean {
         task.close()

@@ -224,14 +224,14 @@ internal class LocalDraftInput(
             val before = input.state.snapshot
             // Only an explicit English Space or candidate tap requests a word separator.
             if (input.state.language == InputLanguage.ENGLISH || before.candidates.isEmpty()) {
-                input.handle(InputCommand.Enter)
+                input.finishDraftComposition()
                 break
             }
             input.handle(InputCommand.SelectCandidate(before.highlightedIndex.coerceIn(before.candidates.indices)))
             if (revision != editRevision) return false
             if (lengthLimitReached) break
             if (input.state.snapshot == before) {
-                input.handle(InputCommand.Enter)
+                input.finishDraftComposition()
                 break
             }
         }
@@ -243,10 +243,11 @@ internal class LocalDraftInput(
     }
 
     fun committedText(): String = text.toString()
+    val hasNonBlankText: Boolean get() = text.isNotBlank()
     val length: Int get() = text.length
     fun committedUtf8Bytes(): Int? = exactUtf8ByteLength(text)
 
-    fun replaceCommittedText(value: String): Boolean {
+    fun replaceCommittedText(value: CharSequence): Boolean {
         val input = controller ?: return false
         if (value.length > maxChars || !withinByteBudget(value)) return false
         wipeText()

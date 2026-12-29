@@ -15,6 +15,7 @@ import dev.zeroinput.engine.api.EngineCapability
 import dev.zeroinput.engine.api.EngineDescriptor
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.core.CommitTextResult
+import dev.zeroinput.ime.core.EditorInputOptions
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.input.ShapeLookup
 import dev.zeroinput.ime.ui.KeyboardAction
@@ -25,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import dev.zeroinput.ime.ui.R as UiR
 
@@ -294,6 +296,38 @@ class KeyboardReportedBugsTest {
         panel.renderCopySelectionAvailable(false)
         assertFalse(copy.isShown)
         panel.release()
+    }
+
+    @Test fun letterAlternativesUseSymbolPairingAndConsumeOnlyOneShotShift() = withActivity { activity ->
+        val panel = KeyboardPanel(activity)
+        activity.setContentView(panel)
+        val actions = mutableListOf<KeyboardAction>()
+        panel.onAction = { actions += it }
+        fun letter(text: String) = descendants(panel).filterIsInstance<TextView>().single { it.text.toString() == text }
+        for (language in InputLanguage.entries) {
+            panel.setLanguage(language)
+            for (paired in listOf(true, false)) {
+                panel.setPairedSymbolsEnabled(paired)
+                val opening = if (paired) KeyboardAction.PairedText("(", ")") else KeyboardAction.LiteralText("(")
+                for (locked in listOf(false, true)) {
+                    panel.startEditor(EditorInputOptions())
+                    val shift = key(panel, UiR.string.key_shift)
+                    if (locked) shift.performLongClick() else shift.performClick()
+                    assertTrue(letter("K").performLongClick())
+                    val popup = checkNotNull(shadowOf(activity.application).latestPopupWindow)
+                    val choice = descendants(popup.contentView).single { it.contentDescription == "(" }
+                    assertTrue(choice.performClick())
+                    assertEquals(opening, actions.single())
+                    val next = if (locked) "A" else "a"
+                    letter(next).performClick()
+                    assertEquals(KeyboardAction.Text(next), actions.last())
+                    letter("?123").performClick()
+                    letter("(").performClick()
+                    assertEquals(opening, actions.last())
+                    actions.clear()
+                }
+            }
+        }
     }
 
     @Test fun sentenceHintChangesTheActualLetterAndRespectsManualShift() = withActivity { activity ->

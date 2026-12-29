@@ -12,6 +12,7 @@ import dev.zeroinput.ime.AppGraph
 import dev.zeroinput.ime.R
 import dev.zeroinput.languagepack.BuiltInDictionary
 import dev.zeroinput.languagepack.InstalledPublicDictionary
+import dev.zeroinput.userdata.DictionaryEditRepository
 
 internal class DictionaryManagementRows(
     private val activity: AppCompatActivity,
@@ -20,11 +21,12 @@ internal class DictionaryManagementRows(
     private val run: ((() -> Boolean) -> Unit, () -> Unit) -> Unit,
     private val refresh: () -> Unit,
     private val download: (String?, InstalledPublicDictionary?) -> Unit,
+    private val restoreOriginal: (String, String?, DictionaryEditRepository.Displayed) -> Unit,
 ) {
     private var dialog: AlertDialog? = null
 
-    fun builtIn(item: BuiltInDictionary, localName: String?, generation: Long) {
-        val title = localName ?: builtInTitle(item.table)
+    fun builtIn(item: BuiltInDictionary, displayed: DictionaryEditRepository.Displayed) {
+        val title = displayed.name ?: builtInTitle(item.table)
         val state = activity.getString(when {
             item.required -> R.string.dictionary_required
             item.deleted -> R.string.dictionary_deleted
@@ -32,20 +34,28 @@ internal class DictionaryManagementRows(
             else -> R.string.dictionary_disabled
         })
         command(activity.getString(R.string.dictionary_row, title, state)) {
-            actions(item.id, title, item, null) { rename(item.id, title, localName, generation) }
+            if (item.deleted) {
+                dialog = MaterialAlertDialogBuilder(activity).setTitle(title)
+                    .setMessage(R.string.dictionary_offline_restore_confirm)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.dictionary_offline_restore) { _, _ ->
+                        operation { graph.builtInDictionaries.restore(item.table) }
+                    }.show().secure()
+            } else actions(item.id, title, item, null, displayed)
         }
     }
 
-    fun downloaded(item: InstalledPublicDictionary, localName: String?, generation: Long) {
-        val title = localName ?: item.title
+    fun downloaded(item: InstalledPublicDictionary, displayed: DictionaryEditRepository.Displayed) {
+        val title = displayed.name ?: item.title
         val state = activity.getString(if (item.enabled) R.string.dictionary_enabled else R.string.dictionary_disabled)
         command(activity.getString(R.string.dictionary_row, title, state)) {
-            actions(item.id, title, null, item) { rename(item.id, title, localName, generation) }
+            actions(item.id, title, null, item, displayed)
         }
     }
 
     private fun actions(
-        id: String, title: String, builtin: BuiltInDictionary?, remote: InstalledPublicDictionary?, onRename: () -> Unit,
+        id: String, title: String, builtin: BuiltInDictionary?, remote: InstalledPublicDictionary?,
+        displayed: DictionaryEditRepository.Displayed,
     ) {
         val form = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         if (builtin != null) form.addView(android.widget.TextView(activity).apply {
@@ -70,14 +80,13 @@ internal class DictionaryManagementRows(
         action(R.string.dictionary_entries) {
             activity.startActivity(Intent(activity, DictionaryEntryActivity::class.java).putExtra(DictionaryEntryActivity.EXTRA_ID, id))
         }
-        action(R.string.dictionary_rename, onRename)
+        action(R.string.dictionary_rename) { rename(id, title, displayed.name, displayed.generation) }
         action(R.string.dictionary_redownload) { download(builtin?.table, remote) }
-        if (builtin != null) action(R.string.dictionary_offline_restore) { operation { graph.builtInDictionaries.restore(builtin.table) } }
+        if (builtin != null) action(R.string.dictionary_offline_restore) {
+            confirm(R.string.dictionary_offline_restore_confirm) { operation { graph.builtInDictionaries.restore(builtin.table) } }
+        }
         action(R.string.dictionary_restore_original) {
-            confirm(R.string.dictionary_restore_original_confirm) { operation { current ->
-                if (builtin != null) graph.builtInDictionaries.restore(builtin.table)
-                graph.dictionaryEdits.reset(id, current)
-            } }
+            confirm(R.string.dictionary_restore_original_confirm) { restoreOriginal(id, builtin?.table, displayed) }
         }
         if (builtin?.required != true) action(R.string.public_dictionary_remove) {
             confirm(R.string.dictionary_remove_notice) { operation {
@@ -98,7 +107,11 @@ internal class DictionaryManagementRows(
             shown.secure()
             shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = field.text.toString().trim()
-                if (name.isBlank()) { field.error = activity.getString(R.string.dictionary_invalid_entry); return@setOnClickListener }
+                if (name.isBlank()) {
+                    field.requestFocus()
+                    field.error = activity.getString(R.string.dictionary_name_required)
+                    return@setOnClickListener
+                }
                 operation { current -> graph.dictionaryEdits.rename(id, name, generation, localName, current) }
             }
         }

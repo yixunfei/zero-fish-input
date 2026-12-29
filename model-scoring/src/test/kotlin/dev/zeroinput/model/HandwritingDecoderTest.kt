@@ -32,6 +32,14 @@ class HandwritingDecoderTest {
 
     @Test fun nonHanResultDoesNotTurnIntoUnrelatedHanAlternatives() {
         assertTrue(decode(frames(floatArrayOf(.01f, .01f, .01f, .97f))).isEmpty())
+        assertTrue(decode(frames(floatArrayOf(.01f, .02f, .01f, .96f))).isEmpty())
+        assertTrue(decode(frames(floatArrayOf(.02f, .49f, 0f, .49f))).isEmpty())
+    }
+
+    @Test fun nonHanCompetitionUsesCompleteSequenceScores() {
+        val spike = floatArrayOf(.05f, .4f, 0f, .55f)
+        assertEquals(listOf("中"), decode(frames(spike, floatArrayOf(.1f, .8f, 0f, .1f))))
+        assertTrue(decode(frames(spike, floatArrayOf(.1f, .1f, 0f, .8f))).isEmpty())
     }
 
     @Test fun traditionalAndSupplementaryHanRemainSelectable() {

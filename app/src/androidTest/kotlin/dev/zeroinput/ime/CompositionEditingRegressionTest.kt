@@ -10,6 +10,33 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class CompositionEditingRegressionTest {
+    @Test fun partialSelectionsRemainUndoableAcrossTheSixtyFourthSegment() = withEngine { engine ->
+        val editing = engine as CompositionEditingEngine
+        editing.restoreComposition("aa")
+        val prefix = StringBuilder()
+        repeat(66) { index ->
+            if (index > 0) engine.handle(EngineKey.Character("a"))
+            editing.selectSyllable()
+            val choice = engine.snapshot.candidates.indexOfFirst { it.comment == "a" && it.text.length == 1 }
+            assertTrue("Missing one-syllable choice at segment ${index + 1}", choice >= 0)
+            prefix.append(engine.snapshot.candidates[choice].text)
+            val partial = engine.selectCandidate(choice)
+            assertTrue(partial.committedText.isEmpty())
+            assertTrue("Lost undo at segment ${index + 1}", partial.snapshot.canUndoSelection)
+            assertTrue(partial.snapshot.composition.startsWith(prefix))
+        }
+        repeat(4) {
+            val update = editing.undoSelection()
+            prefix.setLength(prefix.length - 1)
+            assertTrue(update.consumed && update.committedText.isEmpty())
+            assertTrue(update.snapshot.canUndoSelection)
+            assertTrue(update.snapshot.composition.startsWith(prefix))
+            val suffix = update.snapshot.composition.drop(prefix.length).filterNot { it == ' ' || it == '\'' }
+            assertEquals("a".repeat(it + 2), suffix)
+            assertEquals(67, update.snapshot.rawInput.length)
+        }
+    }
+
     @Test fun undoAfterAppendingToAPartialCandidateLeavesTypingAtTheEnd() = withEngine { engine ->
         val editing = engine as CompositionEditingEngine
         editing.restoreComposition("nihao")

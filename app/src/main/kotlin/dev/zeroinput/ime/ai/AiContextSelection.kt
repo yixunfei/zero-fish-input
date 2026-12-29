@@ -33,7 +33,7 @@ internal class AiContextSelection {
             indices += index
             count++
         }
-        return replace(indices, state.references)
+        return replace(indices, state.references, autoSelectRecent = true)
     }
 
     fun add(revision: Long, values: List<AiReference>): Boolean {
@@ -95,12 +95,19 @@ internal class AiContextSelection {
         return runCatching { state.workspace.validate(history, references) }.isSuccess
     }
 
-    private fun replace(selected: Set<Int>, references: List<AiReference>): Boolean {
+    private fun latestTurnMissing(selected: Set<Int>): Boolean {
+        val answer = state.messages.indexOfLast { it.role != AiRole.SYSTEM }
+        if (answer < 1 || state.messages[answer].role != AiRole.ASSISTANT) return false
+        val question = (answer - 1 downTo 0).firstOrNull { state.messages[it].role != AiRole.SYSTEM } ?: return false
+        return state.messages[question].role == AiRole.USER && (question !in selected || answer !in selected)
+    }
+
+    private fun replace(selected: Set<Int>, references: List<AiReference>, autoSelectRecent: Boolean = false): Boolean {
         val history = state.messages.filterIndexed { index, _ -> index in selected }
         if (!fitsContext(history, references)) return false
         state = AiContextState(state.revision + 1, state.messages, selected.toSet(), references.toList(), state.workspace,
-            latestTurnOmitted = state.latestTurnOmitted &&
-                (state.messages.lastIndex !in selected || state.messages.lastIndex - 1 !in selected), localMode = state.localMode)
+            latestTurnOmitted = (autoSelectRecent || state.latestTurnOmitted) && latestTurnMissing(selected),
+            localMode = state.localMode)
         return true
     }
 }

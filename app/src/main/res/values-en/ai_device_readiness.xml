@@ -1,0 +1,5 @@
+<resources>
+    <string name="ai_device_target_not_allowed">This task cannot use that app. Choose an allowed app.</string>
+    <string name="ai_device_observation_required">Select “Observation and waiting” in device agent settings to start a task.</string>
+    <string name="ai_device_screenshots_unsupported">This Android version only supports observing screen structure and text. Sending screenshots requires Android 11 or later.</string>
+</resources>

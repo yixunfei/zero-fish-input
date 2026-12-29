@@ -59,8 +59,11 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 selection?.let {
                     info.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SET_SELECTION)
-                    info.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_NEXT_AT_MOVEMENT_GRANULARITY)
-                    info.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY)
+                    val next = AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+                    val previous = AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
+                    // TextView can add both actions itself. A range can still collapse at either edge.
+                    if (it.end < input.length || it.start != it.end) info.addAction(next) else info.removeAction(next)
+                    if (it.end > 0 || it.start != it.end) info.addAction(previous) else info.removeAction(previous)
                     info.movementGranularities = AccessibilityNodeInfoCompat.MOVEMENT_GRANULARITY_CHARACTER
                     info.setTextSelection(displayOffsets[it.lower], displayOffsets[it.upper])
                 }
@@ -238,7 +241,7 @@ internal class CompositionEditorView(context: Context) : AppCompatTextView(conte
             }
             else -> return super.performAccessibilityAction(action, arguments)
         }
-        if (!target.isValidFor(input)) return false
+        if (target == current || !target.isValidFor(input)) return false
         onSelection(target, input)
         return true
     }

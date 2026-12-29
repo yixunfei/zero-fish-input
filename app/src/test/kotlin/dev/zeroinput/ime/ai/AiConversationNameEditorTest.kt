@@ -8,9 +8,9 @@ import org.junit.Test
 class AiConversationNameEditorTest {
     private fun row(id: String, title: String) = AiConversationSummary(id, title, 1)
 
-    @Test fun sessionResetDuringRequestStopCannotOpenATitleOverTheNewDraft() {
+    @Test fun sessionResetDuringDraftSubmissionCannotOpenATitleOverTheNewDraft() {
         val f = Fixture()
-        f.onStop = {
+        f.onRead = {
             f.editor.reset()
             f.text = "next"
         }
@@ -42,7 +42,6 @@ class AiConversationNameEditorTest {
         f.editor.start(row("saved", "old"))
         assertFalse(f.editor.active)
         assertFalse(f.renaming)
-        assertEquals(0, f.stops)
         assertEquals("", f.text)
         f.available = true
         f.editor.start(row("saved", "old"))
@@ -64,7 +63,6 @@ class AiConversationNameEditorTest {
         assertFalse(f.editor.active)
         assertFalse(f.renaming)
         assertEquals("question", f.text)
-        assertEquals(1, f.stops)
         assertTrue(f.renames.isEmpty())
     }
 
@@ -111,17 +109,16 @@ class AiConversationNameEditorTest {
         var text = "question"
         var available = true
         var renaming = false
-        var stops = 0
-        var onStop: () -> Unit = {}
+        var onRead: () -> Unit = {}
         var onExit: () -> Unit = {}
         val renames = mutableListOf<Pair<String, String>>()
         val rejectedDrafts = mutableListOf<String>()
         val editor = AiConversationNameEditor(
-            draftText = { text.takeIf { available } },
+            draftText = { text.takeIf { available }?.also { onRead() } },
             replaceDraft = { value ->
                 if (value.length > maxChars) false else { text = value; true }
             },
-            stopRequest = { stops++; onStop() }, renameConversation = { id, title -> renames += id.id to title },
+            renameConversation = { id, title -> renames += id.id to title },
             render = { renaming = it; if (!it) onExit() }, rejected = { rejectedDrafts += text },
         )
     }

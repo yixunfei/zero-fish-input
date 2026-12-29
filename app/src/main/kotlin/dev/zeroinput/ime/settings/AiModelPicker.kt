@@ -17,6 +17,7 @@ import dev.zeroinput.userdata.AiConfiguration
 internal class AiModelPicker(
     private val context: Context,
     private val models: EditText,
+    private val modelNames: () -> List<String>,
     private val configuration: () -> AiConfiguration,
     private val start: (AiConfiguration, (AiModelCatalogEvent) -> Unit) -> AutoCloseable,
     private val secure: (AlertDialog) -> AlertDialog,
@@ -75,7 +76,7 @@ internal class AiModelPicker(
     }
 
     private fun choose(found: List<String>, token: Long) {
-        val previous = modelNames(models)
+        val previous = modelNames()
         val entries = (previous + found).distinct()
         val selected = previous.toMutableSet()
         val dialog = MaterialAlertDialogBuilder(context).setTitle(R.string.ai_models_select)
@@ -85,10 +86,10 @@ internal class AiModelPicker(
         selection = secure(dialog)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (generation != token) { dialog.dismiss(); return@setOnClickListener }
-            if (selected.size !in 1..32) {
-                android.widget.Toast.makeText(context, R.string.ai_provider_invalid, android.widget.Toast.LENGTH_SHORT).show()
+            if (selected.size !in 1..AiModelNames.MAX_MODELS) {
+                android.widget.Toast.makeText(context, R.string.ai_models_invalid, android.widget.Toast.LENGTH_SHORT).show()
             } else {
-                models.setText(entries.filter { it in selected }.joinToString(", "))
+                models.setText(AiModelNames.format(entries.filter { it in selected }))
                 dialog.dismiss()
             }
         }
@@ -108,9 +109,58 @@ internal class AiModelPicker(
         observed.forEach { it.removeTextChangedListener(observer) }
         observed = emptyList()
     }
+}
 
-    companion object {
-        fun modelNames(field: EditText): List<String> = field.text.toString().split(',', '\n', '，')
-            .map(String::trim).filter(String::isNotEmpty).distinct()
+/** Only the editable representation uses delimiters. Catalog and saved IDs stay intact. */
+internal object AiModelNames {
+    const val MAX_MODELS = 32
+    private const val MAX_ID = 128
+    // Each quote can double, plus enclosing quotes and separators between IDs.
+    const val MAX_FIELD = MAX_MODELS * (MAX_ID * 2 + 2) + (MAX_MODELS - 1) * 2
+
+    private fun Char.separator() = this == ',' || this == '，' || this == '\n' || this == '\r'
+
+    fun format(names: List<String>): String = names.joinToString(", ") { id ->
+        if (id == id.trim() && id.none { it.separator() || it == '"' }) id
+        else "\"" + id.replace("\"", "\"\"") + "\""
+    }
+
+    /** A partial or ambiguous edit must never select a different transport model. */
+    fun parse(text: String): List<String>? {
+        if (text.length > MAX_FIELD) return null
+        val ids = linkedSetOf<String>()
+        var index = 0
+        while (index < text.length) {
+            if (text[index].separator() || text[index].isWhitespace()) {
+                index++
+                continue
+            }
+            val id = if (text[index] == '"') {
+                index++
+                val quoted = StringBuilder()
+                while (true) {
+                    if (index >= text.length) return null
+                    val char = text[index++]
+                    if (char == '"') {
+                        if (text.getOrNull(index) != '"') break
+                        index++
+                    }
+                    quoted.append(char)
+                }
+                while (index < text.length && !text[index].separator() && text[index].isWhitespace()) index++
+                if (index < text.length && !text[index].separator()) return null
+                quoted.toString()
+            } else {
+                val start = index
+                while (index < text.length && !text[index].separator()) {
+                    if (text[index++] == '"') return null
+                }
+                text.substring(start, index).trimEnd()
+            }
+            if (id.isBlank() || id.length > MAX_ID || id.any(Char::isISOControl)) return null
+            ids += id
+            if (ids.size > MAX_MODELS) return null
+        }
+        return ids.toList()
     }
 }

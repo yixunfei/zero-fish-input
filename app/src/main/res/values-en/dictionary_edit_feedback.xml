@@ -1,0 +1,8 @@
+<resources>
+    <string name="dictionary_word_invalid">Enter a word without hidden control characters.</string>
+    <string name="dictionary_reading_invalid">Enter pinyin with a space between syllables.</string>
+    <string name="dictionary_weight_invalid">Enter a whole number from 0 to 2147483647.</string>
+    <string name="dictionary_restore_incomplete">The bundled dictionary was restored. Reload to check whether your local changes were cleared.</string>
+    <string name="dictionary_restore_conflict">New edits were made. The restore was canceled and your local changes were kept. Reload to review them.</string>
+    <string name="dictionary_restore_bundled_conflict">The bundled dictionary was restored. New edits were detected, so your local name and entry changes were kept. Reload to review them.</string>
+</resources>

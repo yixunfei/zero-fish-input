@@ -97,7 +97,14 @@ object MessageKeyFile {
     /** Caller owns and clears these bytes. They are independent of all message and device keys. */
     fun generate(): ByteArray = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
 
-    fun factor(input: InputStream, declaredSize: Long? = null, isCurrent: () -> Boolean = { true }): ByteArray {
+    fun factor(input: InputStream, declaredSize: Long? = null, isCurrent: () -> Boolean = { true }): ByteArray =
+        readDigest(input, declaredSize, isCurrent, bindLength = true)
+
+    /** Xianyu uses the unframed digest. Treat it as a secret and clear it after use. */
+    fun sha256(input: InputStream, declaredSize: Long? = null, isCurrent: () -> Boolean = { true }): ByteArray =
+        readDigest(input, declaredSize, isCurrent, bindLength = false)
+
+    private fun readDigest(input: InputStream, declaredSize: Long?, isCurrent: () -> Boolean, bindLength: Boolean): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(8192)
         var length = 0L
@@ -115,6 +122,7 @@ object MessageKeyFile {
             if (length < 32 || declaredSize != null && declaredSize >= 0 && declaredSize != length || !isCurrent())
                 throw MessageFailure()
             val hashed = digest.digest()
+            if (!bindLength) return hashed
             val context = fields(domain("key-file"), ByteBuffer.allocate(8).putLong(length).array(), hashed)
             return try { hash(context) } finally { hashed.fill(0); context.fill(0) }
         } finally { buffer.fill(0); digest.reset() }

@@ -137,6 +137,126 @@ class DeviceAgentCoordinatorTest {
         fixture.close()
     }
 
+    @Test fun nextTaskCannotStealThePreviousOutcomeOrInheritItsTimeline() {
+        val descriptions = DeviceAgentDescriptions()
+        for (outcome in listOf(DeviceAgentEvent.Completed("Public result"), DeviceAgentEvent.Failed(descriptions.expired),
+            DeviceAgentEvent.State(DeviceAgentState.PAUSED, descriptions.cancelled))) {
+            val f = Fixture()
+            try {
+                val previous = mutableListOf<DeviceAgentEvent>()
+                val timeline = mutableListOf<DeviceAgentEvent>()
+                val next = mutableListOf<DeviceAgentEvent>()
+                f.coordinator.observe(timeline::add)
+                f.coordinator.start("First task", target.packageName, f.policy, previous::add)
+                f.drain()
+                previous.clear()
+                timeline.clear()
+                when (outcome) {
+                    is DeviceAgentEvent.Completed -> f.provider.complete(0,
+                        DeviceAgentModelResponse(outcome.message, emptyList(), completed = true))
+                    is DeviceAgentEvent.Failed -> checkNotNull(f.deadline).invoke()
+                    else -> f.coordinator.stop()
+                }
+                assertFalse(f.coordinator.hasActiveTask)
+                f.coordinator.start("Second task", target.packageName, f.policy, next::add)
+                f.drain()
+                assertEquals(listOf(outcome), previous)
+                assertTrue(f.coordinator.hasActiveTask)
+                assertTrue(next.isNotEmpty())
+                assertFalse(outcome in next)
+                assertEquals(next, timeline)
+            } finally { f.close() }
+        }
+    }
+
+    @Test fun retainedTimelineAndReattachedReplayResetExactlyOnceWhenAnotherCallerStartsATask() {
+        val f = Fixture()
+        try {
+            val retained = mutableListOf<DeviceAgentEvent>()
+            val recreated = mutableListOf<DeviceAgentEvent>()
+            var resets = 0
+            var replayResets = 0
+            f.coordinator.observeTimeline { event, newTask ->
+                if (newTask) { retained.clear(); resets++ }
+                retained += event
+            }
+            f.coordinator.start("First task", target.packageName, f.policy) {}
+            f.drain()
+            f.provider.complete(0, DeviceAgentModelResponse("Public result", emptyList(), completed = true))
+            f.drain()
+            assertTrue(retained.last() is DeviceAgentEvent.Completed)
+            assertEquals(1, resets)
+            f.coordinator.observeTimeline { event, newTask ->
+                if (newTask) { recreated.clear(); replayResets++ }
+                recreated += event
+            }
+            assertEquals(listOf(DeviceAgentEvent.State(DeviceAgentState.COMPLETED, "Task completed")), recreated)
+            val second = mutableListOf<DeviceAgentEvent>()
+            f.coordinator.start("Second task", target.packageName, f.policy, second::add)
+            f.drain()
+            assertTrue(second.size > 1)
+            assertEquals(second, retained)
+            assertEquals(second, recreated)
+            assertEquals(2, resets)
+            assertEquals(2, replayResets)
+        } finally { f.close() }
+    }
+
+    @Test fun replacementDropsUndeliveredProgressAndClosingRevokesPendingOutcomes() {
+        val f = Fixture()
+        try {
+            val first = mutableListOf<DeviceAgentEvent>()
+            val second = mutableListOf<DeviceAgentEvent>()
+            f.coordinator.start("First task", target.packageName, f.policy, first::add)
+            f.coordinator.stop()
+            f.coordinator.start("Second task", target.packageName, f.policy, second::add)
+            f.drain()
+            assertEquals(DeviceAgentState.PAUSED, (first.single() as DeviceAgentEvent.State).state)
+            assertTrue(second.isNotEmpty())
+            second.clear()
+            f.coordinator.stop()
+            f.coordinator.close()
+            f.drain()
+            assertTrue(second.isEmpty())
+        } finally { f.close() }
+    }
+
+    @Test fun reattachingBetweenEmissionAndDispatchReceivesEachStateOnlyOnce() {
+        val f = Fixture()
+        try {
+            val live = mutableListOf<DeviceAgentEvent>()
+            val reattached = mutableListOf<DeviceAgentEvent>()
+            f.coordinator.observe(live::add)
+            f.coordinator.start("Public task", target.packageName, f.policy) {}
+            val subscription = f.coordinator.observe(reattached::add)
+            assertTrue(reattached.isNotEmpty())
+            f.drain()
+            assertEquals(live, reattached)
+            f.coordinator.stop()
+            subscription.close()
+            val resumed = mutableListOf<DeviceAgentEvent>()
+            f.coordinator.observe(resumed::add)
+            f.drain()
+            assertEquals(listOf(live.last()), resumed)
+            assertEquals(live.dropLast(1), reattached)
+        } finally { f.close() }
+    }
+
+    @Test fun lateObserverGetsOnlyTheGenericCompletionEvenBeforeDispatch() {
+        val f = Fixture()
+        try {
+            val events = mutableListOf<DeviceAgentEvent>()
+            f.coordinator.start("Public task", target.packageName, f.policy, events::add)
+            f.drain()
+            f.provider.complete(0, DeviceAgentModelResponse("Public answer", emptyList(), completed = true))
+            val replay = mutableListOf<DeviceAgentEvent>()
+            f.coordinator.observe(replay::add)
+            f.drain()
+            assertTrue(events.last() is DeviceAgentEvent.Completed)
+            assertEquals(listOf(DeviceAgentEvent.State(DeviceAgentState.COMPLETED, "Task completed")), replay)
+        } finally { f.close() }
+    }
+
     @Test
     fun completedTaskReplaysOnlyGenericOutcomeWithoutAnswerOrRestart() {
         val fixture = Fixture()

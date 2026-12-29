@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -46,21 +45,11 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     private var configuration: AutoCloseable? = null
     private var uncertainWrite = false
     private var handoff: Handoff? = null
-    private var outstanding: Any? = null
+    private var lastPickerCode = 0
     private val expiry = Runnable { reset(R.string.ai_workflow_expired, erase = true) }
     private val operationExpiry = Runnable { reset(R.string.ai_workflow_expired, erase = false) }
     private val pickerExpiry = Runnable { reset(R.string.ai_workflow_expired, erase = true) }
 
-    private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val key = outstanding
-        outstanding = null
-        val pick = handoff
-        if (pick != null && pick.key === key) {
-            pick.result = PickResult(if (result.resultCode == Activity.RESULT_OK) result.data?.data else null)
-            consumePickerResult()
-        }
-        update()
-    }
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
@@ -75,6 +64,7 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         intent = Intent()
         uncertainWrite = savedInstanceState?.getBoolean(WRITE_UNCERTAIN) == true
+        lastPickerCode = savedInstanceState?.getInt(LAST_PICKER_CODE) ?: 0
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         panel = AiLocalWorkflowView(this)
         setContentView(panel)
@@ -135,6 +125,7 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.clear()
+        if (lastPickerCode != 0) outState.putInt(LAST_PICKER_CODE, lastPickerCode)
         if (uncertainWrite || operation?.dispatched == true) outState.putBoolean(WRITE_UNCERTAIN, true)
     }
 
@@ -171,7 +162,7 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     private fun allowed() = foreground.get() && baseAllowed() && checkDevice()
 
     private fun reviewTemplate() {
-        if (!allowed() || phase != Phase.EDIT || outstanding != null) return
+        if (!allowed() || phase != Phase.EDIT || handoff != null) return
         uncertainWrite = false
         val (columns, steps) = panel.draft()
         lease = WorkflowLease(graph.aiDataGeneration, foreground)
@@ -184,9 +175,10 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun launchPicker(effect: WorkflowEffect) {
         val current = lease ?: return
-        if (!allowed() || !current.active() || outstanding != null) return
+        if (!allowed() || !current.active() || handoff != null) return
         val intent = when (effect) {
             WorkflowEffect.READ -> {
                 if (phase !in setOf(Phase.READY, Phase.APPROVE_READ)) return
@@ -202,19 +194,33 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
             }
         }
         approval = null
-        val key = Any()
-        outstanding = key
+        // A provider may return after expiry, including after recreation. Never reuse a request code
+        // or retain a callback that could buffer the old document URI for another handoff.
+        if (lastPickerCode !in 0 until MAX_PICKER_CODE) {
+            reset(R.string.ai_workflow_document_error, erase = true)
+            finish()
+            return
+        }
+        val code = ++lastPickerCode
         val deadline = minOf(current.deadline, SystemClock.elapsedRealtime() + 120_000)
-        handoff = Handoff(current, key, effect, deadline)
+        handoff = Handoff(current, code, effect, deadline)
         phase = Phase.PICKING
         main.postDelayed(pickerExpiry, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1))
         update()
         try {
-            picker.launch(intent.addCategory(Intent.CATEGORY_OPENABLE))
+            startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), code)
         } catch (_: RuntimeException) {
-            outstanding = null
             reset(R.string.ai_workflow_document_error, erase = false)
         }
+    }
+
+    @Deprecated("The request code identifies a single, expiring picker handoff")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val pick = handoff ?: return
+        if (pick.code != requestCode || pick.result != null) return
+        pick.result = PickResult(if (resultCode == Activity.RESULT_OK) data?.data else null)
+        consumePickerResult()
     }
 
     private fun consumePickerResult() {
@@ -365,14 +371,14 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     }
 
     private fun update() {
-        panel.present(phase, foreground.get() && baseAllowed(), outstanding == null, input, destination, preview?.json)
+        panel.present(phase, foreground.get() && baseAllowed(), input, destination, preview?.json)
     }
 
     internal enum class Phase { EDIT, CHECKING, READY, PICKING, APPROVE_READ, RUNNING, PREVIEW, APPROVE_WRITE, WRITING }
     private class Plan(val template: LocalWorkflow.Template, val version: String)
     private class Preview(val json: String, val digest: String)
     private class PickResult(val uri: Uri?)
-    private class Handoff(val lease: WorkflowLease, val key: Any, val effect: WorkflowEffect, val deadline: Long) {
+    private class Handoff(val lease: WorkflowLease, val code: Int, val effect: WorkflowEffect, val deadline: Long) {
         var result: PickResult? = null
     }
     private sealed interface Outcome {
@@ -384,6 +390,8 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     }
     private companion object {
         const val WRITE_UNCERTAIN = "writeUncertain"
+        const val LAST_PICKER_CODE = "lastPickerCode"
+        const val MAX_PICKER_CODE = 0xffff
         val main = Handler(Looper.getMainLooper())
     }
 }
