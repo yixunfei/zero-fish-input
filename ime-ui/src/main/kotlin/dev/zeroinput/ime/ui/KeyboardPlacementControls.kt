@@ -22,6 +22,7 @@ internal class KeyboardPlacementControls(context: Context) : LinearLayout(contex
     private val move = button("↔", R.string.keyboard_move)
     private val flip = button("⇄", R.string.keyboard_change_hand)
     private val minimize = button("−", R.string.keyboard_minimize)
+    private val resize = button("⤡", R.string.keyboard_resize)
     private var dragTarget: View? = null
 
     init {
@@ -32,7 +33,7 @@ internal class KeyboardPlacementControls(context: Context) : LinearLayout(contex
         addView(move, LayoutParams(0, dp(48), 1f))
         addView(flip.apply { setOnClickListener { onFlip() } })
         addView(minimize.apply { setOnClickListener { onMinimize() } })
-        addView(button("⤡", R.string.keyboard_resize).apply {
+        addView(resize.apply {
             setOnTouchListener(DragListener { x, y, done -> onResize(x, y, done) })
             accessibleAdjustment(this, false)
         })
@@ -48,20 +49,23 @@ internal class KeyboardPlacementControls(context: Context) : LinearLayout(contex
         }
     }
 
-    fun render(mode: KeyboardPlacementMode) {
+    fun render(mode: KeyboardPlacementMode, expanded: Boolean) {
         move.isEnabled = mode == KeyboardPlacementMode.FLOATING
         flip.visibility = if (mode == KeyboardPlacementMode.FLOATING) GONE else VISIBLE
         minimize.visibility = if (mode == KeyboardPlacementMode.FLOATING) VISIBLE else GONE
+        // Full-width panels ignore the compact size. Keep the other targets in place.
+        resize.isEnabled = !expanded
+        resize.visibility = if (expanded) INVISIBLE else VISIBLE
     }
 
     private fun accessibleAdjustment(view: View, moving: Boolean) {
         ViewCompat.replaceAccessibilityAction(view, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_FORWARD,
             context.getString(if (moving) R.string.keyboard_move_down else R.string.keyboard_enlarge)) { _, _ ->
-            onAccessibleAdjust(moving, 1); true
+            if (!view.isEnabled) false else { onAccessibleAdjust(moving, 1); true }
         }
         ViewCompat.replaceAccessibilityAction(view, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_BACKWARD,
             context.getString(if (moving) R.string.keyboard_move_up else R.string.keyboard_shrink)) { _, _ ->
-            onAccessibleAdjust(moving, -1); true
+            if (!view.isEnabled) false else { onAccessibleAdjust(moving, -1); true }
         }
     }
 

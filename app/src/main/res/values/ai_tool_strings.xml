@@ -30,10 +30,13 @@
     <string name="ai_tool_completed">任务已完成</string>
     <string name="ai_tool_stopped">任务已停止</string>
     <string name="ai_tool_failed">任务未完成。可能已失效、达到限制或操作不可用。</string>
+    <string name="ai_tool_round_limit">已达任务轮次上限，模型未给出总结。最后请求的操作未执行，请核对之前的操作结果。</string>
     <string name="ai_tool_uncertain">任务已停止，但刚才的写入结果不确定。请检查目标文件，避免重复写入。</string>
     <string name="ai_tool_remote_uncertain">远程操作已发出，结果尚不确定。请先在远程服务中核对结果，避免重复操作。</string>
     <string name="ai_tool_catalog_changed">远程工具目录有变，操作未执行。请重新连接并核对工具。</string>
     <string name="ai_tool_invalid_call">工具或参数无效，本次操作未执行。</string>
+    <string name="ai_tool_file_arguments_invalid">文件操作参数无效，请检查搜索内容或读取范围。</string>
+    <string name="ai_tool_file_unavailable">无法读取所选文档，请检查文件权限、格式和大小。</string>
     <string name="ai_tool_unavailable">请检查模型配置、任务内容和所选工具。Skill 需要的工具也必须在本次选择中。</string>
     <string name="ai_tool_result">%1$s 的结果：\n%2$s</string>
     <string name="ai_tool_confirm_write">确认写入新文档</string>

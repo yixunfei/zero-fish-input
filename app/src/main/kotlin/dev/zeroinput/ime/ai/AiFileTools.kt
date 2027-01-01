@@ -8,6 +8,8 @@ internal object AiFileTools {
     const val READ = "files_read"
     const val SEARCH = "files_search"
     const val SAVE = "files_save_as"
+    private const val MAX_QUERY_CODE_POINTS = 256
+    private const val MAX_NAME_CODE_POINTS = 128
     fun definitions(fileIds: List<String>): List<AiToolDefinition> = buildList {
         require(fileIds.size <= 8 && fileIds.distinct().size == fileIds.size && fileIds.all { it.matches(Regex("file[1-8]")) })
         if (fileIds.isNotEmpty()) {
@@ -15,10 +17,10 @@ internal object AiFileTools {
             add(AiToolDefinition("files/read", READ, "Read selected file", "Read a bounded excerpt of an explicitly selected UTF-8 document. Offsets count UTF-16 characters.",
                 schema(JSONObject().put("file", file).put("offset", integer(0, 65_536)).put("length", integer(1, 3_500)), "file", "offset", "length"), AiToolOrigin.FILE, AiToolEffect.READ))
             add(AiToolDefinition("files/search", SEARCH, "Search selected file", "Find literal text in an explicitly selected UTF-8 document. Returns bounded excerpts, not a full file.",
-                schema(JSONObject().put("file", file).put("query", string(256)).put("ignore_case", JSONObject().put("type", "boolean")), "file", "query", "ignore_case"), AiToolOrigin.FILE, AiToolEffect.READ))
+                schema(JSONObject().put("file", file).put("query", string(MAX_QUERY_CODE_POINTS)).put("ignore_case", JSONObject().put("type", "boolean")), "file", "query", "ignore_case"), AiToolOrigin.FILE, AiToolEffect.READ))
         }
         add(AiToolDefinition("files/save-as", SAVE, "Save new document", "Ask the user to create and confirm a new .txt, .md, .json or .csv document. Never overwrite an existing document or retry an uncertain write.",
-            schema(JSONObject().put("name", string(128)).put("content", string(16_384)), "name", "content"), AiToolOrigin.FILE, AiToolEffect.WRITE))
+            schema(JSONObject().put("name", string(MAX_NAME_CODE_POINTS)).put("content", string(16_384)), "name", "content"), AiToolOrigin.FILE, AiToolEffect.WRITE))
     }
     private fun integer(min: Int, max: Int) = JSONObject().put("type", "integer").put("minimum", min).put("maximum", max)
     private fun string(max: Int) = JSONObject().put("type", "string").put("minLength", 1).put("maxLength", max)
@@ -52,8 +54,13 @@ internal object AiFileTools {
     private fun codePointStart(text: String, index: Int) = if (splitsPair(text, index)) index - 1 else index
     private fun codePointEnd(text: String, index: Int) = if (splitsPair(text, index)) index + 1 else index
 
+    fun requireSearchQuery(query: String) {
+        require(query.isNotBlank() && query.codePointCount(0, query.length) <= MAX_QUERY_CODE_POINTS)
+    }
+
     fun search(text: String, query: String, ignoreCase: Boolean): String {
-        require(query.isNotBlank() && query.length <= 256 && text.length <= 65_536)
+        requireSearchQuery(query)
+        require(text.length <= 65_536)
         val output = StringBuilder(); var from = 0; var matches = 0
         while (from < text.length && matches < 10 && output.length < 3_000) {
             val index = text.indexOf(query, from, ignoreCase)
@@ -74,7 +81,8 @@ internal object AiFileTools {
     fun encodeOutput(content: String) = content.encodeToByteArray(throwOnInvalidSequence = true)
 
     fun mimeForName(name: String): String {
-        require(name.isNotBlank() && name.length <= 128 && name == name.trim() && name !in setOf(".", "..") &&
+        require(name.isNotBlank() && name.codePointCount(0, name.length) <= MAX_NAME_CODE_POINTS &&
+            name == name.trim() && name !in setOf(".", "..") &&
             name.none { it.isISOControl() || it in "/\\:*?\"<>|" })
         return when (name.substringAfterLast('.', "").lowercase()) {
             "txt" -> "text/plain"

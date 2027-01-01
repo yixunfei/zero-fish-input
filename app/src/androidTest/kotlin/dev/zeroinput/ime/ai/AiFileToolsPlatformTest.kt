@@ -104,6 +104,31 @@ class AiFileToolsPlatformTest {
         } finally { frames.forEach { it.second.recycle() } }
     }
 
+    @Test fun invalidSearchArgumentsNeverOpenTheDocumentAndHaveADistinctFailure() = fixture { provider, resolver ->
+        val query = "🙂".repeat(129)
+        provider.file.writeText(query)
+        val direct = Executor { it.run() }
+        val executor = AiFileToolExecutor(resolver, mapOf("file1" to URI), direct, direct)
+        val results = mutableListOf<AiToolResult>()
+        fun search(text: String): AiToolResult {
+            val args = """{"file":"file1","query":"$text","ignore_case":false}"""
+            executor.execute(AiToolCall("call", AiFileTools.SEARCH, args), { true }, results::add)
+            return results.last()
+        }
+        val invalid = search(" ")
+        assertEquals(AiToolResultStatus.FAILED, invalid.status)
+        assertEquals(0, provider.opens)
+        val found = search(query)
+        assertEquals(AiToolResultStatus.SUCCESS, found.status)
+        assertTrue(found.content.contains(query))
+        assertEquals(1, provider.opens)
+        provider.failOpen = true
+        val unreadable = search(query)
+        assertEquals(AiToolResultStatus.FAILED, unreadable.status)
+        assertNotEquals(invalid.content, unreadable.content)
+        assertEquals(2, provider.opens)
+    }
+
     @Test fun selectedFileReadSearchAndRevocationUseOnlyTheBoundedFixture() = fixture { provider, resolver ->
         provider.file.writeText("Public first line\nPublic second line")
         val work = ArrayDeque<Runnable>(); val results = mutableListOf<AiToolResult>()

@@ -1,5 +1,8 @@
 <resources>
     <string name="ai_device_agent_attachment_checking">Checking the selected attachment…</string>
+    <string name="ai_device_agent_attachment_cancel">Cancel check</string>
+    <string name="ai_device_agent_attachment_timeout">The attachment check timed out. Select it again or continue without an attachment.</string>
+    <string name="ai_device_agent_round_limit">The task reached its turn limit. The last requested action was skipped. Check earlier results before trying again.</string>
     <string name="ai_device_agent_attachment_interrupted">The attachment check was interrupted. Select it again or continue without an attachment.</string>
     <string name="ai_device_agent_attachment_target_invalid">The attachment address is too long or invalid. Select another item or continue without an attachment.</string>
     <string name="ai_device_agent_stage6_field_new_title">New title</string>

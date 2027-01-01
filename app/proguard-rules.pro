@@ -15,3 +15,12 @@
 
 -keep class dev.zeroinput.ime.ZeroInputService { *; }
 -keep class dev.zeroinput.ime.auth.SecureClipboardUnlockActivity { *; }
+
+-keepclasseswithmembernames class dev.zeroinput.ime.localmodel.NcnnDictation {
+    native <methods>;
+}
+
+-keep class dev.zeroinput.ime.localmodel.SpeechReader {
+    native <methods>;
+    private boolean cancelled();
+}

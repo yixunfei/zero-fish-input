@@ -2,7 +2,6 @@ package dev.zeroinput.ime.ai
 
 import android.content.Context
 import android.os.Build
-import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +14,8 @@ import dev.zeroinput.ai.api.AiReference
 import dev.zeroinput.ai.api.AiSkill
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.management.setEditorSaving
+import dev.zeroinput.ime.ui.hasRejectedEdit
+import dev.zeroinput.ime.ui.limitAiDraft
 import java.util.UUID
 
 // Existing entries must remain readable so the user can shorten them.
@@ -31,8 +32,8 @@ internal object AiSkillEditorDialog {
         save: (AiSkill, (AiSkillSaveResult) -> Unit) -> Unit): AlertDialog {
         fun input(hint: Int, value: String, limit: Int) = EditText(context).apply {
             setHint(hint); setText(value); maxLines = 6; isSaveEnabled = false
-            filters = arrayOf(InputFilter.LengthFilter(limit))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            limitAiDraft(limit)
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
         val name = input(R.string.ai_skill_name, existing?.name ?: imported?.name.orEmpty(), 80)
@@ -85,6 +86,10 @@ internal object AiSkillEditorDialog {
         submit.setOnClickListener {
             if (!dialog.isShowing || !it.isEnabled) return@setOnClickListener
             if (!allowed()) { dialog.dismiss(); return@setOnClickListener }
+            fields.firstOrNull(EditText::hasRejectedEdit)?.let {
+                it.requestFocus()
+                return@setOnClickListener
+            }
             val value = runCatching { AiSkill(existing?.id ?: UUID.randomUUID().toString(), name.text.toString().trim(),
                 description.text.toString().trim(), instructions.text.toString().trim(),
                 tools.text.toString().lines().map(String::trim).filter(String::isNotEmpty)) }.getOrNull()

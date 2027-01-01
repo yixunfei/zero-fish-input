@@ -31,6 +31,107 @@ import java.security.MessageDigest
 class KeyboardSymbolCommitTest {
     @get:Rule val directory = TemporaryFolder()
 
+    @Test fun fallbackPunctuationUsesTheSameHighlightAndStopsAtARefusedWordBeforeOrAfterPaging() {
+        val graph = (org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication).graph
+        val options = ChineseInputOptions(candidatePageSize = 5)
+        for (browse in listOf(false, true)) for (accept in listOf(false, true)) {
+            val editor = Editor().apply { this.accept = accept }
+            InputSessionController(editor, { graph.createDraftEngine(it, options) }, editor,
+                learnFromCommittedText = { true }).use { session ->
+                session.start(EditorInfo().apply { inputType = 1 }, InputLanguage.CHINESE, PrivacyConfiguration())
+                "ni".forEach { session.handle(InputCommand.Text(it.toString())) }
+                if (browse) session.handle(InputCommand.ChangeCandidatePage(PageDirection.NEXT))
+                val before = session.state.snapshot
+                assertEquals(if (browse) 6 else 5, before.candidates.size)
+                assertEquals("你", before.candidates[before.highlightedIndex].text)
+                session.handle(InputCommand.Text(","))
+                assertEquals(if (accept) listOf("你", ",") else listOf("你"), editor.commits)
+                assertEquals(if (accept) listOf("你") else emptyList<String>(), editor.learned)
+                if (!accept) {
+                    assertEquals(CommitTextResult.REJECTED, session.state.commitFailure)
+                    editor.accept = true
+                    session.recoverPendingCommit(session.state, CommitRecoveryAction.RETRY)
+                    assertEquals(listOf("你", "你"), editor.commits)
+                }
+                assertFalse(session.state.snapshot.isComposing)
+            }
+        }
+    }
+
+    @Test fun englishApostropheContinuesAWordButUsesThePairingSettingWhenIdle() {
+        for (paired in listOf(true, false)) {
+            withPanel(InputLanguage.ENGLISH) { panel, session, editor ->
+                panel.setPairedSymbolsEnabled(paired)
+                "don".forEach { panel.hit(it.toString()) }
+                panel.symbol("'")
+                panel.hit("ABC")
+                panel.hit("t")
+                assertEquals("don't", session.state.snapshot.rawInput)
+                assertTrue(editor.commits.isEmpty())
+                session.handle(InputCommand.Space)
+                panel.setComposing(false)
+                panel.symbol("'")
+                assertEquals(listOf("don't ", if (paired) "''" else "'"), editor.commits)
+            }
+        }
+    }
+
+    @Test fun englishCompletionsRespectSentenceCaseOneShotShiftAndCapsLock() {
+        withPanel(InputLanguage.ENGLISH) { panel, session, editor ->
+            fun selectCompletion() {
+                panel.hit("H")
+                session.handle(InputCommand.SelectCandidate(1))
+                panel.setComposing(false)
+            }
+            panel.applySentenceCase(true)
+            selectCompletion()
+            panel.hit("⇧")
+            selectCompletion()
+            panel.hit("⇧", longPress = true)
+            selectCompletion()
+            assertEquals(listOf("Hello ", "Hello ", "HELLO "), editor.commits)
+        }
+    }
+
+    @Test
+    @Config(shadows = [PackKey::class])
+    fun physicalCapsLockDistinguishesTheFirstLetterFromShift() {
+        withPanel(InputLanguage.ENGLISH) { panel, session, editor ->
+            val router = HardwareKeyRouter(panel.onAction)
+            for (locked in listOf(false, true)) {
+                val event = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_H)
+                Shadow.extract<PackKey>(event).apply { unicode = 'H'.code; capsLock = locked }
+                assertTrue(router.down(event, bound = true, isolated = false, canNavigateBack = false))
+                router.up(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+                session.handle(InputCommand.SelectCandidate(1))
+            }
+            assertEquals(listOf("Hello ", "HELLO "), editor.commits)
+        }
+    }
+
+    @Test
+    @Config(shadows = [PackKey::class])
+    fun physicalExtendedLetterCommitsTheRerankedFallbackChoiceBeforeTheLetter() {
+        val graph = (org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication).graph
+        val editor = Editor()
+        val store = object : PersonalizationStore by editor {
+            override fun suggestionsFor(prefix: String, language: InputLanguage, limit: Int) =
+                if (prefix == "ni") listOf(PersonalSuggestion("fixture", "呢", 90, "ni")) else emptyList()
+        }
+        InputSessionController(editor, { graph.createDraftEngine(it) }, store).use { session ->
+            session.start(EditorInfo().apply { inputType = 1 }, InputLanguage.CHINESE, PrivacyConfiguration())
+            "ni".forEach { session.handle(InputCommand.Text(it.toString())) }
+            val snapshot = session.state.snapshot
+            assertEquals("呢", snapshot.candidates[snapshot.highlightedIndex].text)
+            val router = HardwareKeyRouter { key -> session.handle(InputCommand.Text((key as KeyboardAction.Text).value)) }
+            val event = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)
+            Shadow.extract<PackKey>(event).unicode = 'é'.code
+            assertTrue(router.down(event, bound = true, isolated = false, canNavigateBack = false))
+            assertEquals(listOf("呢", "é"), editor.commits)
+            assertFalse(session.state.snapshot.isComposing)
+        }
+    }
+
     @Test fun microsoftSemicolonOnTheLetterPanelOnlyContinuesAnActiveCode() {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as ZeroInputApplication
         val options = ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.MICROSOFT)
@@ -188,7 +289,9 @@ class KeyboardSymbolCommitTest {
     @Implements(KeyEvent::class)
     class PackKey {
         var unicode = 0
+        var capsLock = false
         @Implementation fun getUnicodeChar() = unicode
+        @Implementation fun isCapsLockOn() = capsLock
     }
 
     @Test
@@ -318,7 +421,7 @@ class KeyboardSymbolCommitTest {
                 session.start(EditorInfo().apply { inputType = 1 }, language, PrivacyConfiguration(), pack?.packKey)
                 panel.onAction = { key ->
                     session.handle(when (key) {
-                        is KeyboardAction.Text -> InputCommand.Text(key.value)
+                        is KeyboardAction.Text -> InputCommand.Text(key.value, key.capsLock)
                         is KeyboardAction.LiteralText -> InputCommand.LiteralText(key.value, key.mayExtendPinyin)
                         is KeyboardAction.PairedText -> InputCommand.PairedText(key.opening, key.closing)
                         else -> error("Unexpected key")
@@ -336,13 +439,14 @@ class KeyboardSymbolCommitTest {
         hit(value)
     }
 
-    private fun KeyboardPanel.hit(value: String) {
+    private fun KeyboardPanel.hit(value: String, longPress: Boolean = false) {
         fun find(view: View): View? = when (view) {
             is TextView -> view.takeIf { it.text.toString() == value }
             is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
             else -> null
         }
-        assertTrue(checkNotNull(find(this)).performClick())
+        val key = checkNotNull(find(this))
+        assertTrue(if (longPress) key.performLongClick() else key.performClick())
     }
 
     private class Editor : EditorConnection, PersonalizationStore {

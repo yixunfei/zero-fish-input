@@ -28,10 +28,13 @@
     <string name="ai_tool_completed">Task completed</string>
     <string name="ai_tool_stopped">Task stopped</string>
     <string name="ai_tool_failed">Task incomplete. It may have expired, reached a limit, or encountered an unavailable operation.</string>
+    <string name="ai_tool_round_limit">The task reached its round limit without a summary. The last requested action did not run. Check the earlier results before trying again.</string>
     <string name="ai_tool_uncertain">Task stopped, but the last write outcome is uncertain. Check the destination before writing again.</string>
     <string name="ai_tool_remote_uncertain">The remote operation was sent, but its outcome is uncertain. Check the remote service before trying again.</string>
     <string name="ai_tool_catalog_changed">The remote catalog changed. The operation did not run. Reconnect and review the tools.</string>
     <string name="ai_tool_invalid_call">The tool or its arguments were invalid. The operation did not run.</string>
+    <string name="ai_tool_file_arguments_invalid">Invalid file operation. Check the search text or read range.</string>
+    <string name="ai_tool_file_unavailable">Unable to read the selected document. Check its permissions, format and size.</string>
     <string name="ai_tool_unavailable">Check the model configuration, task and selected tools. Skill prerequisites must also be selected for this task.</string>
     <string name="ai_tool_result">Result from %1$s:\n%2$s</string>
     <string name="ai_tool_confirm_write">Confirm writing the new document</string>

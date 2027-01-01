@@ -1,0 +1,4 @@
+<resources>
+    <string name="expression_import_uncertain">The import may have finished. Check your kaomoji list before importing again.</string>
+    <string name="user_dictionary_import_uncertain">The import may have finished. Check your personal dictionary before importing again.</string>
+</resources>

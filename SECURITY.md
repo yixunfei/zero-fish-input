@@ -1,5 +1,16 @@
 # Security policy
 
+If a clipboard import or dictionary import is interrupted, check the saved
+entries before trying again. A keyboard selection can be reviewed for two
+minutes. Once you start authentication, you have 30 seconds to complete it.
+Return to the original editor and confirm the save before the grant expires
+or 30 seconds elapse, whichever comes first.
+
+For GitHub dictionaries, checking the installed revision contacts GitHub
+after approval. A relay is available only when the downloaded archive can
+be verified. If a tool task reaches its final round, check the operations
+already completed before starting another task.
+
 The keyboard distinguishes a refused edit from a missing acknowledgement.
 After an uncertain private draft or dictation commit, check the destination
 before typing again. A successful vault save says nothing about whether the
@@ -25,6 +36,21 @@ and before closing the panel. A callback during the write cannot submit a
 second result or dismiss a newly opened query.
 During an explicit retry, callbacks cannot submit the edit again. Recovery
 text alone never authorizes the keyboard to clear or finish a composing span.
+
+The APK contains CPU recognizers. Optional speech weights come from
+pinned GitHub files after explicit confirmation. The two tinyasr files
+use direct access only, with no redirects. Both SenseVoice choices share
+one installation. The local VoxNexus test profile has no download entry.
+See [ADR 0052](docs/adr/0052-offline-speech-readers.md). Audio
+and transcripts stay on the device. A model change cancels the current
+hold. Missing or damaged files require user action.
+
+Eligible public GitHub file transfers offer gh-proxy.com as an optional
+HTTPS relay. It can see the IP address and public file path. Each download
+or resume confirmation defaults to direct access. Catalogs, signed
+redirects, account data and non-GitHub traffic never use these routes.
+Relay redirects are rejected. Integrity checks are independent of the
+relay. See [ADR 0051](docs/adr/0051-offline-dictation-downloads.md).
 
 Local dictation requires a continuous single-finger hold on Space. Sliding
 off the key or touching the keyboard with another finger cancels the hold.
@@ -213,6 +239,9 @@ with touches limited to its visible surface, and adds no overlay permission.
 Cancelled placement gestures discard their previews. A late release cannot
 save a previous layout over the current one.
 Public emoji variants do not grant access to personal favorites/history.
+The app disables the automatic EmojiCompat font request at startup. Text
+uses system fonts and the keyboard includes its own emoji artwork.
+The build checks AndroidX Startup entries in both Debug and Release.
 Reusing an expression cell cancels its pending actions and closes its menus,
 even when the same expression returns at the same position.
 Clearing history invalidates both pending reads and cached recent expressions.
@@ -456,6 +485,12 @@ AI 面板快捷切换仅能选择当前 Provider 已保存的模型，并清空�
 原始引用不落盘，但用户开启会话保存后，保存的提问与回答可能包含引用信息。
 会话重命名沿用加密格式；上下文逐条选择独立于历史存储，超限不静默截断，过期操作不能恢复已删除数据。
 
+
+## 2026-12-31 audit follow-up
+
+重复的系统语言通知只在原输入框、前台资格和配置均未变化时保留私密草稿，旧操作仍会撤销。输入框未确认写入时，请先核对内容。键盘不会自动重试，也不会把结果不明的表情记入历史。安全剪贴板确认期限从身份认证成功时起算。
+
+设备任务只对本次选择且经逐次批准的单个文档请求删除。系统提供方必须支持删除，临时写入权限仍须有效。结果不明时不重试。附件检查可取消，迟到的结果会被丢弃。截图遮挡失败时不返回图像。末轮仅接收任务总结。详见[威胁模型](docs/threat-model.md#code-review-follow-up-2026-12-31)。
 
 ## 2026-12-29 audit follow-up
 
@@ -739,7 +774,7 @@ for verification limits.
 ## Optional on-device inference
 
 Public model downloads are confined to the pinned revisions and HTTPS routes
-in ADR 0048. A download carries only the public file request. Staged sizes,
+in ADR 0048 and ADR 0051. A download carries only the public file request. Staged sizes,
 hashes and GGUF metadata determine activation. Model selection, encrypted local
 history, editor-bound previews and recording authorization stay at the app
 boundary. The keyboard stops on cancellation and clears its audio buffers.

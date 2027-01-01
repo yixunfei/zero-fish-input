@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
 import android.content.ContextWrapper
 import android.view.View
 import android.view.ViewGroup
@@ -55,7 +56,7 @@ class DictionaryInstallationTest {
         val table = "jichu"
         var attempts = 0
         val transport = object : DictionaryFileDownload {
-            override fun download(address: String, target: File, limit: Long, timeoutMillis: Long, progress: (Long, Long) -> Unit) {
+            override fun download(address: String, target: File, limit: Long, timeoutMillis: Long, route: GitHubRoute, progress: (Long, Long) -> Unit) {
                 attempts++
                 error("Fixture download unavailable")
             }

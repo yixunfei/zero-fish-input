@@ -9,6 +9,7 @@ import dev.zeroinput.ime.core.CommitConfirmingEditorConnection
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.PanelEditorConnection
 import dev.zeroinput.ime.core.ReconversionEditorConnection
+import java.lang.ref.WeakReference
 
 class AndroidEditorConnection(
     initialSelectionStart: Int = -1,
@@ -26,7 +27,8 @@ class AndroidEditorConnection(
     private var unconfirmedCommit = false
     private var expectedReceipt: EditorSelectionState.CommitRange? = null
     private var composingAfterCommit = 0
-    private var canClearPreedit = false
+    // A refused clear remains retryable only on the connection that accepted the composing span.
+    private var preeditOwner: WeakReference<InputConnection>? = null
     // A host callback may move the caret away and back, or start another edit on the same connection.
     private var editRevision = 0L
     private var lastEditBoundary = 0L
@@ -46,7 +48,7 @@ class AndroidEditorConnection(
         val before = if (unconfirmedCommit) selection.reportedSelection() else null
         val update = selection.updated(start, end, composingStart, composingEnd, previousStart, previousEnd)
         val moved = update == CursorUpdate.MOVED
-        if (moved) canClearPreedit = false
+        if (moved) preeditOwner = null
         val confirmed = before != null && observeEdit(before, previousStart, previousEnd)
         if (confirmed && pending != null) {
             pending.observed = true
@@ -61,8 +63,8 @@ class AndroidEditorConnection(
     override fun setComposingText(text: String) {
         cancelPendingEditorWork()
         val revision = editRevision
-        val previousSpan = canClearPreedit
-        canClearPreedit = false
+        val previousOwner = preeditOwner
+        preeditOwner = null
         if (unconfirmedCommit) composingAfterCommit = text.length
         committedConnection = null
         // Register the expected cursor/span before crossing the Binder call.
@@ -75,14 +77,17 @@ class AndroidEditorConnection(
         // A subtype notification revokes learning but leaves this span in the editor.
         // A new edit, cursor move or rebind must still retire the old call.
         if (lastEditBoundary != revision) return
-        if (result == true && current() === connection) {
-            canClearPreedit = selection.expectsPreedit()
+        if (result == true && connection != null && current() === connection) {
+            if (selection.expectsPreedit()) {
+                preeditOwner = previousOwner?.takeIf { it.get() === connection } ?: WeakReference(connection)
+            }
         } else {
             // Explicit rejection leaves an earlier accepted span in place.
-            canClearPreedit = previousSpan && result == false && current() === connection &&
-                selection.restorePreeditAfterRejection()
+            preeditOwner = previousOwner?.takeIf {
+                result == false && it.get() === connection && current() === connection && selection.restorePreeditAfterRejection()
+            }
             composingAfterCommit = 0
-            if (!canClearPreedit) selection.unknown()
+            if (preeditOwner == null) selection.unknown()
             onContextInvalidated()
         }
     }
@@ -90,36 +95,46 @@ class AndroidEditorConnection(
     override fun finishComposingText() {
         cancelPendingEditorWork()
         val revision = editRevision
-        canClearPreedit = false
+        preeditOwner = null
         composingAfterCommit = 0
         selection.finishComposition()
         if (platformCall { current()?.finishComposingText() } != true && revision == editRevision) invalidateContext()
     }
 
-    override fun clearComposingText(): Boolean {
+    override fun clearComposingText(): Boolean = clearPreedit(allowRetry = false) == CommitTextResult.ACCEPTED
+
+    override fun clearComposingTextResult(): CommitTextResult = clearPreedit(allowRetry = true)
+
+    private fun clearPreedit(allowRetry: Boolean): CommitTextResult {
         cancelPendingEditorWork()
         // Without our own span Android replaces the host's selection. Consume before reentry.
-        if (!canClearPreedit) return false
+        val owner = preeditOwner ?: return CommitTextResult.UNKNOWN
         val revision = editRevision
-        canClearPreedit = false
+        preeditOwner = null
         composingAfterCommit = 0
-        val connection = current() ?: run { invalidateContext(); return false }
+        val connection = current()?.takeIf { it === owner.get() }
+            ?: run { invalidateContext(); return CommitTextResult.UNKNOWN }
         committedConnection = null
         selection.replaced(0, composing = true)
         val cleared = platformCall { connection.setComposingText("", 1) }
-        if (revision != editRevision) return false
+        if (revision != editRevision) return CommitTextResult.UNKNOWN
         if (cleared != true || current() !== connection) {
-            selection.unknown()
+            // A cursor report may already have consumed the attempted replacement.
+            if (allowRetry && cleared == false && current() === connection && selection.restorePreeditAfterRejection()) {
+                preeditOwner = owner
+            } else selection.unknown()
             onContextInvalidated()
-            return false
+            return if (preeditOwner === owner && isCurrentEdit(connection, revision)) CommitTextResult.REJECTED
+                else CommitTextResult.UNKNOWN
         }
         selection.finishComposition()
         val finished = platformCall { connection.finishComposingText() }
-        if (revision != editRevision) return false
-        if (finished == true && current() === connection) return true
+        if (revision != editRevision) return CommitTextResult.UNKNOWN
+        if (finished == true && current() === connection) return CommitTextResult.ACCEPTED
+        // The empty replacement was accepted. A failed finish cannot authorize another deletion.
         selection.unknown()
         onContextInvalidated()
-        return false
+        return CommitTextResult.UNKNOWN
     }
 
     override fun commitText(text: String): Boolean = commitTextResult(text) == CommitTextResult.ACCEPTED
@@ -155,8 +170,8 @@ class AndroidEditorConnection(
         // prediction and forces the next interaction to re-anchor.
         selection.replaced(text.length, composing = false)
         // A synchronous restart must not clear the new selection using the previous span.
-        val previousSpan = canClearPreedit
-        canClearPreedit = false
+        val previousOwner = preeditOwner
+        preeditOwner = null
         val revision = editRevision
         // Invalidate a failed dispatch below, after distinguishing it from a nested edit.
         val result = try {
@@ -191,11 +206,13 @@ class AndroidEditorConnection(
             return CommitTextResult.ACCEPTED
         }
         val rejected = result == false && connection === current()
-        canClearPreedit = previousSpan && rejected && selection.restorePreeditAfterRejection()
+        preeditOwner = previousOwner?.takeIf {
+            rejected && it.get() === connection && selection.restorePreeditAfterRejection()
+        }
         if (rejected && !earlierCommitUnconfirmed) unconfirmedCommit = false
         val failure = invalidateContext(
             if (rejected && trackContext && pairOffset == null) onTextRejected else onContextInvalidated,
-            keepCursor = canClearPreedit,
+            keepCursor = preeditOwner != null,
         )
         if (trackContext && failure == editRevision) onCommitted(null)
         return if (rejected) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN
@@ -296,7 +313,7 @@ class AndroidEditorConnection(
             onContextInvalidated()
             if (!canReopen(connection, range)) return false
             success = reopenInBatch(connection, expectedText, range) && canReopen(connection, range)
-            if (success) canClearPreedit = true
+            if (success) preeditOwner = WeakReference(connection)
             return success
         } finally {
             // A nested edit owns its own cursor, confirmation and reconversion state.

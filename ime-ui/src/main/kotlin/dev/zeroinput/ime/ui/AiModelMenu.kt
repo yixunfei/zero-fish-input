@@ -40,7 +40,14 @@ internal class AiModelMenu(
             ?: anchor.context.getString(R.string.ai_switch_model)
     }
 
+    fun setEnabled(enabled: Boolean) {
+        if (enabled == anchor.isEnabled) return
+        anchor.isEnabled = enabled
+        if (!enabled) dismiss()
+    }
+
     fun show() {
+        if (!anchor.isEnabled) return
         dismiss()
         val token = revision
         val entries = models
@@ -52,7 +59,7 @@ internal class AiModelMenu(
             menu.menu.add(1, MANAGE, 51, R.string.ai_local_manage_models)
             if (!local && entries.isEmpty()) menu.menu.add(1, SETTINGS, 52, R.string.ai_switch_model)
             menu.setOnMenuItemClickListener {
-                if (token == revision) when (it.itemId) {
+                if (token == revision && anchor.isEnabled) when (it.itemId) {
                     MODE -> setLocal(!local)
                     MANAGE -> localSettings()
                     SETTINGS -> settings()

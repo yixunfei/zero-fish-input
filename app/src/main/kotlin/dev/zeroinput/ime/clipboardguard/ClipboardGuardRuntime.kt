@@ -6,6 +6,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import dev.zeroinput.ime.ZeroInputService
 import dev.zeroinput.ime.concurrency.BoundedExecutors
@@ -171,11 +172,29 @@ internal class ClipboardGuardRuntime(
         }
         val next = policy.state
         if (current()) publish(next, announce = false)
+        else if (!request.automatic) inspected.ticket?.let { policy.dismissInspection(it.id) }
         main.post {
             val valid = current() && state === next && (next.ticket == inspected.ticket ||
                 request.automatic && next.ticket == null)
+            if (!valid && !request.automatic) inspected.ticket?.let { dismissInspection(it.id) }
             request.result(if (valid) ClipboardInspection.Completed(next) else ClipboardInspection.Expired)
         }
+    }
+
+    fun dismissInspection(id: String) {
+        val expected = revision.get()
+        fun submit(attempt: Int) {
+            if (closed.get() || expected != revision.get() ||
+                state.ticket?.takeIf { it.userRequested }?.id != id) return
+            val accepted = enqueue {
+                val policy = session ?: return@enqueue
+                if (expected == revision.get() && policy.dismissInspection(id)) publish(policy.state, announce = false)
+            }
+            if (!accepted && attempt < MAX_REFRESH_RETRIES) {
+                main.postDelayed({ submit(attempt + 1) }, retryDelay(attempt + 1))
+            }
+        }
+        submit(0)
     }
 
     fun clear(id: String, grant: AuthenticationGrant?, isActive: () -> Boolean, result: (ClipboardClearResult) -> Unit) {
@@ -192,7 +211,10 @@ internal class ClipboardGuardRuntime(
             try {
                 val outcome = if (expected != revision.get()) ClipboardClearResult.EXPIRED else {
                     session?.clear(id, authenticate = { grant?.consume() == true },
-                        isActive = { expected == revision.get() && isActive() }) ?: ClipboardClearResult.EXPIRED
+                        isActive = {
+                            expected == revision.get() && isActive() &&
+                                (grant == null || SystemClock.elapsedRealtime() < grant.deadlineMillis)
+                        }) ?: ClipboardClearResult.EXPIRED
                 }
                 main.post { result(outcome) }
                 if (expected == revision.get()) publish(session?.state ?: state)

@@ -138,7 +138,11 @@ internal object AiToolJson {
                 require(value is JSONArray && value.length() in bound(schema, "minItems", 0)..bound(schema, "maxItems", 128))
                 for (index in 0 until value.length()) validate(schema.getJSONObject("items"), value.get(index))
             }
-            "string" -> require(value is String && value.length in bound(schema, "minLength", 0)..bound(schema, "maxLength", 32_768))
+            "string" -> {
+                require(value is String)
+                val length = value.codePointCount(0, value.length)
+                require(length in bound(schema, "minLength", 0)..bound(schema, "maxLength", 32_768))
+            }
             "boolean" -> require(value is Boolean)
             "integer", "number" -> {
                 val number = decimal(value)

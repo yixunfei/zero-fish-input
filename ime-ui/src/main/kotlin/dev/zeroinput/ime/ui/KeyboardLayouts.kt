@@ -1,6 +1,13 @@
 package dev.zeroinput.ime.ui
 
 internal object KeyboardLayouts {
+    fun shapeQuery(context: android.content.Context): List<List<KeySpec>> = listOf(
+        characterRow("qwertyuiop", false),
+        characterRow("asdfghjkl", false),
+        characterRow("zxcvbnm", false) + KeySpec("⌫", context.getString(R.string.key_backspace),
+            KeyboardAction.Backspace, 1.35f, KeyStyle.MODIFIER),
+    )
+
     fun nineKey(context: android.content.Context, languageLabel: String, chinesePunctuation: Boolean): List<List<KeySpec>> = listOf(
         listOf(KeySpec("'", context.getString(R.string.pinyin_separator), KeyboardAction.Text("'")),
             digit("2 ABC", "2"), digit("3 DEF", "3"),

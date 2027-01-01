@@ -3,7 +3,6 @@ package dev.zeroinput.ime.settings
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Typeface
-import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
@@ -15,6 +14,8 @@ import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ui.R as UiR
+import dev.zeroinput.ime.ui.limitEditLength
 
 /** Provider-only fields keep labels, errors and choice indicators inside Material outlines. */
 @SuppressLint("ViewConstructor")
@@ -25,7 +26,9 @@ internal class AiProviderTextField(
         inputType = type
         typeface = Typeface.DEFAULT
         setSingleLine(type and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0)
-        filters = arrayOf(InputFilter.LengthFilter(max))
+        limitEditLength(max, context.getString(UiR.string.ai_draft_too_long, max)) {
+            this@AiProviderTextField.error = it
+        }
         isSaveEnabled = false
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         setText(value)

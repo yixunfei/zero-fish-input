@@ -19,8 +19,20 @@ val prepareLocalCpuSources = tasks.register<Exec>("prepareLocalCpuSources") {
     outputs.dirs(localCpuSources.values)
     commandLine("python", localCpuSourceTool.absolutePath, localCpuSourceRoot.absolutePath)
 }
+val verifyVox = providers.gradleProperty("verifyVoxNexus").orNull == "true"
+val speechRoot = localCpuSourceRoot.resolve("speech")
+val prepareSpeechReaders = tasks.register<Exec>("prepareSpeechReaders") {
+    inputs.files(localCpuSourceTool, rootProject.file("tools/local-models/speech_sources.py"),
+        rootProject.file("tools/local-models/speech-sources.lock.json"),
+        rootProject.file("tools/onnxruntime/runtime.lock.json"),
+        rootProject.fileTree("build/onnx-maven") { include("**/onnxruntime-reduced-*.aar") })
+    inputs.property("verifyVox", verifyVox)
+    outputs.dir(speechRoot)
+    commandLine("python", "-B", localCpuSourceTool.absolutePath, localCpuSourceRoot.absolutePath,
+        "--speech", if (verifyVox) "verify-vox" else "standard")
+}
 tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach {
-    dependsOn(prepareLocalCpuSources)
+    dependsOn(prepareLocalCpuSources, prepareSpeechReaders)
 }
 val poetrySource = layout.buildDirectory.dir("generated/stegoPoetry")
 val prepareStegoPoetry = tasks.register<Exec>("prepareStegoPoetry") {
@@ -125,21 +137,25 @@ android {
     defaultConfig {
         applicationId = "dev.zeroinput.ime"
         buildConfigField("boolean", "LITE_RESOURCES", (providers.gradleProperty("resourceBundle").orElse("full").get() == "lite").toString())
+        buildConfigField("boolean", "VERIFY_VOX", "false")
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.8.2"
+        versionCode = 20
+        versionName = "0.8.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         externalNativeBuild {
             cmake {
                 arguments += listOf(
+                    "-DEXTRA_SPEECH_SOURCE=${speechRoot.invariantSeparatorsPath}",
                     "-DLLAMA_CPP_SOURCE=${localCpuSources.getValue("llama").invariantSeparatorsPath}",
                     "-DFBANK_SOURCE=${localCpuSources.getValue("fbank").invariantSeparatorsPath}",
+                    "-DSHERPA_SOURCE=${localCpuSources.getValue("sherpa").invariantSeparatorsPath}",
+                    "-DNCNN_SOURCE=${localCpuSources.getValue("ncnn").invariantSeparatorsPath}",
                     "-DKISSFFT_SOURCE=${localCpuSources.getValue("fft").invariantSeparatorsPath}",
                 )
-                targets += "zeroinput_local_inference"
+                targets += listOf("zeroinput_local_inference", "zeroinput_speech", "zeroinput_asr")
             }
         }
     }
@@ -155,6 +171,10 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (verifyVox) {
+                buildConfigField("boolean", "VERIFY_VOX", "true")
+                externalNativeBuild.cmake.arguments += "-DZI_VERIFY_VOX=ON"
+            }
             if (publicLocalTextBenchmark) {
                 externalNativeBuild.cmake.arguments += "-DZI_PUBLIC_TEXT_BENCHMARK=ON"
             }
@@ -257,6 +277,8 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
+    // The app manifest configures InitializationProvider directly.
+    implementation(libs.androidx.startup)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.recyclerview)
     implementation(libs.androidx.exifinterface)

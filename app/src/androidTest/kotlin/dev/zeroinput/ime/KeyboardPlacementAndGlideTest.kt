@@ -343,6 +343,41 @@ class KeyboardPlacementAndGlideTest {
         assertTrue(host.placement.verticalPosition < initial.verticalPosition)
     }
 
+    @Test fun expandedPanelCannotResizeTheKeyboardThatWillReopenBelowIt() = withPlacement { host, saved ->
+        val resize = placementControl(host, imeUiR.string.keyboard_resize)
+        val enlarge = AccessibilityActionCompat.ACTION_SCROLL_FORWARD.id
+        val shrink = AccessibilityActionCompat.ACTION_SCROLL_BACKWARD.id
+        placementControl(host, imeUiR.string.handwriting_open).performClick()
+        for (mode in listOf(KeyboardPlacementMode.LEFT_HAND, KeyboardPlacementMode.RIGHT_HAND,
+            KeyboardPlacementMode.FLOATING)) {
+            val initial = KeyboardPlacement(mode, oneHandWidth = .75f, floatingWidth = .75f)
+            host.applyPlacement(initial)
+            layoutHost(host)
+            val compactWidth = host.inputBounds().width()
+            val count = saved.size
+            placementControl(host, imeUiR.string.panel_expand).performClick()
+            layoutHost(host)
+            assertTrue(host.keyboard.isPanelExpanded)
+            assertEquals(host.width, host.inputBounds().width())
+            assertFalse(resize.isEnabled)
+            drag(resize, 36f, 0f)
+            assertFalse(resize.performAccessibilityAction(enlarge, null))
+            assertFalse(resize.performAccessibilityAction(shrink, null))
+            assertEquals(initial, host.placement)
+            assertEquals(count, saved.size)
+            placementControl(host, imeUiR.string.panel_collapse).performClick()
+            layoutHost(host)
+            assertFalse(host.keyboard.isPanelExpanded)
+            assertTrue(resize.isEnabled)
+            assertEquals(compactWidth, host.inputBounds().width())
+            assertTrue(resize.performAccessibilityAction(enlarge, null))
+            assertEquals(count + 1, saved.size)
+            host.applyPlacement(saved.last())
+            layoutHost(host)
+            assertTrue(host.inputBounds().width() > compactWidth)
+        }
+    }
+
     @Test fun cancelledLiftCannotCompleteANewDragOnTheSameHandle() = withPlacement { host, saved ->
         val initial = host.placement
         val move = placementControl(host, imeUiR.string.keyboard_move)

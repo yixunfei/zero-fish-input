@@ -16,6 +16,10 @@ interface EditorConnection {
         return true
     }
 
+    /** Only a refused replacement of a still-owned preedit can be retried. */
+    fun clearComposingTextResult(): CommitTextResult =
+        if (clearComposingText()) CommitTextResult.ACCEPTED else CommitTextResult.REJECTED
+
     /** Reports the adapter's result for this commit. A remote connection can acknowledge dispatch first. */
     fun commitText(text: String): Boolean
 

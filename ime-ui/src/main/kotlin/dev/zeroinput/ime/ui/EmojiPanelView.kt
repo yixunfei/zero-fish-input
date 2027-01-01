@@ -25,6 +25,11 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : LinearLayout(context, attrs) {
+    companion object {
+        /** Committed text and searchable previews use the same UTF-16 offsets as the draft caret. */
+        const val MAX_QUERY_UNITS = 64
+    }
+
     var onEmojiSelected: (EmojiEntry) -> Unit = {}
     var onFavoriteRequested: (EmojiEntry, Boolean) -> Unit = { _, _ -> }
     var onManageRequested: (String?) -> Unit = {}
@@ -190,7 +195,9 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         // Keep a result row below the query before allocating 48dp apiece to optional filters.
         val stacked = dp(48) + dp(64)
         categories.visibility = if (height >= stacked + dp(48)) VISIBLE else GONE
-        groups.visibility = if (state.category == EmojiCategory.KAOMOJI && height >= stacked + dp(48) * 2) VISIBLE else GONE
+        val kaomoji = state.category == EmojiCategory.KAOMOJI
+        groups.visibility = if (kaomoji && height >= dp(48 * 3 + 64)) VISIBLE else GONE
+        if (kaomoji && groups.visibility == GONE && state.group != null) selectGroup(null)
         val resultWidth = arrangeLookup(MeasureSpec.getSize(widthMeasureSpec), height < stacked, searchRow, browser)
         gridLayout.spanCount = (resultWidth / dp(48)).coerceIn(1, 16)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -221,14 +228,18 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         (listOf<KaomojiGroup?>(null) + KaomojiGroup.entries).forEach { group ->
             val label = context.getString(group?.label ?: R.string.expression_all)
             val button = tab(label, label, compact = false) {
-                state.group = group
-                refresh(filterChanged = true)
-                grid.scrollToPosition(0)
+                if (groups.visibility == VISIBLE && state.category == EmojiCategory.KAOMOJI) selectGroup(group)
             }
             groupButtons[group] = button
             row.addView(button)
         }
         return scrolling(row)
+    }
+
+    private fun selectGroup(group: KaomojiGroup?) {
+        state.group = group
+        refresh(filterChanged = true)
+        grid.scrollToPosition(0)
     }
 
     private fun scrolling(row: View) = HorizontalScrollView(context).apply {
@@ -269,6 +280,12 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
         filterTask?.cancel(false)
         (filterTask as? Runnable)?.let { filterWorker?.remove(it) }
         filterTask = null
+        if (state.overLimit) {
+            adapter.submit(emptyList(), emptySet(), false)
+            emptyLabel.visibility = VISIBLE
+            emptyLabel.setText(R.string.expression_query_limit)
+            return
+        }
         val privateCategory = state.category == EmojiCategory.RECENT ||
             state.category == EmojiCategory.FAVORITES || state.category == EmojiCategory.CUSTOM
         if (!state.personalizationAllowed && privateCategory) {
@@ -341,7 +358,8 @@ class EmojiPanelView @JvmOverloads constructor(context: Context, attrs: Attribut
             state.searchActive && state.query.isNotEmpty() -> R.string.expression_no_results
             state.category == EmojiCategory.FAVORITES -> R.string.expression_no_favorites
             state.category == EmojiCategory.CUSTOM -> R.string.expression_no_custom
-            else -> R.string.expression_no_recent
+            state.category == EmojiCategory.RECENT -> R.string.expression_no_recent
+            else -> R.string.expression_empty_group
         })
     }
 

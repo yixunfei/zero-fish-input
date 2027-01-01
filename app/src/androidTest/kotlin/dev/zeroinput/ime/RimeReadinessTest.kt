@@ -13,8 +13,10 @@ import dev.zeroinput.engine.api.PublicResourceLease
 import dev.zeroinput.engine.api.PublicResourceSource
 import dev.zeroinput.engine.rime.RimeEngineFactory
 import dev.zeroinput.engine.rime.RimeRuntimeState
+import dev.zeroinput.languagepack.PublicResourceStore
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -169,6 +171,102 @@ class RimeReadinessTest {
             requireNotNull(factory.createNativeOrNull()).close()
         }
 
+    @Test fun sameCoreRetriesFailedGrammarReadsUntilAnExplicitDisableIsConfirmed() {
+        var attempts = 0
+        lateinit var store: PublicResourceStore
+        withFixture(acquireOptional = {
+            attempts++
+            if (attempts <= 2) throw java.io.IOException("Public grammar fixture is unavailable")
+            store.acquire("wanxiang-lts")
+        }) { factory, root ->
+            store = PublicResourceStore(FixtureContext(InstrumentationRegistry.getInstrumentation().targetContext, root))
+            store.setEnabled("wanxiang-lts", false)
+            assertTrue(factory.warmUp())
+            assertEquals(1, attempts)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(1, attempts)
+            requireNotNull(factory.createNativeOrNull()).use {
+                android.os.SystemClock.sleep(10_050L)
+                factory.runtime.prepareDictionariesIfIdle()
+                assertEquals(1, attempts)
+            }
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(2, attempts)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(2, attempts)
+            android.os.SystemClock.sleep(10_050L)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(3, attempts)
+            android.os.SystemClock.sleep(10_050L)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertEquals(3, attempts)
+            assertTrue(factory.runtime.isReady)
+        }
+    }
+
+    @Test fun transientGrammarReadFailureUpgradesCoreWithoutAnotherPublication() {
+        val directory = InstrumentationRegistry.getArguments().getString("resourceFixtureDir")
+        assumeTrue("Supply the reviewed LTS archive explicitly", directory != null)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        lateinit var store: PublicResourceStore
+        withFixture(acquireOptional = { store.acquire("wanxiang-lts") }, timeoutSeconds = 600) { factory, root ->
+            store = PublicResourceStore(FixtureContext(context, root))
+            val pack = store.bundledCatalog().single { it.id == "wanxiang-lts" }
+            store.install(pack, File(directory, pack.url.substringAfterLast('/')))
+            val revision = store.revision
+            val blocked = File(root, "public-resources/registry.json.bak")
+            assertTrue(blocked.mkdir())
+            assertTrue(factory.warmUp())
+            assertTrue(blocked.delete())
+            fun grammar() = File(File(root, "rime").listFiles().orEmpty().single { it.name.startsWith("shared-") },
+                "wanxiang-lts-zh-hans.gram")
+            assertFalse(grammar().isFile)
+            requireNotNull(factory.createNativeOrNull()).close()
+            android.os.SystemClock.sleep(10_050L)
+            factory.runtime.prepareDictionariesIfIdle()
+            assertTrue(grammar().isFile)
+            assertEquals(revision, store.revision)
+            requireNotNull(factory.createNativeOrNull()).close()
+        }
+    }
+
+    @Test fun removedGrammarStaysPinnedUntilTheFallbackRuntimeCloses() {
+        val directory = InstrumentationRegistry.getArguments().getString("resourceFixtureDir")
+        assumeTrue("Supply the reviewed LTS archive explicitly", directory != null)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var unavailable = false
+        val dictionaries = PublicDictionarySource { check(!unavailable); emptyList() }
+        lateinit var store: PublicResourceStore
+        withFixture(dictionaries, { store.acquire("wanxiang-lts") }, timeoutSeconds = 600) { factory, root ->
+            store = PublicResourceStore(FixtureContext(context, root))
+            val pack = store.bundledCatalog().single { it.id == "wanxiang-lts" }
+            store.install(pack, File(directory, pack.url.substringAfterLast('/')))
+            assertTrue(factory.warmUp())
+            val shared = File(root, "rime").listFiles().orEmpty().single { it.name.startsWith("shared-") }
+            val link = File(shared, "wanxiang-lts-zh-hans.gram")
+            assertTrue(link.isFile)
+            val blob = link.canonicalFile
+
+            unavailable = true
+            factory.runtime.dictionariesChanged()
+            factory.runtime.prepareDictionariesIfIdle()
+            assertTrue(factory.runtime.isReady)
+            store.remove(pack.id)
+            assertNull(store.acquire(pack.id))
+            assertTrue(link.isFile)
+            requireNotNull(factory.createNativeOrNull()).close()
+
+            factory.close()
+            store.remove(pack.id)
+            assertFalse(blob.exists())
+            assertTrue(factory.warmUp())
+            val core = File(root, "rime").listFiles().orEmpty().single { it.name.startsWith("shared-") }
+            assertNotEquals(shared, core)
+            assertFalse(JSONObject(File(core, "zeroinput_pinyin.schema.yaml").readText()).has("grammar"))
+            requireNotNull(factory.createNativeOrNull()).close()
+        }
+    }
+
     @Test fun aFallbackRevisionRetriesAfterTheCooldownWithoutAnotherPublication() {
         var unavailable = false
         var attempts = 0
@@ -201,6 +299,7 @@ class RimeReadinessTest {
     private fun withFixture(
         dictionaries: PublicDictionarySource = PublicDictionarySource.Empty,
         acquireOptional: () -> PublicResourceLease? = { null },
+        timeoutSeconds: Long = 180,
         test: (RimeEngineFactory, File) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -215,7 +314,7 @@ class RimeReadinessTest {
         }
         try {
             RimeEngineFactory(fixture, graph.engineExecutor, dictionaries, noOptionalData).use { factory ->
-                graph.engineExecutor.submit { test(factory, root) }.get(180, TimeUnit.SECONDS)
+                graph.engineExecutor.submit { test(factory, root) }.get(timeoutSeconds, TimeUnit.SECONDS)
             }
         } finally {
             graph.engineExecutor.submit { graph.rime.close(); check(graph.rime.warmUp()) }.get(300, TimeUnit.SECONDS)

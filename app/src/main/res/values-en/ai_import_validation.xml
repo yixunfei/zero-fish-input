@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_import_invalid_text">This reference contains unsupported characters. Edit the text and try again.</string>
+</resources>

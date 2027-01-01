@@ -10,6 +10,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiToolRunTest {
+    @Test fun fileSearchRejectsInvalidQueriesBeforeApprovalAndAcceptsSupplementaryCharactersAtTheLimit() {
+        val tool = AiFileTools.definitions(listOf("file1")).single { it.name == AiFileTools.SEARCH }
+        for (query in listOf(" ", "🙂".repeat(257), "🙂".repeat(256))) {
+            val f = Fixture()
+            f.start(tool)
+            val args = """{"file":"file1","query":"$query","ignore_case":false}"""
+            f.reply(AiToolResponse("", AiToolCall("search", tool.name, args)))
+            if (query.codePointCount(0, query.length) == 256) {
+                assertEquals(AiToolRunState.APPROVAL, f.events.last().state)
+            } else {
+                assertEquals(AiToolRunFailure.INVALID_CALL, f.events.last().failure)
+                assertTrue(f.events.none { it.state == AiToolRunState.APPROVAL })
+            }
+            assertEquals(0, f.executions)
+            f.run.close()
+        }
+    }
+
     @Test fun queuedTerminalKeepsOnlyItsInterruptionOnRevocationAndNeverReplaysTheAction() {
         for ((effect, outcome) in listOf(AiToolEffect.WRITE to AiTaskInterruption.UNCERTAIN,
             AiToolEffect.REMOTE to AiTaskInterruption.REMOTE_UNCERTAIN)) {
@@ -241,15 +259,37 @@ class AiToolRunTest {
         assertNull(f.run.interruption())
     }
 
-    @Test fun deadlineAndRoundLimitReleaseTaskEvenWhenPolicyWasRevoked() {
+    @Test fun deadlineReleasesTaskEvenWhenPolicyWasRevoked() {
         val f = Fixture(); f.start(); f.allowed = false; f.timeout!!()
         assertFalse(f.run.running)
-        val loops = Fixture(); loops.start()
-        repeat(20) { index ->
-            loops.reply(AiToolResponse("", loops.call("call$index")))
-            loops.run.approve(loops.events.last().approval!!, false)
+    }
+
+    @Test fun nineteenthWriteRemainsVisibleAndTheTwentiethRoundCanOnlyConclude() {
+        val save = AiFileTools.definitions(emptyList()).single()
+        fun write(id: Int) = AiToolResponse("", AiToolCall("save$id", save.name, """{"name":"report.txt","content":"public"}"""))
+        for (extraCall in listOf(false, true)) {
+            val f = Fixture()
+            f.start(save)
+            repeat(19) { index ->
+                f.reply(write(index))
+                assertTrue(f.run.approve(requireNotNull(f.events.last().approval), index == 18))
+            }
+            assertEquals(1, f.executions)
+            val saved = AiToolResult("save18", AiToolResultStatus.SUCCESS, "Saved")
+            requireNotNull(f.deliver).invoke(saved)
+            assertEquals(20, f.requests.size)
+            assertSame(saved, f.requests.last().turns.last().result)
+            f.reply(if (extraCall) write(19) else AiToolResponse("Done"))
+            if (extraCall) {
+                assertEquals(AiToolRunFailure.ROUND_LIMIT, f.events.last().failure)
+                assertNull(f.events.last().approval)
+            } else assertEquals(AiToolRunState.COMPLETED, f.events.last().state)
+            assertEquals(19, f.events.count { it.state == AiToolRunState.APPROVAL })
+            assertEquals(1, f.events.count { it.result === saved })
+            assertEquals(1, f.executions)
+            assertEquals(20, f.requests.size)
+            assertFalse(f.run.running)
         }
-        assertEquals(20, loops.requests.size); assertEquals(AiToolRunFailure.LIMIT, loops.events.last().failure)
     }
 
     private class Fixture(effect: AiToolEffect = AiToolEffect.READ, post: (() -> Unit) -> Boolean = { it(); true }) {

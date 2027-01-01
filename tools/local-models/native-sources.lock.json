@@ -19,5 +19,19 @@
     "archive": "kissfft-febd4caeed32e33ad8b2e0bb5ea77542c40f18ec.zip",
     "bytes": 74252,
     "sha256": "497103e664168ebe39580b757adbe616f6cf85a16572af581ca7bc42d0ab13fd"
+  },
+  "sherpa": {
+    "directory": "sherpa-ncnn-2.1.15",
+    "url": "https://codeload.github.com/k2-fsa/sherpa-ncnn/tar.gz/refs/tags/v2.1.15",
+    "archive": "sherpa-ncnn-v2.1.15.tar.gz",
+    "bytes": 2780583,
+    "sha256": "f4bb8bdd3cea20049cff97aa90dec1cee048b7fdac9a92464ca64df7efe5f27b"
+  },
+  "ncnn": {
+    "directory": "ncnn-c4193aadbbb56582aa87b1850dd3d98fb8fd936d",
+    "url": "https://codeload.github.com/Tencent/ncnn/zip/c4193aadbbb56582aa87b1850dd3d98fb8fd936d",
+    "archive": "ncnn-c4193aadbbb56582aa87b1850dd3d98fb8fd936d.zip",
+    "bytes": 15629237,
+    "sha256": "da5563a86045d66ecf34820f82edec67906f988c61ecd3787f7e5df8bdfb43c0"
   }
 }

@@ -5,7 +5,6 @@ import dev.zeroinput.ime.ai.takeWholeCodePoints
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -36,9 +35,11 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ai.LocalWorkbenchField
+import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.ui.limitAiDraft
 import dev.zeroinput.userdata.AiConfiguration
 import java.lang.ref.WeakReference
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 
 /**
@@ -80,7 +81,11 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     private var launchingTarget = false
     private var leftForTarget = false
     private var selectedDocument: SelectedDocument? = null
-    private var readSignal: CancellationSignal? = null
+    private var readSignal: DeviceStage6Cancellation? = null
+    private var attachmentRead: Future<*>? = null
+    private val attachmentDeadline = Runnable {
+        if (readSignal != null) rejectAttachment(R.string.ai_device_agent_attachment_timeout)
+    }
     private var dataGeneration = 0L
     private val pendingStarter = Runnable { tryStartPending() }
     private var attachmentRejected = false
@@ -100,14 +105,19 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
         val generation = dataGeneration
-        val signal = CancellationSignal().also { readSignal = it }
+        val signal = DeviceStage6Cancellation(graph.aiCancellationExecutor).also { readSignal = it }
         val resolver = applicationContext.contentResolver
         val dispatcher = mainHandler
         attachmentStatus.setText(R.string.ai_device_agent_attachment_checking)
         renderReadyState()
         val owner = WeakReference(this)
+        if (!dispatcher.postDelayed(attachmentDeadline, ATTACHMENT_CHECK_TIMEOUT_MS)) {
+            rejectAttachment(R.string.ai_device_agent_attachment_interrupted)
+            return@registerForActivityResult
+        }
         try {
-            graph.aiDocumentExecutor.execute {
+            // getType has no cancellation API. Keep this worker separate from app selection and task execution.
+            attachmentRead = graph.deviceAttachmentExecutor.submit {
                 val result = runCatching { Companion.inspectSelectedDocument(resolver, uri, signal, policy, media) }
                 dispatcher.post {
                     val activity = owner.get()
@@ -118,7 +128,6 @@ class AiDeviceAgentActivity : AppCompatActivity() {
                 }
             }
         } catch (_: RejectedExecutionException) {
-            readSignal = null
             rejectAttachment(R.string.ai_attachment_failed)
         }
     }
@@ -135,7 +144,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         settingsObserver = graph.settings.addChangeListener {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                cancelPending()
+                cancelPending(R.string.ai_device_launch_expired)
                 appDialog?.dismiss()
                 listDialog?.dismiss()
                 capabilityDialog?.dismiss()
@@ -154,7 +163,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 listDialog?.dismiss()
-                cancelPending()
+                cancelPending(R.string.ai_device_launch_expired)
                 renderReadyState()
             }
         }
@@ -284,11 +293,13 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         content.addView(status)
         start = button(R.string.ai_device_agent_activity_start) { startTask() }.apply { id = R.id.ai_device_start }
         stop = button(R.string.ai_device_agent_activity_stop) {
-            val waiting = pendingStart != null
-            cancelPending()
+            if (readSignal != null) {
+                rejectAttachment(R.string.ai_device_agent_attachment_interrupted)
+                return@button
+            }
+            cancelPending(R.string.ai_device_stop_pending)
             graph.deviceAgentCoordinator.stop()
             taskHandle = null
-            if (waiting) status.setText(R.string.ai_device_stop_pending)
             renderReadyState()
         }.apply { id = R.id.ai_device_stop }
         dock.addView(start, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -484,8 +495,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         leftForTarget = false
         status.setText(R.string.ai_device_agent_activity_opening_target)
         runCatching { startActivity(launchIntent) }.onFailure {
-            cancelPending()
-            status.setText(R.string.ai_device_agent_activity_target_unavailable)
+            cancelPending(R.string.ai_device_agent_activity_target_unavailable)
         }
         renderReadyState()
         schedulePendingStart()
@@ -501,16 +511,14 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         val now = SystemClock.elapsedRealtime()
         if (isFinishing || isDestroyed || !start.guard.current(now,
                 graph.aiDataGeneration.current(), graph.aiConfigurationSnapshot(), graph.deviceAgentPolicySnapshot())) {
-            cancelPending()
-            status.setText(if (start.guard.timedOut(now)) R.string.ai_device_agent_activity_target_not_ready
+            cancelPending(if (start.guard.timedOut(now)) R.string.ai_device_agent_activity_target_not_ready
                 else R.string.ai_device_launch_expired)
             renderReadyState()
             return
         }
         val window = graph.deviceAgentBroker.currentWindow()
         if (start.listWorkflow != null && start.firstTargetWindow != null && window != start.firstTargetWindow) {
-            cancelPending()
-            status.setText(R.string.ai_device_launch_expired)
+            cancelPending(R.string.ai_device_launch_expired)
             renderReadyState()
             return
         }
@@ -531,6 +539,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     }
 
     private fun renderEvent(event: DeviceAgentEvent, newTask: Boolean) {
+        // A task started by another surface now owns the timeline and status.
+        if (newTask) cancelPending()
         timeline.append(event, newTask)
         when (event) {
             is DeviceAgentEvent.State -> status.text = DeviceAgentDescriptions(this).status(event.state)
@@ -596,7 +606,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
             }
         }.joinToString("\n")
         listWorkflow.isEnabled = start.isEnabled && DeviceActionCategory.POINTER in policy.allowedCategories
-        stop.isEnabled = busy
+        stop.isEnabled = busy || readSignal != null
+        stop.setText(if (readSignal != null) R.string.ai_device_agent_attachment_cancel else R.string.ai_device_agent_activity_stop)
         examples.isEnabled = !busy
         targetPackage.isEnabled = !busy
         task.isEnabled = !busy
@@ -625,10 +636,7 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         if (readSignal != null) rejectAttachment(R.string.ai_device_agent_attachment_interrupted)
         else cancelSelectionRead()
         if (launchingTarget && pendingStart != null) leftForTarget = true
-        if (!launchingTarget && pendingStart != null) {
-            pendingStart = null
-            mainHandler.removeCallbacks(pendingStarter)
-        }
+        else cancelPending(R.string.ai_device_stop_pending)
     }
 
     override fun onRetainCustomNonConfigurationInstance(): Any? = taskHandle
@@ -652,21 +660,20 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!::status.isInitialized) return
-        if (leftForTarget && pendingStart != null) {
-            cancelPending()
-            status.setText(R.string.ai_device_stop_pending)
-        }
+        if (leftForTarget) cancelPending(R.string.ai_device_stop_pending)
         renderReadyState()
     }
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.clear() }
 
-    private fun cancelPending() {
-        pendingStart?.guard?.cancel()
+    private fun cancelPending(message: Int? = null) {
+        val request = pendingStart ?: return
+        request.guard.cancel()
         pendingStart = null
         launchingTarget = false
         leftForTarget = false
         mainHandler.removeCallbacks(pendingStarter)
+        if (message != null) status.setText(message)
     }
 
     private fun chooseTargetApp() {
@@ -693,10 +700,13 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         }
     }
 
-    private fun showAppChoices(choices: List<DeviceAgentAppChoice>) {
-        if (choices.isEmpty()) { status.setText(R.string.ai_device_choose_app_empty); return }
+    private fun showAppChoices(discovery: DeviceAgentAppChoices.Discovery) {
+        if (discovery.apps.isEmpty()) {
+            status.setText(if (discovery.truncated) R.string.ai_device_search_limited else R.string.ai_device_choose_app_empty)
+            return
+        }
         appDialog?.dismiss()
-        appDialog = DeviceAppChoiceDialog.show(this, choices) { choice ->
+        appDialog = DeviceAppChoiceDialog.show(this, discovery.apps, discovery.truncated) { choice ->
             if (!graph.deviceAgentCoordinator.hasActiveTask && pendingStart == null) {
                 targetPackage.setText(choice.packageName)
                 chooseApp.text = choice.label.ifBlank { choice.packageName }
@@ -725,6 +735,8 @@ class AiDeviceAgentActivity : AppCompatActivity() {
     }
 
     private fun acceptAttachment(result: Result<SelectedDocument>) {
+        mainHandler.removeCallbacks(attachmentDeadline)
+        attachmentRead = null
         readSignal = null
         val value = result.getOrElse {
             return rejectAttachment(if (it is AttachmentDenied) it.reason else R.string.ai_attachment_failed)
@@ -761,7 +773,11 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         dataGeneration++
         val signal = readSignal ?: return
         readSignal = null
-        runCatching { graph.aiCancellationExecutor.execute { signal.cancel() } }
+        mainHandler.removeCallbacks(attachmentDeadline)
+        signal.cancel()
+        attachmentRead?.cancel(false)
+        attachmentRead = null
+        BoundedExecutors.purge(graph.deviceAttachmentExecutor)
     }
 
     private fun selectedAttachmentCapability(policy: DeviceAgentPolicy): DeviceStage6Capability? =
@@ -778,27 +794,23 @@ class AiDeviceAgentActivity : AppCompatActivity() {
         }
 
         private fun inspectSelectedDocument(resolver: android.content.ContentResolver, uri: Uri,
-            cancellation: CancellationSignal, policy: DeviceAgentPolicy, media: DeviceModelMedia): SelectedDocument {
+            cancellation: DeviceStage6Cancellation, policy: DeviceAgentPolicy, media: DeviceModelMedia): SelectedDocument {
             require(uri.scheme == android.content.ContentResolver.SCHEME_CONTENT)
-            cancellation.throwIfCanceled()
+            check(!cancellation.isCancelled)
             val mimeType = requireNotNull(resolver.getType(uri))
                 .lowercase().substringBefore(';')
-            cancellation.throwIfCanceled()
+            check(!cancellation.isCancelled)
             if (DeviceAttachmentTypes.permitted(policy, mimeType, media) == null) throw AttachmentDenied(deniedMessage(mimeType, media))
-            val displayName = resolver.query(
-                uri,
-                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null,
-                cancellation,
-            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                .orEmpty().takeWholeCodePoints(128).filterNot(Char::isISOControl).ifBlank { "selected item" }
-            cancellation.throwIfCanceled()
+            val displayName = DeviceStage6Queries(resolver, cancellation) { !cancellation.isCancelled }.use { queries ->
+                queries.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.orEmpty().takeWholeCodePoints(128).filterNot(Char::isISOControl).ifBlank { "selected item" }
+            check(!cancellation.isCancelled)
             return SelectedDocument(uri.toString(), mimeType, displayName)
         }
 
         const val EXTRA_TARGET_PACKAGE = "dev.zeroinput.ime.ai.device.TARGET_PACKAGE"
+        private const val ATTACHMENT_CHECK_TIMEOUT_MS = 15_000L
         private val PACKAGE_PATTERN = Regex("[A-Za-z0-9_][A-Za-z0-9_.]{0,254}")
     }
 

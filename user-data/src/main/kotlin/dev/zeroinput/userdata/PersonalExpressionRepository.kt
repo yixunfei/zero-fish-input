@@ -92,9 +92,15 @@ class PersonalExpressionRepository(
         }
     }
 
-    fun favorite(value: String, selected: Boolean, expected: Long = generation(), isCurrent: () -> Boolean = { true }) {
+    fun favorite(
+        value: String, selected: Boolean, expected: Long = generation(),
+        displayed: PersonalExpression? = null, isCurrent: () -> Boolean = { true },
+    ) {
         if (!ExpressionLimits.validText(value)) fail(ExpressionFailure.INVALID)
         update(expected, isCurrent) { current ->
+            // An IME toggle requires the same custom entry and the state shown before the tap.
+            if (displayed != null && (displayed.value != value || displayed !in current.custom ||
+                    (value in current.favorites) == selected)) fail(ExpressionFailure.ENTRY_CHANGED)
             current.copy(favorites = if (selected) current.favorites + value else current.favorites - value)
         }
     }

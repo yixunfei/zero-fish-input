@@ -86,7 +86,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), 0, dp(16), dp(16))
         }
-        query = dictionaryField(this@DictionaryEntryActivity, R.string.dictionary_search_hint, 256).apply {
+        query = DictionaryEditorFields(this@DictionaryEntryActivity).field(R.string.dictionary_search_hint, 256).apply {
             setSingleLine(false)
             maxLines = 3
             setHorizontallyScrolling(false)
@@ -128,6 +128,15 @@ class DictionaryEntryActivity : AppCompatActivity() {
         val start = offset
         val onlyChanges = changesOnly
         runTask({ search.search(dictionaryId, text, start, onlyChanges) }) { page ->
+            if (page.generation != graph.dictionaryEdits.generation()) {
+                invalidatePage()
+                return@runTask
+            }
+            if (editEpoch != page.generation) {
+                dialog?.dismiss()
+                dialog = null
+                editEpoch = page.generation
+            }
             rows.removeAllViews()
             page.entries.forEach { row ->
                 val entry = row.entry
@@ -144,7 +153,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
                     val background = android.util.TypedValue()
                     theme.resolveAttribute(android.R.attr.selectableItemBackground, background, true)
                     setBackgroundResource(background.resourceId)
-                    setOnClickListener { edit(row) }
+                    setOnClickListener { edit(row, page.generation) }
                 })
             }
             fun moveTo(next: Int) {
@@ -161,21 +170,21 @@ class DictionaryEntryActivity : AppCompatActivity() {
         }
     }
 
-    private fun edit(row: DictionaryEntryRow?) {
-        if (busy) return
+    private fun edit(row: DictionaryEntryRow?, expected: Long = editEpoch) {
+        if (busy || !active || editEpoch != expected) return
+        if (expected != graph.dictionaryEdits.generation()) {
+            invalidatePage()
+            return
+        }
         val entry = row?.entry
         val displayed = row?.displayedEdit
-        // Bind to the displayed data, not the generation at Save: reset notifications
-        // may still be queued on the UI thread when an old form is submitted.
-        val expected = editEpoch
         val initial = entry?.replacement ?: entry?.original
-        val text = dictionaryField(this, R.string.dictionary_word, 256, initial?.text.orEmpty())
-        val reading = dictionaryField(this, R.string.dictionary_reading, 1024, initial?.reading.orEmpty())
-        // Retain an overflow digit so a long paste cannot silently become a valid weight.
-        val weight = dictionaryField(this, R.string.dictionary_weight, 11, (initial?.weight ?: 1).toString()).apply {
+        val fields = DictionaryEditorFields(this)
+        val text = fields.field(R.string.dictionary_word, 256, initial?.text.orEmpty())
+        val reading = fields.field(R.string.dictionary_reading, 1024, initial?.reading.orEmpty())
+        val weight = fields.field(R.string.dictionary_weight, 10, (initial?.weight ?: 1).toString()).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
-        listOf(text, reading, weight).forEach { field -> field.doAfterTextChanged { field.error = null } }
         val form = LinearLayout(this).apply {
             id = R.id.management_editor_fields
             orientation = LinearLayout.VERTICAL
@@ -192,6 +201,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
         })
         shown.setOnDismissListener { text.text.clear(); reading.text.clear(); weight.text.clear() }
         shown.bindEditorActions {
+            if (!fields.canSubmit()) return@bindEditorActions
             val replacement = validateEntry(text, reading, weight) ?: return@bindEditorActions
             val value = DictionaryEdit(dictionaryId, entry?.original, replacement)
             mutate(shown) { current -> graph.dictionaryEdits.save(value, expected, displayed, current) }
@@ -275,6 +285,17 @@ class DictionaryEntryActivity : AppCompatActivity() {
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun cancel() { tasks.cancel() }
+    private fun invalidatePage() {
+        cancel()
+        editEpoch = graph.dictionaryEdits.generation()
+        dialog?.dismiss()
+        dialog = null
+        rows.removeAllViews()
+        query.text.clear()
+        offset = 0
+        refresh()
+    }
+
     override fun onStart() {
         super.onStart()
         active = true
@@ -282,9 +303,7 @@ class DictionaryEntryActivity : AppCompatActivity() {
         revocationObserver = graph.addPersonalizationListener {
             runOnUiThread {
                 if (revocationObserver != null && editEpoch != graph.dictionaryEdits.generation()) {
-                    editEpoch = graph.dictionaryEdits.generation()
-                    dialog?.dismiss(); dialog = null; rows.removeAllViews(); query.text.clear(); offset = 0
-                    refresh()
+                    invalidatePage()
                 }
             }
         }

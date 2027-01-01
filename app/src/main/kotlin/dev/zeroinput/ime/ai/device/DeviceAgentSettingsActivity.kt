@@ -3,7 +3,9 @@ package dev.zeroinput.ime.ai.device
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -18,16 +20,20 @@ import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.materialswitch.MaterialSwitch
 import dev.zeroinput.ai.api.DeviceApprovalMode
 import dev.zeroinput.ai.api.DeviceActionCategory
+import dev.zeroinput.ai.api.DeviceAgentLimits
 import dev.zeroinput.ai.api.DeviceCapabilityScope
 import dev.zeroinput.ai.api.DeviceStage6Capability
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ui.hasRejectedEdit
+import dev.zeroinput.ime.ui.limitEditLength
 
 /** Explicit disclosure and policy controls for the operation-capable service. */
 class DeviceAgentSettingsActivity : AppCompatActivity() {
@@ -40,6 +46,7 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
     private lateinit var approval: Spinner
     private lateinit var allowlistSection: LinearLayout
     private lateinit var allowlist: EditText
+    private var allowlistEdited = false
     private lateinit var savePackages: MaterialButton
     private lateinit var observationHint: TextView
     private lateinit var status: TextView
@@ -167,10 +174,14 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         })
         allowlist = EditText(this).apply {
             hint = getString(R.string.ai_device_agent_allowlist_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             minHeight = dp(52)
-            setSingleLine(false)
             maxLines = 3
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            isSaveEnabled = false
+            // Allow every package at maximum length, including CRLF separators.
+            limitEditLength(DeviceAgentLimits.MAX_ALLOWLIST_PACKAGES * (MAX_PACKAGE_LENGTH + 2), allowlistLimitMessage())
+            doAfterTextChanged { if (!rendering) allowlistEdited = true }
         }
         allowlistSection.addView(allowlist)
         savePackages = MaterialButton(this).apply {
@@ -385,11 +396,13 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         allowlist.isEnabled = showPackages
         savePackages.isEnabled = showPackages
         if (!showPackages) {
+            allowlistEdited = false
             allowlist.clearFocus()
             allowlist.error = null
         }
-        if (!showPackages || !allowlist.hasFocus()) {
-            allowlist.setText(graph.settings.deviceAgentAllowedPackages.sorted().joinToString("\n"))
+        if (!showPackages || !allowlistEdited && !allowlist.hasRejectedEdit()) {
+            val saved = graph.settings.deviceAgentAllowedPackages.sorted().joinToString("\n")
+            if (allowlist.hasRejectedEdit() || !saved.contentEquals(allowlist.text)) allowlist.setText(saved)
         }
         approval.isEnabled = active
         screenshots.isEnabled = active && deviceScreenshotsSupported()
@@ -427,19 +440,26 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
 
     private fun agentEnabled() = graph.settings.deviceAgentEnabled && graph.settings.deviceAgentDisclosureAccepted
 
+    private fun allowlistLimitMessage() = getString(R.string.ai_device_allowlist_limit,
+        DeviceAgentLimits.MAX_ALLOWLIST_PACKAGES, MAX_PACKAGE_LENGTH)
+
     private fun saveAllowlist() {
         val required = DeviceCapabilityScope.ALLOWLIST
         if (!allowlistSection.isVisible || !agentEnabled() || scope.selectedItemPosition != required.ordinal ||
             graph.settings.deviceAgentScope != required) return
         val packages = allowlist.text.toString().split(',', '\n', '\r', ' ', '\t')
-            .map(String::trim).filter(String::isNotEmpty).toSet()
-        val valid = packages.size <= dev.zeroinput.ai.api.DeviceAgentLimits.MAX_ALLOWLIST_PACKAGES &&
-            packages.all { it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.]{0,254}")) }
-        if (!valid) {
+            .map(String::trim).filter(String::isNotEmpty)
+        if (allowlist.hasRejectedEdit() || packages.size > DeviceAgentLimits.MAX_ALLOWLIST_PACKAGES ||
+            packages.any { it.length > MAX_PACKAGE_LENGTH }) {
+            allowlist.error = allowlistLimitMessage()
+            return
+        }
+        if (packages.any { !it.matches(PACKAGE_NAME) }) {
             allowlist.error = getString(R.string.ai_device_agent_allowlist_invalid)
             return
         }
-        graph.settings.deviceAgentAllowedPackages = packages
+        graph.settings.deviceAgentAllowedPackages = packages.toSet()
+        allowlistEdited = false
         allowlist.error = null
         render()
     }
@@ -603,4 +623,9 @@ class DeviceAgentSettingsActivity : AppCompatActivity() {
         val operationLabel: Int,
         val permission: String,
     )
+
+    private companion object {
+        const val MAX_PACKAGE_LENGTH = 255
+        val PACKAGE_NAME = Regex("[A-Za-z0-9_][A-Za-z0-9_.]*")
+    }
 }

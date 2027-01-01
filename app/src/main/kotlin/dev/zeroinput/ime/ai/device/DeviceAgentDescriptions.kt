@@ -16,6 +16,8 @@ internal class DeviceAgentDescriptions(private val context: Context? = null) {
     val stopped get() = string(R.string.ai_device_agent_stopped, "Task stopped; check settings, target and permissions")
     val expired get() = string(R.string.ai_task_expired, "Task expired")
     val failed get() = string(R.string.ai_task_failed, "Task failed")
+    val roundLimit get() = string(R.string.ai_device_agent_round_limit,
+        "The task reached its turn limit. The last requested action was skipped. Check earlier results before trying again.")
     val cancelled get() = string(R.string.ai_task_cancelled, "Task cancelled")
     val completed get() = string(R.string.ai_device_agent_activity_complete, "Task completed")
     val unavailable get() = string(R.string.ai_device_agent_unavailable, "Another task is running or the assistant is unavailable")

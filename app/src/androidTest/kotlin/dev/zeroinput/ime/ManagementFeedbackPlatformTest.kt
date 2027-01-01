@@ -150,7 +150,7 @@ class ManagementFeedbackPlatformTest {
             try { root.draw(Canvas(bitmap)); file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
             finally { bitmap.recycle() }
             var reloads = 0
-            feedback.warnAboutExport(R.string.user_dictionary_export_uncertain) { reloads++ }
+            feedback.warnUntilReload(R.string.user_dictionary_export_uncertain) { reloads++ }
             feedback.loading()
             assertEquals(View.GONE, reload.visibility)
             feedback.show(ctx.getString(R.string.user_dictionary_empty))

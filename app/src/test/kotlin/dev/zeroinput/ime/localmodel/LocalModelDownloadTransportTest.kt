@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import dev.zeroinput.ime.download.GitHubRoute
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -33,6 +34,44 @@ class LocalModelDownloadTransportTest {
         }
         for (offset in listOf(-1L, 4L, 5L)) assertThrows(IllegalArgumentException::class.java) {
             transport.open(source, file, LocalModelTransfer(), offset)
+        }
+    }
+
+    @Test fun relayChoiceAppliesOnlyToThisTransferAndNeverAcceptsARedirect() {
+        for (route in GitHubRoute.entries.filter { it.relay != null }) {
+            val seen = mutableListOf<String>()
+            val transport = LocalModelDownloadTransport { address, _, _, _ ->
+                seen += address
+                if (seen.size == 1) redirectTo(cdnFile) else reply(200)
+            }
+            assertThrows(UnverifiedModelResponse::class.java) {
+                transport.open(source, file, LocalModelTransfer(), route = route).use { it.read() }
+            }
+            assertArrayEquals(bytes, transport.open(source, file, LocalModelTransfer()).use { it.readBytes() })
+            assertEquals(listOf("https://${route.relay}/${source.url(file)}", source.url(file).toString()), seen)
+            for (voice in LocalModelCatalog.speech) {
+                if (voice.release.id == SpeechModels.VOX) {
+                    assertEquals(null, voice.source)
+                    assertEquals(false, voice.openForDownloads)
+                    continue
+                }
+                val voiceSource = checkNotNull(voice.source)
+                val spec = voice.release.files.first()
+                if (voice.release.id == SpeechModels.TINY) {
+                    val directOnly = LocalModelDownloadTransport { _, _, _, _ -> error("Unexpected relay request") }
+                    assertThrows(UnverifiedModelResponse::class.java) {
+                        directOnly.open(voiceSource, spec, LocalModelTransfer(), route = route).use { it.read() }
+                    }
+                    continue
+                }
+                val viaRelay = LocalModelDownloadTransport { address, _, _, _ ->
+                    assertEquals("https://${route.relay}/${voiceSource.url(spec)}", address)
+                    redirectTo(cdnFile)
+                }
+                assertThrows(UnverifiedModelResponse::class.java) {
+                    viaRelay.open(voiceSource, spec, LocalModelTransfer(), route = route).use { it.read() }
+                }
+            }
         }
     }
 
@@ -82,6 +121,46 @@ class LocalModelDownloadTransportTest {
         next = large.bytes - 2 * initial
         count = 0
         transport.open(project, large, LocalModelTransfer(), next).use { assertEquals(initial, it.read(ByteArray(chunk))) }
+    }
+
+    @Test fun midSizeFilesShrinkOnSlowLinksAndGrowAgainWithoutSkippingOrRepeatingBytes() {
+        for (route in GitHubRoute.entries) {
+            val unit = initial / 4
+            val blocks = if (route == GitHubRoute.DIRECT) listOf(4, 2, 1, 1, 2, 4) else listOf(2, 1, 1, 1, 2, 4)
+            val start = 47L
+            val spec = large.copy(bytes = start + blocks.sum() * unit)
+            var now = 0L
+            var next = start
+            var index = 0
+            val transport = LocalModelDownloadTransport(nanoTime = { now }) { address, from, until, _ ->
+                assertEquals(route.address(project.url(spec).toString()), address)
+                assertEquals(next, from)
+                assertEquals(blocks[index] * unit.toLong(), until - from)
+                next = until
+                now += TimeUnit.SECONDS.toNanos(if (index++ < 3) 30L else 2L)
+                LocalModelRangeReply(206, until - from, ByteArray((until - from).toInt()).inputStream(),
+                    ranges = listOf("bytes $from-${until - 1}/${spec.bytes}"))
+            }
+            transport.open(project, spec, LocalModelTransfer(), start, route).use {
+                assertEquals(spec.bytes - start, it.copyTo(java.io.OutputStream.nullOutputStream()))
+            }
+            assertEquals(blocks.size, index)
+        }
+    }
+
+    @Test fun relayRejectsIgnoredRangeForPartialDecoderWithoutRetry() {
+        val spec = large.copy(bytes = 3L * initial)
+        var calls = 0
+        val transport = LocalModelDownloadTransport { _, from, until, _ ->
+            calls++
+            assertEquals(0, from)
+            assertEquals(initial / 2L, until)
+            LocalModelRangeReply(200, spec.bytes, ByteArray(0).inputStream())
+        }
+        assertThrows(UnverifiedModelResponse::class.java) {
+            transport.open(project, spec, LocalModelTransfer(), route = GitHubRoute.GH_PROXY).use { it.read() }
+        }
+        assertEquals(1, calls)
     }
 
     @Test fun projectAssetIsBoundToOneOpenFileAndExpiresFromTheInitialRequest() {

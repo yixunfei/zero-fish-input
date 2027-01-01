@@ -30,7 +30,7 @@ internal interface SystemClipboardPort {
 }
 
 internal data class ClipboardGuardTicket(val id: String, val timestamp: Long, val userRequested: Boolean = false)
-internal enum class ClipboardGuardStatus { OFF, UNAVAILABLE, NOT_DEFAULT, WAITING, CHANGED, CLEARED, EMPTY, BLOCKED, FAILED }
+internal enum class ClipboardGuardStatus { OFF, UNAVAILABLE, NOT_DEFAULT, WAITING, CHANGED, INSPECTED, CLEARED, EMPTY, BLOCKED, FAILED }
 internal enum class ClipboardClearResult { CLEARED, EXPIRED, AUTHENTICATION_REQUIRED, FAILED, BUSY }
 internal fun clearObservedImport(port: SystemClipboardPort, timestamp: Long, eligible: () -> Boolean): ClipboardClearResult {
     if (!eligible() || timestamp <= 0) return ClipboardClearResult.EXPIRED
@@ -51,4 +51,6 @@ internal data class ClipboardGuardState(
     val ticket: ClipboardGuardTicket? = null,
     val accessIssue: ClipboardAccessIssue? = null,
     val eventId: String? = null,
-)
+) {
+    val hasPendingChange: Boolean get() = status == ClipboardGuardStatus.CHANGED && ticket?.userRequested == false
+}

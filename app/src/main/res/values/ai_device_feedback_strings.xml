@@ -1,5 +1,8 @@
 <resources>
     <string name="ai_device_agent_attachment_checking">正在检查所选附件…</string>
+    <string name="ai_device_agent_attachment_cancel">取消检查</string>
+    <string name="ai_device_agent_attachment_timeout">附件检查超时。请重新选择，或点“不使用附件”继续。</string>
+    <string name="ai_device_agent_round_limit">已达任务轮数上限，未执行最后请求的操作。请先核对之前的操作结果。</string>
     <string name="ai_device_agent_attachment_interrupted">附件检查已中断。请重新选择，或点“不使用附件”继续。</string>
     <string name="ai_device_agent_attachment_target_invalid">附件地址过长或无效。请选择其他附件，或点“不使用附件”继续。</string>
     <string name="ai_device_agent_stage6_field_new_title">新标题</string>

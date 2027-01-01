@@ -7,7 +7,7 @@
     <string name="settings_dictionaries">Dictionaries and languages</string>
     <string name="settings_privacy">Privacy and clipboard</string>
     <string name="settings_general">General and about</string>
-    <string name="settings_input_summary">Chinese input, dictation, key feedback, suggestions and symbols</string>
+    <string name="settings_input_summary">Chinese input, key feedback, suggestions and symbols</string>
     <string name="settings_appearance_summary">Colors, keys, toolbar, candidates and backgrounds</string>
     <string name="settings_dictionaries_summary">Personal phrases, public dictionaries, expressions and language packs</string>
     <string name="settings_privacy_summary">Personalization, incognito, private input and data clearing</string>

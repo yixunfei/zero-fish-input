@@ -13,7 +13,11 @@ internal class HanShapeIndex(reader: BufferedReader) {
         val structure: String,
         val direct: List<Int>,
         val nested: List<Int>,
-    )
+    ) {
+        // The bundled table flattens 开, 艺 and 节 to the same d/卄 record.
+        val hasGrassTop: Boolean get() =
+            structure == "d" && direct.firstOrNull() == TWENTY && match.character != "开"
+    }
 
     private val entries = HashMap<Int, Entry>()
     private val components = HashMap<Int, MutableList<Int>>()
@@ -37,6 +41,23 @@ internal class HanShapeIndex(reader: BufferedReader) {
                 pinyin.getOrPut(it, ::ArrayList).add(key)
             }
         }
+        indexGrassTops()
+    }
+
+    private fun indexGrassTops() {
+        // A nested 卄 carries no position. Resolve it from the immediate parent
+        // after all rows are loaded, keeping the original component searchable.
+        for (key in components[TWENTY].orEmpty()) {
+            val entry = entries.getValue(key)
+            if (GRASS in entry.direct || GRASS in entry.nested) continue
+            entries[key] = when {
+                entry.hasGrassTop -> entry.copy(direct = entry.direct + GRASS)
+                TWENTY in entry.nested && entry.direct.any { entries[it]?.hasGrassTop == true } ->
+                    entry.copy(nested = entry.nested + GRASS)
+                else -> continue
+            }
+            components.getOrPut(GRASS, ::ArrayList).add(key)
+        }
     }
 
     fun seeds(prefix: String): List<Match> {
@@ -52,7 +73,9 @@ internal class HanShapeIndex(reader: BufferedReader) {
         val key = seed.codePointAt(0)
         val entry = entries[key].takeUnless { radical }
         val component = canonical(key)
-        val shared = entry?.direct.orEmpty().filter { it != component }.distinct()
+        val direct = entry?.direct.orEmpty()
+        // Count the grass top only once when ranking characters by shared shape.
+        val shared = direct.filterNot { it == component || it == TWENTY && GRASS in direct }
         val keys = (listOf(component) + shared).asSequence()
             .flatMap { components[it].orEmpty().asSequence() }.distinct().filter { it != key }
         return keys.map { candidate ->
@@ -79,9 +102,11 @@ internal class HanShapeIndex(reader: BufferedReader) {
         if (text == "-") emptyList() else text.codePoints().toArray().map(::canonical).distinct()
 
     private companion object {
+        const val GRASS = '艸'.code
+        const val TWENTY = '卄'.code
         val TONED_UMLAUT = Regex("[ǖǘǚǜ]")
         val VARIANTS = listOf("人亻", "刀刂", "心忄㣺", "手扌龵", "水氵氺", "火灬",
-            "犬犭", "示礻", "衣衤", "艸艹䒑", "竹⺮", "网罒罓", "言讠",
+            "犬犭", "示礻", "衣衤", "艸艹", "竹⺮", "网罒罓", "言讠", "韋韦",
             "金钅", "食飠饣", "糸糹纟", "貝贝", "門门", "辵辶", "足𧾷", "見见",
             "車车", "馬马", "魚鱼", "鳥鸟", "頁页", "風风", "飛飞", "齒齿")
             .flatMap { family -> family.codePoints().toArray().map { it to family.codePointAt(0) } }.toMap()

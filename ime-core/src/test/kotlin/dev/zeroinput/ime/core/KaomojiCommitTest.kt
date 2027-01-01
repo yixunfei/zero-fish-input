@@ -31,6 +31,28 @@ class KaomojiCommitTest {
         }
     }
 
+    @Test fun delayedPersonalResultsAndDeletionRefreshOnlyChangedRowsInTheCurrentComposition() {
+        custom = null
+        composing().use { controller ->
+            val original = controller.state.snapshot
+            custom = "(o_o)"
+            controller.refreshKaomojiCandidates()
+            assertEquals(custom, controller.state.snapshot.candidates.first().text)
+            val published = controller.state
+            controller.refreshKaomojiCandidates()
+            assertSame(published, controller.state)
+            custom = null
+            controller.refreshKaomojiCandidates()
+            assertEquals(original, controller.state.snapshot)
+            controller.updatePrivacy(PrivacyConfiguration(incognitoMode = true))
+            val restricted = controller.state
+            custom = "(o_o)"
+            controller.refreshKaomojiCandidates()
+            assertSame(restricted, controller.state)
+            assertTrue(attempts.isEmpty())
+        }
+    }
+
     @Test fun staleCustomHighlightIsRefreshedWithoutCommittingTheReplacementOrRawInput() {
         composing().use { controller ->
             for (replacement in listOf("(O_O)", null)) {

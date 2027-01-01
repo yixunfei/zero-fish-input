@@ -2,8 +2,13 @@ package dev.zeroinput.ime.ai.device
 
 import dev.zeroinput.ai.api.AiProtocol
 import dev.zeroinput.ai.api.AiProviderError
+import dev.zeroinput.ai.api.DeviceActionCall
 import dev.zeroinput.ai.api.DeviceActionCatalog
+import dev.zeroinput.ai.api.DeviceActionResult
+import dev.zeroinput.ai.api.DeviceActionResultStatus
+import dev.zeroinput.ai.api.DeviceAgentLimits
 import dev.zeroinput.ai.api.DeviceAgentModelRequest
+import dev.zeroinput.ai.api.DeviceAgentTurn
 import dev.zeroinput.ai.api.DeviceElement
 import dev.zeroinput.ai.api.DeviceBounds
 import dev.zeroinput.ai.api.DeviceScreenSnapshot
@@ -44,6 +49,40 @@ class DeviceAgentProtocolCodecTest {
         snapshot = snapshot,
         tools = DeviceActionCatalog.definitions,
     )
+
+    @Test fun onlyTheFinalRequestDisablesToolChoiceAndAsksForASummaryInAllProtocols() {
+        val turns = List(DeviceAgentLimits.MAX_MODEL_ROUNDS - 1) { index ->
+            val call = DeviceActionCall("call-$index", "click", snapshot.snapshotId, mapOf("element_ref" to "0.0"), index)
+            DeviceAgentTurn(call, DeviceActionResult(call.callId, DeviceActionResultStatus.SUCCESS, "Done"))
+        }
+        for (protocol in AiProtocol.entries) for (last in listOf(false, true)) {
+            val history = if (last) turns else turns.dropLast(1)
+            val current = DeviceAgentModelRequest(request.task, request.targetPackage, snapshot, request.tools, history)
+            val root = JSONObject(DeviceAgentProtocolCodec.encode(current, "fixture", protocol))
+            val choice = if (protocol == AiProtocol.ANTHROPIC_MESSAGES)
+                root.optJSONObject("tool_choice")?.getString("type") else root.getString("tool_choice")
+            assertEquals(last, choice == "none")
+            assertEquals(last, root.toString().contains("final round"))
+        }
+    }
+
+    @Test fun chatTextAndActionsRequireAnAbsentOrIntegerZeroChoiceIndex() {
+        for (action in listOf(false, true)) {
+            val message = if (action) {
+                """{"role":"assistant","tool_calls":[{"id":"call-1","type":"function","function":{"name":"click","arguments":"{\"element_ref\":\"0.0\"}"}}]}"""
+            } else """{"role":"assistant","content":"Done"}"""
+            val reason = if (action) "tool_calls" else "stop"
+            fun decode(index: String?): Boolean {
+                val field = index?.let { "\"index\":$it," }.orEmpty()
+                val raw = """{"choices":[{$field"finish_reason":"$reason","message":$message}]}"""
+                return DeviceAgentProtocolCodec.decode(raw, AiProtocol.CHAT_COMPLETIONS).completed
+            }
+            for (index in listOf(null, "0")) assertEquals(!action, decode(index))
+            for (bad in listOf("1", "-1", "\"0\"", "null", "false", "0.0", "0.5", "4294967296")) {
+                assertThrows(AiProviderError.Response::class.java) { decode(bad) }
+            }
+        }
+    }
 
     @Test fun nestedResponseAndEncodedArgumentsShareTheParserDepthLimit() {
         val nested = "[".repeat(33) + "0" + "]".repeat(33)

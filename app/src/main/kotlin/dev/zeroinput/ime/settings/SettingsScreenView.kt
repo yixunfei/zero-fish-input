@@ -97,6 +97,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
     var onAiThinkingVisibleChanged: (Boolean) -> Unit = {}
     var onAiSettingsRequested: () -> Unit = {}
     internal var onAiRetryRequested: () -> Unit = {}
+    var onVoiceInputRequested: () -> Unit = {}
     var onLocalModelSettingsRequested: () -> Unit = {}
     var onAiAssistantRequested: () -> Unit = {}
     var onAiDataClearRequested: () -> Unit = {}
@@ -414,7 +415,6 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
 
         page(SettingsCategory.INPUT)
         section(context.getString(R.string.section_input))
-        command(context.getString(R.string.local_dictation_settings)) { onLocalModelSettingsRequested() }
         content.addView(hapticsSwitch)
         content.addView(soundEffectsSwitch)
         content.addView(associationSwitch)
@@ -455,6 +455,7 @@ class SettingsScreenView(context: Context) : LinearLayout(context) {
         SettingsCategory.entries.filter { it != SettingsCategory.HOME }.forEach { destination ->
             categoryRow(destination.title, destination.summary) { navigateTo(destination) }
             if (destination == SettingsCategory.INPUT) {
+                categoryRow(R.string.local_dictation_settings, R.string.voice_input_summary) { onVoiceInputRequested() }
                 categoryRow(R.string.keyboard_appearance, R.string.settings_appearance_summary) { onAppearanceRequested() }
             }
         }

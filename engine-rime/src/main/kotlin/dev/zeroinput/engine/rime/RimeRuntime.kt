@@ -7,6 +7,7 @@ import dev.zeroinput.engine.api.ChineseKeyboardLayout
 import dev.zeroinput.engine.api.DoublePinyinScheme
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.InputEngine
+import dev.zeroinput.engine.api.PublicResourceLease
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -25,7 +26,7 @@ class RimeRuntime(context: Context,
     private var fallbackDictionaryRevision = -1L
     private var retryDictionariesAt = 0L
     private var workingDirectories: RimeAssetInstaller.Directories? = null
-    private var resourceLease: dev.zeroinput.engine.api.PublicResourceLease? = null
+    private var resourceLease: PublicResourceLease? = null
 
     /** A publication signal only; native work waits until no editor owns an engine. */
     fun dictionariesChanged() { dictionaryRevision.incrementAndGet() }
@@ -47,12 +48,14 @@ class RimeRuntime(context: Context,
         // Publications are revision signals, not proof that the native asset
         // identity changed. Resolve the generation first while the runtime is
         // idle, so a no-op publication does not retire a ready native runtime.
-        val unchanged = recoverable { resolveAssetDirectories() == workingDirectories }
-            .getOrDefault(false)
+        val grammar = acquireOptionalGrammar()
+        val unchanged = recoverable {
+            grammar.getOrNull().use { assetInstaller(it).install() == workingDirectories }
+        }.getOrDefault(false)
         synchronized(lock) {
             if (activeEngines.get() != 0 || initializationInFlightGeneration != null) return
             if (unchanged && isReady && dictionaryRevision.get() == requestedRevision) {
-                preparedDictionaryRevision = requestedRevision
+                recordPreparationLocked(requestedRevision, usingFallback = grammar.isFailure)
                 return
             }
             close()
@@ -60,21 +63,26 @@ class RimeRuntime(context: Context,
         initialize()
     }
 
-    private fun resolveAssetDirectories(): RimeAssetInstaller.Directories {
-        val candidateLease = acquireOptionalGrammar()
-        return try {
-            RimeAssetInstaller(applicationContext, dictionaries,
-                resources != null || !applicationContext.assets.list("rime").orEmpty()
-                    .contains("wanxiang-lts-zh-hans.gram"),
-                candidateLease?.files?.get("rime/wanxiang-lts-zh-hans.gram"))
-                .install()
-        } finally {
-            candidateLease?.close()
+    private fun recordPreparationLocked(revision: Long, usingFallback: Boolean) {
+        if (usingFallback) {
+            preparedDictionaryRevision = -1L
+            fallbackDictionaryRevision = revision
+            retryDictionariesAt = SystemClock.elapsedRealtime() + DICTIONARY_RETRY_DELAY_MS
+        } else {
+            preparedDictionaryRevision = revision
+            fallbackDictionaryRevision = -1L
         }
     }
 
+    // A successful null means disabled or absent. Read failures leave this revision pending even if core works.
     private fun acquireOptionalGrammar() =
-        recoverable { resources?.acquire("wanxiang-lts") }.getOrNull()
+        recoverable { resources?.acquire("wanxiang-lts") }
+
+    private fun assetInstaller(lease: PublicResourceLease?) = RimeAssetInstaller(
+        applicationContext, dictionaries,
+        resources != null || !applicationContext.assets.list("rime").orEmpty().contains(RIME_GRAMMAR_FILE),
+        lease?.files?.get(RIME_GRAMMAR_ASSET),
+    )
 
     /** Keeps a cancelled worker as the sole owner until its native work returns. */
     private var initializationInFlightGeneration: Long? = null
@@ -144,35 +152,27 @@ class RimeRuntime(context: Context,
         return try {
             // Asset deployment and native verification may perform substantial I/O.
             // Keep them outside the runtime monitor so input callbacks can fail fast.
-            val candidateLease = acquireOptionalGrammar()
+            val grammar = acquireOptionalGrammar()
+            val candidateLease = grammar.getOrNull()
             val assets = try {
-                RimeAssetInstaller(applicationContext, dictionaries,
-                    resources != null || !applicationContext.assets.list("rime").orEmpty().contains("wanxiang-lts-zh-hans.gram"),
-                    candidateLease?.files?.get("rime/wanxiang-lts-zh-hans.gram"))
+                assetInstaller(candidateLease)
             } catch (error: Throwable) {
                 candidateLease?.close()
                 throw error
             }
             val previous = workingDirectories
-            var usingFallback = false
+            var usingFallback = grammar.isFailure
             val directories = try {
-                assets.install().also {
-                    verifyDirectories(it, generation)
-                    resourceLease?.close()
-                    resourceLease = candidateLease
-                }
-            } catch (error: Throwable) {
-                try { synchronized(lock) { finalizeNativeLocked() } } finally { candidateLease?.close() }
-                if (error !is Exception) throw error
+                verifyDirectories(generation, candidateLease, assets::install)
+            } catch (error: Exception) {
                 if (error is java.util.concurrent.CancellationException) throw error
                 if (error is InterruptedException) { Thread.currentThread().interrupt(); throw error }
                 // Installation verifies the requested generation before native reuse.
                 // Verify the persisted fallback only if that attempt failed.
-                val fallback = previous ?: assets.lastVerified() ?: throw error
-                // A failed extension must not retire the last verified public vocabulary.
-                verifyDirectories(fallback, generation)
+                val last = previous ?: assets.lastVerified() ?: throw error
+                val (fallback, lease) = assets.fallback(last) { acquireOptionalGrammar().getOrNull() }
                 usingFallback = true
-                fallback
+                verifyDirectories(generation, lease) { fallback }
             }
             val installer = RimeConfigurationInstaller(directories, publicSyllables)
             // A schema can create a session even when its translator has no
@@ -186,13 +186,7 @@ class RimeRuntime(context: Context,
                 }
                 configurationInstaller = installer
                 workingDirectories = directories
-                if (usingFallback) {
-                    fallbackDictionaryRevision = requestedDictionaryRevision
-                    retryDictionariesAt = SystemClock.elapsedRealtime() + DICTIONARY_RETRY_DELAY_MS
-                } else {
-                    preparedDictionaryRevision = requestedDictionaryRevision
-                    fallbackDictionaryRevision = -1L
-                }
+                recordPreparationLocked(requestedDictionaryRevision, usingFallback)
                 runtimeVersion = version
                 initializationError = null
                 preparedSchemaId = "zeroinput_pinyin"
@@ -213,15 +207,28 @@ class RimeRuntime(context: Context,
         }
     }
 
-    private fun verifyDirectories(directories: RimeAssetInstaller.Directories, generation: Long) {
-        check(NativeRimeBridge.nativeInitialize(directories.shared.absolutePath, directories.user.absolutePath)) {
-            "Native Rime initialization returned false"
+    private inline fun verifyDirectories(
+        generation: Long,
+        lease: PublicResourceLease?,
+        resolve: () -> RimeAssetInstaller.Directories,
+    ): RimeAssetInstaller.Directories {
+        try {
+            val directories = resolve()
+            check(NativeRimeBridge.nativeInitialize(directories.shared.absolutePath, directories.user.absolutePath)) {
+                "Native Rime initialization returned false"
+            }
+            synchronized(lock) {
+                nativeInitialized = true
+                nativeInitializationGeneration = generation
+            }
+            RimeInputEngine().use { RimeSessionVerifier.verify(it) }
+            resourceLease = lease
+            return directories
+        } catch (error: Throwable) {
+            // Even a failed conversion probe can leave a native reader open.
+            try { synchronized(lock) { finalizeNativeLocked() } } finally { lease?.close() }
+            throw error
         }
-        synchronized(lock) {
-            nativeInitialized = true
-            nativeInitializationGeneration = generation
-        }
-        RimeInputEngine().use { RimeSessionVerifier.verify(it) }
     }
 
     private fun failInitialization(generation: Long, error: Throwable): Boolean = synchronized(lock) {

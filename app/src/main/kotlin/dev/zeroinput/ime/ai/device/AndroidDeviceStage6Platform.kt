@@ -4,14 +4,17 @@ import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Process
 import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.ContactsContract
-import android.provider.MediaStore
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
@@ -61,8 +64,8 @@ internal class AndroidDeviceStage6Platform(private val context: Context) : Devic
             return rejected("Required record permission is unavailable")
         }
         return when (request.capability) {
-            DeviceStage6Capability.FILES -> file(request, maxAttachmentBytes, stillValid, cancellation)
-            DeviceStage6Capability.MEDIA -> media(request, maxAttachmentBytes, stillValid, cancellation)
+            DeviceStage6Capability.FILES, DeviceStage6Capability.MEDIA ->
+                selectedItem(request, maxAttachmentBytes, stillValid, cancellation, queries)
             DeviceStage6Capability.SYSTEM_SETTINGS -> settings(request, stillValid)
             DeviceStage6Capability.NOTIFICATIONS -> notifications(request, stillValid)
             DeviceStage6Capability.SMS -> sms(request, stillValid, queries)
@@ -82,34 +85,23 @@ internal class AndroidDeviceStage6Platform(private val context: Context) : Devic
         }
     }
 
-    private fun file(
+    private fun selectedItem(
         request: DeviceStage6OperationRequest,
         maxAttachmentBytes: Int,
         stillValid: () -> Boolean,
         cancellation: DeviceStage6Cancellation,
+        queries: DeviceStage6Queries,
     ): DeviceStage6Result {
         val uri = contentUri(request) ?: return rejected("A user-granted content URI is required")
+        if (request.operation == DeviceStage6Operation.DELETE) return deleteDocument(request, uri, stillValid, queries)
+        if (request.capability == DeviceStage6Capability.MEDIA && !isMediaUri(uri)) {
+            return rejected("Target is not a media item")
+        }
         return when (request.operation) {
             DeviceStage6Operation.READ -> readAttachment(uri, request.fields["selected_mime"], maxAttachmentBytes, stillValid, cancellation)
-            DeviceStage6Operation.DELETE -> delete(uri, stillValid)
             DeviceStage6Operation.CREATE,
             DeviceStage6Operation.UPDATE -> rejected("File writes require a user-selected destination")
             else -> rejected("Unsupported file operation")
-        }
-    }
-
-    private fun media(
-        request: DeviceStage6OperationRequest,
-        maxAttachmentBytes: Int,
-        stillValid: () -> Boolean,
-        cancellation: DeviceStage6Cancellation,
-    ): DeviceStage6Result {
-        val uri = contentUri(request) ?: return rejected("A target media URI is required")
-        if (!isMediaUri(uri)) return rejected("Target is not a media item")
-        return when (request.operation) {
-            DeviceStage6Operation.READ -> readAttachment(uri, request.fields["selected_mime"], maxAttachmentBytes, stillValid, cancellation)
-            DeviceStage6Operation.DELETE -> delete(uri, stillValid)
-            else -> rejected("Unsupported media operation")
         }
     }
 
@@ -491,12 +483,44 @@ internal class AndroidDeviceStage6Platform(private val context: Context) : Devic
         return target.toUri().takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
     }
 
-    private fun delete(uri: Uri, stillValid: () -> Boolean): DeviceStage6Result {
+    private fun deleteDocument(
+        request: DeviceStage6OperationRequest,
+        uri: Uri,
+        stillValid: () -> Boolean,
+        queries: DeviceStage6Queries,
+    ): DeviceStage6Result {
         if (!stillValid()) return expired()
+        val mime = request.fields["selected_mime"]
+        if (request.fields["selected_uri"] != uri.toString() || DeviceAttachmentTypes.category(mime) != request.capability ||
+            DocumentsContract.isTreeUri(uri) || !DocumentsContract.isDocumentUri(context, uri)) {
+            return rejected("A selected document is required")
+        }
+        if (!canWrite(uri)) return rejected("Delete permission is unavailable")
+        val projection = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS)
+        val supported = queries.query(uri, projection, null, null, null)?.use { cursor ->
+            cursor.moveToFirst() &&
+                cursor.getString(cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)) == DocumentsContract.getDocumentId(uri) &&
+                cursor.getString(cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE))?.substringBefore(';')?.lowercase() == mime &&
+                cursor.getInt(cursor.getColumnIndexOrThrow(Document.COLUMN_FLAGS)) and Document.FLAG_SUPPORTS_DELETE != 0 &&
+                !cursor.moveToNext()
+        } == true
+        if (!stillValid()) return expired()
+        if (!supported || !canWrite(uri)) return rejected("Document deletion is unavailable")
+        if (!stillValid()) return expired()
+        // There is no cancellation or safe fallback once the provider receives this one write.
         return try {
-            if (resolver.delete(uri, null, null) == 1) success("Selected item deleted") else failed("Selected item was not deleted")
-        } catch (_: SecurityException) { rejected("Delete permission is unavailable") }
+            val deleted = DocumentsContract.deleteDocument(resolver, uri)
+            if (!stillValid()) expired() else if (deleted) success("Selected item deleted")
+            else failed("Document deletion could not be confirmed")
+        } catch (_: java.io.FileNotFoundException) {
+            failed("Document deletion could not be confirmed")
+        } catch (_: RuntimeException) {
+            failed("Document deletion could not be confirmed")
+        }
     }
+
+    private fun canWrite(uri: Uri): Boolean = context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+        Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
 
     private fun isMediaUri(uri: Uri): Boolean = resolver.getType(uri)?.lowercase()?.let {
         it.startsWith("image/") || it.startsWith("audio/") || it.startsWith("video/")

@@ -1,0 +1,4 @@
+<resources>
+    <string name="expression_import_uncertain">无法确认颜文字是否已导入。请先核对列表，再决定是否重新导入。</string>
+    <string name="user_dictionary_import_uncertain">无法确认词组是否已导入。请先核对个人词典，再决定是否重新导入。</string>
+</resources>

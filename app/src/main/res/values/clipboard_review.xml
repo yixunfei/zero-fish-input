@@ -1,0 +1,5 @@
+<resources>
+    <string name="clipboard_copy_expired">复制请求已超时，请重新选择文字后再试。</string>
+    <string name="clipboard_guard_inspected">已找到系统剪贴板的当前项</string>
+    <string name="secure_clipboard_paste_busy">安全剪贴板正忙，请稍后重新选择要粘贴的内容。</string>
+</resources>

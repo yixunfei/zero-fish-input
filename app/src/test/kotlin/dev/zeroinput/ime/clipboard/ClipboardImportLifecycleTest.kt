@@ -2,14 +2,18 @@ package dev.zeroinput.ime.clipboard
 
 import android.content.Intent
 import android.os.Looper
+import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
+import androidx.core.view.descendants
+import com.google.android.material.textfield.TextInputLayout
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.auth.AuthenticationBroker
 import dev.zeroinput.ime.auth.SecureClipboardUnlockActivity
 import dev.zeroinput.security.AuthenticationGrant
+import dev.zeroinput.userdata.SecureClipboardVault
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +27,40 @@ import org.robolectric.shadows.ShadowToast
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = ZeroInputApplication::class)
 class ClipboardImportLifecycleTest {
+    @Test fun theImportLabelRejectsOversizedEditsWithoutLosingTheSelectionOrSplittingAnEmoji() {
+        val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_ZeroInput)
+        val view = ClipboardImportView(context)
+        view.showAuthorized("public fixture")
+        val field = view.descendants.filterIsInstance<TextInputLayout>().single()
+        val editor = checkNotNull(field.editText)
+        val editable = checkNotNull(editor.text)
+        val limit = SecureClipboardVault.MAX_LABEL_LENGTH
+        val warning = context.getString(R.string.secure_clipboard_edit_too_long, limit)
+
+        editable.append("a".repeat(limit + 1))
+        assertTrue(view.label().isEmpty())
+        assertEquals(warning, field.error?.toString())
+        val original = "a".repeat(limit)
+        editable.append(original)
+        assertNull(field.error)
+        assertTrue(original == view.label())
+
+        editor.setSelection(1, 3)
+        editable.replace(1, 3, "xyz")
+        assertTrue(original == view.label())
+        assertEquals(warning, field.error?.toString())
+        assertEquals(1, editor.selectionStart)
+        assertEquals(3, editor.selectionEnd)
+        editable.replace(1, 3, "x😀")
+        assertTrue(original == view.label())
+        assertEquals(warning, field.error?.toString())
+        editable.replace(1, 3, "😀")
+        assertTrue(view.label() == original.replaceRange(1, 3, "😀"))
+        assertNull(field.error)
+        view.clearText()
+        assertTrue(view.label().isEmpty())
+    }
+
     @Test fun lossOfFocusDuringSaveClearsThePreviewAndReportsAnUnconfirmedResultOnce() {
         val graph = RuntimeEnvironment.getApplication().let { (it as ZeroInputApplication).graph }
         val enabled = graph.settings.secureClipboardEnabled

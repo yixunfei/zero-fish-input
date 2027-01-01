@@ -49,19 +49,21 @@ internal class SecurePasteCoordinator(
             observingIme = true
             context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
                 false, defaultImeObserver)
-            main.postDelayed(expire, 30_000L)
+            if (!scheduleExpiry(consent)) return@recoverable cancel()
             authentication = AuthenticationBroker.requestCancellable(context) { grant ->
                 if (pending === consent) {
                     authentication = null
-                    if (!allowed(consent) || !consent.authorize(grant)) cancel()
-                    else {
-                        main.removeCallbacks(expire)
-                        main.postDelayed(expire, 30_000L)
-                        notifyListeners()
-                    }
+                    if (!allowed(consent) || !consent.authorize(grant) || !scheduleExpiry(consent)) cancel()
+                    else notifyListeners()
                 }
             }
         }.onFailure { cancel() }
+    }
+
+    private fun scheduleExpiry(consent: SecurePasteConsent): Boolean {
+        main.removeCallbacks(expire)
+        val remaining = consent.remainingMillis()
+        return remaining > 0 && main.postDelayed(expire, remaining)
     }
 
     fun observe(listener: () -> Unit): AutoCloseable {

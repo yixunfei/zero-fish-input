@@ -14,6 +14,49 @@ class DictionaryEditRepositoryTest {
     private val original = DictionaryWord("公开测试", "gong kai ce shi", 20)
     private val entry = DictionaryEdit("builtin_jichu", original, original.copy(weight = 42))
 
+    @Test fun failedResetInvalidatesOpenFormsWithoutReportingPublication() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        repository.save(entry)
+        val previous = repository.displayed(listOf(entry.dictionaryId)).getValue(entry.dictionaryId)
+        val invalidations = mutableListOf<Long>()
+        var publications = 0
+        repository.onPublished = { publications++ }
+        repository.onInvalidated = { invalidations += repository.generation() }
+        store.failWrite = true
+        assertThrows(IOException::class.java) { repository.reset(entry.dictionaryId, previous.resetTarget) }
+        assertEquals(0, publications)
+        assertEquals(listOf(previous.generation + 1), invalidations)
+        assertEquals(listOf(entry), repository.read().entries)
+        store.failWrite = false
+        val changed = entry.copy(replacement = original.copy(weight = 7))
+        assertThrows(CancellationException::class.java) { repository.save(changed, previous.generation, entry) }
+        val current = repository.displayed(listOf(entry.dictionaryId)).getValue(entry.dictionaryId)
+        repository.save(changed, current.generation, entry)
+        assertEquals(listOf(changed), repository.read().entries)
+        assertEquals(1, publications)
+        assertEquals(1, invalidations.size)
+    }
+
+    @Test fun nameValidationMatchesTheRepositoryAndFailuresKeepTheDisplayedNameEditable() {
+        val store = MemoryStore()
+        val repository = DictionaryEditRepository(store)
+        val id = entry.dictionaryId
+        for (invalid in listOf(" ", "a\u0000b", "工作👩‍💻", "x\uFFFD", "x\uD800", "x".repeat(161))) {
+            assertFalse(DictionaryEdits.isValidName(invalid))
+            assertThrows(IllegalArgumentException::class.java) { repository.rename(id, invalid) }
+        }
+        val name = "𠮷".repeat(80)
+        assertTrue(DictionaryEdits.isValidName(name))
+        val start = repository.generation()
+        store.failWrite = true
+        assertThrows(IOException::class.java) { repository.rename(id, "Fixture", start) }
+        store.failWrite = false
+        repository.rename(id, name, start)
+        assertTrue(repository.read().names[id] == name)
+        assertEquals(1, store.commits)
+    }
+
     @Test fun aNewEditCannotSilentlyReplaceAnExistingChangeOrTombstone() {
         val store = MemoryStore()
         val repository = DictionaryEditRepository(store)

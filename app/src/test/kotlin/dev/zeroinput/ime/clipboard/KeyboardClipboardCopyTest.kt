@@ -2,11 +2,14 @@ package dev.zeroinput.ime.clipboard
 
 import android.os.Handler
 import android.os.Looper
+import dev.zeroinput.ime.R
+import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.ui.ClipboardCopyUi
 import dev.zeroinput.security.AuthenticationGrant
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.SecureClipboardVault
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -19,6 +22,72 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class KeyboardClipboardCopyTest {
+    @Test fun startingAuthenticationNearTheEndOfReviewAllowsReturnAfterTheReviewDeadline() = withCopy { fixture ->
+        val loop = shadowOf(Looper.getMainLooper())
+        fixture.copy.offer(fixture.draft, fixture.vault.captureGeneration(), source, 1, enabled = true)
+        loop.idleFor(119, TimeUnit.SECONDS)
+        fixture.copy.act(1, source)
+        loop.idleFor(2, TimeUnit.SECONDS)
+        fixture.completeAuthentication()
+        fixture.copy.bindReturnedEditor(2, source)
+        assertEquals(ClipboardCopyUi.ConfirmSave, fixture.ui)
+    }
+
+    @Test fun cancelledAuthenticationAndExpiredAuthenticationHaveDistinctFeedbackAndNoLateConfirmation() {
+        for (timeout in listOf(false, true)) withCopy { fixture ->
+            val failures = mutableListOf<Int>()
+            fixture.onAuthenticationFailed = { failures += it }
+            fixture.reviewAndAuthenticate()
+            if (timeout) shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.SECONDS)
+            fixture.completeAuthentication(null)
+            fixture.completeAuthentication()
+            fixture.copy.bindReturnedEditor(2, source)
+            assertNull(fixture.ui)
+            val expected = if (timeout) R.string.clipboard_copy_expired else R.string.authentication_failed
+            assertEquals(listOf(expected), failures)
+            assertEquals(0, fixture.vault.count())
+        }
+    }
+
+    @Test fun aGrantThatExpiresBeforeItsCallbackCannotRenewTheConfirmation() = withCopy { fixture ->
+        val failures = mutableListOf<Int>()
+        fixture.onAuthenticationFailed = { failures += it }
+        val grant = AuthenticationGrant.afterSuccessfulSystemAuthentication()
+        val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(2, TimeUnit.SECONDS)
+        fixture.reviewAndAuthenticate()
+        loop.idleFor(28, TimeUnit.SECONDS)
+        fixture.completeAuthentication(grant)
+        fixture.copy.bindReturnedEditor(2, source)
+        assertNull(fixture.ui)
+        assertEquals(listOf(R.string.clipboard_copy_expired), failures)
+        assertEquals(ClipboardImportRequest.Phase.CLOSED, fixture.draft.phase)
+    }
+
+    @Test fun cancellingAQueuedSaveReleasesTheSingleSlotWithoutInterruptingAnotherTask() {
+        val worker = BoundedExecutors.singleThread("fixture-copy", 1)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fixture = Fixture(worker)
+        try {
+            val running = worker.submit { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            fixture.saveFirstCopy()
+            fixture.copy.cancel()
+            val replacement = worker.submit {}
+            release.countDown()
+            running.get(5, TimeUnit.SECONDS)
+            replacement.get(5, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, fixture.vault.count())
+            assertEquals(ClipboardImportRequest.Phase.CLOSED, fixture.draft.phase)
+        } finally {
+            release.countDown()
+            fixture.copy.close()
+            worker.shutdownNow()
+        }
+    }
+
     @Test fun closingAfterCommitDeliversTheReceiptWithoutRetainingTheDraftOrChangingNewerSettings() {
         for (settingsChanged in listOf(false, true)) withCopy { fixture ->
             val results = mutableListOf<Pair<ClipboardSaveOutcome, Boolean>>()
@@ -187,9 +256,9 @@ class KeyboardClipboardCopyTest {
         }
     }
 
-    private class Fixture {
+    private class Fixture(val worker: ExecutorService = Executors.newSingleThreadExecutor()) {
         val vault = SecureClipboardVault(MemoryStore(), MemoryStore())
-        val worker = Executors.newSingleThreadExecutor()
+        var onAuthenticationFailed: (Int) -> Unit = { fail() }
         val handler = Handler(Looper.getMainLooper())
         var draft = ClipboardImportRequest("public fixture".toCharArray())
         var onSaved: (ClipboardSaveOutcome, Boolean) -> Unit = { _, _ -> fail("A revoked draft cannot save") }
@@ -199,7 +268,7 @@ class KeyboardClipboardCopyTest {
         var rejectDelayedPosts = false
         val copy = KeyboardClipboardCopy(handler, worker, vault, "dev.zeroinput.ime",
             authenticate = { authenticate = it; AutoCloseable {} }, render = { ui = it },
-            onAuthenticated = {}, onAuthenticationFailed = { fail() },
+            onAuthenticated = {}, onAuthenticationFailed = { onAuthenticationFailed(it) },
             onSaved = { outcome, enable -> onSaved(outcome, enable) },
             postMain = { runnable -> !rejectPosts && handler.post(runnable) },
             postDelayedMain = { runnable, delay -> !rejectDelayedPosts && handler.postDelayed(runnable, delay) })
@@ -210,8 +279,8 @@ class KeyboardClipboardCopyTest {
             assertEquals(ClipboardCopyUi.Authenticating, ui)
         }
 
-        fun completeAuthentication() {
-            checkNotNull(authenticate).invoke(AuthenticationGrant.afterSuccessfulSystemAuthentication())
+        fun completeAuthentication(grant: AuthenticationGrant? = AuthenticationGrant.afterSuccessfulSystemAuthentication()) {
+            checkNotNull(authenticate).invoke(grant)
         }
 
         fun saveFirstCopy() {

@@ -11,6 +11,10 @@ import struct
 import numpy as np
 
 
+STROKE_STRIDE = 1_000
+NODE_STRIDE = 20
+
+
 class StrokeModel:
     def __init__(self, path: Path):
         data = path.read_bytes()
@@ -100,16 +104,17 @@ def extract(strokes: list[np.ndarray], normalize: bool = True) -> np.ndarray:
     for stroke_id, stroke in enumerate(strokes):
         vertices(features, stroke, 0, len(stroke) - 1, stroke_id, 0)
         if stroke_id:
-            basic(features, 100_000 + stroke_id * 1000, strokes[stroke_id - 1][-1], stroke[0])
+            basic(features, 100_000 + stroke_id * STROKE_STRIDE, strokes[stroke_id - 1][-1], stroke[0])
     features[2_000_000] = len(strokes)
     features[2_000_000 + len(strokes)] = 10
     return features
 
 
 def vertices(features: np.ndarray, points: np.ndarray, first: int, last: int, stroke: int, node: int) -> None:
-    if node > 50:
+    # Slot 1000 begins the next stroke. Keep feature IDs aligned with Android.
+    if node >= STROKE_STRIDE // NODE_STRIDE:
         return
-    basic(features, stroke * 1000 + node * 20, points[first], points[last])
+    basic(features, stroke * STROKE_STRIDE + node * NODE_STRIDE, points[first], points[last])
     a, b = points[last] - points[first]
     denominator = float(a * a + b * b)
     if first == last or denominator == 0:

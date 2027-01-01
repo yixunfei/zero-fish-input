@@ -1,0 +1,3 @@
+<resources>
+    <string name="draft_rejected_edit">部分文字超出上限，未加入草稿。请核对内容，按退格键修改后再试。</string>
+</resources>

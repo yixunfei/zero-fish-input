@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
 import android.content.Context
 import android.util.AtomicFile
 import dev.zeroinput.engine.dictionary.importer.CellDictionaryParser
@@ -9,6 +10,7 @@ import dev.zeroinput.languagepack.InstalledPublicDictionary
 import dev.zeroinput.languagepack.PublicDictionaryStore
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -22,13 +24,19 @@ internal class DictionaryDownloads(
 ) {
     enum class InstallResult { INSTALLED, SOURCE_NOT_SAVED }
 
-    fun install(source: DictionarySource, item: CatalogItem, progress: (Long, Long) -> Unit): InstallResult {
+    fun install(source: DictionarySource, item: CatalogItem, route: GitHubRoute = GitHubRoute.DIRECT,
+        progress: (Long, Long) -> Unit): InstallResult {
         require(item.address.length in 1..2048 && item.id.length in 1..160 && item.id.none(Char::isISOControl))
         require(item.title.length in 1..160 && item.version.length <= 80)
         require(item.title.none(Char::isISOControl) && item.version.none(Char::isISOControl))
         DictionaryDownloadTransport.validate(item.address)
         return PublicDownloadFiles.use(context.cacheDir) { file ->
-            transport.download(catalog.resolve(source, item), file, source.downloadLimit, progress = progress)
+            val address = catalog.resolve(source, item)
+            if (route != GitHubRoute.DIRECT) {
+                require(source.format == "rime" && item.canAccelerate && address == item.address)
+            }
+            transport.download(address, file, source.downloadLimit, route = route, progress = progress)
+            if (route != GitHubRoute.DIRECT) verifyPublicFile(file, source, requireNotNull(item.fileIdentity))
             val parser = when (source) {
                 DictionarySource.QQ -> CellDictionaryParser(CellDictionaryParser.Source.QQ)
                 DictionarySource.SOGOU -> CellDictionaryParser(CellDictionaryParser.Source.SOGOU)
@@ -47,22 +55,73 @@ internal class DictionaryDownloads(
         }
     }
 
-    fun redownload(item: InstalledPublicDictionary, progress: (Long, Long) -> Unit): InstallResult {
+    fun redownload(item: InstalledPublicDictionary, route: GitHubRoute = GitHubRoute.DIRECT,
+        progress: (Long, Long) -> Unit): InstallResult {
+        check(item in store.list())
         val source = DictionarySource.valueOf(item.source)
-        val receipt = receipt(item.id)?.takeIf { it.optString("sha256") == item.sha256 }
-        val selected = if (receipt != null) {
-            require(receipt.getString("source") == source.name)
-            CatalogItem(receipt.getString("id"), item.title, receipt.getString("address"),
-                format = receipt.getString("format"), version = item.version)
-        } else catalog.list(source).single { !it.category && identity(source, it) == item.id }
-        require(identity(source, selected) == item.id)
-        return install(source, selected, progress)
+        if (source.format == "rime") {
+            val original = if (route == GitHubRoute.DIRECT) recordedFile(source, item) else null
+            return redownload(item, original ?: prepareRedownload(item), route, progress)
+        }
+        require(route == GitHubRoute.DIRECT)
+        val selected = recordedFile(source, item) ?: catalog.list(source).single {
+            !it.category && identity(source, it) == item.id
+        }
+        return install(source, selected, route, progress)
     }
 
-    fun redownloadBuiltIn(table: String, progress: (Long, Long) -> Unit) {
+    /** Called after approval for a direct catalog check, before offering any file routes. */
+    fun prepareRedownload(item: InstalledPublicDictionary): CatalogItem {
+        check(item in store.list())
+        val source = DictionarySource.valueOf(item.source)
+        require(source.format == "rime")
+        val recorded = recordedFile(source, item)
+        val original = if (recorded == null) {
+            catalog.revisionFiles(source, item.version).single { identity(source, it) == item.id }
+        } else try {
+            catalog.reviewedFile(source, recorded)
+        } catch (_: IOException) {
+            // A matching original URL can still be offered for an explicit direct download.
+            // The receipt's normalized content hash cannot authorize a relay.
+            if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
+            recorded
+        }
+        require(catalog.matchesRevision(source, original))
+        return original.copy(title = item.title)
+    }
+
+    fun redownload(item: InstalledPublicDictionary, original: CatalogItem, route: GitHubRoute,
+        progress: (Long, Long) -> Unit): InstallResult {
+        check(item in store.list())
+        val source = DictionarySource.valueOf(item.source)
+        require(original.version == item.version && identity(source, original) == item.id)
+        require(catalog.matchesRevision(source, original))
+        require(route == GitHubRoute.DIRECT || original.canAccelerate)
+        return install(source, original, route, progress)
+    }
+
+    private fun recordedFile(source: DictionarySource, item: InstalledPublicDictionary): CatalogItem? {
+        val record = try {
+            receipt(item.id)
+        } catch (_: IOException) {
+            null
+        } catch (_: org.json.JSONException) {
+            null
+        } ?: return null
+        if (record.opt("sha256") != item.sha256 || record.opt("source") != source.name ||
+            record.opt("format") != source.format) return null
+        val id = record.opt("id") as? String ?: return null
+        val address = record.opt("address") as? String ?: return null
+        val file = CatalogItem(id, item.title, address, format = source.format, version = item.version)
+        if (identity(source, file) != item.id) return null
+        return file.takeIf { source.format != "rime" || catalog.matchesRevision(source, it) }
+    }
+
+    fun redownloadBuiltIn(table: String, route: GitHubRoute = GitHubRoute.DIRECT,
+        progress: (Long, Long) -> Unit) {
         bundled.checkDownloadable(table)
         PublicDownloadFiles.use(context.cacheDir) { archive ->
-            transport.download(bundled.archiveAddress(), archive, 512L * 1024 * 1024, progress = progress)
+            transport.download(bundled.archiveAddress(), archive, 512L * 1024 * 1024, route = route, progress = progress)
             withVerifiedEntry(archive, bundled.archiveSha256(), bundled.revision(), table) {
                 bundled.installReplacement(table, it)
             }
@@ -76,8 +135,7 @@ internal class DictionaryDownloads(
 
     private fun receipt(id: String): JSONObject? {
         val file = receiptFile(id)
-        if (!file.baseFile.exists()) return null
-        require(file.baseFile.length() <= 8192)
+        if (!file.baseFile.exists() || file.baseFile.length() > 8192) return null
         return file.openRead().bufferedReader().use { JSONObject(it.readText()) }
     }
 
@@ -129,8 +187,21 @@ internal class DictionaryDownloads(
             }
         }
 
-        private fun sha256(file: File): String {
-            val digest = MessageDigest.getInstance("SHA-256")
+        internal fun verifyPublicFile(file: File, source: DictionarySource, identity: String) {
+            val gitBlob = when (source) {
+                DictionarySource.WANXIANG, DictionarySource.ICE -> true
+                DictionarySource.ZHWIKI -> false
+                else -> error("Unsupported file source")
+            }
+            require(file.length() in 1..source.downloadLimit && fileIdentity(file, gitBlob) == identity)
+        }
+
+        private fun sha256(file: File) = fileIdentity(file, false)
+
+        private fun fileIdentity(file: File, gitBlob: Boolean): String {
+            // Git tree entries identify raw blobs including the canonical Git header.
+            val digest = MessageDigest.getInstance(if (gitBlob) "SHA-1" else "SHA-256")
+            if (gitBlob) digest.update(("blob " + file.length() + "\u0000").toByteArray(Charsets.US_ASCII))
             file.inputStream().use { input ->
                 val buffer = ByteArray(65536)
                 while (true) {

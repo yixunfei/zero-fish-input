@@ -1,17 +1,29 @@
 package dev.zeroinput.ime.ai.device
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.net.Uri
 import android.os.Build
 import android.os.Looper
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.ListView
 import android.widget.Spinner
 import android.widget.TextView
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.materialswitch.MaterialSwitch
 import dev.zeroinput.ai.api.DeviceActionCall
 import dev.zeroinput.ai.api.DeviceActionCategory
+import dev.zeroinput.ai.api.DeviceAgentLimits
 import dev.zeroinput.ai.api.DeviceCapabilityScope
 import dev.zeroinput.ai.api.DeviceScreenSnapshot
 import dev.zeroinput.ai.api.DeviceStage6Capability
@@ -31,6 +43,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -104,6 +118,72 @@ class DeviceAgentReadinessTest {
                 assertFalse(start.isEnabled)
             }
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun blockedAttachmentCanBeCancelledOrTimeOutWithoutRetainingTheTargetOrBlockingAppSelection() {
+        graph.settings.apply {
+            deviceAgentAllowedCategories = setOf(DeviceActionCategory.OBSERVE, DeviceActionCategory.POINTER)
+            deviceAgentStage6DisclosureAccepted = true
+            deviceAgentStage6Capabilities = setOf(DeviceStage6Capability.FILES)
+        }
+        graph.deviceAgentBroker.attach(Connected).use {
+            page<AiDeviceAgentActivity> {
+                val start = findViewById<View>(R.id.ai_device_start)
+                val list = findViewById<View>(R.id.ai_device_list_preview)
+                val stop = findViewById<TextView>(R.id.ai_device_stop)
+                label(R.string.ai_task_options).performClick()
+                for (timeout in listOf(false, true)) {
+                    val provider = SlowMetadata()
+                    val name = "fixture.metadata.$timeout"
+                    provider.attachInfo(applicationContext, ProviderInfo().apply { authority = name })
+                    ShadowContentResolver.registerProviderInternal(name, provider)
+                    try {
+                        label(R.string.ai_device_agent_activity_add_file).performClick()
+                        val picker = checkNotNull(shadowOf(this).nextStartedActivityForResult)
+                        val result = Intent().setData(Uri.parse("content://$name/document/1"))
+                        activityResultRegistry.dispatchResult(picker.requestCode, Activity.RESULT_OK, result)
+                        idle()
+                        assertTrue(provider.started.await(5, TimeUnit.SECONDS))
+                        assertFalse(start.isEnabled || list.isEnabled)
+                        assertTrue(stop.isEnabled)
+                        assertEquals(getString(R.string.ai_device_agent_attachment_cancel), stop.text.toString())
+                        if (timeout) shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.SECONDS)
+                        else stop.performClick()
+                        assertFalse(stop.isEnabled)
+                        assertTrue(shows(if (timeout) R.string.ai_device_agent_attachment_timeout
+                            else R.string.ai_device_agent_attachment_interrupted))
+                        assertFalse(start.isEnabled)
+                        label(R.string.ai_device_agent_attachment_skip).performClick()
+                        assertTrue(start.isEnabled && list.isEnabled && label(R.string.ai_device_choose_app).isEnabled)
+                        graph.aiDocumentExecutor.submit {}.get(2, TimeUnit.SECONDS)
+                        assertFalse(graph.deviceAgentCoordinator.hasActiveTask)
+                    } finally {
+                        provider.release.countDown()
+                        graph.deviceAttachmentExecutor.submit {}.get(5, TimeUnit.SECONDS)
+                        idle()
+                    }
+                    assertFalse(shows(R.string.ai_device_agent_activity_file_selected))
+                    assertTrue(start.isEnabled && list.isEnabled)
+                }
+            }
+        }
+    }
+
+    private class SlowMetadata : ContentProvider() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        override fun onCreate() = true
+        override fun getType(uri: Uri): String {
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            return "text/plain"
+        }
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
+            selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = error("Unexpected write")
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
+            error("Unexpected write")
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = error("Unexpected write")
     }
 
     @Test fun serviceSettingsFollowOnlyTheirOwnConnectionWithoutAnActivityRestart() {
@@ -223,6 +303,127 @@ class DeviceAgentReadinessTest {
                 button.performClick()
                 assertNull(shadowOf(this).nextStartedActivity)
             }
+        }
+    }
+
+    @Test @Config(sdk = [28, 36])
+    fun multilineAllowlistSavesCompleteLongListsAndRejectsInvalidBatches() {
+        graph.settings.deviceAgentScope = DeviceCapabilityScope.ALLOWLIST
+        val names = List(DeviceAgentLimits.MAX_ALLOWLIST_PACKAGES) { "public.app$it".padEnd(255, 'x') }
+        page<DeviceAgentSettingsActivity> {
+            val input = window.decorView.descendants().filterIsInstance<EditText>().single()
+            val save = label(R.string.ai_device_agent_allowlist_save)
+            assertTrue(input.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+            assertEquals(3, input.maxLines)
+            input.requestFocus()
+            val editor = EditorInfo()
+            val connection = checkNotNull(input.onCreateInputConnection(editor))
+            assertTrue(editor.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0)
+            connection.commitText(names.first(), 1)
+            connection.commitText("\n", 1)
+            connection.commitText(names.drop(1).joinToString(","), 1)
+            assertEquals(names.joinToString("\n"), input.text.toString().replace(',', '\n'))
+            save.performClick()
+            assertEquals(names.toSet(), graph.settings.deviceAgentAllowedPackages)
+            assertEquals(names.sorted().joinToString("\n"), input.text.toString())
+            for (invalid in listOf("a".repeat(256), (0..32).joinToString("\n") { "app.p$it" })) {
+                input.setText(invalid)
+                save.performClick()
+                assertNotNull(input.error)
+                assertEquals(names.toSet(), graph.settings.deviceAgentAllowedPackages)
+            }
+            input.setText("public.unsaved")
+            input.text.replace(0, input.length(), "x".repeat(10_000))
+            assertEquals("public.unsaved", input.text.toString())
+            save.performClick()
+            assertNotNull(input.error)
+            assertEquals(names.toSet(), graph.settings.deviceAgentAllowedPackages)
+        }
+        page<DeviceAgentSettingsActivity> {
+            val input = window.decorView.descendants().filterIsInstance<EditText>().single()
+            assertEquals(names.sorted().joinToString("\n"), input.text.toString())
+        }
+    }
+
+    @Test fun allowlistEditsSurviveFocusChangesAndUnrelatedCategoryUpdatesUntilExplicitSave() {
+        graph.settings.deviceAgentScope = DeviceCapabilityScope.ALLOWLIST
+        graph.settings.deviceAgentAllowedPackages = setOf("public.saved")
+        page<DeviceAgentSettingsActivity> {
+            val input = window.decorView.descendants().filterIsInstance<EditText>().single()
+            val pointer = label(R.string.ai_device_agent_category_pointer)
+            input.requestFocus()
+            input.setText("public.second\npublic.first")
+            input.setSelection(3, 6)
+            pointer.isFocusableInTouchMode = true
+            assertTrue(pointer.requestFocus())
+            assertFalse(input.hasFocus())
+            pointer.performClick()
+            idle()
+            assertEquals("public.second\npublic.first", input.text.toString())
+            assertEquals(setOf("public.saved"), graph.settings.deviceAgentAllowedPackages)
+            label(R.string.ai_device_agent_allowlist_save).performClick()
+            assertEquals(setOf("public.first", "public.second"), graph.settings.deviceAgentAllowedPackages)
+            assertEquals("public.first\npublic.second", input.text.toString())
+        }
+    }
+
+    @Test fun targetSearchAndMoreRowsReachTheNextPageAndExplainLimitedDiscovery() {
+        page<AiDeviceAgentActivity> {
+            val choices = List(129) { DeviceAgentAppChoice("Public $it", "public.app$it") }
+            var selected: DeviceAgentAppChoice? = null
+            val dialog = DeviceAppChoiceDialog.show(this, choices, discoveryLimited = true) { selected = it }
+            try {
+                val views = checkNotNull(dialog.window).decorView.descendants()
+                assertTrue(views.filterIsInstance<TextView>().any { it.text.toString() == getString(R.string.ai_device_search_limited) })
+                val search = views.filterIsInstance<EditText>().single()
+                val list = views.filterIsInstance<ListView>().single()
+                assertEquals(getString(R.string.ai_device_search_more), list.adapter.getItem(128))
+                list.performItemClick(View(this), 128, 128)
+                assertNull(selected)
+                assertTrue(list.adapter.getItem(128).toString().contains(choices.last().packageName))
+                search.setText("public.app128")
+                assertEquals(1, list.adapter.count)
+                list.performItemClick(View(this), 0, 0)
+                assertEquals(choices.last(), selected)
+            } finally { dialog.dismiss() }
+        }
+    }
+
+    @Test fun changingSettingsCancelsOnlyThePendingLaunchAndReplacesItsOpeningMessage() {
+        graph.settings.deviceAgentAllowedCategories = setOf(DeviceActionCategory.OBSERVE)
+        graph.deviceAgentBroker.attach(Connected).use {
+            val controller = Robolectric.buildActivity(AiDeviceAgentActivity::class.java).setup().windowFocusChanged(true)
+            val page = controller.get()
+            val name = ComponentName("public.delayed", "public.delayed.Main")
+            shadowOf(page.packageManager).apply {
+                addActivityIfNotPresent(name).exported = true
+                addIntentFilterForActivity(name, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            }
+            try {
+                idle()
+                val target = page.findViewById<EditText>(R.id.ai_device_target)
+                target.setText(name.packageName)
+                page.findViewById<EditText>(R.id.ai_device_task).setText("Public task")
+                val start = page.findViewById<View>(R.id.ai_device_start)
+                start.performClick()
+                assertTrue(page.shows(R.string.ai_device_agent_activity_opening_target))
+                assertFalse(start.isEnabled)
+                controller.pause().stop()
+                graph.settings.deviceAgentAllowScreenshots = true
+                idle()
+                controller.restart().start().resume().windowFocusChanged(true)
+                shadowOf(Looper.getMainLooper()).idleFor(11, TimeUnit.SECONDS)
+                assertFalse(page.shows(R.string.ai_device_agent_activity_opening_target))
+                assertTrue(page.shows(R.string.ai_device_launch_expired))
+                assertTrue(start.isEnabled)
+                assertFalse(graph.deviceAgentCoordinator.hasActiveTask)
+                target.setText("public.absent")
+                start.performClick()
+                assertTrue(page.shows(R.string.ai_device_agent_activity_target_unavailable))
+                graph.settings.deviceAgentAllowScreenshots = false
+                idle()
+                assertTrue(page.shows(R.string.ai_device_agent_activity_target_unavailable))
+            } finally { controller.pause().stop().destroy() }
         }
     }
 

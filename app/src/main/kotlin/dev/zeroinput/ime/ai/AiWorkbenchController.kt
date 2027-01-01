@@ -40,7 +40,15 @@ internal class AiWorkbenchController(
     val contextState: AiContextState get() = context.state
     private val generation = AtomicLong()
     private val historyGeneration = AtomicLong()
-    private val pendingRenames = mutableMapOf<String, AtomicLong>()
+    enum class RenameResult { SAVED, CONFLICT, FAILED }
+    private class PendingRename(val finished: (RenameResult) -> Unit) {
+        val owner = AtomicLong()
+        fun revoke() {
+            owner.incrementAndGet()
+            finished(RenameResult.CONFLICT)
+        }
+    }
+    private val pendingRenames = mutableMapOf<String, PendingRename>()
     private val deleteGeneration = AtomicLong()
     private enum class Output { EMPTY, HISTORY, STREAMING, COMPLETED, FAILED }
     private var output = Output.EMPTY
@@ -50,6 +58,7 @@ internal class AiWorkbenchController(
     private var loadState = AiConversationLoadState.IDLE
     val canSubmit get() = saveState != AiConversationSaveState.WAITING && loadState == AiConversationLoadState.IDLE
     val savingAnswer get() = saveState == AiConversationSaveState.SAVING || saveState == AiConversationSaveState.WAITING
+    val canSwitchModel get() = saveState == AiConversationSaveState.IDLE
     val canRenameConversation get() = output != Output.STREAMING && saveState == AiConversationSaveState.IDLE
     private var afterSave: (() -> Unit)? = null
     private var selected: AiConversation? = null
@@ -191,9 +200,10 @@ internal class AiWorkbenchController(
     }
 
     private fun revokeHistoryEdits() {
-        pendingRenames.values.forEach { it.incrementAndGet() }
+        val edits = pendingRenames.values.toList()
         pendingRenames.clear()
         deleteGeneration.incrementAndGet()
+        edits.forEach { it.revoke() }
     }
 
     private fun resetConversation() {
@@ -348,7 +358,8 @@ internal class AiWorkbenchController(
     }
 
     fun selectMode(local: Boolean): Boolean {
-        if (!allowed() || localMode == local) return false
+        reconcilePersistence()
+        if (!canSwitchModel || !allowed() || localMode == local) return false
         if (local && (localModels == null || localConversations == null || !localEnabled() || configuration()?.enabled != true)) return false
         localMode = local
         reasoningMode = AiReasoningMode.DEFAULT
@@ -367,6 +378,7 @@ internal class AiWorkbenchController(
     /** A quick choice is local to this workbench and starts with no prior model context. */
     fun selectModel(model: String): Boolean {
         reconcilePersistence()
+        if (!canSwitchModel) return false
         if (localMode) {
             if (!allowed() || !localEnabled() || configuration()?.enabled != true) return false
             val choice = localModels?.installedChatModels()?.singleOrNull { it.name == model } ?: return false
@@ -448,7 +460,7 @@ internal class AiWorkbenchController(
             onActiveDelete()
             stop()
         }
-        pendingRenames.remove(target.id)?.incrementAndGet()
+        pendingRenames.remove(target.id)?.revoke()
         // An unrelated deletion can outlive the next queued prompt, but never a workspace reset.
         val owner = if (active) generation else deleteGeneration
         val repository = activeConversations
@@ -464,36 +476,50 @@ internal class AiWorkbenchController(
         }, token = owner.get(), owner = owner, onFailure = ::restorePreview)
     }
 
-    fun renameConversation(target: AiConversationSummary, title: String) {
+    fun renameConversation(target: AiConversationSummary, title: String) = renameConversation(target, title) {}
+
+    fun renameConversation(target: AiConversationSummary, title: String, finished: (RenameResult) -> Unit) {
         reconcilePersistence()
-        if (!canRenameConversation || !allowed() || configuration()?.saveConversations != true) return
+        if (!canRenameConversation || !allowed() || configuration()?.saveConversations != true) {
+            return finished(RenameResult.FAILED)
+        }
         val repository = activeConversations
         val active = binding?.takeIf { it.id == target.id }
         // Never overwrite an edit of this row while its reviewed revision is in flight.
-        if (target.id in pendingRenames) return listConflict()
-        val owner = AtomicLong()
-        pendingRenames[target.id] = owner
+        if (target.id in pendingRenames) {
+            listConflict()
+            return finished(RenameResult.CONFLICT)
+        }
+        val owner = PendingRename(finished).also { pendingRenames[target.id] = it }.owner
+        fun finish(result: RenameResult) {
+            pendingRenames.remove(target.id)?.finished?.invoke(result)
+        }
         storage({ current ->
             repository.rename(target, title, active?.saved, current)?.also { active?.saved = it }
         }, { renamed ->
-            pendingRenames.remove(target.id)
-            if (renamed == null) listConflict()
-            else if (active != null && binding === active) {
+            if (renamed != null && active != null && binding === active) {
                 // The title belongs to the list. Replaying the transcript would reset answer insertion.
                 selected = selected?.copy(title = renamed.title)
             }
+            finish(if (renamed == null) RenameResult.CONFLICT else RenameResult.SAVED)
+            if (renamed == null) listConflict()
             refreshConversations(showLoading = false)
-        }, token = owner.get(), owner = owner, onFailure = { pendingRenames.remove(target.id) })
+        }, token = owner.get(), owner = owner, onFailure = { finish(RenameResult.FAILED) },
+            onExpired = { finish(RenameResult.CONFLICT) })
     }
 
     fun submit(action: AiAction, input: String, target: String?, attachments: List<AiAttachment> = emptyList()) {
         if (!canSubmit) return
-        compactionUndo = null
         if (discardDeletedSelection()) {
             fail()
             return
         }
         reconcilePersistence()
+        if (compactionUndo != null) {
+            // The projection stays unchanged until completion, but undo expires at submission.
+            compactionUndo = null
+            renderContext(context.state)
+        }
         stop()
         val config = configuration()
         if (!allowed() || !contextCurrent()) {

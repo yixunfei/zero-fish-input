@@ -181,7 +181,7 @@ class InputSessionController(
         }
         try {
             when (command) {
-                is InputCommand.Text -> handleText(activeEngine, command.value, literal = false)
+                is InputCommand.Text -> handleText(activeEngine, command.value, literal = false, capsLock = command.capsLock)
                 is InputCommand.LiteralText -> handleText(activeEngine, command.value, literal = true,
                     mayExtendPinyin = command.mayExtendPinyin)
                 is InputCommand.PairedText -> commitPaired(activeEngine, command.opening, command.closing)
@@ -255,10 +255,17 @@ class InputSessionController(
     /** An action from the recovery UI may only affect the displayed pending edit. */
     fun recoverPendingCommit(expected: InputSessionState, action: CommitRecoveryAction) {
         val pending = pendingCommit ?: return
-        if (state !== expected || pending.retrying) return
+        if (state !== expected || pending.retrying || editorCallInFlight) return
         when (action) {
             CommitRecoveryAction.RETRY -> if (pending.result == CommitTextResult.REJECTED) {
-                handle(InputCommand.SelectCandidate(0, pending.retryId))
+                if (pending.wholeCompositionClear) {
+                    pendingCommit = pending.copy(retrying = true)
+                    clearActiveComposition(forTransfer = false)
+                } else if (pending.clearingComposition) {
+                    editRevision++
+                    pendingCommit = pending.copy(retrying = true)
+                    apply(pending.update)
+                } else handle(InputCommand.SelectCandidate(0, pending.retryId))
             }
             CommitRecoveryAction.DISMISS -> reset()
         }
@@ -286,6 +293,13 @@ class InputSessionController(
 
     fun reset() = reset(preeditCleanup())
 
+    /** A held Backspace is an editor operation. Lifecycle resets always retire the local composition. */
+    fun clearCompositionByUser() {
+        if (evaluatedFor == null || editorCallInFlight || pendingCommit?.retrying == true || !state.snapshot.isComposing) return
+        if (preeditCleanup() == PreeditCleanup.CLEAR) clearActiveComposition(forTransfer = false)
+        else reset()
+    }
+
     private fun reset(cleanup: PreeditCleanup) {
         if (evaluatedFor == null) return
         editRevision++
@@ -307,7 +321,7 @@ class InputSessionController(
         val before = pending?.before ?: state.snapshot
         return when {
             before.composition.isEmpty() -> PreeditCleanup.NONE
-            pending?.result == CommitTextResult.UNKNOWN -> PreeditCleanup.FINISH
+            pending?.clearingComposition == true || pending?.result == CommitTextResult.UNKNOWN -> PreeditCleanup.FINISH
             else -> PreeditCleanup.CLEAR
         }
     }
@@ -354,9 +368,23 @@ class InputSessionController(
         if (!snapshot.isComposing) return true
         val value = fallbackComposition(snapshot)
         if (value.isEmpty() || value.length > maxChars || whileCurrent { receive(value) } != true) return false
+        return clearActiveComposition(forTransfer = true)
+    }
+
+    private fun clearActiveComposition(forTransfer: Boolean): Boolean {
+        val before = pendingCommit?.before ?: state.snapshot
         editRevision++
-        if (duringEdit { connection.clearComposingText() } != true) return false
+        val result = duringEdit { connection.clearComposingTextResult() } ?: return false
+        // A refused transfer discards its staged draft. The original engine and editor span remain editable.
+        if (forTransfer && result == CommitTextResult.REJECTED) return false
         associations.clear()
+        if (result != CommitTextResult.ACCEPTED) {
+            pendingCommit = PendingEngineCommit(EngineUpdate(EngineSnapshot.Empty), before, "", false, result, "",
+                wholeCompositionClear = true)
+            publishPendingCommit()
+            return false
+        }
+        pendingCommit = null
         candidateWindow.clear()
         invalidateReconversion(publishState = false)
         recoverableEngine { engine?.reset() }.onFailure { closeEngine() }
@@ -390,6 +418,19 @@ class InputSessionController(
 
     private val showingAssociations: Boolean
         get() = state.snapshot.candidates.firstOrNull()?.kind == CandidateKind.NEXT_WORD
+
+    /** Only the expression suffix changes. Keep conversion order, paging and editor state intact. */
+    fun refreshKaomojiCandidates() {
+        val visible = state.snapshot
+        if (pendingCommit != null || !privacy.personalizationAllowed || !visible.isComposing ||
+            language != InputLanguage.CHINESE || languagePackKey != null || engine?.descriptor?.id != "rime.luna-pinyin") return
+        val base = visible.candidates.dropLastWhile { it.id.startsWith("kaomoji:") }
+        val updated = withKaomoji(visible.copy(candidates = base))
+        if (updated == visible) return
+        rebuildRoutes(updated)
+        state = state.copy(snapshot = updated, candidateRevision = state.candidateRevision + 1)
+        recoverable { onStateChanged(state) }
+    }
 
     /** Refresh the active composition or the still-visible next-word choices. */
     fun refreshPersonalization() {
@@ -763,7 +804,8 @@ class InputSessionController(
         publish(EngineSnapshot.Empty)
     }
 
-    private fun handleText(activeEngine: InputEngine, value: String, literal: Boolean, mayExtendPinyin: Boolean = false) {
+    private fun handleText(activeEngine: InputEngine, value: String, literal: Boolean,
+        mayExtendPinyin: Boolean = false, capsLock: Boolean = false) {
         // The keyboard emits an apostrophe as a delimiter while composing. The selected
         // pack may still be loading, so only the actual engine can override that route.
         val asCode = if (activeEngine is SymbolCodeEngine && state.snapshot.isComposing &&
@@ -774,7 +816,7 @@ class InputSessionController(
                 language == InputLanguage.CHINESE && activeEngine is CompositionEditingEngine && (value == "'" || value == ";"))) {
             engineOperation { activeEngine.acceptsCompositionCharacter(value[0]) }
         } else !literal
-        if (asCode) handleKey(activeEngine, EngineKey.Character(value))
+        if (asCode) handleKey(activeEngine, EngineKey.Character(value, capsLock))
         else commitLiteral(activeEngine, value)
     }
 
@@ -788,8 +830,11 @@ class InputSessionController(
         if (key is EngineKey.Character && state.snapshot.isComposing &&
             rejectRevokedPage(activeEngine, key.text.singleOrNull())) return
         // Resolve the displayed choice first, then let the engine format punctuation.
+        // A fallback word must receive the same editor acknowledgement before punctuation on every page.
         val reroutedChinese = key is EngineKey.Character && language == InputLanguage.CHINESE &&
-            state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() && hasReroutedHighlight()
+            state.snapshot.isComposing && state.snapshot.candidates.isNotEmpty() &&
+            (hasReroutedHighlight() || state.engineDescriptor?.isFallback == true &&
+                key.text.singleOrNull()?.let { !it.isLetterOrDigit() && !it.isWhitespace() } == true)
         if ((state.modelRanked || personalPaging.editsApplied || personalPaging.editsPending || reroutedChinese) &&
             key is EngineKey.Character &&
             (key.text.singleOrNull()?.let { !engineOperation { activeEngine.acceptsCompositionCharacter(it) } }
@@ -888,10 +933,18 @@ class InputSessionController(
             if (update.committedText.isNotEmpty() || update.snapshot.composition != state.snapshot.composition) {
                 duringEdit { connection.setComposingText(update.snapshot.composition) } ?: return
             }
-        } else if (update.committedText.isEmpty() && state.snapshot.isComposing) {
+        } else if (update.committedText.isEmpty() && state.snapshot.composition.isNotEmpty()) {
             // A commit already replaces Android's composing span. Paging and idle
             // keys need no extra binder calls to rewrite or clear that span.
-            duringEdit { connection.clearComposingText() } ?: return
+            val before = pendingCommit?.before ?: state.snapshot
+            val result = duringEdit { connection.clearComposingTextResult() } ?: return
+            if (result != CommitTextResult.ACCEPTED) {
+                associations.clear()
+                pendingCommit = PendingEngineCommit(update, before, "", false, result, "")
+                publishPendingCommit()
+                return
+            }
+            pendingCommit = null
         }
         val unchangedPage = browsing && !update.consumed && update.committedText.isEmpty() &&
             update.snapshot.candidates == rawEngineSnapshot.candidates
@@ -1302,7 +1355,8 @@ class InputSessionController(
             InputCommand.Backspace -> reset()
             InputCommand.Space, InputCommand.Enter, is InputCommand.SelectCandidate -> {
                 val valid = command !is InputCommand.SelectCandidate || command.visibleIndex == 0
-                if (valid && pending.result == CommitTextResult.REJECTED) {
+                // A deletion has its own explicit retry action, never a candidate or an Enter shortcut.
+                if (valid && !pending.clearingComposition && pending.result == CommitTextResult.REJECTED) {
                     // A synchronous editor callback must not drive the already-advanced engine.
                     pendingCommit = pending.copy(retrying = true)
                     apply(pending.update, pending.learningShortcut, pending.allowLearning)
@@ -1319,6 +1373,7 @@ class InputSessionController(
         val pending = pendingCommit ?: return
         routes = emptyList()
         state = state.copy(snapshot = pending.visible, commitFailure = pending.result,
+            clearingComposition = pending.clearingComposition,
             canReconvert = false, modelRanked = false, candidateRevision = state.candidateRevision + 1)
         recoverable { onStateChanged(state) }
     }
@@ -1362,4 +1417,5 @@ data class InputSessionState(
     val modelRanked: Boolean = false,
     val commitFailure: CommitTextResult? = null,
     val directCommitFailure: CommitTextResult? = null,
+    val clearingComposition: Boolean = false,
 )

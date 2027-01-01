@@ -164,6 +164,7 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
             value.failure == AiToolRunFailure.REMOTE_UNCERTAIN -> R.string.ai_tool_remote_uncertain
             value.failure == AiToolRunFailure.CATALOG_CHANGED -> R.string.ai_tool_catalog_changed
             value.failure == AiToolRunFailure.INVALID_CALL -> R.string.ai_tool_invalid_call
+            value.failure == AiToolRunFailure.ROUND_LIMIT -> R.string.ai_tool_round_limit
             value.state == AiToolRunState.THINKING -> R.string.ai_tool_thinking
             value.state == AiToolRunState.APPROVAL -> R.string.ai_tool_waiting
             value.state == AiToolRunState.EXECUTING -> R.string.ai_tool_executing
@@ -172,7 +173,7 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
             else -> R.string.ai_tool_failed
         })
         if (value.result != null && value.tool != null) {
-            append(context.getString(R.string.ai_tool_result, title(value.tool), value.result.content))
+            append(context.getString(R.string.ai_tool_result, title(value.tool), resultText(value.tool, value.result)))
             if (value.tool.origin == AiToolOrigin.SEARCH) value.result.sources.filter(AiRemotePolicy::source).forEach { url ->
                 if (sources.childCount < 25) sources.addView(MaterialButton(context).apply {
                     text = url; maxLines = 2; contentDescription = context.getString(R.string.ai_remote_open_source, url)
@@ -186,6 +187,15 @@ internal class AiToolTaskView(context: Context) : LinearLayout(context) {
             scroll.post { scroll.scrollTo(0, approvalPreview.top); approvalPreview.scrollTo(0, 0) }
         }
     }
+    private fun resultText(tool: AiToolDefinition, result: AiToolResult): String {
+        if (tool.origin != AiToolOrigin.FILE || result.status != AiToolResultStatus.FAILED) return result.content
+        return when (result.content) {
+            AiFileToolExecutor.INVALID_ARGUMENTS -> context.getString(R.string.ai_tool_file_arguments_invalid)
+            AiFileToolExecutor.DOCUMENT_ERROR -> context.getString(R.string.ai_tool_file_unavailable)
+            else -> result.content
+        }
+    }
+
     private fun approvalDescription(event: AiToolRunEvent, snapshot: AiTaskSnapshot?): String? {
         val tool = event.tool ?: return null
         val call = event.call ?: return null

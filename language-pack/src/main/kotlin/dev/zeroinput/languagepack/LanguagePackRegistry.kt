@@ -16,6 +16,12 @@ class LanguagePackRegistry(
 
     @Volatile
     private var registrations: Map<String, Registration> = emptyMap()
+    @Volatile
+    private var registeredGeneration = 0L
+
+    /** A list read alone cannot acknowledge an install. The prior engines remain usable until registration. */
+    val refreshPending: Boolean get() = registeredGeneration != installer.installGeneration
+
     private val revocations = installer.observeRevocations { key ->
         // Scans publish under the same installer lock. A failed later scan cannot revive this key.
         synchronized(publication) { registrations = registrations - key }
@@ -46,6 +52,8 @@ class LanguagePackRegistry(
             if (closed) return
             lastRevision = nextRevision
             registrations = refreshed
+            // The installer lock spans this publication, so a later replacement stays pending.
+            registeredGeneration = installer.installGeneration
         }
     }
 

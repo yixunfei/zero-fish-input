@@ -8,6 +8,139 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorReentryTest {
+    @Test fun refusedWholeClearKeepsTheOriginalSnapshotUntilAConfirmedRetry() {
+        val editor = object : Editor() {
+            var attempts = 0
+            override fun clearComposingTextResult(): CommitTextResult {
+                attempts++
+                return if (attempts < 3) CommitTextResult.REJECTED else CommitTextResult.ACCEPTED
+            }
+        }
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Text("ni"))
+            val before = controller.state.snapshot
+            controller.clearCompositionByUser()
+            repeat(2) {
+                assertEquals(CommitTextResult.REJECTED, controller.state.commitFailure)
+                assertTrue(controller.state.clearingComposition)
+                assertSame(before, controller.state.snapshot)
+                controller.handle(InputCommand.Space)
+                controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+            }
+            assertEquals(3, editor.attempts)
+            assertNull(controller.state.commitFailure)
+            assertFalse(controller.state.snapshot.isComposing)
+            assertEquals(0, editor.commits + editor.deletes + editor.learning)
+            controller.handle(InputCommand.Text("ma"))
+            assertTrue(controller.state.snapshot.rawInput == "ma")
+        }
+    }
+
+    @Test fun unknownWholeClearOrHandoffCannotMoveThePreeditOrRetryDeletion() {
+        for (transfer in listOf(false, true)) {
+            val editor = object : Editor() {
+                var attempts = 0
+                override fun clearComposingTextResult(): CommitTextResult { attempts++; return CommitTextResult.UNKNOWN }
+                override fun clearComposingText(): Boolean = error("Unexpected automatic clear")
+            }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("ni"))
+                if (transfer) assertFalse(controller.handoffComposition(8) { true })
+                else controller.clearCompositionByUser()
+                assertEquals(CommitTextResult.UNKNOWN, controller.state.commitFailure)
+                controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+                assertFalse(controller.handoffComposition(8) { error("Stale preedit was transferred") })
+                controller.handle(InputCommand.Enter)
+                assertEquals(1, editor.attempts)
+                assertEquals(0, editor.deletes + editor.commits)
+            }
+        }
+    }
+
+    @Test fun failedHandoffLeavesTheOriginalCompositionEditableAndSessionCloseStillCleansUp() {
+        val editor = object : Editor() {
+            var releases = 0
+            override fun clearComposingTextResult() = CommitTextResult.REJECTED
+            override fun clearComposingText(): Boolean { releases++; return true }
+        }
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Text("n"))
+            val before = controller.state
+            assertFalse(controller.handoffComposition(8) { true })
+            assertSame(before, controller.state)
+            assertEquals(0, editor.releases)
+        }
+        assertEquals(1, editor.releases)
+    }
+
+    @Test fun rejectedLastCharacterClearWaitsForAnExplicitRetryOnTheSameEdit() {
+        val editor = object : Editor() {
+            var clears = 0
+            override fun clearComposingText(): Boolean = ++clears > 1
+        }
+        input(editor).use { controller ->
+            controller.handle(InputCommand.Text("n"))
+            controller.handle(InputCommand.Backspace)
+            val rejected = controller.state
+            assertEquals(CommitTextResult.REJECTED, rejected.commitFailure)
+            assertTrue(rejected.clearingComposition)
+            assertTrue(rejected.snapshot.rawInput == "n" && rejected.snapshot.candidates.isEmpty())
+            controller.handle(InputCommand.Text("i"))
+            controller.handle(InputCommand.Space)
+            controller.handle(InputCommand.Enter)
+            controller.recoverPendingCommit(rejected, CommitRecoveryAction.RETRY)
+            assertEquals(1, editor.clears)
+            controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+            assertEquals(2, editor.clears)
+            assertFalse(controller.state.snapshot.isComposing)
+            assertNull(controller.state.commitFailure)
+            assertEquals(0, editor.commits + editor.deletes + editor.learning)
+        }
+    }
+
+    @Test fun uncertainOrDismissedClearCannotEraseAnotherCharacter() {
+        for (result in listOf(CommitTextResult.UNKNOWN, CommitTextResult.REJECTED)) {
+            val editor = object : Editor() {
+                var clears = 0
+                override fun clearComposingTextResult(): CommitTextResult { clears++; return result }
+                override fun clearComposingText(): Boolean = error("Unexpected automatic clear")
+            }
+            input(editor).use { controller ->
+                controller.handle(InputCommand.Text("n"))
+                controller.handle(InputCommand.Backspace)
+                assertEquals(result, controller.state.commitFailure)
+                if (result == CommitTextResult.UNKNOWN) {
+                    controller.recoverPendingCommit(controller.state, CommitRecoveryAction.RETRY)
+                }
+                controller.recoverPendingCommit(controller.state, CommitRecoveryAction.DISMISS)
+                assertFalse(controller.state.snapshot.isComposing)
+                assertEquals(1, editor.clears)
+                assertEquals(0, editor.deletes)
+            }
+        }
+    }
+
+    @Test fun restartDuringClearDoesNotPublishOldFailureOrRetryTheDeletion() {
+        lateinit var controller: InputSessionController
+        val editor = object : Editor() {
+            var clears = 0
+            override fun clearComposingTextResult(): CommitTextResult {
+                clears++
+                restartWithNewInput(controller)
+                return CommitTextResult.REJECTED
+            }
+        }
+        controller = input(editor)
+        controller.use {
+            it.handle(InputCommand.Text("n"))
+            it.handle(InputCommand.Backspace)
+            assertEquals(1, editor.clears)
+            assertTrue(it.state.snapshot.rawInput == "ma")
+            assertNull(it.state.commitFailure)
+            assertEquals(0, editor.deletes)
+        }
+    }
+
     @Test fun directWritesKeepTheirOwnReplyAndRejectNestedKeys() {
         for (sensitive in listOf(false, true)) {
             for (command in listOf(InputCommand.Text("4"), InputCommand.LiteralText("!"), InputCommand.PairedText("(", ")"))) {
@@ -375,6 +508,7 @@ class EditorReentryTest {
         var closed = false
         override fun start(context: EditorContext) = reset()
         override fun handle(key: EngineKey): EngineUpdate {
+            if (key == EngineKey.Backspace && snapshot.rawInput.length == 1) return EngineUpdate(reset())
             if (key == EngineKey.Space) return EngineUpdate(reset(), committedText = " ")
             if (key !is EngineKey.Character || key.text == "4") return EngineUpdate(snapshot, consumed = false)
             snapshot = EngineSnapshot(key.text, key.text, listOf(Candidate(key.text, "字")))

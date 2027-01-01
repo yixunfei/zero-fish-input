@@ -8,6 +8,8 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.input.AndroidEditorConnection
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -28,6 +30,49 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [28], application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class LocalImeDictationTest {
+    @Test fun failedReaderDuringSilenceClosesTheMicrophoneAndShowsModelUnavailableWithoutRelease() {
+        val context = RuntimeEnvironment.getApplication()
+        val id = LocalModelCatalog.DICTATION_ID
+        val bytes = "malformed".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).modelHex()
+        val release = LocalModelRelease(id, LocalModelFormat.SENSE_VOICE_INT8, 2L * bytes.size, hash,
+            listOf("model.int8.onnx", "tokens.txt").map { LocalModelFile(it, bytes.size.toLong(), hash) })
+        val closed = CountDownLatch(1)
+        val source = object : DictationMicrophone {
+            override fun start() = Unit
+            override fun read(samples: ShortArray, offset: Int, maximum: Int) = 0
+            override fun close() = closed.countDown()
+        }
+        LocalModels(context, createStore = { root, releases, changed ->
+            LocalModelStore(root, releases + release, cleanupChanged = changed)
+        }, isLowMemory = { false }).use { models ->
+            models.store.install(release, { bytes.inputStream() }, {}, { false }, {})
+            val checked = CountDownLatch(1)
+            checkNotNull(models.verifyInstalled(listOf(id)) { checked.countDown() }).use {
+                assertTrue(checked.await(5, TimeUnit.SECONDS))
+            }
+            val owner = HandlerThread("public-dictation-owner").apply { start() }
+            val handler = Handler(owner.looper)
+            val terminal = CompletableFuture<LocalImeDictation.State>()
+            val dictation = LocalImeDictation(context, models, handler, { state, _ ->
+                if (state != LocalImeDictation.State.PREPARING && state != LocalImeDictation.State.RECORDING) {
+                    terminal.complete(state)
+                }
+            }, openMicrophone = { source })
+            try {
+                handler.post { dictation.begin({ true }) { error("Unexpected commit") } }
+                assertTrue(closed.await(5, TimeUnit.SECONDS))
+                assertEquals(LocalImeDictation.State.MODEL_UNAVAILABLE, terminal.get(5, TimeUnit.SECONDS))
+                assertNull(models.worker.activeModelId())
+            } finally {
+                handler.post { dictation.cancel() }
+                owner.quitSafely()
+                owner.join(5_000)
+                models.store.remove(id)
+            }
+        }
+    }
+
     @Test fun lostEditorReplyNeverRequestsAnotherRecordingOrModelSetup() {
         var attempts = 0
         val platform = object : BaseInputConnection(View(RuntimeEnvironment.getApplication()), false) {

@@ -80,7 +80,8 @@ data class EngineUpdate(
 )
 
 sealed interface EngineKey {
-    data class Character(val text: String) : EngineKey
+    /** [capsLock] records the letter's case intent when a single capital is ambiguous. */
+    data class Character(val text: String, val capsLock: Boolean = false) : EngineKey
 
     data object Backspace : EngineKey
 

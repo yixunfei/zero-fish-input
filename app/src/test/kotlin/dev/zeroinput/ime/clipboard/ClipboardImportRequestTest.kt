@@ -7,6 +7,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClipboardImportRequestTest {
+    @Test fun authenticationAndConfirmationEachUseTheirOwnDeadlineWithoutRenewingTheGrant() {
+        var time = 0L
+        val request = ClipboardImportRequest(charArrayOf('A'), now = { time })
+        time = 119_000L
+        assertTrue(request.beginAuthentication())
+        time = 121_000L
+        assertTrue(request.authorize(grantDeadline = 125_000L))
+        time = 124_999L
+        assertTrue(request.copyText() != null)
+        time++
+        assertFalse(request.beginSave())
+        assertEquals(ClipboardImportRequest.Phase.CLOSED, request.phase)
+    }
+
+    @Test fun authenticationCannotBeRenewedOrCompletedAtItsDeadlineEvenWithAFreshGrant() {
+        var time = 0L
+        val buffer = charArrayOf('A')
+        val request = ClipboardImportRequest(buffer, now = { time })
+        assertTrue(request.beginAuthentication())
+        time = 29_999L
+        assertFalse(request.beginAuthentication())
+        time++
+        assertFalse(request.authorize(grantDeadline = 60_000L))
+        assertEquals(ClipboardImportRequest.Phase.CLOSED, request.phase)
+        assertEquals(0, buffer.single().code)
+    }
+
     @Test fun delayedCleanupCannotExposeOrAdvanceAnExpiredRequest() {
         var time = 0L
         fun draft() = ClipboardImportRequest("fixture".toCharArray(), allowsAiImport = true, now = { time })

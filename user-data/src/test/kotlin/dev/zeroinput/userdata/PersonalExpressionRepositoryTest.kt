@@ -9,6 +9,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalExpressionRepositoryTest {
+    @Test fun displayedFavoriteChecksOnlyItsEntryAndExpectedSelectionUnderTheWriteLock() {
+        val repo = PersonalExpressionRepository(MemoryStore(), TestExportCipher())
+        val first = repo.save(null, "(^_^)", "Happy", "", "happy")
+        val second = repo.save(null, "(^o^)", "Joy", "", "happy")
+        val generation = repo.generation()
+        fun select(item: PersonalExpression) = repo.favorite(item.value, true, generation, displayed = item)
+        select(first)
+        select(second)
+        assertEquals(listOf(first.value, second.value), repo.read().favorites.toList())
+        val before = repo.snapshot()
+        failure(ExpressionFailure.ENTRY_CHANGED) { select(first) }
+        failure(ExpressionFailure.ENTRY_CHANGED) { repo.favorite(second.value, false, displayed = first) }
+        assertEquals(before, repo.snapshot())
+        repo.favorite(first.value, false, displayed = first)
+        val edited = repo.save(first, first.value, "Updated", "", first.group)
+        failure(ExpressionFailure.ENTRY_CHANGED) { select(first) }
+        repo.remove(edited)
+        repo.save(null, edited.value, edited.name, edited.keywords, edited.group)
+        failure(ExpressionFailure.ENTRY_CHANGED) { select(edited) }
+        assertEquals(setOf(second.value), repo.read().favorites)
+        repo.clear()
+        failure(ExpressionFailure.CANCELLED) { select(second) }
+    }
+
     @Test fun editingPreservesFavoriteAndCustomOrder() {
         val repo = dev.zeroinput.userdata.PersonalExpressionRepository(MemoryStore())
         val first = repo.save(null,"a","one","","happy")

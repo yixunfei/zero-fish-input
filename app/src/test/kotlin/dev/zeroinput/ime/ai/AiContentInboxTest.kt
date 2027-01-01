@@ -5,6 +5,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiContentInboxTest {
+    @Test fun invalidInputCannotReplaceOrExtendThePreviousTransfer() {
+        var time = 0L
+        val inbox = manualInbox { time }
+        val previous = content()
+        inbox.put(previous)
+        time = AiContentInbox.LIFETIME_MS - 1
+        for (text in listOf("a\u000Cb", "a\u007F", "a\u0085", "\uD83D", "\uDE00")) {
+            val rejected = AiImportedContent(text.toCharArray(), emptyList())
+            assertEquals(AiContentInbox.PutResult.INVALID_TEXT, inbox.put(rejected))
+            assertTrue(rejected.text.all { it == '\u0000' })
+            assertEquals(false, inbox.claimIfAccepted { assertSame(previous, it); false })
+        }
+        time++
+        assertNull(inbox.take())
+        assertTrue(previous.attachments.single().bytes.all { it == 0.toByte() })
+    }
+
+    @Test fun permittedWhitespaceAndAttachmentsSurviveUntilTheContextAllowsTheWholeBatch() {
+        val inbox = manualInbox { 0L }
+        val text = "a\r\n\tb"
+        val attachment = AiAttachment("text/plain", "fixture".toByteArray(), "fixture.txt")
+        assertEquals(AiContentInbox.PutResult.READY, inbox.put(AiImportedContent(text.toCharArray(), listOf(attachment))))
+        assertEquals(false, inbox.claimIfAccepted { false })
+        checkNotNull(inbox.take()).use {
+            assertEquals(text, importedReferences(String(it.text)).single().text)
+            assertArrayEquals("fixture".toByteArray(), it.attachments.single().bytes)
+        }
+    }
+
     @Test fun deadlineActivelyClearsUnclaimedBuffersAndNeverTouchesTheirSuccessors() {
         var time = 0L
         val timers = mutableListOf<Runnable>()
@@ -38,9 +67,27 @@ class AiContentInboxTest {
     @Test fun rejectedDeadlineSubmissionWipesTheTransfer() {
         val inbox = AiContentInbox({ _, _ -> null }) { 0L }
         val value = content()
-        inbox.put(value)
+        assertEquals(AiContentInbox.PutResult.UNAVAILABLE, inbox.put(value))
         assertTrue(value.text.all { it == '\u0000' })
+        assertTrue(value.attachments.single().bytes.all { it == 0.toByte() })
         assertFalse(inbox.available())
+    }
+
+    @Test fun failedReplacementCannotRetireThePreviousDeadline() {
+        var expiry: Runnable? = null
+        val inbox = AiContentInbox({ _, task ->
+            if (expiry == null) {
+                expiry = task
+                AutoCloseable {}
+            } else null
+        }) { 0L }
+        val previous = content()
+        assertEquals(AiContentInbox.PutResult.READY, inbox.put(previous))
+        assertEquals(AiContentInbox.PutResult.UNAVAILABLE, inbox.put(content()))
+        assertEquals(false, inbox.claimIfAccepted { assertSame(previous, it); false })
+        checkNotNull(expiry).run()
+        assertFalse(inbox.available())
+        assertTrue(previous.text.all { it == '\u0000' })
     }
 
     private fun manualInbox(clock: () -> Long) = AiContentInbox({ _, _ -> AutoCloseable {} }, clock)

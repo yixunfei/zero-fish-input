@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.CancellationSignal
-import android.text.InputFilter
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -24,6 +23,7 @@ import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.launchSystemPage
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ui.limitAiDraft
 import java.lang.ref.WeakReference
 import java.util.concurrent.RejectedExecutionException
 
@@ -141,7 +141,7 @@ class AiComposeActivity : AppCompatActivity() {
         content.addView(TextView(this).apply { setText(R.string.ai_import_notice); textSize = 14f })
         prompt = EditText(this).apply {
             hint = getString(dev.zeroinput.ime.ui.R.string.ai_input_hint)
-            filters = arrayOf(InputFilter.LengthFilter(AiLimits.MAX_INPUT_CHARS))
+            limitAiDraft(AiLimits.MAX_INPUT_CHARS)
             setText(initial)
             minLines = 3
             maxLines = 8
@@ -176,12 +176,24 @@ class AiComposeActivity : AppCompatActivity() {
             prompt.error = getString(dev.zeroinput.ime.ui.R.string.ai_input_required)
             return
         }
-        val inbox = graph.aiContentInbox
-        confirm.isEnabled = false
-        inbox.put(AiImportedContent(text.toCharArray(), attachments.toList()))
-        attachments.clear() // Ownership moves to the expiring inbox.
-        Toast.makeText(this, R.string.ai_import_ready, Toast.LENGTH_LONG).show()
-        finish()
+        val content = AiImportedContent(text.toCharArray(), attachments.toList())
+        when (graph.aiContentInbox.put(content)) {
+            AiContentInbox.PutResult.INVALID_TEXT -> {
+                prompt.requestFocus()
+                prompt.error = getString(R.string.ai_import_invalid_text)
+            }
+            AiContentInbox.PutResult.UNAVAILABLE -> {
+                attachments.clear()
+                renderAttachments()
+                status.setText(R.string.operation_failed)
+            }
+            AiContentInbox.PutResult.READY -> {
+                confirm.isEnabled = false
+                attachments.clear() // Ownership moves to the expiring inbox.
+                Toast.makeText(this, R.string.ai_import_ready, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
     }
 
     private fun renderAttachments() {

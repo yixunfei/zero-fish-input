@@ -42,6 +42,7 @@ class ZeroInputView @JvmOverloads constructor(
     var onCancelHardwareKeys: () -> Unit = {}
     var onCandidateSelected: (Int, String) -> Unit = { _, _ -> }
     var onCandidatePageChanged: (PageDirection) -> Unit = {}
+    var onCandidatesExpandedChanged: (Boolean) -> Unit = {}
     var onEmojiSelected: (EmojiEntry) -> Unit = {}
     var onSearchVisibilityChanged: (Boolean) -> Unit = {}
     var onSearchAction: (KeyboardAction) -> Unit = {}
@@ -221,7 +222,7 @@ class ZeroInputView @JvmOverloads constructor(
         context.getString(KeyboardLanguage(InputLanguage.CHINESE).labelResource),
         context.getString(R.string.language_switch),
     ) {
-        dispatchKeyboardAction(KeyboardAction.SwitchLanguage)
+        if (!isAiOpen || isAiEditing) dispatchKeyboardAction(KeyboardAction.SwitchLanguage)
     }
     private val candidateStrip = CandidateStripView(context)
     private val commitRecovery = CommitRecoveryView(context).apply {
@@ -316,6 +317,13 @@ class ZeroInputView @JvmOverloads constructor(
     val dictationSurfaceAvailable: Boolean get() =
         !released && mode == PanelMode.KEYBOARD && keyboard.isShown && keyboard.spaceDictation != null
     private val toolsButton = toolbarButton("☰", context.getString(R.string.keyboard_tools), ::showTools)
+    private val retryButton = panelIconButton(context, android.R.drawable.ic_popup_sync, R.string.retry_engine) {
+        if (manualTools && engineStatus == InputEngineStatus.FAILED) {
+            manualTools = false
+            refreshHeader()
+            onEngineRetryRequested()
+        }
+    }.apply { visibility = GONE }
     private val stegoButton = toolbarButton(context.getString(R.string.stego_short), context.getString(R.string.stego_open)) {
         onTextStegoRequested()
     }
@@ -414,6 +422,7 @@ class ZeroInputView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        if (isAiDeviceAgentMode) clearAiSession()
         cancelWindowInput()
         keyboard.cancelPendingGestures()
         commitFailureNotice.clear()
@@ -557,6 +566,13 @@ class ZeroInputView @JvmOverloads constructor(
         workPanelDensity = value.workPanelDensity
         ai.workPanelDensity = workPanelDensity
         setKeyboardHeight(value.height)
+        applyBackgroundImage(value, image)
+    }
+
+    /** A late image must not rebuild the keyboard under a held key. */
+    fun applyBackgroundImage(appearance: KeyboardAppearance, image: android.graphics.Bitmap?) {
+        if (released) return
+        val value = appearance.sanitized()
         val surface = resolveColor(com.google.android.material.R.attr.colorSurface, Color.GRAY)
         // Arbitrary user photos/colors must not compromise candidate and toolbar contrast.
         header.setBackgroundColor(if (value.background != KeyboardBackground.SOLID || value.backgroundColor != null)
@@ -774,6 +790,7 @@ class ZeroInputView @JvmOverloads constructor(
         onCancelHardwareKeys = {}
         onCandidateSelected = { _, _ -> }
         onCandidatePageChanged = {}
+        onCandidatesExpandedChanged = {}
         onEmojiSelected = {}
         onSearchVisibilityChanged = {}
         onSearchAction = {}
@@ -1092,6 +1109,15 @@ class ZeroInputView @JvmOverloads constructor(
         updateKeyboardLayout()
     }
 
+    fun renderAiDeviceResult(message: String) {
+        if (released || !isAiDeviceAgentMode || message.length > dev.zeroinput.ai.api.DeviceAgentLimits.MAX_MESSAGE_CHARS) return
+        cancelPendingGestures()
+        if (aiCandidatesExpanded) setAiCandidatesExpanded(false)
+        aiSnapshot = EngineSnapshot.Empty
+        ai.renderCandidates(aiSnapshot)
+        ai.showDeviceResult(message)
+    }
+
     fun renderAiDeviceAgentDraft(text: String, state: InputSessionState, preedit: String = "",
         options: ChineseInputOptions = ChineseInputOptions()) {
         if (!released && isAiDeviceAgentMode) renderActiveAiDraft(text, state, preedit, options)
@@ -1219,6 +1245,7 @@ class ZeroInputView @JvmOverloads constructor(
             if (it == ToolbarAction.HANDWRITING) {
                 addView(reconvertButton, LayoutParams(dp(48), dp(48)))
                 addView(undoCandidateButton, LayoutParams(dp(48), dp(48)))
+                addView(retryButton, LayoutParams(dp(48), dp(48)))
             }
         }
     }
@@ -1329,7 +1356,7 @@ class ZeroInputView @JvmOverloads constructor(
         ai.onDeviceAgentTaskSubmitted = { onAiDeviceAgentTaskSubmitted(it) }
         ai.onInsert = { value, includeThinking, sections -> onAiInsert(value, includeThinking, sections) }
         ai.onUseDraftSelection = { source, start, end ->
-            onAiUseDraftSelection(source, start, end)
+            if (isAiOpen && !isAiDeviceAgentMode) onAiUseDraftSelection(source, start, end)
         }
         ai.onCandidateSelected = { index, id -> if (isAiEditing) onAiCandidateSelected(index, id) }
         ai.onCandidatePageChanged = { if (isAiEditing) onAiCandidatePageChanged(it) }
@@ -1360,7 +1387,10 @@ class ZeroInputView @JvmOverloads constructor(
                 cancelPendingGestures()
                 if (!it) setAiCandidatesExpanded(false)
                 setPanelVisible(keyboardColumn, it && !aiCandidatesExpanded)
-                if (it) keyboard.startEditor(EditorInputOptions(), restarting = true)
+                if (it) {
+                    keyboard.startEditor(EditorInputOptions(), restarting = true)
+                    keyboard.setComposing(aiSnapshot.isComposing)
+                }
                 updateKeyboardLayout()
                 updatePanelLayout()
                 refreshHeader()
@@ -1426,6 +1456,7 @@ class ZeroInputView @JvmOverloads constructor(
         if (released || target == PanelMode.AI && !canOpenAi) return
         val revision = ++panelRevision
         val shapeChanged = isShapeLookupOpen != (target == PanelMode.SHAPE_LOOKUP)
+        val candidatesChanged = (mode == PanelMode.CANDIDATES) != (target == PanelMode.CANDIDATES)
         val privateChanged = isPrivateDraftOpen != (target == PanelMode.PRIVATE_DRAFT)
         val stegoChanged = isTextStegoOpen != (target == PanelMode.TEXT_STEGO)
         val aiChanged = (mode == PanelMode.AI) != (target == PanelMode.AI)
@@ -1457,12 +1488,11 @@ class ZeroInputView @JvmOverloads constructor(
             candidateStrip.render(EngineSnapshot.Empty)
         } else if (isShapeLookupOpen) {
             shapeEditing = true
-            keyboard.startEditor(EditorInputOptions())
+            keyboard.startEditor(EditorInputOptions(), shapeQuery = true)
             keyboard.setLanguage(InputLanguage.ENGLISH)
             keyboard.setComposing(false)
         } else if (target != PanelMode.AI && !isSearchEditing) {
             renderEditorLanguage()
-            keyboard.setComposing(currentSnapshot.isComposing)
         }
         if (shapeChanged && !isShapeLookupOpen) {
             shapeLookup.render("", null, emptyList(), loading = false, failed = false)
@@ -1505,8 +1535,7 @@ class ZeroInputView @JvmOverloads constructor(
                 keyboard.startEditor(editorOptions)
             }
         }
-        if (leavingSearch) keyboard.startEditor(editorOptions)
-        if (target == PanelMode.EMOJI && emoji.isSearchActive) keyboard.startEditor(EditorInputOptions())
+        restorePanelComposition(target, leavingSearch)
         updateKeyboardLayout()
         renderPanelVisibility(target)
         if (target == PanelMode.AI && aiChanged) onAiConversationsRequested()
@@ -1518,6 +1547,16 @@ class ZeroInputView @JvmOverloads constructor(
         if (stegoChanged && isCurrentPanel(revision)) onTextStegoVisibilityChanged(isTextStegoOpen)
         // Finishing the previous composition can synchronously replace this keyboard.
         if (handwritingChanged && isCurrentPanel(revision) && isHandwritingOpen) onHandwritingVisibilityChanged(true)
+        if (candidatesChanged && isCurrentPanel(revision)) onCandidatesExpandedChanged(target == PanelMode.CANDIDATES)
+    }
+
+    private fun restorePanelComposition(target: PanelMode, leavingSearch: Boolean) {
+        if (leavingSearch && target != PanelMode.AI && !isShapeLookupOpen && !isPrivateDraftOpen && !isTextStegoOpen) {
+            keyboard.startEditor(editorOptions)
+        }
+        if (target == PanelMode.EMOJI && emoji.isSearchActive) keyboard.startEditor(EditorInputOptions())
+        // startEditor resets preedit, including when only the visible draft changed.
+        keyboard.setComposing(!isShapeLookupOpen && visibleSnapshot().isComposing)
     }
 
     private fun renderPanelVisibility(target: PanelMode) {
@@ -1618,11 +1657,13 @@ class ZeroInputView @JvmOverloads constructor(
         if (toolbarOrder === order) return
         toolbarOrder = order
         toolbar.cancelPendingInputEvents()
+        if (manualTools) toolbarRow.bringChildToFront(retryButton)
         for (action in order) {
             toolbarRow.bringChildToFront(toolbarButtons.getValue(action))
             if (action == ToolbarAction.HANDWRITING) {
                 toolbarRow.bringChildToFront(reconvertButton)
                 toolbarRow.bringChildToFront(undoCandidateButton)
+                if (!manualTools) toolbarRow.bringChildToFront(retryButton)
             }
         }
         toolbar.scrollTo(0, 0)
@@ -1692,6 +1733,8 @@ class ZeroInputView @JvmOverloads constructor(
         val allowDraft = ordinary && !sensitive && text
         val navigation = !isShapeLookupOpen && !isPrivateDraftOpen && !isTextStegoOpen
         toolsButton.isVisible = !manualTools && navigation
+        retryButton.isVisible = manualTools && engineStatus == InputEngineStatus.FAILED &&
+            (ordinary || mode == PanelMode.CANDIDATES || isSearchEditing)
         updateCopySelectionButton()
         aiButton.isVisible = navigation && showShortcut(ToolbarAction.AI)
         emojiButton.isVisible = navigation && showShortcut(ToolbarAction.EMOJI)
@@ -1706,7 +1749,7 @@ class ZeroInputView @JvmOverloads constructor(
         toolbarButtons.getValue(ToolbarAction.HANDWRITING).isVisible = shortcuts && showShortcut(ToolbarAction.HANDWRITING)
         toolbarButtons.getValue(ToolbarAction.PLACEMENT).isVisible = shortcuts && showShortcut(ToolbarAction.PLACEMENT)
         toolbarButtons.getValue(ToolbarAction.SETTINGS).isVisible = shortcuts && showShortcut(ToolbarAction.SETTINGS)
-        languageButton.isVisible = shortcuts && showShortcut(ToolbarAction.LANGUAGE)
+        languageButton.isVisible = shortcuts && (!isAiOpen || isAiEditing) && showShortcut(ToolbarAction.LANGUAGE)
         val chineseTools = shortcuts && mode != PanelMode.AI && !isSearchEditing &&
             currentLanguage == InputLanguage.CHINESE && currentPack == null && !sensitive && text
         fuzzyButton.isVisible = chineseTools && ordinary && showShortcut(ToolbarAction.FUZZY) &&

@@ -65,8 +65,7 @@ internal class ExpressionManagerAdapter(
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val delete = AppCompatImageButton(parent.context).apply {
             setImageResource(R.drawable.ic_delete)
-            contentDescription = context.getString(R.string.expression_delete_custom)
-            tooltipText = contentDescription
+            tooltipText = context.getString(R.string.expression_delete_custom)
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
             filterTouchesWhenObscured = true
         }
@@ -81,6 +80,7 @@ internal class ExpressionManagerAdapter(
         holder.value.text = entry.value
         holder.details.text = listOf(entry.name, entry.keywords).filter(String::isNotBlank).joinToString(" · ")
         holder.texts.contentDescription = holder.itemView.context.getString(R.string.expression_edit_named, entry.name)
+        holder.delete.contentDescription = holder.itemView.context.getString(R.string.expression_delete_named, entry.name, entry.value)
         holder.texts.bindRowAction { if (revision == expected) onEdit(entry) }
         holder.delete.bindRowAction { if (revision == expected) onDelete(entry) }
     }
@@ -95,6 +95,7 @@ internal class ExpressionManagerAdapter(
         holder.value.text = ""
         holder.details.text = ""
         holder.texts.contentDescription = null
+        holder.delete.contentDescription = null
         holder.texts.bindRowAction(null)
         holder.delete.bindRowAction(null)
     }

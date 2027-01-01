@@ -20,9 +20,7 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         setPadding(dp(4), 0, dp(4), 0)
     }
-    private val retry = actionButton(CommitRecoveryAction.RETRY).apply {
-        contentDescription = context.getString(R.string.commit_retry_description)
-    }
+    private val retry = actionButton(CommitRecoveryAction.RETRY)
     private val dismiss = actionButton(CommitRecoveryAction.DISMISS)
     private val actions = LinearLayout(context).apply {
         isBaselineAligned = false
@@ -45,9 +43,9 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
         if (pending === state) return
         // Identical labels can belong to a new attempt or a different editor.
         cancelPendingInputEvents()
-        val previous = outcome
+        val previous = pending
         pending = state
-        if (previous == outcome) return
+        if (previous?.commitFailure == outcome && previous?.clearingComposition == state?.clearingComposition) return
         if (inline) setInline(true)
         updateLabels()
     }
@@ -73,11 +71,22 @@ internal class CommitRecoveryView(context: Context) : LinearLayout(context) {
 
     private fun updateLabels() {
         val rejected = outcome == CommitTextResult.REJECTED
+        if (rejected && pending?.clearingComposition == true) {
+            status.setText(R.string.preedit_clear_refused)
+            status.contentDescription = null
+            retry.setText(if (compact) R.string.commit_retry_compact else R.string.preedit_clear_retry)
+            retry.contentDescription = context.getString(R.string.preedit_clear_retry)
+            retry.visibility = VISIBLE
+            dismiss.setText(R.string.preedit_clear_keep)
+            dismiss.contentDescription = null
+            return
+        }
         val statusLabel = if (rejected) R.string.commit_recovery_rejected else R.string.commit_recovery_uncertain
         val shortStatus = if (rejected) R.string.commit_recovery_rejected_compact else R.string.commit_recovery_uncertain_compact
         status.setText(if (compact) shortStatus else statusLabel)
         status.contentDescription = if (compact) context.getString(statusLabel) else null
         retry.setText(if (compact) R.string.commit_retry_compact else R.string.commit_retry)
+        retry.contentDescription = context.getString(R.string.commit_retry_description)
         retry.visibility = if (rejected) VISIBLE else GONE
         val dismissLabel = if (rejected) R.string.commit_discard else R.string.commit_end_wait
         dismiss.setText(if (compact && rejected) R.string.commit_discard_compact else dismissLabel)

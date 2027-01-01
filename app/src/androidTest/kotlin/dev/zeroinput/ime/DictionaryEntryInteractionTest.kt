@@ -26,6 +26,67 @@ class DictionaryEntryInteractionTest {
     private val graph get() = (context.applicationContext as ZeroInputApplication).graph
     private val id = "management_interaction_fixture"
 
+    @Test fun entryAndRenameFormsRejectOversizedEditsUntilTheAffectedFieldIsCorrected() {
+        check(graph.publicDictionaries.list().none { it.id == id })
+        check(id !in graph.dictionaryEdits.read().names && localEntries().isEmpty())
+        graph.publicDictionaries.install(id, "Limit fixture", "ICE", "fixture",
+            "---\nname: fixture\n...\n公开原词\tgong kai yuan ci\t42\n".byteInputStream(), RimeTextDictionaryParser())
+        var manager: DictionaryManagerActivity? = null
+        var editor: DictionaryEntryActivity? = null
+        try {
+            manager = instrumentation.startActivitySync(Intent(context, DictionaryManagerActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryManagerActivity
+            clickText("Limit fixture")
+            clickLabel(R.string.dictionary_rename)
+            val title = "名".repeat(160)
+            verifyRejectedEditAndCorrect(R.string.dictionary_name, title)
+            clickLabel(R.string.save)
+            waitFor { visibleText(title) && renameField() == null }
+            assertEquals(title, graph.dictionaryEdits.read().names[id])
+
+            editor = instrumentation.startActivitySync(Intent(context, DictionaryEntryActivity::class.java)
+                .putExtra(DictionaryEntryActivity.EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryEntryActivity
+            clickText("公开原词")
+            val word = "词".repeat(256)
+            val reading = "ci ".repeat(340) + "yuan"
+            verifyRejectedEditAndCorrect(R.string.dictionary_word, word)
+            verifyRejectedEditAndCorrect(R.string.dictionary_reading, reading)
+            assertTrue(localEntries().isEmpty())
+            clickLabel(R.string.save)
+            waitFor { visibleText(word) && !hasEditor() }
+            assertEquals(DictionaryWord(word, reading, 42), localEntries().single().replacement)
+        } finally {
+            instrumentation.runOnMainSync { editor?.finish(); manager?.finish() }
+            instrumentation.waitForIdleSync()
+            graph.dictionaryEdits.reset(id)
+            graph.publicDictionaries.remove(id)
+        }
+    }
+
+    private fun verifyRejectedEditAndCorrect(hint: Int, full: String) {
+        fun field() = visibleViews().filterIsInstance<EditText>().single { it.hint == context.getString(hint) }
+        instrumentation.runOnMainSync {
+            val field = field()
+            val original = field.text.toString()
+            field.setText(full + "x")
+            assertTrue(field.text.toString() == original)
+            assertNotNull(field.error)
+            field.setText(full)
+            assertTrue(field.text.toString() == full)
+            assertNull(field.error)
+            field.text.replace(full.lastIndex, full.length, "xy")
+            assertTrue(field.text.toString() == full)
+            assertNotNull(field.error)
+        }
+        clickLabel(R.string.save)
+        instrumentation.runOnMainSync {
+            val field = field()
+            assertTrue(field.isFocused && field.isEnabled && field.error != null)
+            field.text.replace(full.lastIndex, full.length, full.takeLast(1))
+            assertNull(field.error)
+        }
+    }
+
     @Test fun restoringABundledTableReenablesItAndClearsBothNameAndEntries() {
         val bundled = graph.builtInDictionaries
         val edits = graph.dictionaryEdits
@@ -246,17 +307,30 @@ class DictionaryEntryInteractionTest {
                 assertEquals(context.getString(R.string.dictionary_name_required), field.error.toString())
                 assertEquals("  ", field.text.toString())
             }
+            val invalid = "工作👩‍💻"
+            fill(R.string.dictionary_name, invalid)
+            clickLabel(R.string.save)
+            instrumentation.runOnMainSync {
+                val field = checkNotNull(renameField())
+                assertTrue(field.isEnabled && field.isFocused && field.text.toString() == invalid)
+                assertEquals(context.getString(R.string.dictionary_name_invalid), field.error.toString())
+            }
             fill(R.string.dictionary_name, "Old form")
             graph.dictionaryEdits.rename(id, "New title")
             clickLabel(R.string.save)
-            waitFor { visibleText(context.getString(R.string.management_operation_failed)) || visibleText("Old form") }
+            waitFor { renameField()?.error?.toString() == context.getString(R.string.dictionary_name_changed) }
+            instrumentation.runOnMainSync {
+                val field = checkNotNull(renameField())
+                assertTrue(field.isEnabled && field.text.toString() == "Old form")
+            }
             assertTrue(graph.dictionaryEdits.read().names[id] == "New title")
+            clickLabel(android.R.string.cancel)
             clickLabel(R.string.public_dictionary_home)
             clickText("New title")
             clickLabel(R.string.dictionary_rename)
             fill(R.string.dictionary_name, "Updated title")
             clickLabel(R.string.save)
-            waitFor { visibleText("Updated title") }
+            waitFor { visibleText("Updated title") && renameField() == null }
             assertTrue(graph.dictionaryEdits.read().names[id] == "Updated title")
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
@@ -320,6 +394,13 @@ class DictionaryEntryInteractionTest {
                 visibleText(context.getString(R.string.management_operation_failed)) || !hasEditor()
             }
             assertTrue("An old form must not recreate reset edits", localEntries().isEmpty())
+            if (visibleEditor()) clickLabel(android.R.string.cancel)
+            clickLabel(R.string.dictionary_search)
+            clickText("公开原词")
+            fill(R.string.dictionary_weight, "57")
+            clickLabel(R.string.save)
+            waitFor { visibleText("公开原词") && !hasEditor() }
+            assertEquals(57, localEntries().single().replacement?.weight)
         } finally {
             graph.dictionaryEdits.onPublished = published
             instrumentation.runOnMainSync { activity.finish() }
@@ -327,6 +408,45 @@ class DictionaryEntryInteractionTest {
             graph.dictionaryEdits.reset(id)
             graph.publicDictionaries.remove(id)
         }
+    }
+
+    @Test fun cancelledResetAfterClaimDismissesStaleDraftAndAllowsFreshEditsWithoutReopening() {
+        check(graph.publicDictionaries.list().none { it.id == id } && localEntries().isEmpty())
+        graph.publicDictionaries.install(id, "Fixture", "ICE", "fixture",
+            "---\nname: fixture\n...\n公开原词\tgong kai yuan ci\t42\n".byteInputStream(), RimeTextDictionaryParser())
+        val activity = instrumentation.startActivitySync(Intent(context, DictionaryEntryActivity::class.java)
+            .putExtra(DictionaryEntryActivity.EXTRA_ID, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DictionaryEntryActivity
+        try {
+            clickText("公开原词")
+            fill(R.string.dictionary_weight, "98")
+            val edits = graph.dictionaryEdits
+            val before = edits.generation()
+            assertThrows(java.util.concurrent.CancellationException::class.java) {
+                edits.reset(id) { edits.generation() == before }
+            }
+            waitFor { visibleText("公开原词") && !hasEditor() }
+            assertTrue(localEntries().isEmpty())
+            clickText("公开原词")
+            fill(R.string.dictionary_weight, "67")
+            clickLabel(R.string.save)
+            waitFor { visibleText("公开原词") && !hasEditor() }
+            assertEquals(67, localEntries().single().replacement?.weight)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.waitForIdleSync()
+            graph.dictionaryEdits.reset(id)
+            graph.publicDictionaries.remove(id)
+        }
+    }
+
+    private fun visibleEditor(): Boolean {
+        var visible = false
+        instrumentation.runOnMainSync { visible = hasEditor() }
+        return visible
+    }
+
+    private fun renameField() = visibleViews().filterIsInstance<EditText>().singleOrNull {
+        it.hint == context.getString(R.string.dictionary_name)
     }
 
     private fun fill(hint: Int, value: String) {

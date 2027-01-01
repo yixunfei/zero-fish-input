@@ -128,7 +128,12 @@ internal class CipherWorkspace(
         val input = LocalDraftInput(graph, main::post, main::removeCallbacks,
             render = { _, _, snapshot -> state = snapshot; render() },
             maxChars = StegoPastePolicy.maxChars(field),
-            onLengthLimit = { feedback(if (options.decrypt) R.string.cipher_invalid else R.string.stego_secret_length_limit) },
+            onLengthLimit = {
+                if (!preparing) {
+                    reveal = false
+                    feedback(bodyLimitNotice())
+                }
+            },
             renderCaret = { caret = it }, maxUtf8Bytes = StegoPastePolicy.maxBytes(field),
             emitCommittedText = false, preserveTextOnRejectedBackspace = true)
         draft = input
@@ -141,6 +146,21 @@ internal class CipherWorkspace(
     private fun editable() = current() && gate.phase == Phase.EDITING
     private fun touch() { interaction++; gate.touch(); notice = null }
     private fun feedback(id: Int) { notice = id; notifyUser(id) }
+    private fun bodyLimitNotice(): Int = when {
+        !options.decrypt -> R.string.stego_secret_length_limit
+        draft?.lengthLimit == LocalDraftInput.LengthLimit.UTF8_BYTES -> R.string.cipher_carrier_bytes_limit
+        else -> R.string.cipher_carrier_chars_limit
+    }
+
+    private fun fieldError(id: Int, credentialField: Boolean = false) {
+        keyInput = credentialField
+        reveal = false
+        notice = id
+        // Focus and cancel held keys before asking the user to press Backspace.
+        render()
+        notifyUser(id)
+    }
+
     fun dismissOptions() = dialogs.dismissShowing()
 
     fun type(action: KeyboardAction) {
@@ -185,7 +205,7 @@ internal class CipherWorkspace(
     private fun inspect(text: String): MessageRequirements? = try {
         options.format.requirements(text, options.mode)
     } catch (_: MessageFailure) {
-        feedback(R.string.cipher_invalid)
+        fieldError(R.string.cipher_invalid)
         null
     }
 
@@ -373,28 +393,28 @@ internal class CipherWorkspace(
         try {
             val input = draft ?: return
             val body = input.submittedChars() ?: run {
-                feedback(if (input.submissionBlockReason == LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT)
-                    R.string.cipher_draft_too_long else R.string.stego_composition_unfinished)
+                if (owner === active && editable()) fieldError(
+                    if (input.submissionBlockReason == LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT)
+                        bodyLimitNotice() else R.string.stego_composition_unfinished)
                 return
             }
             try {
                 if (owner !== active || !editable()) return
-                if (body.isEmpty()) return feedback(if (options.decrypt) R.string.cipher_invalid else R.string.stego_secret_required)
+                if (body.isEmpty()) return fieldError(if (options.decrypt) R.string.cipher_invalid else R.string.stego_secret_required)
                 val kdf = if (options.decrypt) {
                     val required = inspect(String(body)) ?: return
                     if (required.mode != options.mode) {
                         clearFactors()
                         options.mode = required.mode
-                        keyInput = options.mode != MessageCredentialMode.KEY_FILE
-                        return feedback(R.string.cipher_credential_changed)
+                        return fieldError(R.string.cipher_credential_changed,
+                            credentialField = options.mode != MessageCredentialMode.KEY_FILE)
                     }
                     required.kdf
                 } else options.kdf
                 if (options.mode.file && factor == null) return feedback(R.string.stego_file_missing)
-                if (credential.blocked) return feedback(R.string.cipher_key_limit)
+                if (credential.blocked) return fieldError(R.string.cipher_key_limit, credentialField = true)
                 if (options.mode != MessageCredentialMode.KEY_FILE && credential.value().isEmpty()) {
-                    keyInput = true
-                    return feedback(R.string.cipher_missing_key)
+                    return fieldError(R.string.cipher_missing_key, credentialField = true)
                 }
                 if (kdf != MessageKdf.NONE && !StegoOptions.available(kdf)) return feedback(R.string.stego_memory_unavailable)
                 if (kdf != MessageKdf.NONE && kdf != MessageKdf.STANDARD && kdf != approved) {
@@ -508,6 +528,8 @@ internal class CipherWorkspace(
             finished -> R.string.cipher_local_result
             busy -> R.string.stego_busy
             notice != null -> notice
+            !keyInput && draft?.lengthLimit != null -> bodyLimitNotice()
+            keyInput && credential.blocked -> R.string.cipher_key_limit
             !options.decrypt && options.mode.password && weakStegoPassphrase(credential.value()) -> R.string.stego_weak_passphrase
             keyInput -> if (options.random) R.string.cipher_random_help else R.string.stego_credential_input_help
             options.decrypt -> R.string.cipher_open_help

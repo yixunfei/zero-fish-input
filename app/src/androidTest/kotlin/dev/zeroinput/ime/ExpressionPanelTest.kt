@@ -4,10 +4,13 @@ import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -68,6 +71,98 @@ class ExpressionPanelTest {
             verifyCells(panel)
             if (width == 320) save(panel, "expressions-${if (night) "dark" else "light"}.png")
         }
+    }
+
+    @Test fun emptyKaomojiGroupDistinguishesBrowsingFromSearchAndRecents() = withKaomojiPanel { panel ->
+        onMain {
+            click(panel, UiR.string.expression_other)
+            assertTrue(displays(panel, UiR.string.expression_empty_group))
+            assertFalse(displays(panel, UiR.string.expression_no_recent))
+            click(panel, UiR.string.expression_search)
+            panel.renderQuery("kaixin")
+        }
+        await { displays(panel, UiR.string.expression_no_results) }
+        onMain {
+            click(panel, UiR.string.expression_close_search)
+            click(panel, UiR.string.expression_recent)
+            assertEquals(1, visible(panel).filterIsInstance<RecyclerView>().single().adapter?.itemCount)
+            panel.renderPersonal(true, PersonalExpressionsUi(), emptyList())
+            assertTrue(displays(panel, UiR.string.expression_no_recent))
+        }
+    }
+
+    @Test fun resizingBelowTheGroupRowClearsItsFilterAndRefreshesTheSameQuery() = withKaomojiPanel { panel ->
+        fun resize(width: Int, height: Int) {
+            panel.layoutParams = FrameLayout.LayoutParams(dp(panel, width), dp(panel, height))
+        }
+        fun group(id: Int) = visible(panel).singleOrNull { it.contentDescription == panel.context.getString(id) }
+        fun happyVisible() = (firstCell(panel) as? TextView)?.let { it.isEnabled && it.text.toString() == "^_^" } == true
+        onMain {
+            click(panel, UiR.string.expression_surprised)
+            click(panel, UiR.string.expression_search)
+            panel.renderQuery("kaixin")
+        }
+        await { displays(panel, UiR.string.expression_no_results) }
+        onMain {
+            assertTrue(group(UiR.string.expression_surprised)?.isSelected == true)
+            resize(480, 207)
+        }
+        await { group(UiR.string.expression_surprised) == null && happyVisible() }
+        onMain { resize(320, 208) }
+        await { group(UiR.string.expression_all)?.isSelected == true && happyVisible() }
+        onMain { assertTrue(visible(panel).filterIsInstance<TextView>().any { it.text.toString() == "kaixin" }) }
+    }
+
+    private fun displays(panel: View, id: Int) =
+        visible(panel).filterIsInstance<TextView>().any { it.text.toString() == panel.context.getString(id) }
+
+    @Test fun favoriteArtworkKeepsTheEndMarkerVisibleInBothDirections() = withKaomojiPanel { panel ->
+        onMain {
+            panel.renderPersonal(true, PersonalExpressionsUi(favorites = setOf("🟥")), emptyList())
+            click(panel, UiR.string.expression_favorites)
+        }
+        await { (firstCell(panel) as? TextView)?.let { it.isActivated && it.text.isEmpty() } == true }
+        onMain {
+            val cell = firstCell(panel) as TextView
+            val star = checkNotNull(cell.compoundDrawablesRelative[2])
+            // Use the real marker's dimensions but give every pixel a deterministic test color.
+            val marker = ColorDrawable(Color.GREEN).apply { bounds = star.bounds }
+            for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+                cell.layoutDirection = direction
+                cell.setCompoundDrawablesRelative(null, null, marker, null)
+                for (width in listOf(48, 80)) {
+                    measure(cell, width, 48)
+                    val image = Bitmap.createBitmap(cell.width, cell.height, Bitmap.Config.ARGB_8888)
+                    try {
+                        cell.draw(Canvas(image))
+                        val center = image.getPixel(cell.width / 2, cell.height / 2)
+                        assertTrue(Color.red(center) > Color.green(center))
+                        val x = if (direction == View.LAYOUT_DIRECTION_RTL) cell.compoundPaddingLeft - marker.bounds.width() / 2
+                            else cell.width - cell.compoundPaddingRight + marker.bounds.width() / 2
+                        assertEquals(Color.GREEN, image.getPixel(x, cell.height / 2))
+                    } finally { image.recycle() }
+                }
+            }
+        }
+    }
+
+    private fun withKaomojiPanel(action: (EmojiPanelView) -> Unit) {
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, KeyboardPreviewFixtureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as KeyboardPreviewFixtureActivity
+        lateinit var panel: EmojiPanelView
+        try {
+            onMain {
+                activity.keyboard.release()
+                panel = EmojiPanelView(context(false, 320))
+                activity.setContentView(FrameLayout(activity).apply {
+                    addView(panel, FrameLayout.LayoutParams(dp(panel, 320), dp(panel, 208)))
+                })
+                panel.renderPersonal(true, PersonalExpressionsUi(), listOf("😀"))
+                click(panel, UiR.string.expression_kaomoji)
+            }
+            await { firstCell(panel)?.isEnabled == true }
+            action(panel)
+        } finally { onMain { activity.finish() } }
     }
 
     @Test fun sessionResetDuringSearchTapCannotOpenSearchInTheNextSession() = onMain {

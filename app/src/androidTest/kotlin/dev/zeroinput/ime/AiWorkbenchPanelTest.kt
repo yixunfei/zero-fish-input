@@ -36,6 +36,25 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AiWorkbenchPanelTest {
+    @Test fun longTaskAnswerWrapsAndScrollsWithoutBecomingAChatResult() = withEditingPanel { panel ->
+        panel.setAiDeviceAgentMode(true)
+        val body = "x".repeat(dev.zeroinput.ai.api.DeviceAgentLimits.MAX_MESSAGE_CHARS)
+        panel.renderAiDeviceResult(body)
+        for ((width, height) in listOf(360 to 640, 640 to 320)) {
+            measure(panel, width, height)
+            val answer = visible(panel).filterIsInstance<TextView>().single { it.text == body }
+            val scroll = answer.parent as android.widget.ScrollView
+            assertTrue(scroll.height > 0 && scroll.canScrollVertically(1))
+            scroll.scrollTo(0, answer.height)
+            assertTrue(scroll.scrollY + scroll.height >= answer.height)
+            scroll.scrollTo(0, 0)
+            assertFalse(panel.isAiEditing)
+            assertFalse(visible(panel).any { it.id == UiR.id.ai_insert_result })
+        }
+        panel.setAiDeviceAgentMode(false)
+        assertFalse(panel.descendants.filterIsInstance<TextView>().any { it.text == body })
+    }
+
     @Test fun importedAttachmentsAreVisibleAndRemovableAcrossPanelModes() = withEditingPanel { panel ->
         val name = "fixture.txt"
         val label = panel.context.getString(UiR.string.ai_remove_attachment, name)

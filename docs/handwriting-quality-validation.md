@@ -18,8 +18,10 @@ history, training feedback or handwriting telemetry participates.
    Malformed, nonfinite and oversized strokes fail before copying/model creation.
 3. A pure Kotlin stroke classifier evaluates two pinned Tegaki Zinnia models.
    Coordinates are centered and uniformly scaled into a 0.9-wide square. The
-   bounded feature tree follows Zinnia's public equations; sparse tables use only
-   the features present in this request. Cancellation is checked every 32 feature
+   bounded feature tree uses [Zinnia's feature equations](https://github.com/taku910/zinnia/blob/581faa8f6f15e4a7b21964be3a5ec36265c80e5b/zinnia/feature.cpp).
+   Both the evaluator and the keyboard keep nodes 0 through 49 in the original
+   1,000-slot stroke block. Node 50 would overlap the next stroke's root.
+   Sparse tables use only the features present in this request. Cancellation is checked every 32 feature
    entries and at most every 1,024 coefficient visits.
 4. The existing PP-OCRv5 mobile ONNX graph receives a 48-by-96 RGB tensor. The
    48-by-48 character image has normalized-zero right padding. Its decoder sums

@@ -23,6 +23,10 @@
     <string name="ai_workflow_expired">任务已超时或失效。</string>
     <string name="ai_workflow_invalid_template">模板无效或超出范围。检查列、输入名和表达式。</string>
     <string name="ai_workflow_invalid_csv">CSV 格式、字段类型或计算结果未通过校验。</string>
+    <string name="ai_workflow_empty_csv">CSV 文件为空，请选择含有数据的文件。</string>
+    <string name="ai_workflow_large_csv">CSV 文件过大，请选择不超过 32 KiB 的文件。</string>
+    <string name="ai_workflow_csv_encoding">请使用 UTF-8 编码的 CSV 文件，并移除不支持的控制字符。</string>
+    <string name="ai_workflow_busy">其他任务正在处理文档，请稍后再试。</string>
     <string name="ai_workflow_document_error">无法访问选择的文档。</string>
     <string name="ai_workflow_write_failed">新文档不可用或非空，未写入结果。</string>
     <string name="ai_workflow_uncertain">无法确认写入结果。请在文档提供方检查该文件。</string>

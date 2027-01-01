@@ -3,6 +3,7 @@ package dev.zeroinput.ime
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -11,16 +12,85 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.zeroinput.engine.api.ChineseInputOptions
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.input.PrivateDraftInput
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.PrivateDraftAction
 import dev.zeroinput.ime.ui.R as UiR
+import dev.zeroinput.security.AuthenticationGrant
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class PrivateDraftMaskPlatformTest {
+    @Test fun repeatedSubtypeAfterAppendReportsOneSaveWithoutSubmittingOrReplayingIt() {
+        val graph = (Device.context.applicationContext as ZeroInputApplication).graph
+        val settings = graph.settings
+        val vault = graph.secureClipboard
+        assumeTrue(!settings.privateDraftEnabled && vault.count() == 0)
+        val clipboardEnabled = settings.secureClipboardEnabled
+        val saveCopy = settings.savePrivateDraftOnSubmit
+        fun grant() = AuthenticationGrant.afterSuccessfulSystemAuthentication()
+        val receipts = ArrayBlockingQueue<Runnable>(1)
+        val handler = object : Handler(Looper.getMainLooper()) {
+            override fun sendMessageAtTime(msg: Message, uptimeMillis: Long): Boolean {
+                val callback = msg.callback
+                if (callback != null && Thread.currentThread().name == "zeroinput-private-draft")
+                    return receipts.offer(callback)
+                return super.sendMessageAtTime(msg, uptimeMillis)
+            }
+        }
+        var refreshes = 0
+        var commits = 0
+        val notices = mutableListOf<Int>()
+        val input = PrivateDraftInput({ graph }, handler, { it.isPrivateDraftOpen },
+            { { commits++; CommitTextResult.ACCEPTED } }, { refreshes++ }, { notices.add(it) })
+        var savedId: String? = null
+        try {
+            ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
+                scenario.onActivity { activity ->
+                    assertTrue(settings.setPrivateDraftEnabled(true, grant()))
+                    settings.savePrivateDraftOnSubmit = true
+                    val panel = activity.keyboard
+                    panel.onPrivateDraftVisibilityChanged = { if (!it) input.hide() }
+                    panel.openPrivateDraft()
+                    input.open(panel, InputLanguage.ENGLISH, ChineseInputOptions())
+                    input.type(KeyboardAction.LiteralText("public receipt fixture"))
+                    input.finish(PrivateDraftAction.SAVE_AND_SUBMIT)
+                }
+                val receipt = requireNotNull(receipts.poll(10, TimeUnit.SECONDS))
+                savedId = vault.summaries().single().id
+                scenario.onActivity { activity ->
+                    repeat(2) {
+                        assertTrue(input.retainOnRepeatedSubtype(activity.keyboard))
+                        input.finish(PrivateDraftAction.SAVE_AND_SUBMIT)
+                    }
+                    receipt.run()
+                    receipt.run()
+                    assertEquals(0, commits)
+                    assertEquals(1, refreshes)
+                    assertEquals(listOf(R.string.private_draft_saved_only), notices)
+                    assertFalse(activity.keyboard.isPrivateDraftOpen)
+                }
+                assertEquals(1, vault.count())
+            }
+        } finally {
+            Device.onMain {
+                input.close()
+                if (settings.privateDraftEnabled) settings.setPrivateDraftEnabled(false, grant())
+                settings.savePrivateDraftOnSubmit = saveCopy
+                settings.secureClipboardEnabled = clipboardEnabled
+            }
+            savedId?.let { vault.remove(it, grant()) }
+        }
+    }
+
     @Test fun blankDraftShowsWhyItCannotFinishWithoutChangingThePreview() {
         ActivityScenario.launch<KeyboardPreviewFixtureActivity>(Intent(Device.context, KeyboardPreviewFixtureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->

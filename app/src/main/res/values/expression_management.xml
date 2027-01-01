@@ -1,0 +1,5 @@
+<resources>
+    <string name="expression_delete_named">删除颜文字「%1$s」%2$s</string>
+    <string name="expression_delete_target">「%1$s」\n%2$s\n\n%3$s</string>
+    <string name="expression_import_interrupted">颜文字导入已中断，请重新选择文件。</string>
+</resources>

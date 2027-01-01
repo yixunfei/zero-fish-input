@@ -4,6 +4,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AiThinkingTextTest {
+    @Test fun onlyUpToThreeLeadingSpacesAllowFencesAcrossStreamBoundaries() {
+        for (newline in listOf("\n", "\r\n", "\r")) for (marker in listOf("~~~", "```")) {
+            for (indent in listOf("    ", "\t", "  \t")) {
+                val code = listOf("   ${marker}text", "$indent$marker", "<think>literal</think>",
+                    "   $marker\t", "").joinToString(newline)
+                val raw = code + "<think>hidden</think>end"
+                val expected = AiThinkingText.Split(code + "end", "hidden", true)
+                assertEquals(expected, AiThinkingText.split(raw))
+                for (chunks in listOf(raw.chunked(1), raw.chunked(5))) {
+                    val stream = AiThinkingText.Stream()
+                    val parts = chunks.map { stream.append(it) } + stream.append("", final = true)
+                    assertEquals(expected.answer, parts.joinToString("") { it.answer })
+                    assertEquals(expected.thinking, parts.joinToString("") { it.thinking })
+                }
+                val falseStart = "$indent${marker}text$newline"
+                assertEquals(falseStart + "end", AiThinkingText.answer(falseStart + "<think>hidden</think>end"))
+            }
+        }
+    }
+
     @Test fun sameLineBacktickSpansCannotProtectReasoningOnTheFollowingLine() {
         for (newline in listOf("\n", "\r\n", "\r")) {
             for (prefix in listOf("```xml```", "   ````<think>literal</think>````", "```xml`invalid")) {

@@ -132,7 +132,7 @@ class SystemPageFailureTest {
         }
         fun finishCheck() {
             source.release.countDown()
-            activity.graph.aiDocumentExecutor.submit {}.get(5, TimeUnit.SECONDS)
+            activity.graph.deviceAttachmentExecutor.submit {}.get(5, TimeUnit.SECONDS)
             idle()
         }
         try {

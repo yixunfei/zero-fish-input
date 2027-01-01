@@ -29,6 +29,45 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class AiConnectionsDialogTest {
+    @Test fun connectionFieldsKeepTheOriginalValuesAndRejectSaveAfterOversizedInput() {
+        val owner = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val activity = owner.get()
+        activity.setTheme(R.style.Theme_ZeroInput)
+        owner.setup()
+        val repository = AiConnectionRepository(Store())
+        val review = AiConnectionsDialog(activity, repository, Executor { it.run() }, Executor { fail() },
+            AiDataGeneration(), AiDataGeneration(), Handler(Looper.getMainLooper()), { true }, { true },
+            {}, { _, _ -> false })
+        try {
+            review.show()
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            descendants(requireNotNull(dialog.window).decorView).filterIsInstance<TextView>()
+                .single { it.text.toString() == activity.getString(R.string.ai_remote_add_mcp) }.performClick()
+            val form = ShadowDialog.getLatestDialog() as AlertDialog
+            val fields = descendants(requireNotNull(form.window).decorView).filterIsInstance<EditText>()
+            val save = form.getButton(AlertDialog.BUTTON_POSITIVE)
+            fields[0].setText("Public")
+            fields[1].setText("https://example.org/mcp")
+            fields[2].setText("fixture")
+            fields.zip(listOf(64, 2_048, 4_096)).forEach { (field, limit) ->
+                val original = field.text.toString()
+                field.text.replace(0, field.length(), original.padEnd(limit + 1, 'x'))
+                assertTrue(field.text.contentEquals(original))
+                assertNotNull(field.error)
+                save.performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(form.isShowing && repository.read().connections.isEmpty())
+                field.setText(original)
+                assertNull(field.error)
+            }
+            fields[0].setText("x".repeat(64))
+            save.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(64, repository.read().connections.single().name.length)
+        } finally { review.close(); owner.pause().stop().destroy() }
+    }
+
     @Test fun cancellingAnEditorKeepsTheTaskAndRejectedWritesKeepTheDraftUntilSuccess() {
         val owner = Robolectric.buildActivity(AppCompatActivity::class.java)
         val activity = owner.get()

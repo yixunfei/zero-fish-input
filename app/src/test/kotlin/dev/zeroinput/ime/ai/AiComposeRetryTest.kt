@@ -1,10 +1,13 @@
 package dev.zeroinput.ime.ai
 
 import android.content.Intent
+import android.widget.EditText
 import android.widget.TextView
 import dev.zeroinput.ai.api.AiAttachment
+import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ui.R as UiR
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +18,66 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = ZeroInputApplication::class)
 class AiComposeRetryTest {
+    @Test fun oversizedEditsPreserveTheWholeReferenceAndItsSelectedText() {
+        val type = AiComposeActivity::class.java
+        val page = Robolectric.buildActivity(type, Intent(AiComposeActivity.ACTION_PICK)).setup()
+        try {
+            val field = type.getDeclaredField("prompt").apply { isAccessible = true }.get(page.get()) as EditText
+            val limit = AiLimits.MAX_INPUT_CHARS
+            val warning = field.context.getString(UiR.string.ai_draft_too_long, limit)
+            val original = "x".repeat(limit - 1)
+            field.setText(original)
+            field.text.append("abc")
+            assertTrue(field.text.contentEquals(original))
+            assertEquals(warning, field.error?.toString())
+            field.text.append("😀")
+            assertTrue(field.text.contentEquals(original))
+            assertEquals(warning, field.error?.toString())
+            field.text.replace(0, 1, "😀")
+            assertNull(field.error)
+            assertEquals(limit, field.length())
+            field.setSelection(0, 2)
+            field.text.replace(field.selectionStart, field.selectionEnd, "xyz")
+            assertTrue(field.text.contentEquals("😀" + original.drop(1)))
+            assertEquals(warning, field.error?.toString())
+            field.text.replace(0, 2, "ok")
+            assertTrue(field.text.contentEquals("ok" + original.drop(1)))
+            assertNull(field.error)
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun invalidReferenceKeepsReviewOpenAndItsAttachmentCanBeUsedAfterCorrection() {
+        val type = AiComposeActivity::class.java
+        val page = Robolectric.buildActivity(type, Intent(AiComposeActivity.ACTION_PICK)).setup().windowFocusChanged(true)
+        val activity = page.get()
+        val inbox = (activity.application as ZeroInputApplication).graph.aiContentInbox
+        try {
+            val field = type.getDeclaredField("prompt").apply { isAccessible = true }.get(activity) as EditText
+            val confirm = type.getDeclaredField("confirm").apply { isAccessible = true }.get(activity) as TextView
+            val attachment = AiAttachment("text/plain", "fixture".toByteArray(), "fixture.txt")
+            type.getDeclaredMethod("deliverAttachment", AiAttachment::class.java, Long::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(activity, attachment, 0L)
+            field.setText("a\u000Cb")
+            confirm.performClick()
+            assertFalse(activity.isFinishing)
+            assertTrue(confirm.isEnabled)
+            assertFalse(inbox.available())
+            assertNotNull(field.error)
+            assertTrue(field.text.contentEquals("a\u000Cb"))
+            field.setText("a\n\tb")
+            confirm.performClick()
+            assertTrue(activity.isFinishing)
+            checkNotNull(inbox.take()).use {
+                assertEquals("a\n\tb", String(it.text))
+                assertSame(attachment, it.attachments.single())
+                assertArrayEquals("fixture".toByteArray(), attachment.bytes)
+            }
+        } finally {
+            inbox.clear()
+            page.pause().stop().destroy()
+        }
+    }
+
     @Test fun rejectedReadReleasesSignalAndTheNextPickerCanBeCancelled() {
         val type = AiComposeActivity::class.java
         val page = Robolectric.buildActivity(type, Intent(AiComposeActivity.ACTION_PICK)).setup()

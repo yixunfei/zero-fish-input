@@ -39,6 +39,19 @@ class HandwritingQualityTest(unittest.TestCase):
         self.assertAlmostEqual(-4.5, float(features[3]), places=5)
         self.assertEqual(10, features[2_000_001])
 
+    def test_deep_subsegments_cannot_supply_the_next_stroke_root(self):
+        # Same split path to nodes 49/50 as HandwritingStrokeFeaturesTest.
+        deep = np.array([[0, 0], [.2, .8], [0, .1], [.9, .9], [1, .8], [.1, 0], [1, 1]], dtype=np.float32)
+        following = np.array([[0, .5], [1, .5]], dtype=np.float32)
+        single = extract([deep])
+        self.assertAlmostEqual(10.837435, float(single[981]), places=4)
+        self.assertFalse(single[1001:1013].any())
+        both = extract([deep, following])
+        self.assertEqual(single[981], both[981])
+        self.assertAlmostEqual(9, float(both[1001]), places=4)
+        self.assertAlmostEqual(0, float(both[1002]), places=4)
+        self.assertEqual(0, both[2001])
+
     def test_model_layout_conversion_preserves_scores(self):
         specification = importlib.util.spec_from_file_location("prepare_strokes", Path(__file__).with_name("prepare-handwriting-stroke-model.py"))
         preparation = importlib.util.module_from_spec(specification)

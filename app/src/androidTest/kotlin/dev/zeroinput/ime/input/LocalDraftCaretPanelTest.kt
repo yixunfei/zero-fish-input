@@ -71,7 +71,17 @@ class LocalDraftCaretPanelTest {
                 val x = body.totalPaddingLeft + body.layout.getPrimaryHorizontal(query.length) - body.scrollX
                 assertTrue("Active search caret must be visible", x >= 0 && x <= body.width)
                 assertEquals(0, body.layout.getEllipsisCount(0))
-                panel.renderCaret(DraftCaretUi(0, 2), 0)
+                panel.renderQuery(query + "x")
+                panel.renderCaret(DraftCaretUi(query.length, 2), 1)
+                layout(panel)
+            }
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertEquals(query + "x", body.text.toString())
+                val x = body.totalPaddingLeft + body.layout.getPrimaryHorizontal(query.length + 1) - body.scrollX
+                assertTrue("An overflowing preedit must keep its caret visible", x >= 0 && x <= body.width)
+                panel.renderQuery(query)
+                panel.renderCaret(DraftCaretUi(0, 3), 0)
             }
             instrumentation.waitForIdleSync()
             onMain {
@@ -194,6 +204,46 @@ class LocalDraftCaretPanelTest {
             expressions.closeSearch()
             touch(body, 0, MotionEvent.ACTION_UP, now + 20)
             assertEquals("", draft.committedText())
+        } finally { draft.close(); panel.release() }
+    }
+
+    @Test fun fullSearchKeepsTheWholeDraftAndCaretDuringOverflowThenRecoversOnBackspace() = onMain {
+        val context = ContextThemeWrapper(InstrumentationRegistry.getInstrumentation().targetContext, R.style.Theme_ZeroInput_InputMethod)
+        val graph = (context.applicationContext as ZeroInputApplication).graph
+        val panel = ZeroInputView(context)
+        var caret = DraftCaretUi(0, 0)
+        val draft = LocalDraftInput({ graph }, { false }, {}, { text, _, state ->
+            panel.renderSearchDraft(text + state.snapshot.composition, state)
+        }, maxChars = EmojiPanelView.MAX_QUERY_UNITS, multiline = false, renderCaret = {
+            caret = it
+            panel.renderSearchDraftCaret(it)
+        })
+        try {
+            panel.onSearchVisibilityChanged = { if (it) draft.start(InputLanguage.ENGLISH) else draft.close() }
+            val expressions = descendants(panel).filterIsInstance<EmojiPanelView>().single()
+            visible(panel).first { it.contentDescription == context.getString(dev.zeroinput.ime.ui.R.string.expression_smileys) }.performClick()
+            descendants(expressions).single { it.contentDescription == context.getString(dev.zeroinput.ime.ui.R.string.expression_search) }.performClick()
+            val body = descendants(expressions).filterIsInstance<TextView>().single {
+                it.contentDescription == context.getString(dev.zeroinput.ime.ui.R.string.expression_search_input)
+            }
+            val limit = context.getString(dev.zeroinput.ime.ui.R.string.expression_query_limit)
+            fun warningVisible() = visible(expressions).filterIsInstance<TextView>().any { it.text.toString() == limit }
+            val original = "a".repeat(30) + "😀" + "b".repeat(32)
+            for (offset in listOf(0, 32, 64)) {
+                assertTrue(draft.replaceCommittedText(original))
+                draft.handle(KeyboardAction.MoveDraftCaret(offset, caret.revision))
+                draft.handle(KeyboardAction.Text("x"))
+                layout(panel)
+                assertEquals(original.substring(0, offset) + "x" + original.substring(offset), body.text.toString())
+                assertEquals(offset, caret.offset)
+                assertTrue(caret.offset + 1 <= body.text.length)
+                assertTrue(warningVisible())
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals(original, body.text.toString())
+                assertEquals(original, draft.committedText())
+                assertEquals(offset, caret.offset)
+                assertFalse(warningVisible())
+            }
         } finally { draft.close(); panel.release() }
     }
 

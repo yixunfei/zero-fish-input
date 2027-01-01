@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.dictionaries
 
 import android.content.Context
+import dev.zeroinput.engine.dictionary.importer.PublicPinyin
 import dev.zeroinput.engine.dictionary.importer.RimeTextDictionaryParser
 import dev.zeroinput.engine.rime.BundledDictionaryReader
 import dev.zeroinput.languagepack.PublicDictionaryStore
@@ -14,7 +15,7 @@ internal data class DictionaryEntryRow(val entry: DictionaryEdit, val isLocal: B
     val displayedEdit get() = entry.takeIf { isLocal }
 }
 
-internal data class DictionaryEntryPage(val entries: List<DictionaryEntryRow>, val hasMore: Boolean)
+internal data class DictionaryEntryPage(val entries: List<DictionaryEntryRow>, val hasMore: Boolean, val generation: Long)
 
 /** Bounded results, no plaintext index/cache; scans only on the cancellable settings worker. */
 internal class DictionaryEntrySearch(
@@ -32,6 +33,8 @@ internal class DictionaryEntrySearch(
     fun search(id: String, query: String, offset: Int, changesOnly: Boolean): DictionaryEntryPage {
         require(query.length <= 256 && offset in 0..(RimeTextDictionaryParser.MAX_ENTRIES + DictionaryEdits.MAX_ENTRIES))
         checkCancelled()
+        val readingQuery = PublicPinyin.normalize(query).replace(" ", "")
+        val generation = edits.generation()
         val changes = edits.read().entries.filter { it.dictionaryId == id }
         val changedKeys = changes.mapTo(HashSet()) { it.key }
         val result = ArrayList<DictionaryEntryRow>()
@@ -39,7 +42,8 @@ internal class DictionaryEntrySearch(
         fun add(edit: DictionaryEdit, local: Boolean) {
             checkCancelled()
             val word = edit.replacement ?: edit.original ?: return
-            if (!word.text.contains(query, true) && !word.reading.replace(" ", "").contains(query.replace(" ", ""), true)) return
+            if (!word.text.contains(query, ignoreCase = true) &&
+                (readingQuery.isEmpty() || !word.reading.replace(" ", "").contains(readingQuery))) return
             if (found++ >= offset) result += DictionaryEntryRow(edit, local)
             if (result.size > PAGE_SIZE) throw PageFull()
         }
@@ -61,7 +65,8 @@ internal class DictionaryEntrySearch(
                 }
             }
         } catch (_: PageFull) { /* Public data was already verified before this paged read. */ }
-        return DictionaryEntryPage(result.take(PAGE_SIZE), result.size > PAGE_SIZE)
+        if (generation != edits.generation()) throw java.util.concurrent.CancellationException()
+        return DictionaryEntryPage(result.take(PAGE_SIZE), result.size > PAGE_SIZE, generation)
     }
 
     private fun checkCancelled() {

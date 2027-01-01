@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.EditText
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -19,6 +20,35 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 30)
 class PersonalRankingSettingsTest {
+    @Test fun phrasePageTracksExternalThresholdChangesWhileVisibleAndAfterRestart() {
+        val settings = SettingsRepository(InstrumentationRegistry.getInstrumentation().targetContext)
+        val previous = settings.personalPromotionThreshold
+        try {
+            settings.personalPromotionThreshold = 2
+            ActivityScenario.launch(UserDictionaryActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val button = descendants(activity.window.decorView).filterIsInstance<TextView>().single {
+                        it.text == activity.getString(R.string.user_dictionary_threshold_value, 2)
+                    }
+                    settings.personalPromotionThreshold = 7
+                    assertEquals(activity.getString(R.string.user_dictionary_threshold_value, 7), button.text.toString())
+                }
+                scenario.moveToState(Lifecycle.State.CREATED)
+                settings.personalPromotionThreshold = 11
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                scenario.onActivity { activity ->
+                    descendants(activity.window.decorView).filterIsInstance<TextView>().single {
+                        it.text == activity.getString(R.string.user_dictionary_threshold_value, 11)
+                    }.performClick()
+                    val field = WindowInspector.getGlobalWindowViews().flatMap(::descendants)
+                        .filterIsInstance<EditText>().single { it.hint == activity.getString(R.string.user_dictionary_threshold) }
+                    assertEquals("11", field.text.toString())
+                    assertEquals(11, settings.personalPromotionThreshold)
+                }
+            }
+        } finally { settings.personalPromotionThreshold = previous }
+    }
+
     @Test fun thresholdDialogIsSecureAndDismissedWhenItsHostIsRecreatedOrClosed() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

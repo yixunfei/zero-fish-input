@@ -26,7 +26,11 @@ data class DictionaryEdit(val dictionaryId: String, val original: DictionaryWord
 }
 
 data class DictionaryEdits(val names: Map<String, String> = emptyMap(), val entries: List<DictionaryEdit> = emptyList()) {
-    companion object { const val MAX_ENTRIES = 20_000 }
+    companion object {
+        const val MAX_ENTRIES = 20_000
+        const val MAX_NAME_LENGTH = 160
+        fun isValidName(name: String): Boolean = DictionaryEditLimits.validText(name, MAX_NAME_LENGTH)
+    }
 }
 
 internal object DictionaryEditLimits {

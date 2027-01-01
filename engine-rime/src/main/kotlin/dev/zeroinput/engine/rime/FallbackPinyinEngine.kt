@@ -46,12 +46,13 @@ internal class FallbackPinyinEngine(
     override fun start(context: EditorContext): EngineSnapshot = reset()
 
     override fun acceptsCompositionCharacter(character: Char): Boolean =
-        character.isLetterOrDigit() || character == '\'' ||
-            character == ';' && doublePinyinScheme == DoublePinyinScheme.MICROSOFT
+        character in 'a'..'z' || character in 'A'..'Z' || character == '\'' ||
+            nineKey && character in '2'..'9' ||
+            character == ';' && doublePinyinScheme == DoublePinyinScheme.MICROSOFT && input.isNotEmpty()
 
-    override fun handle(key: EngineKey): EngineUpdate = editComposition(key) ?: when (key) {
-        is EngineKey.Character -> character(key.text)
-        EngineKey.Backspace -> backspace()
+    override fun handle(key: EngineKey): EngineUpdate = when (key) {
+        is EngineKey.Character -> character(key)
+        EngineKey.Backspace -> editComposition(key) ?: backspace()
         EngineKey.Space -> if (snapshot.candidates.isNotEmpty()) selectCandidate(0) else commitLiteral(" ")
         EngineKey.Enter -> if (input.isNotEmpty()) commitRawInput()
             else EngineUpdate(snapshot, consumed = false)
@@ -69,6 +70,12 @@ internal class FallbackPinyinEngine(
             return EngineUpdate(reset(), text, committedInput = code, learningInput = reading)
         }
         return refresh()
+    }
+
+    override fun selectCandidateBeforeSymbol(index: Int): EngineUpdate {
+        val selected = selectCandidate(index)
+        // A partial choice fixes just the visible segment. Preserve the unchosen suffix literally.
+        return if (selected.consumed && selected.snapshot.isComposing) commitLiteral("") else selected
     }
 
     override fun changePage(direction: PageDirection): EngineUpdate {
@@ -134,16 +141,17 @@ internal class FallbackPinyinEngine(
 
     override fun close() { reset() }
 
-    private fun character(text: String): EngineUpdate {
-        val normalized = text.singleOrNull()?.lowercaseChar()
-        if (normalized != null && (normalized in 'a'..'z' || normalized == '\'' ||
-                nineKey && normalized in '2'..'9' ||
-                doublePinyinScheme == DoublePinyinScheme.MICROSOFT && normalized == ';' && input.isNotEmpty())) {
-            if (input.length == MAX_INPUT) return EngineUpdate(snapshot, consumed = false)
-            input.append(normalized)
-            return refresh()
+    private fun character(key: EngineKey.Character): EngineUpdate {
+        val code = key.text.singleOrNull() ?: return commitLiteral(key.text)
+        if (!acceptsCompositionCharacter(code)) {
+            if (code.isLetterOrDigit() || code.isWhitespace() || snapshot.candidates.isEmpty()) return commitLiteral(key.text)
+            val selected = selectCandidateBeforeSymbol(snapshot.highlightedIndex)
+            return selected.copy(committedText = selected.committedText + key.text, learningText = selected.committedText)
         }
-        return commitLiteral(text)
+        editComposition(key)?.let { return it }
+        if (input.length == MAX_INPUT) return EngineUpdate(snapshot, consumed = false)
+        input.append(code.lowercaseChar())
+        return refresh()
     }
 
     private fun backspace(): EngineUpdate {

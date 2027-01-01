@@ -1,0 +1,6 @@
+<resources>
+    <string name="ai_chat_leave_notice">离开会清除草稿、待发消息和未保存的对话。已保存的记录会保留。</string>
+    <string name="ai_chat_confirm_leave">继续前往</string>
+    <string name="ai_chat_switch_notice">切换模式会清除草稿、待发消息和临时对话。已保存的记录会保留。</string>
+    <string name="ai_chat_confirm_switch">清除并切换</string>
+</resources>

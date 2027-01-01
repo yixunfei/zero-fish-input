@@ -2,7 +2,7 @@ package dev.zeroinput.ime.localmodel
 
 import java.security.MessageDigest
 
-internal enum class LocalModelFormat { GGUF_Q4_K_M, SENSE_VOICE_INT8 }
+internal enum class LocalModelFormat { GGUF_Q4_K_M, SENSE_VOICE_INT8, SHERPA_NCNN, TINY_ASR, VOX_MNN }
 
 internal data class LocalModelFile(val name: String, val bytes: Long, val sha256: String) {
     init {
@@ -25,12 +25,19 @@ internal class LocalModelRelease(
 
     init {
         require(id.matches(ModelId) && inferenceContractSha256.matches(ModelSha256))
-        require(this.files.size in 1..4 && downloadBytes in 1..MODEL_MAX_BYTES)
+        require(this.files.size in 1..7 && downloadBytes in 1..MODEL_MAX_BYTES)
         require(installedBytes in 1..MODEL_MAX_BYTES)
         when (format) {
             LocalModelFormat.SENSE_VOICE_INT8 -> require(this.files.map { it.name } == listOf("model.int8.onnx", "tokens.txt"))
+            LocalModelFormat.TINY_ASR -> require(id == SpeechModels.TINY &&
+                downloadBytes == installedBytes && this.files == SpeechModels.tinyFiles)
+            LocalModelFormat.VOX_MNN -> require(id == SpeechModels.VOX &&
+                downloadBytes == installedBytes && this.files == SpeechModels.voxFiles)
+            LocalModelFormat.SHERPA_NCNN -> {
+                require(downloadBytes == installedBytes && this.files.map { it.name } == NcnnModels.names)
+            }
             LocalModelFormat.GGUF_Q4_K_M -> {
-                require(downloadBytes == installedBytes)
+                require(this.files.size <= 4 && downloadBytes == installedBytes)
                 require(orderedGgufNames(this.files.map { it.name }))
             }
         }

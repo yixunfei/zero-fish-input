@@ -21,6 +21,7 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
     override var snapshot = EngineSnapshot.Empty
         private set
     private var predictionsAllowed = true
+    private var initialCapsLock = false
     private var page = 0
     private var completions: List<IndexedWord> = emptyList()
 
@@ -30,7 +31,7 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
     }
 
     override fun handle(key: EngineKey): EngineUpdate = when (key) {
-        is EngineKey.Character -> handleText(key.text)
+        is EngineKey.Character -> handleText(key.text, key.capsLock)
         EngineKey.Backspace -> handleBackspace()
         EngineKey.Space -> commitWithSuffix(" ")
         EngineKey.Enter -> if (snapshot.rawInput.isEmpty()) unhandled() else commitWithSuffix("")
@@ -56,6 +57,7 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
 
     override fun reset(): EngineSnapshot {
         page = 0
+        initialCapsLock = false
         completions = emptyList()
         snapshot = EngineSnapshot.Empty
         return snapshot
@@ -68,9 +70,10 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
     override fun acceptsCompositionCharacter(character: Char): Boolean =
         character in 'a'..'z' || character in 'A'..'Z' || character == '\''
 
-    private fun handleText(text: String): EngineUpdate {
+    private fun handleText(text: String, capsLock: Boolean): EngineUpdate {
         if (text.length == 1 && acceptsCompositionCharacter(text[0])) {
             if (snapshot.rawInput.length >= MAX_BUFFER_LENGTH) return unhandled()
+            if (snapshot.rawInput.isEmpty()) initialCapsLock = capsLock && text[0].isUpperCase()
             return edit(snapshot.rawInput + text)
         }
         return commitWithSuffix(text)
@@ -110,7 +113,7 @@ class EnglishInputEngine private constructor(private val index: () -> Map<String
     private fun publishPage(typed: String): EngineSnapshot {
         val from = page * PAGE_SIZE
         val count = 1 + completions.size
-        val allCaps = typed.any(Char::isUpperCase) && typed.none(Char::isLowerCase)
+        val allCaps = typed.none(Char::isLowerCase) && (initialCapsLock || typed.count(Char::isUpperCase) > 1)
         val candidates = List(minOf(PAGE_SIZE, count - from)) { offset ->
             val position = from + offset
             if (position == 0) {

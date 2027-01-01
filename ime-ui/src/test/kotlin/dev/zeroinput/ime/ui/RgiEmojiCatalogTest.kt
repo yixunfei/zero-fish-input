@@ -72,6 +72,15 @@ class RgiEmojiCatalogTest {
         assertTrue(EmojiCatalog.search("🇨🇳").any { it.category == EmojiCategory.FLAGS })
     }
 
+    @Test fun everyTermInABoundedQueryCanExcludeAMatch() {
+        val source = listOf(requireNotNull(EmojiCatalog.find("∞")))
+        val sixteen = List(16) { "i" }.joinToString(" ")
+        assertEquals(source, EmojiCatalog.search(sixteen, source))
+        assertEquals(source, EmojiCatalog.search("$sixteen infinity", source))
+        assertTrue(EmojiCatalog.search("$sixteen zzzz", source).isEmpty())
+        assertTrue(EmojiCatalog.search("i ".repeat(31) + "zz", source).isEmpty())
+    }
+
     @Test fun skinGenderFamilyAndMixedToneHandshakeVariantsRemainExactSequences() {
         fun variants(value: String) = EmojiCatalog.variants(requireNotNull(EmojiCatalog.find(value))).map { it.value }.toSet()
         assertTrue(variants("🧑‍⚕️").containsAll(listOf("👩🏻‍⚕️", "👨🏿‍⚕️", "🧑‍⚕️")))
@@ -145,14 +154,28 @@ class RgiEmojiCatalogTest {
         assertEquals(listOf(custom), captured.resolve())
     }
 
-    @Test fun suffixLookupDeletesOfficialMinimallyQualifiedAndUnqualifiedSequences() {
+    @Test fun catalogAndSuffixLookupRecognizeOfficialMinimallyQualifiedAndUnqualifiedSequences() {
         val variants = officialRows(setOf("minimally-qualified", "unqualified"))
         assertTrue(variants.isNotEmpty())
         variants.keys.forEach { value ->
             assertEquals(value.length, EmojiCatalog.longestEmojiSuffixLength("public-prefix" + value))
+            assertEquals(value, EmojiCatalog.find(value)?.value)
         }
         assertEquals(0, EmojiCatalog.longestEmojiSuffixLength("123"))
         assertEquals(0, EmojiCatalog.longestEmojiSuffixLength("#"))
+    }
+
+    @Test fun optionalSelectorsPreserveInputAndArtworkButDoNotMakeJoinersOptional() {
+        val full = "👁\uFE0F\u200D🗨\uFE0F"
+        val original = requireNotNull(EmojiCatalog.find(full))
+        for (value in listOf(full, full.dropLast(1), full.replaceFirst("\uFE0F", ""), full.replace("\uFE0F", ""))) {
+            assertEquals(original.copy(value = value), EmojiCatalog.find(value))
+            assertEquals(value.length, EmojiCatalog.longestEmojiSuffixLength(value))
+        }
+        for (value in listOf(full.replace("\u200D", ""), full + "\uFE0F", full.replace("\u200D", "\u200D\uFE0F"))) {
+            assertNull(EmojiCatalog.find(value))
+            assertTrue(EmojiCatalog.longestEmojiSuffixLength(value) < value.length)
+        }
     }
 
     private fun officialRows(statuses: Set<String> = setOf("fully-qualified", "component")): Map<String, String> = buildMap {

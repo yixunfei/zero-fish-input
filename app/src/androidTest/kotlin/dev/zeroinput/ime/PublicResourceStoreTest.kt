@@ -13,6 +13,21 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class PublicResourceStoreTest {
+    @Test fun transientRegistryFailureIsDistinctFromADisabledResource() = withStore { store, directory ->
+        val pack = pack(File(directory, "fixture.zip"), "rime/wanxiang-lts-zh-hans.gram", byteArrayOf(1, 2))
+        store.install(pack, File(directory, "fixture.zip"))
+        val revision = store.revision
+        val blocked = File(directory, "public-resources/registry.json.bak")
+        assertTrue(blocked.mkdir())
+        assertTrue(store.list().none { it.enabled })
+        assertThrows(java.io.IOException::class.java) { store.acquire(pack.id) }
+        assertTrue(blocked.delete())
+        requireNotNull(store.acquire(pack.id)).close()
+        assertEquals(revision, store.revision)
+        store.setEnabled(pack.id, false)
+        assertNull(store.acquire(pack.id))
+    }
+
     @Test fun unknownRegistryKeysCannotRestoreFirstUseDefaults() = withStore { store, directory ->
         val registry = File(directory, "public-resources/registry.json")
         store.setEnabled("mini-int8", false)

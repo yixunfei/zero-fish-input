@@ -75,13 +75,14 @@ internal class PrivateDraftInput(
     private var finishing = false
     private var saveOnSubmit = true
     private val revision = AtomicLong()
+    private var openedAt = -1L
     private var task: Future<*>? = null
     private val draft = LocalDraftInput(
         graph, { main.post(it) }, main::removeCallbacks,
         render = ::render,
         maxChars = SecureClipboardVault.MAX_VALUE_LENGTH,
         maskCommitted = true,
-        onLengthLimit = { notify(R.string.private_draft_length_limit) },
+        onLengthLimit = { notify(R.string.draft_rejected_edit) },
         renderCaret = { view?.renderPrivateDraftCaret(it) },
     )
 
@@ -97,6 +98,7 @@ internal class PrivateDraftInput(
         resetEditor()
         if (revision.get() != expected || !canUse(owner)) return
         view = owner
+        openedAt = expected
         saveOnSubmit = graph().settings.savePrivateDraftOnSubmit
         draft.start(language, options.copy(keyboardLayout = ChineseKeyboardLayout.FULL,
             doublePinyinScheme = DoublePinyinScheme.OFF))
@@ -110,7 +112,7 @@ internal class PrivateDraftInput(
     }
 
     private fun releaseSave() {
-        pending?.close()
+        pending?.revoke()
         pending = null
         pendingCommit = null
         task?.cancel(false)
@@ -119,6 +121,19 @@ internal class PrivateDraftInput(
     }
 
     fun invalidate() { revision.incrementAndGet() }
+
+    /** Revoke the editor target immediately. Once the worker owns the text, only
+     * its receipt can tell us whether the append reached storage before revocation. */
+    fun retainOnRepeatedSubtype(owner: ZeroInputView): Boolean {
+        if (!current(owner, openedAt)) return false
+        val request = pending ?: return true
+        pendingCommit = null
+        if (request.revoke()) {
+            releaseSave()
+            draft.refreshDisplay()
+        }
+        return true
+    }
 
     fun type(action: KeyboardAction) {
         if (editable()) draft.handle(action)
@@ -192,7 +207,7 @@ internal class PrivateDraftInput(
             chars.fill('\u0000')
             return
         }
-        enqueue(vault, PendingSave(chars), commit, expected, generation)
+        enqueue(vault, PendingSave(chars, submit = commit != null), commit, expected, generation)
     }
 
     private fun enqueue(vault: SecureClipboardVault, request: PendingSave,
@@ -210,7 +225,9 @@ internal class PrivateDraftInput(
                 val chars = request.take() ?: return@submit
                 val saved = try {
                     runCatching {
-                        vault.addPrivateDraft(chars, generation) { pending === request && revision.get() == expectedRevision }
+                        vault.addPrivateDraft(chars, generation) {
+                            !request.revoked && pending === request && revision.get() == expectedRevision
+                        }
                     }.isSuccess
                 } finally {
                     chars.fill('\u0000')
@@ -241,14 +258,17 @@ internal class PrivateDraftInput(
             return
         }
         // Keep the save busy during commitText. A synchronous restart can open another draft on the same view.
-        val result = commit?.invoke(draft.committedText())
+        val result = if (request.revoked) null else commit?.invoke(draft.committedText())
         if (pending !== request) return
-        pending = null
         if (!current(owner, expectedRevision) || generation != vault.captureGeneration()) {
+            releaseSave()
             owner.closeAuxiliaryInput()
             return
         }
         if (result != null) privateDraftCommitMessage(result, saved = true)?.let(notify)
+        else if (request.revoked) notify(if (request.submit) R.string.private_draft_saved_only else R.string.clipboard_import_saved)
+        if (pending !== request) return
+        pending = null
         owner.returnToKeyboard()
         onSaved()
     }
@@ -258,12 +278,19 @@ internal class PrivateDraftInput(
         worker.shutdownNow()
     }
 
-    private class PendingSave(private var chars: CharArray?) {
+    private class PendingSave(private var chars: CharArray?, val submit: Boolean) {
+        @Volatile var revoked = false
+            private set
+
         @Synchronized fun take(): CharArray? = chars.also { chars = null }
 
-        @Synchronized fun close() {
-            chars?.fill('\u0000')
+        /** True only if this call cancelled the work before the worker took ownership. */
+        @Synchronized fun revoke(): Boolean {
+            revoked = true
+            val queued = chars ?: return false
+            queued.fill('\u0000')
             chars = null
+            return true
         }
     }
 }

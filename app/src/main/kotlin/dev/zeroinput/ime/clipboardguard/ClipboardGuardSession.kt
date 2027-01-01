@@ -9,13 +9,13 @@ internal class ClipboardGuardSession(
 ) {
     var state = ClipboardGuardState()
         private set
-    private var lastTimestamp: Long? = null
+    private var monitoredTimestamp: Long? = null
     private var uncertainClear: Long? = null
 
     fun start(options: ClipboardGuardOptions, monitor: Boolean = true) {
         val normalized = options.normalized()
         state = ClipboardGuardState(normalized)
-        lastTimestamp = null
+        monitoredTimestamp = null
         if (!normalized.listening) return
         if (!monitor || !mayMonitor()) {
             state = state.copy(status = ClipboardGuardStatus.UNAVAILABLE)
@@ -27,7 +27,7 @@ internal class ClipboardGuardSession(
                 changed()
                 return
             }
-            lastTimestamp = clipboard.timestamp()
+            monitoredTimestamp = clipboard.timestamp()
             state = state.copy(status = ClipboardGuardStatus.WAITING)
         } catch (failure: RuntimeException) {
             failed(failure)
@@ -51,8 +51,11 @@ internal class ClipboardGuardSession(
             state = state.copy(status = if (unresolved) ClipboardGuardStatus.FAILED else ClipboardGuardStatus.WAITING,
                 ticket = null, accessIssue = null, eventId = null)
         }
-        if (timestamp == lastTimestamp) return
-        lastTimestamp = timestamp
+        // Rechecking a fresh subscription must preserve a pending manual inspection.
+        // Once revoked, that inspection cannot suppress an independent listener event.
+        val inspected = state.ticket?.takeIf { it.userRequested }
+        if (timestamp == (inspected?.timestamp ?: monitoredTimestamp)) return
+        monitoredTimestamp = timestamp
         if (timestamp == null) {
             state = state.copy(status = ClipboardGuardStatus.WAITING, ticket = null, eventId = null)
             return
@@ -68,15 +71,22 @@ internal class ClipboardGuardSession(
         try {
             val timestamp = clipboard.timestamp()
             if (!mayAccess() || !isActive()) return state.copy(ticket = null)
-            lastTimestamp = timestamp
             state = state.copy(
-                status = if (timestamp == null) ClipboardGuardStatus.EMPTY else ClipboardGuardStatus.CHANGED,
+                status = if (timestamp == null) ClipboardGuardStatus.EMPTY else ClipboardGuardStatus.INSPECTED,
                 ticket = timestamp?.let { ClipboardGuardTicket(newId(), it, userRequested = true) },
                 accessIssue = null,
                 eventId = null,
             )
         } catch (failure: RuntimeException) { failed(failure) }
         return state
+    }
+
+    fun dismissInspection(id: String): Boolean {
+        val ticket = state.ticket ?: return false
+        if (!ticket.userRequested || ticket.id != id) return false
+        val idle = if (mayMonitor()) ClipboardGuardStatus.WAITING else ClipboardGuardStatus.UNAVAILABLE
+        state = state.copy(status = idle, ticket = null)
+        return true
     }
 
     fun clear(
@@ -86,10 +96,14 @@ internal class ClipboardGuardSession(
         automatic: Boolean = false,
     ): ClipboardClearResult {
         val ticket = state.ticket
-        if (ticket == null || ticket.id != id || !state.options.listening ||
+        if (ticket == null || ticket.id != id) return ClipboardClearResult.EXPIRED
+        if (!state.options.listening ||
             (state.options.clearMode == ClipboardClearMode.NONE && !ticket.userRequested) ||
             !mayAccess() || (!ticket.userRequested && !mayMonitor()) || !isActive()
-        ) return ClipboardClearResult.EXPIRED
+        ) {
+            if (automatic) state = state.copy(ticket = null, status = ClipboardGuardStatus.WAITING)
+            return ClipboardClearResult.EXPIRED
+        }
         if (state.options.authenticate && !authenticate()) return ClipboardClearResult.AUTHENTICATION_REQUIRED
         if (automatic && uncertainClear == ticket.timestamp) {
             state = state.copy(ticket = null, status = ClipboardGuardStatus.FAILED)
@@ -102,11 +116,12 @@ internal class ClipboardGuardSession(
                 ClipboardClearResult.EXPIRED
             } else {
                 // Android has no atomic compare-and-clear API; a new clip can still win this gap.
+                monitoredTimestamp = ticket.timestamp
                 uncertainClear = ticket.timestamp
                 clipboard.clear()
                 state = state.copy(ticket = null, status = ClipboardGuardStatus.CLEARED)
                 if (clipboard.timestamp() == null) {
-                    lastTimestamp = null
+                    monitoredTimestamp = null
                     uncertainClear = null
                     ClipboardClearResult.CLEARED
                 } else {
@@ -127,7 +142,7 @@ internal class ClipboardGuardSession(
     }
 
     fun stop() {
-        lastTimestamp = null
+        monitoredTimestamp = null
         state = state.copy(ticket = null, status = if (state.options.listening) {
             ClipboardGuardStatus.UNAVAILABLE
         } else ClipboardGuardStatus.OFF)

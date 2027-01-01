@@ -32,7 +32,7 @@ object EmojiCatalog {
     /** Call off the input thread when filtering the complete catalog. */
     fun search(query: String, source: List<EmojiEntry>): List<EmojiEntry> {
         val terms = query.take(128).trim().lowercase(Locale.ROOT).split(queryWhitespace)
-            .filter(String::isNotEmpty).take(16)
+            .filter(String::isNotEmpty).distinct()
         if (terms.isEmpty()) return source
         return source.filter { entry -> terms.all { it in entry.searchText } }
     }
@@ -51,13 +51,11 @@ internal class EmojiCatalogSnapshot(entries: List<EmojiEntry>, val complete: Boo
     val suffixMatcher = EmojiSuffixMatcher(entries)
     val entries: List<EmojiEntry> = Collections.unmodifiableList(entries.toList())
     val byValue: Map<String, EmojiEntry> = Collections.unmodifiableMap(entries.associateBy(EmojiEntry::value))
-    private val unqualified = entries.filter { it.artworkKey != null && '\uFE0F' in it.value }
-        .associateBy { it.value.replace("\uFE0F", "") }
     val categories: Map<EmojiCategory, List<EmojiEntry>> = Collections.unmodifiableMap(entries.groupBy(EmojiEntry::category)
         .mapValues { Collections.unmodifiableList(it.value) })
     val variants: Map<String, List<EmojiEntry>> = Collections.unmodifiableMap(entries.filter { it.variantKey != null }
         .groupBy { requireNotNull(it.variantKey) }.mapValues { Collections.unmodifiableList(it.value) })
 
     // Saved text remains byte-for-byte identical while sharing the qualified sequence's artwork.
-    fun find(value: String): EmojiEntry? = byValue[value] ?: unqualified[value]?.copy(value = value)
+    fun find(value: String): EmojiEntry? = byValue[value] ?: suffixMatcher.findExact(value)?.copy(value = value)
 }

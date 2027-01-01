@@ -18,7 +18,7 @@ def verified(file, spec):
         return hashlib.file_digest(source, 'sha256').hexdigest() == spec['sha256']
 
 
-def prepare(spec, destination):
+def obtain(spec, destination):
     archives = destination / 'archives'
     archives.mkdir(exist_ok=True)
     archive = archives / spec['archive']
@@ -35,6 +35,11 @@ def prepare(spec, destination):
             if not verified(downloaded, spec):
                 raise ValueError('Native source archive failed verification')
             downloaded.replace(archive)
+    return archive
+
+
+def prepare(spec, destination):
+    archive = obtain(spec, destination)
     with tempfile.TemporaryDirectory(dir=destination) as directory:
         stage = Path(directory)
         if archive.suffix == '.zip':
@@ -46,6 +51,15 @@ def prepare(spec, destination):
         extracted = stage / spec['directory']
         if not (extracted / 'CMakeLists.txt').is_file():
             raise ValueError('Unexpected native source layout')
+        if spec['directory'].startswith('sherpa-ncnn-'):
+            # Upstream command-line readers terminate the process on file errors.
+            # In the IME these errors must unwind to the private JNI boundary.
+            for source in (extracted / 'sherpa-ncnn/csrc').glob('*.cc'):
+                text = source.read_text(encoding='utf-8')
+                if 'exit(-1);' in text:
+                    text = text.replace('exit(-1);', 'throw std::runtime_error("Model unavailable");')
+                    source.write_text('// Modified by ZeroInput: unwind on model failure.\n#include <stdexcept>\n' + text,
+                                      encoding='utf-8', newline='\n')
         output = destination / spec['directory']
         if output.exists():
             shutil.rmtree(output)
@@ -55,8 +69,18 @@ def prepare(spec, destination):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    root = parser.parse_args().destination.resolve()
+    parser.add_argument("--speech", choices=("standard", "verify-vox"))
+    args = parser.parse_args()
+    root = args.destination.resolve()
     root.mkdir(parents=True, exist_ok=True)
+    if args.speech:
+        from speech_sources import prepare_speech
+
+        def fetch(name, url, size, sha256):
+            return obtain(dict(archive=name, url=url, bytes=size, sha256=sha256), root)
+
+        prepare_speech(root, fetch, verified, args.speech == "verify-vox")
+        raise SystemExit(0)
     specs = json.loads(Path(__file__).with_name('native-sources.lock.json').read_text(encoding='utf-8'))
     for entry in specs.values():
         prepare(entry, root)

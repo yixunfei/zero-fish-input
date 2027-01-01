@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.settings
 
 import android.content.Context
+import dev.zeroinput.ime.localmodel.LocalModelCatalog
 import dev.zeroinput.ime.concurrency.recoverable
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.engine.api.ChineseInputOptions
@@ -39,6 +40,9 @@ class SettingsRepository(context: Context) {
     internal fun observeSecureClipboardEnabled(listener: () -> Unit): AutoCloseable =
         observePreference(listener) { it == KEY_SECURE_CLIPBOARD }
 
+    internal fun observePersonalPromotionThreshold(listener: () -> Unit): AutoCloseable =
+        observePreference(listener) { it == KEY_PERSONAL_PROMOTION_THRESHOLD }
+
     private fun observePreference(listener: () -> Unit, matches: (String) -> Boolean): AutoCloseable {
         val observer = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
             if (changed == null || matches(changed)) recoverable(listener)
@@ -76,6 +80,13 @@ class SettingsRepository(context: Context) {
     var localAiEnabled: Boolean
         get() = preferences.getBoolean("ai.localModels", false)
         set(value) = edit("ai.localModels", value)
+
+    internal var dictationModelId: String
+        get() = preferences.getString("input.dictationModel", LocalModelCatalog.DICTATION_ID).orEmpty()
+        set(value) {
+            require(LocalModelCatalog.speechModel(value) != null)
+            preferences.edit().putString("input.dictationModel", value).apply()
+        }
 
     var localDictationEnabled: Boolean
         get() = preferences.getBoolean("input.localDictation", false)

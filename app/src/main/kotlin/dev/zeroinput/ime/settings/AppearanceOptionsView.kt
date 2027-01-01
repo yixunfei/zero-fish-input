@@ -112,20 +112,17 @@ internal class AppearanceOptionsView(
                         }
                         iconTint = null
                         setOnClickListener {
-                            update { KeyboardStylePresets.apply(this, theme) }
-                            renderSection()
+                            update(refresh = true) { KeyboardStylePresets.apply(this, theme) }
                         }
                     }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
                 }
             })
         }
         group(R.string.appearance_palette, KeyboardTheme.entries.map { it.label }, value.theme.ordinal) {
-            update { copy(theme = KeyboardTheme.entries[it]) }
-            renderSection()
+            update(refresh = true) { copy(theme = KeyboardTheme.entries[it]) }
         }
         group(R.string.appearance_material, KeyboardMaterial.entries.map { it.label }, value.material.ordinal) {
-            update { copy(material = KeyboardMaterial.entries[it]) }
-            renderSection()
+            update(refresh = true) { copy(material = KeyboardMaterial.entries[it]) }
         }
     }
 
@@ -164,8 +161,7 @@ internal class AppearanceOptionsView(
         group(R.string.appearance_color, listOf(R.string.appearance_color_auto, R.string.appearance_color_blue,
             R.string.appearance_color_gray, R.string.appearance_color_sand, R.string.appearance_color_rose),
             colors.indexOf(initial.backgroundColor)) {
-            update { copy(backgroundColor = colors[it]) }
-            renderSection()
+            update(refresh = true) { copy(backgroundColor = colors[it]) }
         }
         val customColor = dev.zeroinput.ime.R.string.appearance_custom_background_color
         addView(MaterialButton(context).apply {
@@ -179,8 +175,7 @@ internal class AppearanceOptionsView(
                 val color = value.backgroundColor ?: com.google.android.material.color.MaterialColors.getColor(
                     themed, com.google.android.material.R.attr.colorSurface, android.graphics.Color.WHITE)
                 showDialog(keyboardBackgroundColorDialog(context, color) {
-                    update { copy(backgroundColor = it) }
-                    renderSection()
+                    update(refresh = true) { copy(backgroundColor = it) }
                 })
             }
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -194,8 +189,11 @@ internal class AppearanceOptionsView(
         description(R.string.appearance_glass_hint)
     }
 
-    private fun update(commit: Boolean = true, edit: KeyboardAppearance.() -> KeyboardAppearance) {
-        value = changed?.invoke(edit, commit) ?: value.edit().sanitized()
+    private fun update(commit: Boolean = true, refresh: Boolean = false, edit: KeyboardAppearance.() -> KeyboardAppearance) {
+        val previous = value
+        value = changed?.invoke(edit, commit) ?: previous.edit().sanitized()
+        // Keep a live drag attached. A committed edit can include changes made in another window.
+        if (refresh || commit && changed != null && previous.edit().sanitized() != value) renderSection()
     }
 
     private fun candidateOptions(initial: KeyboardAppearance) {
@@ -234,8 +232,7 @@ internal class AppearanceOptionsView(
             update { copy(toolbar = toolbar.copy(spacing = ToolbarSpacing.entries[it])) }
         }
         button(AppR.string.toolbar_restore) {
-            update { copy(toolbar = ToolbarLayout()) }
-            renderSection()
+            update(refresh = true) { copy(toolbar = ToolbarLayout()) }
         }
         heading(AppR.string.toolbar_shortcuts)
         description(AppR.string.toolbar_shortcuts_hint)

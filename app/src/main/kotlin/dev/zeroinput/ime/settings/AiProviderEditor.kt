@@ -14,6 +14,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import dev.zeroinput.ai.api.AiEndpoint
 import dev.zeroinput.ai.api.AiModelCatalogEvent
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ui.hasRejectedEdit
 import dev.zeroinput.userdata.AiConfiguration
 import dev.zeroinput.userdata.AiProviderProfile
 import java.util.UUID
@@ -74,7 +75,7 @@ internal class AiProviderEditor(
     private var saving = false
     private val protocol: AiProtocolFields = AiProtocolFields(context, existing, { endpoint.input.text.toString() }) {
         cancel()
-        endpoint.error = null
+        if (!endpoint.input.hasRejectedEdit()) endpoint.error = null
         if (!protocolSupportsAudio()) audioModels.clear()
         renderCapabilities()
     }
@@ -86,7 +87,7 @@ internal class AiProviderEditor(
         protocol.attach(fields)
         fields.addView(network)
         picker = AiModelPicker(context, models.input, { modelNames.orEmpty() }, { draft(false, false) },
-            discovery, { secure(it, {}) }, validate = { !saving && validateConnection() && validateModels(allowEmpty = true) })
+            discovery, { secure(it, {}) }, validate = { canUseDraft() && validateConnection() && validateModels(allowEmpty = true) })
             .also { it.attach(fields, endpoint.input, key.input) }
         fields.addView(models)
         fields.addView(noModels)
@@ -94,7 +95,7 @@ internal class AiProviderEditor(
         bindModels()
         fields.addView(MaterialButton(context).apply {
             setText(R.string.ai_test_draft); isAllCaps = false
-            setOnClickListener { if (!saving && validateConnection() && validateModels()) test { draft(false) } }
+            setOnClickListener { if (canUseDraft() && validateConnection() && validateModels()) test { draft(false) } }
         })
         fields.addView(images); fields.addView(audio)
         fields.addView(TextView(context).apply { setText(R.string.ai_draft_test_notice) })
@@ -131,9 +132,8 @@ internal class AiProviderEditor(
                 if (checked) audioModels += selectedModel else audioModels -= selectedModel
             }
         }
-        models.input.addTextChangedListener(watcher { refreshModels() })
-        name.input.addTextChangedListener(watcher { name.error = null })
-        listOf(endpoint, key).forEach { it.input.addTextChangedListener(watcher { cancelTest(); it.error = null; protocol.render() }) }
+        models.input.addTextChangedListener(watcher { if (!models.input.hasRejectedEdit()) refreshModels() })
+        listOf(endpoint, key).forEach { it.input.addTextChangedListener(watcher { cancelTest(); protocol.render() }) }
         refreshModels()
     }
 
@@ -162,6 +162,13 @@ internal class AiProviderEditor(
         images.visibility = if (hasModel) View.VISIBLE else View.GONE
         audio.visibility = if (audio.isEnabled) View.VISIBLE else View.GONE
         updatingModels = false
+    }
+
+    private fun canUseDraft(): Boolean {
+        if (saving || !dialog.isShowing) return false
+        val rejected = listOf(name, endpoint, key, models).firstOrNull { it.input.hasRejectedEdit() } ?: return true
+        rejected.input.requestFocus()
+        return false
     }
 
     private fun validateConnection(): Boolean {
@@ -193,7 +200,7 @@ internal class AiProviderEditor(
     }
 
     private fun persist() {
-        if (saving || !dialog.isShowing) return
+        if (!canUseDraft()) return
         val validName = name.value.let { it.isNotEmpty() && it.none(Char::isISOControl) }
         name.error = if (validName) null else context.getString(R.string.ai_name_invalid)
         val validConnection = validateConnection()

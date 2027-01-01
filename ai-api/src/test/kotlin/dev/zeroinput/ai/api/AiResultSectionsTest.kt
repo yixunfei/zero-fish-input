@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiResultSectionsTest {
+    @Test fun indentedRunsAndTabsDoNotSplitCodeExamplesOnAnyLineEnding() {
+        for (newline in listOf("\n", "\r\n", "\r")) for (marker in listOf("~~~", "```")) {
+            val code = listOf("   ${marker}text", "    $marker", "\t$marker", "", "- literal", "  $marker\t")
+                .joinToString(newline)
+            val response = "Intro$newline$code${newline}Tail"
+            assertEquals(listOf("Intro", code, "Tail"), AiResultSections.split(response).map { it.text })
+            assertEquals(code, AiResultSections.select(response, listOf(1)))
+        }
+    }
+
     @Test fun splitsParagraphsHeadingsAndListItemsInSourceOrder() {
         val sections = AiResultSections.split("Intro.\n\n## Steps\n- first\n- second\n1. third")
 

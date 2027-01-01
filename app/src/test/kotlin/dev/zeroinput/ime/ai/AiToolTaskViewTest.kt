@@ -12,6 +12,8 @@ import dev.zeroinput.ai.api.AiSkill
 import dev.zeroinput.ai.api.AiToolDefinition
 import dev.zeroinput.ai.api.AiToolEffect
 import dev.zeroinput.ai.api.AiToolOrigin
+import dev.zeroinput.ai.api.AiToolResult
+import dev.zeroinput.ai.api.AiToolResultStatus
 import dev.zeroinput.ai.api.AiWorkspaceContext
 import dev.zeroinput.ime.R
 import org.junit.Assert.*
@@ -37,6 +39,32 @@ class AiToolTaskViewTest {
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun text(label: String) = descendants(panel).filterIsInstance<TextView>().single { it.text.toString() == label }
+
+    @Test fun fileArgumentAndDocumentFailuresShowSeparateLocalMessages() {
+        val tool = AiFileTools.definitions(listOf("file1")).single { it.name == AiFileTools.SEARCH }
+        for ((message, label) in listOf(
+            AiFileToolExecutor.INVALID_ARGUMENTS to R.string.ai_tool_file_arguments_invalid,
+            AiFileToolExecutor.DOCUMENT_ERROR to R.string.ai_tool_file_unavailable,
+        )) {
+            panel.newRun()
+            val result = AiToolResult("search", AiToolResultStatus.FAILED, message)
+            panel.event(AiToolRunEvent(AiToolRunState.EXECUTING, tool = tool, result = result))
+            val expected = context.getString(R.string.ai_tool_result,
+                context.getString(R.string.ai_tool_search_file), context.getString(label))
+            assertEquals(View.VISIBLE, text(expected).visibility)
+        }
+    }
+
+    @Test fun lastRoundExplainsTheMissingSummaryWithoutErasingThePreviousWriteResult() {
+        val tool = AiFileTools.definitions(emptyList()).single()
+        val result = AiToolResult("save", AiToolResultStatus.SUCCESS, "Saved")
+        panel.event(AiToolRunEvent(AiToolRunState.EXECUTING, tool = tool, result = result))
+        panel.event(AiToolRunEvent(AiToolRunState.FAILED, failure = AiToolRunFailure.ROUND_LIMIT))
+        assertEquals(View.VISIBLE, text(context.getString(R.string.ai_tool_round_limit)).visibility)
+        val actual = context.getString(R.string.ai_tool_result, context.getString(R.string.ai_tool_save), result.content)
+        assertEquals(View.VISIBLE, text(actual).visibility)
+        assertFalse(text(context.getString(R.string.ai_tool_approve)).isEnabled)
+    }
 
     @Test fun pendingFileLookupPreventsStartingAndPickingButAllowsClearing() {
         render(picking = true)

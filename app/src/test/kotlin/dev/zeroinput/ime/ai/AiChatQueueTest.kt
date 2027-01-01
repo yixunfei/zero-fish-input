@@ -8,11 +8,65 @@ class AiChatQueueTest {
     private val posted = mutableListOf<() -> Unit>()
     private val sent = mutableListOf<String>()
     private var ready = true
+    private var focused = true
     private var cancellations = 0
     private var entries = emptyList<AiChatQueue.Message>()
     private val queue = AiChatQueue({ ready }, { posted.add(it); true }, { sent += it.text },
-        { cancellations++ }, { values, _ -> entries = values })
+        { cancellations++ }, { focused }) { values, _ -> entries = values }
     private fun message(text: String) = AiChatQueue.Message(AiAction.ASK, text, null)
+
+    @Test fun temporaryFocusLossPausesACompletedOrScheduledTurnWithoutDiscardingItsFollowUp() {
+        for (scheduled in listOf(false, true)) {
+            sent.clear()
+            assertTrue(queue.send(message("first")))
+            assertTrue(queue.send(message("later")))
+            queue.answered()
+            if (scheduled) queue.completed()
+            focused = false
+            if (scheduled) posted.removeAt(0)() else queue.completed()
+            assertTrue(queue.paused)
+            assertFalse(queue.busy)
+            assertFalse(queue.retry(0))
+            assertNull(queue.remove(0))
+            assertFalse(queue.send(message("new"), interrupt = true))
+            assertEquals(listOf("later"), entries.map { it.text })
+            focused = true
+            assertTrue(posted.isEmpty())
+            assertEquals(listOf("first"), sent)
+            assertTrue(queue.retry(0))
+            assertEquals(listOf("first", "later"), sent)
+            queue.completed()
+        }
+        assertEquals(0, cancellations)
+    }
+
+    @Test fun aDialogDuringFailurePreservesTheActiveQuestionUnlessTheSessionIsRevoked() {
+        for (revoked in listOf(false, true)) {
+            focused = true
+            assertTrue(queue.send(message("first")))
+            assertTrue(queue.send(message("later")))
+            focused = false
+            ready = !revoked
+            queue.failed()
+            assertEquals(!revoked, queue.paused)
+            if (revoked) assertTrue(entries.isEmpty())
+            else assertEquals(listOf("first", "later"), entries.map { it.text })
+            queue.clear()
+        }
+    }
+
+    @Test fun regainingFocusBeforeThePostedDrainStillRequiresAFreshSend() {
+        queue.send(message("first"))
+        queue.send(message("later"))
+        queue.completed()
+        focused = false
+        queue.focusLost()
+        focused = true
+        posted.removeAt(0)()
+        assertTrue(queue.paused)
+        assertEquals(listOf("first"), sent)
+        assertTrue(queue.retry(0))
+    }
 
     @Test fun reviewingContextPausesActiveOrPostedTurnsWithoutResumingOnCancel() {
         for (state in listOf("active", "stopped", "saving", "scheduled")) {
@@ -165,7 +219,7 @@ class AiChatQueueTest {
     }
 
     @Test fun rejectedDispatcherStopsWithoutSubmittingOrKeepingDrafts() {
-        val local = AiChatQueue({ true }, { false }, { sent += it.text }, {}, { values, _ -> entries = values })
+        val local = AiChatQueue({ true }, { false }, { sent += it.text }, {}) { values, _ -> entries = values }
         local.send(message("first")); local.send(message("second")); local.completed()
         assertEquals(listOf("first"), sent)
         assertTrue(entries.isEmpty())

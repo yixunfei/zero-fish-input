@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zeroinput.engine.dictionary.importer.CellDictionaryParser
@@ -43,7 +44,7 @@ class PublicDictionaryCatalogDeviceTest {
         )
         val requested = mutableListOf<String>()
         val transport = object : DictionaryFileDownload {
-            override fun download(address: String, target: File, limit: Long, timeoutMillis: Long,
+            override fun download(address: String, target: File, limit: Long, timeoutMillis: Long, route: GitHubRoute,
                 progress: (Long, Long) -> Unit) {
                 val data = responses.getValue(address)
                 assertTrue(data.size <= limit)

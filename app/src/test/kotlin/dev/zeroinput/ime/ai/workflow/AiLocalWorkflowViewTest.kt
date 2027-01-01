@@ -33,6 +33,12 @@ class AiLocalWorkflowViewTest {
         show(R.string.ai_workflow_invalid_csv)
         columns.text.replace(0, 4, "item")
         assertEquals(View.GONE, stage.visibility)
+        for (notice in listOf(R.string.ai_workflow_empty_csv, R.string.ai_workflow_large_csv,
+            R.string.ai_workflow_csv_encoding, R.string.ai_workflow_busy)) {
+            show(notice)
+            columns.append(" ")
+            assertEquals(View.GONE, stage.visibility)
+        }
         show(R.string.ai_workflow_invalid_template)
         panel.findViewById<EditText>(R.id.ai_workflow_steps).append(" ")
         assertEquals(View.GONE, stage.visibility)

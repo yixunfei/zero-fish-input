@@ -137,6 +137,30 @@ class LocalWorkflowPlatformTest {
         assertTrue(onMain { page.result().isEmpty() })
     }
 
+    @Test fun csvSizeEncodingAndAccessFailuresGiveDistinctFeedbackWithoutReplayingReads() {
+        val page = openWorkflow()
+        val cases = listOf(
+            "empty" to R.string.ai_workflow_empty_csv,
+            "too-large" to R.string.ai_workflow_large_csv,
+            "invalid-encoding" to R.string.ai_workflow_csv_encoding,
+            "unavailable" to R.string.ai_workflow_document_error,
+        )
+        try {
+            cases.forEachIndexed { index, (mode, message) ->
+                review(page)
+                selectCsv(page, "fixture-a.csv")
+                assertEquals(index, count("reads"))
+                setMode(mode)
+                click(page, R.id.ai_workflow_read)
+                status(page, message)
+                assertTrue(onMain { page.result().isEmpty() })
+                assertEquals(index + 1, count("reads"))
+                assertEquals(0, count("writes"))
+                setMode("normal")
+            }
+        } finally { setMode("normal") }
+    }
+
     @Test fun refusingNewDocumentDescriptorsDoesNotOverwriteOrReplay() {
         val page = openWorkflow()
         val expected = listOf(
@@ -288,7 +312,7 @@ class LocalWorkflowPlatformTest {
     private fun lastId() = readFixture("last-id").also { check(Regex("created-[0-9]{3}\\.json").matches(it)) }
     private fun readFixture(name: String) = shell("run-as $fixturePackage cat files/public-workflow/$name")
     private fun setMode(mode: String) {
-        val flags = listOf("nonempty", "pipe", "readonly", "type-changed")
+        val flags = listOf("nonempty", "pipe", "readonly", "type-changed", "empty", "too-large", "invalid-encoding", "unavailable")
         require(mode == "normal" || mode in flags)
         val paths = flags.joinToString(" ") { "files/public-workflow/$it.flag" }
         shell("run-as $fixturePackage rm -f $paths")

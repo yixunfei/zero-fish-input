@@ -9,13 +9,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.text.InputFilter
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,6 +34,9 @@ import dev.zeroinput.ime.ai.workflow.AiLocalWorkflowActivity
 import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.ui.AiAssistantPanelView
 import dev.zeroinput.ime.ui.AiContextCommand
+import dev.zeroinput.ime.ui.hasRejectedEdit
+import dev.zeroinput.ime.ui.limitEditLength
+import dev.zeroinput.ime.ui.R as UiR
 
 /** Private full-screen host; launching it never sends a request or collects a page. */
 class AiAssistantActivity : AppCompatActivity() {
@@ -60,11 +63,12 @@ class AiAssistantActivity : AppCompatActivity() {
     private var contextLibraryDialog: AiContextLibraryDialog? = null
     private var compactionDialog: AiCompactionDialog? = null
     private var skillSelectionDialog: AiSkillSelectionDialog? = null
-    private var skillNavigationDialog: androidx.appcompat.app.AlertDialog? = null
+    private var navigationDialog: AlertDialog? = null
     private val queue: AiChatQueue by lazy {
         AiChatQueue(
-            ready = { hasWindowFocus() && allowed() && graph.aiConfigurationSnapshot() == queueConfiguration &&
+            ready = { allowed() && graph.aiConfigurationSnapshot() == queueConfiguration &&
                 graph.aiDataGeneration.isCurrent(queueGeneration) },
+            focused = ::hasWindowFocus,
             post = { main.post(it) },
             submit = { message ->
                 queueTurn++
@@ -134,12 +138,23 @@ class AiAssistantActivity : AppCompatActivity() {
             if (panel.hasDraft()) panel.draftOccupied()
             else queue.remove(index)?.let { panel.editQueued(it.action, it.text, it.target) }
         }
-        panel.onCancel = { queueTurn++; queue.failed(); workbench.cancelRequest() }
+        panel.onCancel = {
+            // Once the reply has arrived, Stop only revokes automatic continuation.
+            val generating = queue.hasActivePrompt && !workbench.savingAnswer
+            queueTurn++
+            queue.failed(recoverActive = generating)
+            if (generating) workbench.cancelRequest()
+        }
         panel.onNewConversation = {
             val clearDraft = workbench.canSubmit && !workbench.savingAnswer
             if (allowed()) workbench.newConversation { queue.reset(); if (clearDraft) panel.accepted() }
         }
-        panel.onModelSelected = { queue.reset(); workbench.selectModel(it); refresh() }
+        panel.onModelSelected = {
+            if (workbench.selectModel(it)) {
+                queue.clear()
+                refresh()
+            }
+        }
         panel.onModelModeSelected = ::selectModelMode
         panel.onLocalModelSettings = ::openLocalModelSettings
         panel.onReasoningChanged = {
@@ -163,9 +178,6 @@ class AiAssistantActivity : AppCompatActivity() {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }
-        panel.onSettings = {
-            startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_AI_SETTINGS, true))
-        }
         panel.onCapabilities = {
             capabilityDialog?.dismiss()
             capabilityDialog = DeviceCapabilityOverview.show(this, graph.deviceAgentPolicySnapshot(), graph.deviceAgentBroker.connected,
@@ -174,49 +186,94 @@ class AiAssistantActivity : AppCompatActivity() {
         panel.onContextLibrary = ::showContextLibrary
         panel.onCompact = ::showCompaction
         panel.onSkills = ::showSkills
+        bindNavigation()
+        panel.onUndoCompaction = {
+            if (workbench.undoCompaction()) queue.clear()
+            else Toast.makeText(this, R.string.ai_compaction_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun bindNavigation() {
+        panel.onSettings = {
+            confirmLeavingChat(UiR.string.ai_assistant_settings) {
+                startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_AI_SETTINGS, true))
+            }
+        }
         panel.onNativeAssistant = {
-            if (allowed()) { skillNavigationDialog?.dismiss(); skillNavigationDialog = AiNativeAssistantSetup.show(this, ::allowed) }
+            if (allowed()) { navigationDialog?.dismiss(); navigationDialog = AiNativeAssistantSetup.show(this, ::allowed) }
         }
         panel.onLocalProgram = {
-            if (allowed() && hasWindowFocus() && graph.aiConfigurationSnapshot()?.enabled == true) {
-                startActivity(Intent(this, AiLocalProgramActivity::class.java))
-            }
+            openLocalTool(UiR.string.ai_local_program, AiLocalProgramActivity::class.java)
         }
         panel.onLocalWorkflow = {
-            if (allowed() && hasWindowFocus() && graph.aiConfigurationSnapshot()?.enabled == true) {
-                startActivity(Intent(this, AiLocalWorkflowActivity::class.java))
-            }
+            openLocalTool(UiR.string.ai_local_workflow, AiLocalWorkflowActivity::class.java)
         }
         panel.onToolTask = {
-            if (allowed()) {
-                val context = workbench.contextState
-                if (!panel.hasDraft() && context.characterCount == 0 && context.messages.isEmpty() && !queue.busy && !queue.hasEntries)
-                    startActivity(Intent(this, AiToolTaskActivity::class.java))
-                else {
-                    skillNavigationDialog?.dismiss()
-                    skillNavigationDialog = MaterialAlertDialogBuilder(this).setTitle(R.string.ai_tool_title)
-                        .setMessage(R.string.ai_chat_leave_for_tools).setNegativeButton(R.string.cancel, null)
-                        .setPositiveButton(R.string.ai_tool_open) { _, _ -> if (allowed()) startActivity(Intent(this, AiToolTaskActivity::class.java)) }
-                        .create().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.show() }
-                }
+            if (allowed()) confirmLeavingChat(R.string.ai_tool_title, R.string.ai_chat_leave_for_tools, R.string.ai_tool_open) {
+                if (allowed()) startActivity(Intent(this, AiToolTaskActivity::class.java))
             }
         }
-        panel.onUndoCompaction = {
-            queue.reset()
-            if (!workbench.undoCompaction()) Toast.makeText(this, R.string.ai_compaction_unavailable, Toast.LENGTH_SHORT).show()
-        }
         panel.onDeviceAgent = {
-            val policy = graph.deviceAgentPolicySnapshot()
-            val destination = if (policy.enabled && policy.disclosureAccepted) AiDeviceAgentActivity::class.java
-                else dev.zeroinput.ime.ai.device.DeviceAgentSettingsActivity::class.java
-            startActivity(Intent(this, destination))
+            confirmLeavingChat(UiR.string.ai_assistant_device) {
+                val policy = graph.deviceAgentPolicySnapshot()
+                val destination = if (policy.enabled && policy.disclosureAccepted) AiDeviceAgentActivity::class.java
+                    else dev.zeroinput.ime.ai.device.DeviceAgentSettingsActivity::class.java
+                startActivity(Intent(this, destination))
+            }
+        }
+    }
+
+    private fun openLocalTool(title: Int, destination: Class<out AppCompatActivity>) {
+        fun available() = allowed() && graph.aiConfigurationSnapshot()?.enabled == true
+        if (hasWindowFocus() && available()) confirmLeavingChat(title) {
+            if (available()) startActivity(Intent(this, destination))
+        }
+    }
+
+    private fun confirmLeavingChat(
+        title: Int,
+        message: Int = R.string.ai_chat_leave_notice,
+        confirm: Int = R.string.ai_chat_confirm_leave,
+        proceed: () -> Unit,
+    ) {
+        if (!started || isFinishing || isDestroyed || !unlocked()) return
+        val context = workbench.contextState
+        if (panel.hasDraft() || queue.busy || queue.hasEntries || context.characterCount > 0 ||
+            context.messages.isNotEmpty() || !workbench.canSwitchModel) {
+            confirmDiscard(title, message, confirm, proceed)
+        } else proceed()
+    }
+
+    private fun confirmDiscard(title: Int, message: Int, confirm: Int, proceed: () -> Unit) {
+        navigationDialog?.dismiss()
+        val token = revision
+        val data = graph.aiDataGeneration.current()
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message)
+            .setNegativeButton(R.string.cancel, null).setPositiveButton(confirm, null).create()
+        navigationDialog = dialog
+        dialog.setOnDismissListener { if (navigationDialog === dialog) navigationDialog = null }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!dialog.isShowing || navigationDialog !== dialog) return@setOnClickListener
+            dialog.dismiss()
+            if (started && !isFinishing && !isDestroyed && unlocked() && revision == token &&
+                graph.aiDataGeneration.isCurrent(data)) proceed()
         }
     }
 
     private fun selectModelMode(local: Boolean) {
+        if (!allowed() || !workbench.canSwitchModel || local == workbench.localMode) return
         if (local && !graph.settings.localAiEnabled) { openLocalModelSettings(); return }
-        queue.reset()
+        if (panel.hasDraft() || queue.hasEntries) {
+            confirmDiscard(if (local) UiR.string.ai_local_mode else UiR.string.ai_remote_mode,
+                R.string.ai_chat_switch_notice, R.string.ai_chat_confirm_switch) { switchModelMode(local) }
+        } else switchModelMode(local)
+    }
+
+    private fun switchModelMode(local: Boolean) {
         if (workbench.selectMode(local)) {
+            queue.clear()
             contextLibraryDialog?.close()
             compactionDialog?.close()
             skillSelectionDialog?.close()
@@ -227,19 +284,24 @@ class AiAssistantActivity : AppCompatActivity() {
     }
 
     private fun openLocalModelSettings() {
-        if (allowed()) startActivity(Intent(this, dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java))
+        if (allowed() && workbench.canSwitchModel) confirmLeavingChat(UiR.string.ai_local_manage_models) {
+            if (allowed() && workbench.canSwitchModel) {
+                startActivity(Intent(this, dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java))
+            }
+        }
     }
 
     private fun send(message: AiChatQueue.Message, interrupt: Boolean) {
         if (!workbench.canSubmit || workbench.savingAnswer && (interrupt || !queue.busy)) return
         val config = graph.aiConfigurationSnapshot()
         val routeReady = if (workbench.localMode) workbench.canSubmitLocal else config?.networkAllowed == true && config.hasActiveKey()
-        if (!hasWindowFocus() || !allowed() || config?.enabled != true || !routeReady ||
+        if (!allowed() || config?.enabled != true || !routeReady ||
             (queue.busy || queue.hasEntries) && (config != queueConfiguration || !graph.aiDataGeneration.isCurrent(queueGeneration))) {
             queue.reset()
             refresh()
             return
         }
+        if (!hasWindowFocus()) return
         if (!queue.busy && !queue.hasEntries) {
             queueConfiguration = graph.aiConfigurationSnapshot()
             queueGeneration = graph.aiDataGeneration.current()
@@ -315,15 +377,11 @@ class AiAssistantActivity : AppCompatActivity() {
 
     private fun manageSkills() {
         if (!allowed()) return
-        if (!panel.hasDraft() && workbench.contextState.characterCount == 0) {
-            startActivity(Intent(this, AiSkillsActivity::class.java)); return
+        val notice = if (queue.busy || queue.hasEntries || workbench.contextState.messages.isNotEmpty())
+            R.string.ai_chat_leave_notice else R.string.ai_skill_leave_notice
+        confirmLeavingChat(R.string.ai_skill_leave_title, notice, R.string.ai_skill_leave_confirm) {
+            if (allowed()) startActivity(Intent(this, AiSkillsActivity::class.java))
         }
-        skillNavigationDialog?.dismiss()
-        skillNavigationDialog = MaterialAlertDialogBuilder(this).setTitle(R.string.ai_skill_leave_title)
-            .setMessage(R.string.ai_skill_leave_notice).setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ai_skill_leave_confirm) { _, _ ->
-                if (allowed()) startActivity(Intent(this, AiSkillsActivity::class.java))
-            }.create().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE); it.show() }
     }
 
     override fun onStart() {
@@ -347,7 +405,7 @@ class AiAssistantActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) refresh()
+        if (hasFocus) refresh() else if (started) queue.focusLost()
     }
 
     private fun unlocked() = getSystemService(PowerManager::class.java)?.isInteractive == true &&
@@ -390,7 +448,7 @@ class AiAssistantActivity : AppCompatActivity() {
         contextLibraryDialog?.close(); contextLibraryDialog = null
         compactionDialog?.close(); compactionDialog = null
         skillSelectionDialog?.close(); skillSelectionDialog = null
-        skillNavigationDialog?.dismiss(); skillNavigationDialog = null
+        navigationDialog?.dismiss(); navigationDialog = null
         workbench.invalidate()
         panel.clear()
         refresh()
@@ -399,26 +457,48 @@ class AiAssistantActivity : AppCompatActivity() {
     private fun renameConversation(target: AiConversationSummary) {
         if (!allowed() || queue.busy || queue.hasEntries || !workbench.canRenameConversation) return
         renameDialog?.dismiss()
+        val warning = getString(UiR.string.ai_rename_invalid)
         val input = EditText(this).apply {
             setText(target.title)
-            filters = arrayOf(InputFilter.LengthFilter(AiLimits.MAX_TITLE_CHARS))
+            limitEditLength(AiLimits.MAX_TITLE_CHARS, warning)
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
-        renameDialog = MaterialAlertDialogBuilder(this)
-            .setTitle(dev.zeroinput.ime.ui.R.string.ai_conversation_rename).setView(input)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(UiR.string.ai_conversation_rename).setView(input)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(dev.zeroinput.ime.ui.R.string.ai_conversation_rename) { dialog, _ ->
-                val title = input.text.toString().trim()
-                if (renameDialog === dialog && allowed() && !queue.busy && !queue.hasEntries && title.isNotEmpty()) {
-                    workbench.renameConversation(target, title)
-                }
-            }.create().also { dialog ->
-                dialog.setOnDismissListener { input.text?.clear(); if (renameDialog === dialog) renameDialog = null }
-                dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                dialog.show()
+            .setPositiveButton(UiR.string.ai_rename_save, null).create()
+        renameDialog = dialog
+        dialog.setOnDismissListener { input.text?.clear(); if (renameDialog === dialog) renameDialog = null }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        save.setOnClickListener {
+            if (!save.isEnabled || renameDialog !== dialog || !dialog.isShowing || !allowed() ||
+                queue.busy || queue.hasEntries || !workbench.canRenameConversation) return@setOnClickListener
+            val title = input.text.toString().trim()
+            if (input.hasRejectedEdit() || title.isBlank() || title.length > AiLimits.MAX_TITLE_CHARS ||
+                title.any(Char::isISOControl)) {
+                input.error = warning
+                input.requestFocus()
+                return@setOnClickListener
             }
+            input.isEnabled = false
+            save.isEnabled = false
+            workbench.renameConversation(target, title) result@{ result ->
+                if (renameDialog !== dialog || !dialog.isShowing || !allowed()) return@result
+                if (result == AiWorkbenchController.RenameResult.SAVED) {
+                    dialog.dismiss()
+                } else {
+                    val conflict = result == AiWorkbenchController.RenameResult.CONFLICT
+                    input.isEnabled = true
+                    save.isEnabled = !conflict
+                    input.error = getString(if (conflict) R.string.ai_history_changed else UiR.string.ai_storage_failed)
+                    input.requestFocus()
+                }
+            }
+        }
     }
 
     override fun onStop() {
@@ -436,7 +516,7 @@ class AiAssistantActivity : AppCompatActivity() {
         contextLibraryDialog?.close(); contextLibraryDialog = null
         compactionDialog?.close(); compactionDialog = null
         skillSelectionDialog?.close(); skillSelectionDialog = null
-        skillNavigationDialog?.dismiss(); skillNavigationDialog = null
+        navigationDialog?.dismiss(); navigationDialog = null
         workbench.invalidate()
         panel.clear()
         super.onStop()

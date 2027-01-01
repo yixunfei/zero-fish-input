@@ -9,6 +9,28 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiFileToolsTest {
+    @Test fun searchAndSaveNamesUseTheSameCodePointLimitsAsTheirSchemas() {
+        val definitions = AiFileTools.definitions(listOf("file1"))
+        val search = AiToolJson.schema(definitions.single { it.name == AiFileTools.SEARCH }.schema)
+        val save = AiToolJson.schema(definitions.single { it.name == AiFileTools.SAVE }.schema)
+        for (unit in listOf("字", "🙂", "𠀀")) {
+            val query = unit.repeat(256)
+            fun searchArgs(value: String) = """{"file":"file1","query":"$value","ignore_case":false}"""
+            val accepted = AiToolJson.arguments(search, searchArgs(query)).getString("query")
+            assertTrue(AiFileTools.search("a$accepted", accepted, false).contains(accepted))
+            assertThrows(IllegalArgumentException::class.java) { AiFileTools.search(query, query + unit, false) }
+            assertThrows(IllegalArgumentException::class.java) { AiToolJson.arguments(search, searchArgs(query + unit)) }
+
+            val name = "a" + unit.repeat(123) + ".txt"
+            fun saveArgs(value: String) = """{"name":"$value","content":"public"}"""
+            val output = AiFileTools.output(AiToolJson.arguments(save, saveArgs(name)))
+            assertEquals(name, output.name)
+            assertEquals("text/plain", output.mime)
+            assertThrows(IllegalArgumentException::class.java) { AiFileTools.mimeForName(unit + name) }
+            assertThrows(IllegalArgumentException::class.java) { AiToolJson.arguments(save, saveArgs(unit + name)) }
+        }
+    }
+
     @Test fun strictSaveEncoderPreservesEmojiAtLimitAndRejectsLoneSurrogates() {
         val content = "a".repeat(16_382) + "😀"
         assertArrayEquals(content.toByteArray(), AiFileTools.encodeOutput(content))

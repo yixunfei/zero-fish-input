@@ -15,6 +15,17 @@ import java.util.concurrent.*
 /** Runs production routing/serialization/decoding on Android with a deterministic I/O boundary. */
 @RunWith(AndroidJUnit4::class)
 class AiProtocolPlatformTest {
+    @Test fun nonAssistantChatRolesNeverProduceACompletedEvent() {
+        for (streaming in listOf(false, true)) Fixture(AiProtocol.CHAT_COMPLETIONS, streaming).use { f ->
+            val original = f.exchange.response
+            for (role in listOf("\"user\"", "null", "123")) {
+                f.exchange.response = original.replace("\"content\":", "\"role\":$role,\"content\":")
+                val error = (f.generate() as AiStreamEvent.Failed).error as AiProviderError.Response
+                assertEquals(AiResponseFailure.INVALID, error.reason)
+            }
+        }
+    }
+
     @Test fun allProtocolsGenerateWithAndroidJsonInBothResponseModes() {
         for (protocol in AiProtocol.entries) for (streaming in listOf(false, true)) Fixture(protocol, streaming).use { f ->
             val event = f.generate()

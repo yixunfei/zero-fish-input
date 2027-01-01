@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoutePicker
 import android.content.Context
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -84,16 +85,19 @@ internal class ResourceSettingsRows(
                 .setPositiveButton(android.R.string.ok, null).create())
             return
         }
-        showDialog(MaterialAlertDialogBuilder(context).setTitle(title(pack.id))
-            .setMessage(context.getString(if (previous.damaged) R.string.public_resource_repair_notice
+        val builder = MaterialAlertDialogBuilder(context)
+        val picker = GitHubRoutePicker(builder.context)
+        showDialog(builder.setTitle(title(pack.id))
+            .setView(picker.withMessage(context.getString(if (previous.damaged) R.string.public_resource_repair_notice
                 else R.string.public_resource_download_notice,
-                pack.bytes / 1024 / 1024, pack.license))
+                pack.bytes / 1024 / 1024, pack.license)))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.public_dictionary_download) { _, _ ->
                 val progress = downloadProgress()
+                val route = picker.route
                 run({
                     PublicDownloadFiles.use(context.cacheDir) { file ->
-                        transport.download(pack.url, file, pack.bytes, timeoutMillis = 1_800_000, progress = progress)
+                        transport.download(pack.url, file, pack.bytes, timeoutMillis = 1_800_000, route = route, progress = progress)
                         store.install(pack, file)
                     }
                 }, refresh)

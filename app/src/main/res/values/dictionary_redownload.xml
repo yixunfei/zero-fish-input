@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dictionary_check_original_notice">先直连 GitHub 核对已安装的词库版本，再选择下载方式。GitHub 可获知你的网络地址和所查版本。</string>
+    <string name="dictionary_check_original">核对版本</string>
+    <string name="dictionary_direct_only_notice">暂时无法核验代理提供的文件。你可以直连 GitHub 重新下载原版。现有修改和启停状态都会保留。</string>
+    <string name="dictionary_download_direct">直连下载</string>
+    <string name="dictionary_original_unavailable">无法核对已安装的版本。请稍后重试，或回到下载页面重新选择词库。</string>
+</resources>

@@ -49,10 +49,11 @@ class UserDictionaryActivity : AppCompatActivity() {
     private var active = false
     private var pageGeneration = 0L
     private var revocationObserver: AutoCloseable? = null
+    private var thresholdObserver: AutoCloseable? = null
     private lateinit var status: ManagementStatusView
     private var loadingRevision: Long? = null
     private val tasks by lazy { ManagementTaskRunner(worker, { runOnUiThread(it) },
-        { active && !isFinishing && !isDestroyed }, ::setBusy, { if (!retireClearedPage()) showFailure(it) }) }
+        { active && !isFinishing && !isDestroyed }, ::setBusy, { finishOperation { showFailure(it) } }) }
     private lateinit var searchField: EditText
     private val searchRefresh = Runnable { refresh() }
     private var searchRevision = 0L
@@ -68,6 +69,8 @@ class UserDictionaryActivity : AppCompatActivity() {
         var importGeneration: Long? = null
         var writing = false
         var interrupted = false
+        var importing = false
+        var importUncertain = false
     }
     private val transfer by lazy { ViewModelProvider(this)[TransferState::class.java] }
 
@@ -96,6 +99,7 @@ class UserDictionaryActivity : AppCompatActivity() {
             showMessage(R.string.user_dictionary_import_expired)
             return@registerForActivityResult
         }
+        transfer.importing = true
         runOperation(
             operation = { current ->
                 val lexicon = graph.userLexicon
@@ -114,6 +118,7 @@ class UserDictionaryActivity : AppCompatActivity() {
                 }
             },
             onSuccess = {
+                transfer.importing = false
                 Toast.makeText(this, resources.getQuantityString(R.plurals.user_dictionary_imported, it, it), Toast.LENGTH_SHORT).show()
                 refresh()
             },
@@ -122,8 +127,14 @@ class UserDictionaryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(IMPORT_UNCERTAIN) == true) transfer.importUncertain = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(createContent())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(IMPORT_UNCERTAIN, transfer.importing || transfer.importUncertain)
     }
 
     override fun onStart() {
@@ -133,6 +144,8 @@ class UserDictionaryActivity : AppCompatActivity() {
         revocationObserver = graph.addPersonalizationListener {
             runOnUiThread { if (active) retireClearedPage() }
         }
+        thresholdObserver = graph.settings.observePersonalPromotionThreshold { if (active) renderThreshold() }
+        renderThreshold()
         reloadPage()
     }
 
@@ -140,6 +153,8 @@ class UserDictionaryActivity : AppCompatActivity() {
         active = false
         revocationObserver?.close()
         revocationObserver = null
+        thresholdObserver?.close()
+        thresholdObserver = null
         retirePage()
         status.clear()
         super.onStop()
@@ -160,6 +175,11 @@ class UserDictionaryActivity : AppCompatActivity() {
             transfer.interrupted = false
             reportUncertainExport()
         }
+        if (transfer.importUncertain) {
+            transfer.importUncertain = false
+            status.warnUntilReload(R.string.user_dictionary_import_uncertain, ::refresh)
+            showMessage(R.string.user_dictionary_import_uncertain)
+        }
         refresh()
     }
 
@@ -167,6 +187,10 @@ class UserDictionaryActivity : AppCompatActivity() {
         if (transfer.writing) {
             transfer.interrupted = true
             transfer.writing = false
+        }
+        if (transfer.importing) {
+            transfer.importUncertain = true
+            transfer.importing = false
         }
         tasks.cancel()
         phraseDialog?.dismiss()
@@ -203,7 +227,6 @@ class UserDictionaryActivity : AppCompatActivity() {
             setOnClickListener { showThresholdDialog() }
         }
         body.addView(promotionThreshold)
-        renderThreshold()
         // The picker request can survive recreation. Private query text stays in this view only.
         searchField = dictionaryField(R.string.user_dictionary_search, maxLength = 64, maxLines = 3).apply {
             setSingleLine(false)
@@ -221,6 +244,7 @@ class UserDictionaryActivity : AppCompatActivity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     searchRevision++
+                    if (busy && loadingRevision == null) searchPending = true
                     pageOffset = 0
                     hasMore = false
                     updatePaging()
@@ -385,6 +409,7 @@ class UserDictionaryActivity : AppCompatActivity() {
     private fun refresh() {
         if (!active) return
         if (busy) { searchPending = true; return }
+        searchField.removeCallbacks(searchRefresh)
         searchPending = false
         val prefix = searchField.text.toString()
         val revision = searchRevision
@@ -410,11 +435,13 @@ class UserDictionaryActivity : AppCompatActivity() {
 
     private fun <T> runOperation(operation: (() -> Boolean) -> T, listRead: Boolean = false, onSuccess: (T) -> Unit) {
         loadingRevision = searchRevision.takeIf { listRead }
-        tasks.execute(operation) {
-            if (retireClearedPage()) return@execute
-            onSuccess(it)
-            if (searchPending && !busy) refresh()
-        }
+        tasks.execute(operation) { finishOperation { onSuccess(it) } }
+    }
+
+    private fun finishOperation(deliver: () -> Unit) {
+        if (retireClearedPage()) return
+        deliver()
+        if (searchPending && !busy) refresh()
     }
 
     private fun setBusy(value: Boolean) {
@@ -430,19 +457,15 @@ class UserDictionaryActivity : AppCompatActivity() {
     }
 
     private fun reportUncertainExport() {
-        status.warnAboutExport(R.string.user_dictionary_export_uncertain, ::refresh)
+        status.warnUntilReload(R.string.user_dictionary_export_uncertain, ::refresh)
         showMessage(R.string.user_dictionary_export_uncertain)
     }
 
     private fun showFailure(error: Throwable) {
         val loadingList = loadingRevision != null
-        if (loadingList && loadingRevision != searchRevision) {
-            // The debounce may already have fired while the old read held the worker.
-            if (searchPending) refresh()
-            return
-        }
+        if (loadingList && loadingRevision != searchRevision) return
         transfer.writing = false
-        searchPending = false
+        transfer.importing = false
         if (error is UncertainBackupWrite) {
             reportUncertainExport()
             return
@@ -461,7 +484,8 @@ class UserDictionaryActivity : AppCompatActivity() {
             hasMore = false
             updatePaging()
         }
-        status.failure(resource) { refresh() }
+        if (!loadingList && searchPending) status.warnUntilReload(resource, ::refresh)
+        else status.failure(resource, ::refresh)
         showMessage(resource)
     }
 
@@ -475,5 +499,6 @@ class UserDictionaryActivity : AppCompatActivity() {
         const val MENU_EXPORT = 3
         const val SEARCH_LIMIT = 50
         const val SEARCH_DELAY_MS = 220L
+        const val IMPORT_UNCERTAIN = "user_dictionary_import_uncertain"
     }
 }

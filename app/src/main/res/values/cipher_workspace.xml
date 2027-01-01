@@ -6,6 +6,8 @@
     <string name="cipher_expired">加密输入已超时，草稿和密钥已清除。</string>
     <string name="cipher_key_limit">密钥或口令须为有效文本，最多 1,024 个 UTF-8 字节。按退格撤销这次输入，或清空重输。</string>
     <string name="cipher_invalid">请核对所选格式和完整密文，密文最多 8,192 个字符。</string>
+    <string name="cipher_carrier_chars_limit">密文超过 8,192 个 UTF-16 代码单元。请重新提供符合上限的完整密文，不要截断。</string>
+    <string name="cipher_carrier_bytes_limit">密文超过 16,384 个 UTF-8 字节。请重新提供符合上限的完整密文，不要截断。</string>
     <string name="cipher_missing_key">请先输入口令或密钥。</string>
     <string name="cipher_algorithms_title">选择加密算法或组合</string>
     <string name="cipher_credential_changed">已按密文调整密钥方式，请重新提供对应的凭据。</string>

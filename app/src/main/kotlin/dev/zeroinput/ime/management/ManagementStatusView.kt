@@ -10,8 +10,8 @@ import dev.zeroinput.ime.R
 
 /** Content-free feedback; retry callbacks must reload a list, never repeat a mutation. */
 internal class ManagementStatusView(context: Context) : LinearLayout(context) {
-    private class ExportWarning(val resource: Int, val reload: () -> Unit)
-    private var exportWarning: ExportWarning? = null
+    private class Warning(val resource: Int, val reload: () -> Unit)
+    private var pendingWarning: Warning? = null
 
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         isIndeterminate = true
@@ -45,19 +45,19 @@ internal class ManagementStatusView(context: Context) : LinearLayout(context) {
 
     fun failure(resource: Int, reload: () -> Unit) = render(context.getString(resource), false, reload)
 
-    /** A foreground list refresh cannot establish whether the destination was written. */
-    fun warnAboutExport(resource: Int, reload: () -> Unit) {
-        exportWarning = ExportWarning(resource, reload)
+    /** Automatic list updates cannot confirm an earlier operation's outcome. */
+    fun warnUntilReload(resource: Int, reload: () -> Unit) {
+        pendingWarning = Warning(resource, reload)
         render("", false, null)
     }
 
     fun clear() {
-        exportWarning = null
+        pendingWarning = null
         render("", false, null)
     }
 
     private fun render(text: CharSequence, loading: Boolean, reload: (() -> Unit)?) {
-        val warning = exportWarning
+        val warning = pendingWarning
         message.text = if (warning == null) text else buildString {
             append(context.getString(warning.resource))
             if (text.isNotEmpty()) append('\n').append(text)
@@ -67,7 +67,7 @@ internal class ManagementStatusView(context: Context) : LinearLayout(context) {
         val action = if (loading) null else reload ?: warning?.reload
         retry.visibility = if (action == null) View.GONE else View.VISIBLE
         retry.setOnClickListener(if (action == null) null else OnClickListener {
-            exportWarning = null
+            pendingWarning = null
             action()
         })
     }

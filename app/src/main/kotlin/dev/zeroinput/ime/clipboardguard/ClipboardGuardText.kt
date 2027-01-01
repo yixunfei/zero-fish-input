@@ -14,6 +14,7 @@ internal fun ClipboardGuardState.statusText(): Int = when (accessIssue) {
         ClipboardGuardStatus.NOT_DEFAULT -> R.string.clipboard_guard_not_default
         ClipboardGuardStatus.WAITING -> R.string.clipboard_guard_waiting
         ClipboardGuardStatus.CHANGED -> R.string.clipboard_guard_changed
+        ClipboardGuardStatus.INSPECTED -> R.string.clipboard_guard_inspected
         ClipboardGuardStatus.CLEARED -> R.string.clipboard_guard_cleared
         ClipboardGuardStatus.EMPTY -> R.string.clipboard_guard_empty
         ClipboardGuardStatus.BLOCKED -> R.string.clipboard_guard_read_denied

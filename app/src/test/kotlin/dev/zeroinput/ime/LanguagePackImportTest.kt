@@ -81,6 +81,31 @@ class LanguagePackImportTest {
         }
     }
 
+    @Test fun committedReplacementStaysPendingAfterAnInterruptedRefreshAndIndependentListRead() {
+        val installer = LanguagePackInstaller(storageContext())
+        val original = installer.install(archive("你").inputStream())
+        LanguagePackRegistry(installer).use { registry ->
+            registry.refresh()
+            assertFalse(registry.refreshPending)
+            val before = registry.revision(original.key)
+            assertThrows(IllegalArgumentException::class.java) {
+                installer.install(archive("误", code = "9").inputStream())
+            }
+            assertFalse(registry.refreshPending)
+            val updated = installer.install(archive("妮").inputStream())
+            assertTrue(registry.refreshPending)
+            countInterruptChecks(cancelAt = 1) {
+                assertThrows(CancellationException::class.java) { registry.refresh() }
+            }
+            assertEquals(listOf(updated), installer.listInstalled())
+            assertTrue(registry.refreshPending)
+            assertEquals(before, registry.revision(original.key))
+            assertEquals(listOf(updated), registry.refresh())
+            assertFalse(registry.refreshPending)
+            assertTrue(registry.revision(updated.key) > before)
+        }
+    }
+
     @Test fun closingDuringTheLastScanCheckpointPreventsLatePublication() {
         val installer = LanguagePackInstaller(storageContext())
         val pack = archive("你").inputStream().use(installer::install)

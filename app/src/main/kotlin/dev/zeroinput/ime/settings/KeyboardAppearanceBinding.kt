@@ -23,29 +23,28 @@ internal class KeyboardAppearanceBinding(
             previous.background == appearance.background && previous.backgroundBlur == appearance.backgroundBlur &&
             previous.material == appearance.material
         val needsImage = appearance.background == KeyboardBackground.IMAGE && appearance.imageRevision.isNotEmpty()
+        val reuse = sameImage && (!needsImage || bitmap != null || request != null)
         completion = completed
-        if (sameImage && (!needsImage || bitmap != null || request != null)) {
-            if (target !== view) loaded?.let { target?.applyAppearance(it) }
-            target = view
-            loaded = appearance
-            if (bitmap != null || request == null) view.applyAppearance(appearance, bitmap)
+        if (!reuse) {
+            revision++
+            request?.close()
+            request = null
+        }
+        val replacing = target !== view
+        if (replacing) previous?.let { target?.applyBackgroundImage(it, null) }
+        target = view
+        loaded = appearance
+        // Apply the key geometry now, using the old pixels or the palette while decoding.
+        if (replacing || previous != appearance || request == null) {
+            view.applyAppearance(appearance, if (needsImage) bitmap else null)
+        }
+        if (!needsImage) {
+            bitmap?.recycle(); bitmap = null
+        }
+        if (!needsImage || reuse) {
             if (request == null) completed(true)
             return
         }
-        revision++
-        request?.close()
-        request = null
-        if (target !== view) loaded?.let { target?.applyAppearance(it) }
-        target = view
-        loaded = appearance
-        if (!needsImage) {
-            view.applyAppearance(appearance)
-            bitmap?.recycle(); bitmap = null
-            completed(true)
-            return
-        }
-        // Keep the previous pixels until the replacement is ready.
-        bitmap?.let { view.applyAppearance(appearance, it) }
         val token = revision
         val started = load(appearance) { result ->
             val current = target
@@ -57,7 +56,8 @@ internal class KeyboardAppearanceBinding(
             request = null
             val previousBitmap = bitmap
             bitmap = result
-            current.applyAppearance(loaded ?: appearance, result)
+            // Rebinding the key panel here would cancel a press that began during decoding.
+            current.applyBackgroundImage(loaded ?: appearance, result)
             previousBitmap?.recycle()
             completion(result != null)
         }
@@ -69,7 +69,7 @@ internal class KeyboardAppearanceBinding(
         revision++
         request?.close(); request = null
         // Drop the drawable before recycling its exclusively-owned pixels.
-        loaded?.let { target?.applyAppearance(it) }
+        loaded?.let { target?.applyBackgroundImage(it, null) }
         target = null
         loaded = null
         completion = {}

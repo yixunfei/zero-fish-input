@@ -47,3 +47,6 @@ target_include_directories(zeroinput_local_inference PRIVATE "${FBANK_SOURCE}")
 target_compile_options(zeroinput_local_inference PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(zeroinput_local_inference PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--no-undefined)
 target_link_libraries(zeroinput_local_inference PRIVATE llama zeroinput_fbank log)
+
+include(Speech.cmake)
+include(ExtraSpeech.cmake)

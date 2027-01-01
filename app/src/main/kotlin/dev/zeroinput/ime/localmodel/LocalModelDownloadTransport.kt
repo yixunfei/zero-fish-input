@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import dev.zeroinput.ime.download.GitHubRoute
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
@@ -23,30 +24,52 @@ import java.util.concurrent.atomic.AtomicReference
 internal enum class LocalModelLicense(val displayName: String, val assetFile: String) {
     APACHE_2("Apache-2.0", "Apache-2.0.txt"),
     FUN_ASR_1_1("FunASR Model Open Source License 1.1", "FunASR-Model-1.1.txt"),
+    TINY("Apache-2.0 / MIT", "tinyasr.txt"),
     MIT("MIT", "phi-4-mini-MIT.txt"),
 }
 
 internal data class LocalModelSource(
     val revision: String,
     val license: LocalModelLicense,
+    private val modelId: String? = null,
 ) {
-    val repository: String get() = "yixunfei/zero-fish-input"
+    val directOnly = revision == SpeechModels.TINY_REVISION
+    val repository = if (directOnly) "dkaraush/tinyasr" else "yixunfei/zero-fish-input"
+    private val profile = modelId?.let { id -> NcnnModels.profiles.single { it.id == id } }
 
     init {
-        require(revision in setOf(SPLIT_MODELS, QWEN_17, SMALL_MODELS))
+        require(when {
+            directOnly -> profile == null && license == LocalModelLicense.TINY
+            revision == ZIPFORMER -> profile != null && license == LocalModelLicense.APACHE_2
+            else -> profile == null && license != LocalModelLicense.TINY &&
+                revision in setOf(SPLIT_MODELS, QWEN_17, SMALL_MODELS)
+        })
     }
 
-    fun url(file: LocalModelFile) =
-        "https://github.com/$repository/releases/download/$revision/${file.name}".toHttpUrl()
+    fun url(file: LocalModelFile): HttpUrl {
+        if (directOnly) {
+            require(file in SpeechModels.tinyFiles)
+            return "https://raw.githubusercontent.com/$repository/$revision/models/${file.name}".toHttpUrl()
+        }
+        // Release asset names are unique. Keep names on disk stable for existing installations.
+        val asset = if (profile == null) file.name else {
+            require(file in profile.files)
+            "$modelId-${file.name}"
+        }
+        return "https://github.com/$repository/releases/download/$revision/$asset".toHttpUrl()
+    }
 
     fun allowsRedirect(current: HttpUrl, target: HttpUrl, file: LocalModelFile, hop: Int): Boolean {
+        if (directOnly) return false
         if (!target.isHttps || target.port != 443 || target.username.isNotEmpty() ||
             target.password.isNotEmpty() || target.fragment != null) return false
-        return hop == 0 && current == url(file) && target.host == "release-assets.githubusercontent.com" &&
+        if (hop != 0 || current != url(file)) return false
+        return target.host == "release-assets.githubusercontent.com" &&
             RELEASE_ASSET.matches(target.encodedPath)
     }
 
     companion object {
+        const val ZIPFORMER = "resources-zipformer-20261231-v1"
         const val SPLIT_MODELS = "resources-local-gguf-20261210-v1"
         const val QWEN_17 = "resources-local-gguf-20261213-v1"
         const val SMALL_MODELS = "resources-local-models-20261214-v1"
@@ -72,18 +95,20 @@ internal class LocalModelDownloadTransport(
     private val request: (address: String, from: Long, until: Long, transfer: LocalModelTransfer) -> LocalModelRangeReply =
         PublicModelRequests()::get,
 ) {
-    fun open(source: LocalModelSource, file: LocalModelFile, transfer: LocalModelTransfer, from: Long = 0L): InputStream =
+    fun open(source: LocalModelSource, file: LocalModelFile, transfer: LocalModelTransfer, from: Long = 0L,
+        route: GitHubRoute = GitHubRoute.DIRECT): InputStream =
         object : InputStream() {
             init { require(from in 0 until file.bytes) }
             private var offset = from
             private var until = from
             private var response: LocalModelRangeReply? = null
             private var closed = false
-            // A validated GitHub asset is scoped to this open file. HF links can be range-specific.
+            // A validated GitHub asset is scoped to this open file.
             private var asset: HttpUrl? = null
             private var expires = 0L
-            private val adaptive = file.bytes > RANGE_BYTES
-            private var rangeBytes = if (adaptive) INITIAL_BYTES else RANGE_BYTES
+            // Even a 3 MiB decoder can exceed one call deadline on a slow relay.
+            private val initialBytes = if (route == GitHubRoute.DIRECT) INITIAL_BYTES else INITIAL_BYTES / 2
+            private var rangeBytes = initialBytes
             private var rangeStart = 0L
 
             override fun read(): Int {
@@ -106,7 +131,7 @@ internal class LocalModelDownloadTransport(
                     val now = nanoTime()
                     rangeStart = now
                     if (now - expires >= 0) asset = null
-                    response = requestRange(source, file, offset, until, transfer, asset) { verified ->
+                    response = requestRange(source, file, offset, until, transfer, asset, route) { verified ->
                         val lifetime = assetLifetime(verified)
                         asset = verified.takeIf { lifetime > 0 }
                         expires = now + lifetime
@@ -116,12 +141,12 @@ internal class LocalModelDownloadTransport(
                 val size = sourceIo { input.read(bytes, start, minOf(count.toLong(), until - offset).toInt()) }
                 if (size <= 0) throw ModelSourceUnavailable()
                 offset += size
-                if (adaptive && offset == until && offset < file.bytes) {
+                if (offset == until && offset < file.bytes) {
                     // Adjust only the next request. Two small ranges sample a fresh connection and its reuse.
                     val elapsed = nanoTime() - rangeStart
                     rangeBytes = when {
-                        elapsed > SLOW_NANOS -> INITIAL_BYTES
-                        elapsed < FAST_NANOS && offset - from >= 2 * INITIAL_BYTES -> minOf(RANGE_BYTES, rangeBytes * 2)
+                        elapsed > SLOW_NANOS -> (rangeBytes / 2).coerceIn(MIN_BYTES, initialBytes)
+                        elapsed < FAST_NANOS && offset - from >= 2 * initialBytes -> minOf(RANGE_BYTES, rangeBytes * 2)
                         else -> rangeBytes
                     }
                 }
@@ -159,13 +184,15 @@ internal class LocalModelDownloadTransport(
     }
 
     private fun requestRange(source: LocalModelSource, file: LocalModelFile, from: Long, until: Long,
-        transfer: LocalModelTransfer, asset: HttpUrl?, remember: (HttpUrl) -> Unit): LocalModelRangeReply {
-        var address = asset ?: source.url(file)
+        transfer: LocalModelTransfer, asset: HttpUrl?, route: GitHubRoute, remember: (HttpUrl) -> Unit): LocalModelRangeReply {
+        if (source.directOnly && route != GitHubRoute.DIRECT) throw UnverifiedModelResponse()
+        var address = asset ?: route.address(source.url(file).toString()).toHttpUrl()
         repeat(2) { hop ->
             transfer.checkActive()
             val response = sourceIo { request(address.toString(), from, until, transfer) }
             if (response.code in REDIRECTS) {
                 response.use {
+                    if (route != GitHubRoute.DIRECT) throw UnverifiedModelResponse()
                     address = redirect(address, source, file, it.locations.singleOrNull(), hop)
                 }
                 transfer.disconnect()
@@ -207,6 +234,7 @@ internal class LocalModelDownloadTransport(
     private companion object {
         const val RANGE_BYTES = 8L * 1024 * 1024
         const val INITIAL_BYTES = 1024L * 1024
+        const val MIN_BYTES = 256L * 1024
         val FAST_NANOS = TimeUnit.SECONDS.toNanos(6)
         val SLOW_NANOS = TimeUnit.SECONDS.toNanos(24)
         val REDIRECTS = setOf(301, 302, 303, 307, 308)

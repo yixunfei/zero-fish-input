@@ -2,6 +2,7 @@ package dev.zeroinput.ime.expressions
 
 import dev.zeroinput.security.EncryptedStore
 import dev.zeroinput.userdata.EmojiHistoryRepository
+import dev.zeroinput.userdata.PersonalExpression
 import dev.zeroinput.userdata.PersonalExpressionSnapshot
 import dev.zeroinput.userdata.PersonalExpressions
 import org.junit.Assert.assertTrue
@@ -29,6 +30,16 @@ class ExpressionPanelCacheTest {
     private var libraryRevision = 1L
     private val library = PersonalExpressionSnapshot(PersonalExpressions(favorites = setOf("😀")), libraryRevision)
     private val cache = ExpressionPanelCache({ libraryRevision }, history::currentRevision)
+
+    @Test fun displayedFavoriteRetainsTheExactOriginalGroupAndExpiresWithTheSnapshot() {
+        val original = PersonalExpression("item", "(test)", "Sample", "", "custom_group")
+        cache.publish(PersonalExpressionSnapshot(PersonalExpressions(listOf(original)), libraryRevision), 0L, emptyList())
+        val entry = cache.personal.custom.single()
+        assertTrue(cache.displayed(entry) == original)
+        assertTrue(cache.displayed(entry.copy(name = "Other")) == null)
+        libraryRevision++
+        assertTrue(cache.displayed(entry) == null)
+    }
 
     @Test fun clearBetweenReadAndDeliveryDiscardsOnlyTheStaleHistory() {
         history.record("😀")

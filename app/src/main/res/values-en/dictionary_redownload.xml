@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dictionary_check_original_notice">Connect directly to GitHub to check the installed dictionary version before choosing a download method? GitHub can see your IP address and the requested version.</string>
+    <string name="dictionary_check_original">Check version</string>
+    <string name="dictionary_direct_only_notice">A file from a relay cannot be verified right now. You can download the original directly from GitHub and keep your changes and enabled state.</string>
+    <string name="dictionary_download_direct">Download directly</string>
+    <string name="dictionary_original_unavailable">Unable to verify the installed version. Try again later or select the dictionary again from its original source.</string>
+</resources>

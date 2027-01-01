@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.personalization
 
+import dev.zeroinput.ime.download.GitHubRoute
 import android.view.inputmethod.EditorInfo
 import dev.zeroinput.engine.api.*
 import dev.zeroinput.ime.ZeroInputApplication
@@ -25,7 +26,7 @@ class DictionaryMergeAndImportTest {
     private val context get() = org.robolectric.RuntimeEnvironment.getApplication()
     private var downloads = 0
     private val transport = object : DictionaryFileDownload {
-        override fun download(address: String, target: File, limit: Long, timeoutMillis: Long, progress: (Long, Long) -> Unit) {
+        override fun download(address: String, target: File, limit: Long, timeoutMillis: Long, route: GitHubRoute, progress: (Long, Long) -> Unit) {
             downloads++
             target.writeText("---\nname: test\nversion: '1'\n...\n汉\than\t10\n")
         }

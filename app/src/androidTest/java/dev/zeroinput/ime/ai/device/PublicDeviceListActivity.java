@@ -21,6 +21,7 @@ public final class PublicDeviceListActivity extends Activity {
     public static final int ROW_DP = 160;
     public static final String COUNTER = "public-list-actions.txt";
     public static final String SENSITIVE = "public-list-sensitive.flag";
+    public static final String SEARCH = "public-list-search.flag";
     private int handledActions;
 
     @Override public void onCreate(Bundle saved) {
@@ -36,6 +37,12 @@ public final class PublicDeviceListActivity extends Activity {
             content.addView(field);
         }
         ScrollView scroll = new ScrollView(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // Keep the marker below the initial viewport and inside the next page on tall phones.
+                int page = Math.min(MeasureSpec.getSize(heightSpec), dp((MARKER_INDEX - 1) * ROW_DP));
+                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(page, MeasureSpec.EXACTLY));
+            }
+
             @Override public boolean performAccessibilityAction(int action, Bundle args) {
                 boolean handled = super.performAccessibilityAction(action, args);
                 if (handled) {
@@ -47,7 +54,16 @@ public final class PublicDeviceListActivity extends Activity {
         };
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
+        boolean withSearch = new File(getFilesDir(), SEARCH).isFile();
+        if (withSearch) scroll.setContentDescription("Public list");
         for (int i = 0; i < ROWS; i++) {
+            if (withSearch && i == 0) {
+                EditText search = new EditText(this);
+                search.setInputType(InputType.TYPE_CLASS_TEXT);
+                search.setHint("Public search");
+                rows.addView(search, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ROW_DP)));
+                continue;
+            }
             TextView row = new TextView(this);
             row.setText(i == MARKER_INDEX ? MARKER : "Public list row " + (i + 1));
             row.setGravity(Gravity.CENTER_VERTICAL);

@@ -40,9 +40,11 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         { foreground && !isFinishing && !isDestroyed }, ::setBusy, ::showFailure) }
     private val adapter = ExpressionManagerAdapter(::edit, ::confirmDelete)
     private var form: ExpressionEditorDialog? = null
+    private var formGeneration = 0L
+    private var refreshAfterEdit = false
     private var confirmation: AlertDialog? = null
     private var observer: AutoCloseable? = null
-    private val libraryChanged: () -> Unit = { runOnUiThread { if (foreground) reloadLibrary() } }
+    private val libraryChanged: () -> Unit = { runOnUiThread { if (foreground) onLibraryChanged() } }
     private var catalogPreparation: java.io.Closeable? = null
     private var catalogReady: Boolean? = null
     private lateinit var toolbar: MaterialToolbar
@@ -50,10 +52,15 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     private var loadingList = false
     private var busy = false
     private var foreground = false
-    private var requestedId: String? = null
+    private data class PendingEdit(val id: String, val generation: Long)
+    private var requestedEdit: PendingEdit? = null
     private data class PendingImport(val source: Uri, val generation: Long)
     private var importGeneration: Long? = null
     private var pendingImport: PendingImport? = null
+    private var importInterrupted = false
+    private var importingGeneration: Long? = null
+    private var importUncertain = false
+    private var refreshAfterImport = false
     private var pendingExportUri: Uri? = null
     private var exportInFlight = false
     private var exportInterrupted = false
@@ -81,9 +88,12 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
         exportInterrupted = savedInstanceState?.getBoolean(EXPORT_INTERRUPTED) == true
+        importInterrupted = savedInstanceState?.getBoolean(IMPORT_INTERRUPTED) == true
+        importUncertain = savedInstanceState?.getBoolean(IMPORT_UNCERTAIN) == true
         prepareCatalog()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        requestedId = intent.getStringExtra(EDIT_ID)?.takeIf { it.length == 36 }
+        requestedEdit = intent.getStringExtra(EDIT_ID)?.takeIf { it.length == 36 }
+            ?.let { PendingEdit(it, repository.generation()) }
         intent.removeExtra(EDIT_ID)
         setContentView(content())
         observer = graph.observeExpressions(libraryChanged)
@@ -92,7 +102,11 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
-        reportInterruptedExport()
+        reportInterruptedTransfers()
+        if (importInterrupted) {
+            importInterrupted = false
+            Toast.makeText(this, R.string.expression_import_interrupted, Toast.LENGTH_LONG).show()
+        }
         if (pendingExportUri != null || pendingImport != null) drainPendingDocuments() else refresh()
     }
 
@@ -103,21 +117,42 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    private fun onLibraryChanged() {
+        val generation = repository.generation()
+        if (importingGeneration == generation) {
+            if (!refreshAfterImport) adapter.submit(emptyList())
+            refreshAfterImport = true
+        } else if (requestedEdit?.generation == generation) {
+            // A pending read already retries if its revision changed before delivery.
+            refresh()
+        } else if (form?.dialog?.isShowing == true && formGeneration == generation) {
+            // An unrelated write must not disable the fields or cancel an in-flight save.
+            // Keep the originally displayed entry for the repository's conflict check.
+            if (!refreshAfterEdit) adapter.submit(emptyList())
+            refreshAfterEdit = true
+        } else {
+            reloadLibrary()
+        }
+    }
+
     private fun reloadLibrary() {
         retireContent()
-        reportInterruptedExport()
+        reportInterruptedTransfers()
         refresh()
     }
 
     private fun retireContent() {
         if (exportInFlight) { exportInFlight = false; exportInterrupted = true }
+        if (importingGeneration != null) { importingGeneration = null; importUncertain = true }
+        refreshAfterImport = false
         tasks.cancel()
+        refreshAfterEdit = false
         form?.dialog?.dismiss()
         form = null
         confirmation?.dismiss()
         confirmation = null
         adapter.submit(emptyList())
-        requestedId = null
+        requestedEdit = null
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -125,6 +160,8 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         outState.clear()
         outState.putBoolean(EXPORT_INTERRUPTED, exportRequested || exportInFlight ||
             pendingExportUri != null || exportInterrupted)
+        outState.putBoolean(IMPORT_INTERRUPTED, importGeneration != null || pendingImport != null || importInterrupted)
+        outState.putBoolean(IMPORT_UNCERTAIN, importingGeneration != null || importUncertain)
     }
 
     override fun onDestroy() {
@@ -199,7 +236,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         runOperation({ current -> repository.snapshot(deletion, current) }, listRead = true) { snapshot ->
             // A clear or edit can finish between the worker read and this UI delivery.
             if (deletion != repository.generation() || snapshot.revision != repository.revision()) {
-                if (deletion != repository.generation()) requestedId = null
+                if (deletion != repository.generation()) requestedEdit = null
                 refresh()
                 return@runOperation
             }
@@ -207,8 +244,8 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             adapter.submit(entries)
             status.show(if (entries.isEmpty()) getString(R.string.expression_custom_empty)
                 else resources.getQuantityString(R.plurals.expression_custom_count, entries.size, entries.size))
-            val id = requestedId
-            requestedId = null
+            val id = requestedEdit?.takeIf { it.generation == deletion }?.id
+            requestedEdit = null
             if (id != null) entries.firstOrNull { it.id == id }?.let(::edit)
         }
     }
@@ -241,6 +278,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             refresh()
             return
         }
+        importingGeneration = request.generation
         runMutation({ current ->
             val library = repository
             val active = { current() && request.generation == library.generation() }
@@ -261,10 +299,18 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         }
     }
 
+    private fun reportInterruptedTransfers() {
+        reportInterruptedExport()
+        if (!importUncertain) return
+        importUncertain = false
+        status.warnUntilReload(R.string.expression_import_uncertain, ::refresh)
+        Toast.makeText(this, R.string.expression_import_uncertain, Toast.LENGTH_LONG).show()
+    }
+
     private fun reportInterruptedExport() {
         if (!exportInterrupted) return
         exportInterrupted = false
-        status.warnAboutExport(R.string.expression_export_failed, ::refresh)
+        status.warnUntilReload(R.string.expression_export_failed, ::refresh)
         Toast.makeText(this, R.string.expression_export_failed, Toast.LENGTH_LONG).show()
     }
 
@@ -285,6 +331,14 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         lateinit var editor: ExpressionEditorDialog
         editor = ExpressionEditorDialog(this, entry, retryCatalog = {
             if (foreground && form === editor && editor.dialog.isShowing) prepareCatalog()
+        }, onDismiss = {
+            if (form === editor) {
+                form = null
+                if (refreshAfterEdit) {
+                    refreshAfterEdit = false
+                    refresh()
+                }
+            }
         }) { draft ->
             if (form !== editor || !editor.dialog.isShowing) return@ExpressionEditorDialog
             runMutation({ current ->
@@ -292,6 +346,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             })
         }
         form = editor
+        formGeneration = deletion
         editor.dialog.show()
         editor.renderCatalog(if (EmojiCatalog.isReady) true else catalogReady)
     }
@@ -301,12 +356,23 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         val deletion = repository.generation()
         confirmation = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.expression_delete_custom)
-            .setMessage(R.string.expression_delete_message)
+            .setMessage(getString(R.string.expression_delete_target, entry.name, entry.value,
+                getString(R.string.expression_delete_message)))
+            .setOnDismissListener { if (confirmation === it) confirmation = null }
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { source, _ ->
                 if (source !== confirmation || confirmation?.isShowing != true) return@setPositiveButton
                 runMutation({ current -> repository.remove(entry, deletion, current) })
-            }.show().also { it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+            }.create().also {
+                it.window?.apply {
+                    addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        decorView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+                    }
+                }
+                it.show()
+            }
     }
 
     private fun confirmExport() {
@@ -342,6 +408,11 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             // The write survived even if onPause cancels delivery to this page.
             graph.notifyExpressionsChanged(except = libraryChanged)
         }) {
+            if (importingGeneration != null && importingGeneration != repository.generation()) {
+                reloadLibrary()
+                return@runOperation
+            }
+            importingGeneration = null
             reloadLibrary()
             success()
         }
@@ -357,6 +428,13 @@ open class ExpressionManagerActivity : AppCompatActivity() {
     }
 
     private fun showFailure(error: Throwable) {
+        if (importingGeneration != null && importingGeneration != repository.generation()) {
+            reloadLibrary()
+            return
+        }
+        importingGeneration = null
+        val refreshRows = refreshAfterImport
+        refreshAfterImport = false
         val failedExport = exportInFlight
         exportInFlight = false
         val failure = (error as? ExpressionException)?.failure
@@ -369,9 +447,11 @@ open class ExpressionManagerActivity : AppCompatActivity() {
             else -> if (loadingList) R.string.management_load_failed else R.string.management_operation_failed
         }
         if (loadingList || failure == ExpressionFailure.ENTRY_CHANGED) adapter.submit(emptyList())
-        if (failedExport) status.warnAboutExport(message, ::refresh) else status.failure(message, ::refresh)
+        if (failure == ExpressionFailure.ENTRY_CHANGED) refreshAfterEdit = false
+        if (failedExport || refreshRows) status.warnUntilReload(message, ::refresh) else status.failure(message, ::refresh)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         drainPendingDocuments()
+        if (refreshRows) refresh()
     }
 
     private fun setBusy(value: Boolean) {
@@ -388,5 +468,7 @@ open class ExpressionManagerActivity : AppCompatActivity() {
         private const val MENU_EXPORT = 3
         private const val EXPRESSION_IMPORT_BYTES = 512 * 1024 + 64
         private const val EXPORT_INTERRUPTED = "expression_export_interrupted"
+        private const val IMPORT_INTERRUPTED = "expression_import_interrupted"
+        private const val IMPORT_UNCERTAIN = "expression_import_uncertain"
     }
 }

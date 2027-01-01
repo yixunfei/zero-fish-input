@@ -212,7 +212,10 @@ class UserLexiconRepository(
             if (current.size > MAX_TERMS) {
                 current.sortWith(compareByDescending<UserTerm> { it.frequency }.thenByDescending { it.lastUsedEpochMillis })
                 removed = current.removeAt(current.lastIndex)
-                if (removed === term) return
+                if (removed === term) {
+                    reportLearningCapacity(expected, isCurrent)
+                    return
+                }
             }
             persistLearning(current, expected, removed, term, isCurrent)
         }
@@ -424,11 +427,16 @@ class UserLexiconRepository(
                 val bytes = UserLexiconFormat.serialize(loadTerms()).toString().toByteArray(StandardCharsets.UTF_8)
                 try { persistedSize = bytes.size } finally { bytes.fill(0) }
             }
-            if (writeFailure != failure.failure) {
-                writeFailure = failure.failure
-                writeFailureListeners.forEach { listener -> runCatching { listener(failure) } }
-            }
+            reportLearningCapacity(expected, isCurrent)
         }
+    }
+
+    private fun reportLearningCapacity(expected: Long, isCurrent: () -> Boolean) {
+        val reason = UserDictionaryFailure.CAPACITY_EXCEEDED
+        if (writeFailure == reason || !isCurrent() || generation.blocked || generation.get() != expected) return
+        writeFailure = reason
+        val failure = UserDictionaryException(reason)
+        writeFailureListeners.forEach { listener -> runCatching { listener(failure) } }
     }
 
     private inline fun <T> withIndexes(read: (Indexes) -> T): T = synchronized(lock) {

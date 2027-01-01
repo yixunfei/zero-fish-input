@@ -30,6 +30,38 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class AiProviderEditorTest {
+    @Test fun oversizedProviderEditsCannotSaveProbeOrFetchWithOnlyAPrefixOrThePreviousValue() = Fixture().use { f ->
+        f.field(R.string.ai_provider_name).setText("Fixture")
+        f.fillConnection("https://example.test/v1", "public-key")
+        f.field(R.string.ai_models_hint).setText("one\ntwo")
+        val save = f.dialogs.first().getButton(AlertDialog.BUTTON_POSITIVE)
+        val replacements = listOf(
+            R.string.ai_provider_name to "x".repeat(65),
+            R.string.ai_endpoint_hint to "https://example.test/".padEnd(513, 'a'),
+            R.string.ai_key_hint to "x".repeat(513),
+            R.string.ai_models_hint to "one\ntwo".padEnd(AiModelNames.MAX_FIELD, ' ') + "x",
+        )
+        for ((id, replacement) in replacements) {
+            val field = f.field(id)
+            val original = field.text.toString()
+            field.setText(replacement)
+            assertTrue(field.text.contentEquals(original))
+            assertNotNull(f.layout(id).error)
+            field.text.replace(0, field.length(), replacement)
+            assertTrue(field.text.contentEquals(original))
+            f.tap(R.string.ai_fetch_models)
+            f.tap(R.string.ai_test_draft)
+            save.performClick()
+            assertNotNull(f.layout(id).error)
+            assertTrue(f.requests.isEmpty() && f.probes.isEmpty() && f.saved.isEmpty())
+            field.setText(original)
+            assertNull(f.layout(id).error)
+        }
+        f.field(R.string.ai_provider_name).setText("x".repeat(64))
+        save.performClick()
+        assertEquals(64, checkNotNull(f.saved.single().activeProvider()).name.length)
+    }
+
     @Test fun pendingSaveFreezesTheWholeDraftAndFailureAllowsCorrectionAndRetry() {
         val callbacks = ArrayDeque<(Boolean) -> Unit>()
         Fixture(completeSave = { callbacks.addLast(it) }).use { f ->

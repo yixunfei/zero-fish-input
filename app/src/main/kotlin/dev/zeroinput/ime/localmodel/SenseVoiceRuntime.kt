@@ -58,8 +58,8 @@ internal class SenseVoiceRuntime(private val features: SenseVoiceFeatures = Sens
         private val session: OrtSession,
         private val tokens: List<String>,
         private val task: LocalModelExecutor.Task,
-    ) : AutoCloseable {
-        fun transcribe(audio: DictationCaptureResult.Audio): String? {
+    ) : PreparedDictation {
+        override fun transcribe(audio: DictationCaptureResult.Audio): String? {
             if (task.cancelled) return null
             val raw = features.compute(audio) ?: return null
             return try {
@@ -189,14 +189,44 @@ internal class SenseVoiceRuntime(private val features: SenseVoiceFeatures = Sens
     }
 }
 
-/** One loader per active voice reservation. It never receives PCM or an editor reference. */
-internal class SenseVoiceWarmup : AutoCloseable {
-    @Volatile private var pending: CompletableFuture<SenseVoiceRuntime.Prepared?>? = null
+internal interface PreparedDictation : AutoCloseable {
+    fun transcribe(audio: DictationCaptureResult.Audio): String?
+}
 
-    fun start(files: List<File>, task: LocalModelExecutor.Task) {
+/** One loader per active voice reservation. It never receives PCM or an editor reference. */
+internal class DictationWarmup : AutoCloseable {
+    @Volatile private var pending: CompletableFuture<PreparedDictation?>? = null
+    @Volatile var rejected = false
+        private set
+
+    fun start(lease: LocalModelStore.Lease, task: LocalModelExecutor.Task, models: LocalModels, selection: String) =
+        load(task) {
+            if (lease.needsDigest) {
+                val matches = models.acquireForInference(task.modelId, task)?.use { checked ->
+                    checked.release == lease.release && checked.files == lease.files
+                } == true
+                if (!matches || task.cancelled) return@load null
+            }
+            val files = lease.files
+            when (lease.release.format) {
+                LocalModelFormat.SENSE_VOICE_INT8 -> if (selection == SpeechModels.ONNX) {
+                    SpeechReader.prepare(selection, files, task)
+                } else SenseVoiceRuntime().prepare(files, task)
+                LocalModelFormat.TINY_ASR, LocalModelFormat.VOX_MNN -> SpeechReader.prepare(selection, files, task)
+                LocalModelFormat.SHERPA_NCNN -> NcnnDictation.prepare(files, task)
+                LocalModelFormat.GGUF_Q4_K_M -> error("Invalid dictation model")
+            }
+        }
+
+    fun load(task: LocalModelExecutor.Task, prepare: () -> PreparedDictation?) {
         check(pending == null)
-        pending = CompletableFuture.supplyAsync({ SenseVoiceRuntime().prepare(files, task) }) { work ->
+        pending = CompletableFuture.supplyAsync({
+            if (task.cancelled) null else prepare()
+        }) { work ->
             Thread(work, "zeroinput-speech-load").start()
+        }.whenComplete { reader, _ ->
+            // A null native handle and an exceptional load both make further recording pointless.
+            rejected = reader == null && !task.cancelled
         }
     }
 

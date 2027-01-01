@@ -2,6 +2,9 @@ package dev.zeroinput.engine.rime
 
 import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.engine.api.ChineseKeyboardLayout
+import dev.zeroinput.engine.api.CompositionSelection
+import dev.zeroinput.engine.api.DoublePinyinScheme
 import dev.zeroinput.engine.api.EngineKey
 import dev.zeroinput.engine.api.FuzzyPinyinPair
 import dev.zeroinput.engine.api.InputLanguage
@@ -11,6 +14,57 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FallbackPinyinEngineTest {
+    @Test fun punctuationConfirmsOnlyTheVisibleChoiceAndPreservesAnyUnmatchedSuffix() {
+        val engine = FallbackPinyinEngine(ChineseInputOptions(candidatePageSize = 5))
+        engine.restoreComposition("ni")
+        val first = engine.handle(EngineKey.Character(","))
+        assertEquals("你,", first.committedText)
+        assertEquals("你", first.learningText)
+        assertEquals("ni", first.learningInput)
+        engine.restoreComposition("ni")
+        assertTrue(engine.changePage(dev.zeroinput.engine.api.PageDirection.NEXT).consumed)
+        val visible = engine.snapshot.candidates[engine.snapshot.highlightedIndex]
+        assertEquals(visible.text + ".", engine.handle(EngineKey.Character(".")).committedText)
+        engine.restoreComposition("ni'ai")
+        engine.selectCandidate(engine.snapshot.candidates.indexOfFirst { it.text == "你" })
+        assertEquals("你爱。", engine.handle(EngineKey.Character("。")).committedText)
+        engine.restoreComposition("ni'qqq")
+        val partial = engine.handle(EngineKey.Character(","))
+        assertEquals("你qqq,", partial.committedText)
+        assertFalse(partial.learnable)
+        assertTrue(engine.restoreComposition("qqq").snapshot.candidates.isEmpty())
+        assertEquals("qqq,", engine.handle(EngineKey.Character(",")).committedText)
+    }
+
+    @Test fun continuationMatchesTheActiveLayoutAndTheActualCharacterRoute() {
+        val layouts = listOf(
+            ChineseInputOptions() to "aZ'",
+            ChineseInputOptions(doublePinyinScheme = DoublePinyinScheme.MICROSOFT) to "aZ';",
+            ChineseInputOptions(keyboardLayout = ChineseKeyboardLayout.NINE_KEY) to "aZ'29",
+        )
+        for ((options, accepted) in layouts) {
+            val engine = FallbackPinyinEngine(options)
+            assertFalse(engine.acceptsCompositionCharacter(';'))
+            assertEquals(";", engine.handle(EngineKey.Character(";")).committedText)
+            for (ch in "aZ';0129é中９") {
+                val before = engine.restoreComposition("ni").snapshot
+                assertEquals(ch in accepted, engine.acceptsCompositionCharacter(ch))
+                val update = engine.handle(EngineKey.Character(ch.toString()))
+                assertEquals(if (ch in accepted) "ni${ch.lowercaseChar()}" else "", update.snapshot.rawInput)
+                val prefix = if (ch == ';') before.candidates.firstOrNull()?.text ?: "ni" else "ni"
+                assertEquals(if (ch in accepted) "" else "$prefix$ch", update.committedText)
+            }
+        }
+    }
+
+    @Test fun fullPinyinCannotTreatDigitsAsSpellingAtAnInteriorCaret() {
+        val engine = FallbackPinyinEngine()
+        engine.restoreComposition("ni")
+        engine.selectComposition(CompositionSelection(1))
+        assertFalse(engine.acceptsCompositionCharacter('4'))
+        assertEquals("ni4", engine.handle(EngineKey.Character("4")).committedText)
+    }
+
     @Test fun `full and double pinyin commit digits without converting them to letters`() {
         for (scheme in dev.zeroinput.engine.api.DoublePinyinScheme.entries) {
             val engine = FallbackPinyinEngine(ChineseInputOptions(doublePinyinScheme = scheme))

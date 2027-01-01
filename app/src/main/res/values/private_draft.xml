@@ -12,5 +12,4 @@
     <string name="private_draft_saved_uncertain">已保存到安全剪贴板。无法确认是否已提交，请先核对输入框。</string>
     <string name="private_draft_saved_only">已保存到安全剪贴板，当前输入框未接收文字</string>
     <string name="private_draft_unavailable">请在已解锁设备的普通文本框中开启私密临时输入</string>
-    <string name="private_draft_length_limit">草稿已达长度上限，超出的文字未加入</string>
 </resources>

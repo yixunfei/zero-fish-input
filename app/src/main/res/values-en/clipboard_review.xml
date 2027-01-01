@@ -1,0 +1,5 @@
+<resources>
+    <string name="clipboard_copy_expired">The copy request timed out. Select the text again to retry.</string>
+    <string name="clipboard_guard_inspected">Found the current item on the system clipboard</string>
+    <string name="secure_clipboard_paste_busy">The secure clipboard is busy. Select the item again in a moment.</string>
+</resources>

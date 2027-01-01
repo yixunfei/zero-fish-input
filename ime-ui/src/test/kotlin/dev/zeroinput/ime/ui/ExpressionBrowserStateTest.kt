@@ -152,16 +152,36 @@ class ExpressionBrowserStateTest {
         checkOrder()
     }
 
-    @Test fun searchInputIsBoundedByCodePointsAndBackspaceKeepsSurrogatesIntact() {
+    @Test fun searchInputUsesTheDraftUtf16BudgetAndKeepsSurrogatesIntact() {
         val state = ExpressionBrowserState()
         state.searchActive = true
         state.append("😀".repeat(80))
-        assertEquals(64, state.query.codePointCount(0, state.query.length))
+        assertEquals("😀".repeat(32), state.query)
         state.backspace()
-        assertEquals("😀".repeat(63), state.query)
+        assertEquals("😀".repeat(31), state.query)
+        state.append("a😀")
+        assertEquals("😀".repeat(31) + "a", state.query)
+        state.append("b")
+        assertEquals(64, state.query.length)
         state.clearSession()
         assertEquals("", state.query)
         assertFalse(state.searchActive)
+    }
+
+    @Test fun overflowKeepsTheWholeProjectionButDoesNotSearchATruncatedQuery() {
+        val state = ExpressionBrowserState().apply { searchActive = true }
+        val full = " ".repeat(64)
+        state.replaceQuery(full + "😀")
+        assertTrue(state.overLimit)
+        assertEquals(full + "😀", state.query)
+        assertTrue(state.visible().isEmpty())
+        state.backspace()
+        assertFalse(state.overLimit)
+        assertEquals(full, state.query)
+        assertFalse(state.visible().isEmpty())
+        state.replaceQuery(full + "a")
+        state.clearSession()
+        assertFalse(state.overLimit)
     }
 
     private fun custom() = EmojiEntry("(public-fixture)", EmojiCategory.CUSTOM, "fixture hello",

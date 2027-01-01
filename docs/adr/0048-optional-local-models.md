@@ -1,5 +1,9 @@
 # ADR 0048 — Optional on-device models
 
+[ADR 0051](0051-offline-dictation-downloads.md) updates speech model
+selection, download sources, preflight checks and availability in Release. The original
+measurements below describe the earlier model set.
+
 Approved in the local-model work session on 2026-12-10. The two largest
 GGUF models use split files on a dedicated release of `yixunfei/zero-fish-input`.
 The user approved redistributing the unchanged Qwen3-1.7B on 2026-12-13
@@ -277,11 +281,12 @@ does not authorize retry on failure or resumption after leaving the page.
 Each range requires independent length, encoding and offset checks.
 Publication requires all file digests and the model metadata checks.
 
-Large project files start with two 1 MiB ranges on each open, including
-confirmed resumes. After that a completed range taking less than six
-seconds doubles the next size up to 8 MiB. A range taking over 24 seconds
-returns the next request to 1 MiB. These bounds leave room for variation
-within the 75-second call limit. The next range always starts at the exact
+The first range of each model file is at most 1 MiB on GitHub or
+512 KiB through the relay. This applies to individual decoder files
+and confirmed resumes too. After twice the starting size has arrived,
+a range taking less than six seconds doubles the next size up to 8 MiB.
+Above 24 seconds the next size halves, bounded by 256 KiB and the initial
+size. This reduces the risk of exceeding the 75-second call limit. The next range always starts at the exact
 offset reached. No failed request is retried automatically.
 
 | Source | Revision | Bytes | License |

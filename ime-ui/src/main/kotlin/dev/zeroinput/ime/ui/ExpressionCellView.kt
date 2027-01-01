@@ -58,10 +58,13 @@ internal class ExpressionCellView @JvmOverloads constructor(context: Context, at
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val bitmap = artwork ?: return
-        val size = minOf(32 * resources.displayMetrics.density, (width - paddingLeft - paddingRight).toFloat(),
-            (height - paddingTop - paddingBottom).toFloat()).coerceAtLeast(1f)
-        val left = (width - size) / 2
-        val top = (height - size) / 2
+        // Compound padding includes the favorite marker on its resolved (LTR or RTL) side.
+        val availableWidth = width - compoundPaddingLeft - compoundPaddingRight
+        val availableHeight = height - compoundPaddingTop - compoundPaddingBottom
+        val size = minOf(32 * resources.displayMetrics.density, availableWidth.toFloat(), availableHeight.toFloat())
+        if (size <= 0f) return
+        val left = compoundPaddingLeft + (availableWidth - size) / 2
+        val top = compoundPaddingTop + (availableHeight - size) / 2
         artworkBounds.set(left, top, left + size, top + size)
         canvas.drawBitmap(bitmap, null, artworkBounds, artworkPaint)
     }

@@ -10,6 +10,8 @@ import java.nio.charset.CodingErrorAction
 /** One explicitly picked text URI; bounded, cancellation-aware, with no retained grant. */
 internal object AiDocumentTextReader {
     val csvTypes = setOf("text/csv", "application/csv", "text/comma-separated-values")
+    enum class Problem { EMPTY, TOO_LARGE, ENCODING }
+    class InvalidText(val problem: Problem) : IllegalArgumentException()
 
     fun readCsv(resolver: ContentResolver, uri: Uri, cancellation: CancellationSignal,
         current: () -> Boolean): String = readAccepted(resolver, uri, cancellation, 32_768, csvTypes, current)
@@ -42,13 +44,20 @@ internal object AiDocumentTextReader {
                     require(count > 0); size += count
                 }
             } }
-            require(size in 1..maxBytes); check(current()); cancellation.throwIfCanceled()
+            check(current())
+            cancellation.throwIfCanceled()
+            if (size == 0) throw InvalidText(Problem.EMPTY)
+            if (size > maxBytes) throw InvalidText(Problem.TOO_LARGE)
             val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             decoder.decode(ByteBuffer.wrap(buffer, 0, size), characters, true).throwExceptionIfInvalid()
             decoder.flush(characters).throwExceptionIfInvalid(); characters.flip()
-            return characters.toString().also { require(it.none { char -> char.isISOControl() && char !in "\n\r\t" }) }
+            if (characters.any { it.isISOControl() && it !in "\n\r\t" }) throw InvalidText(Problem.ENCODING)
+            return characters.toString()
         } finally { cancellation.setOnCancelListener(null); buffer.fill(0); characters.array().fill('\u0000') }
     }
 
-    private fun java.nio.charset.CoderResult.throwExceptionIfInvalid() { if (isError) throwException(); check(!isOverflow) }
+    private fun java.nio.charset.CoderResult.throwExceptionIfInvalid() {
+        if (isError) throw InvalidText(Problem.ENCODING)
+        check(!isOverflow)
+    }
 }

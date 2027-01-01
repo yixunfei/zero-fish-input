@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +16,7 @@ import dev.zeroinput.engine.api.EngineSnapshot
 import dev.zeroinput.ime.core.InputSessionState
 import dev.zeroinput.ime.settings.KeyboardThemeContext
 import dev.zeroinput.ime.testing.KeyboardPreviewFixtureActivity
+import dev.zeroinput.ime.ui.CandidateStripView
 import dev.zeroinput.ime.ui.InputEngineStatus
 import dev.zeroinput.ime.ui.KeyboardHeight
 import dev.zeroinput.ime.ui.KeyboardPanel
@@ -29,6 +31,52 @@ import dev.zeroinput.ime.ui.R as UiR
 @RunWith(AndroidJUnit4::class)
 class EnginePreparationUiTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun shortNarrowWindowKeepsCandidatesTouchableAndRetryReachableAfterFailure() = onMain {
+        val context = KeyboardThemeContext.create(instrumentation.targetContext, KeyboardTheme.CLASSIC)
+        val panel = ZeroInputView(context)
+        try {
+            panel.setExternalInsets(true)
+            panel.renderSession(InputSessionState(snapshot = EngineSnapshot("ni", "ni", listOf(Candidate("1", "你")))))
+            val strip = descendants(panel).filterIsInstance<CandidateStripView>().single()
+            val scroll = descendants(strip).filterIsInstance<HorizontalScrollView>().single()
+            fun layout(width: Int) {
+                panel.measure(View.MeasureSpec.makeMeasureSpec(dp(panel, width), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(dp(panel, 320), View.MeasureSpec.AT_MOST))
+                panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
+            }
+            fun action(label: Int) = descendants(panel).singleOrNull {
+                visibleWithin(it, panel) && it.contentDescription == context.getString(label)
+            }
+            var selected = -1
+            var retries = 0
+            panel.onCandidateSelected = { index, _ -> selected = index }
+            panel.onEngineRetryRequested = { retries++ }
+            for (status in listOf(InputEngineStatus.READY, InputEngineStatus.FAILED)) {
+                panel.renderEngineStatus(status)
+                layout(240)
+                assertTrue(visibleWithin(scroll, panel))
+                assertTrue(scroll.width >= dp(panel, 48))
+                val item = descendants(scroll).filterIsInstance<TextView>().single { it.text.toString() == "你" }
+                assertTrue(item.width > 0 && item.right <= scroll.width)
+                selected = -1
+                item.performClick()
+                assertEquals(0, selected)
+                assertNotNull(action(UiR.string.expand_candidates))
+                assertNull(action(UiR.string.retry_engine))
+            }
+            layout(360)
+            assertNotNull(action(UiR.string.retry_engine))
+            assertTrue(scroll.width >= dp(panel, 48))
+            layout(240)
+            checkNotNull(action(UiR.string.keyboard_tools)).performClick()
+            layout(240)
+            val retry = checkNotNull(action(UiR.string.retry_engine))
+            assertTrue(retry.width >= dp(panel, 48))
+            retry.performClick()
+            assertEquals(1, retries)
+        } finally { panel.release() }
+    }
 
     @Test fun preparationFitsSmallPortraitAndLandscapeInBothThemes() = onMain {
         val source = instrumentation.targetContext

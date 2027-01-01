@@ -120,6 +120,21 @@ class PublicDictionaryParserTest {
             parse("---\ncolumns: [code, text, weight]\n...\nce shi\t测试\t12\n").single())
     }
 
+    @Test fun onlyAnAbsentColumnsKeyUsesTheDefaultOrder() {
+        fun source(header: String) = "---\nname: fixture\n$header\n...\nabc\tdef\t1\n"
+        assertEquals(PublicDictionaryEntry("abc", "def", 1), parse(source("")).single())
+        assertEquals(PublicDictionaryEntry("def", "abc", 1),
+            parse(source("columns: [code, text, weight]")).single())
+        for (value in listOf("'code, text, weight'", "{code: text}", "null", "", "false",
+            "[text, code, 1]", "[text, code, code]", "[text, code, other]")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                RimeTextDictionaryParser().parse(source("columns: $value").byteInputStream()) {
+                    fail("Invalid column declarations must fail before emitting rows")
+                }
+            }
+        }
+    }
+
     @Test fun unsafeYamlAndMalformedRowsFailClosed() {
         for (source in listOf(
             "---\n!!java.lang.ProcessBuilder {}\n...\na\ta\t1\n",

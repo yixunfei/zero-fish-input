@@ -292,6 +292,7 @@ internal class DeviceAgentCoordinator(
             val owner = lease ?: return
             if (!valid() || !broker.isCurrent(owner)) return fail("Device task expired")
             if (response.completed) return finish(DeviceAgentEvent.Completed(response.message ?: text.completed))
+            if (round >= DeviceAgentLimits.MAX_MODEL_ROUNDS) return finish(DeviceAgentEvent.Failed(text.roundLimit))
             val raw = response.calls.singleOrNull() ?: return fail("AI returned an invalid action count")
             if (!usedCallIds.add(raw.callId)) return fail("AI returned a reused action call")
             if (raw.toolName !in availableToolNames) return fail("AI returned an unavailable action")

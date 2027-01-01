@@ -993,6 +993,35 @@ class AiWorkbenchControllerTest {
         assertEquals(2, f.controller.contextState.messages.size)
     }
 
+    @Test fun switchingModelsCannotInterruptPersistenceOrReplaceADeferredNewChat() {
+        for (failed in listOf(false, true)) {
+            val f = Fixture()
+            f.profile = f.profile.copy(models = listOf("fixture-model", "other-model"))
+            f.store.failWrite = failed
+            f.controller.submit(AiAction.ASK, "question", null)
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.ui.drain()
+            var started = false
+            fun checkBlocked(state: AiConversationSaveState) {
+                assertEquals(state, f.saves.last())
+                assertFalse(f.controller.selectModel("other-model"))
+                assertFalse(started)
+                assertEquals(2, f.controller.contextState.messages.size)
+            }
+            checkBlocked(AiConversationSaveState.SAVING)
+            f.controller.newConversation { started = true }
+            checkBlocked(AiConversationSaveState.WAITING)
+            f.flush()
+            if (failed) {
+                checkBlocked(AiConversationSaveState.UNSAVED)
+                assertEquals("answer", f.controller.consumeResult { true })
+                f.controller.newConversation { started = true }
+            } else assertEquals(2, f.repository.list().single().messages.size)
+            assertTrue(started)
+            assertTrue(f.controller.selectModel("other-model"))
+        }
+    }
+
     @Test fun quickModelSwitchClearsOldContextAndPendingCompletionWithoutChangingDefault() {
         val f = Fixture(save = false)
         f.profile = f.profile.copy(models = listOf("fixture-model", "other-model"))
@@ -1373,6 +1402,8 @@ class AiWorkbenchControllerTest {
     internal class Fixture(save: Boolean = true, standalone: Boolean = false, val store: MemoryStore = MemoryStore(),
         val repository: AiConversationRepository = AiConversationRepository(store),
         render: (AiStreamEvent) -> Unit = {}, renderConversation: (AiConversation?) -> Unit = {},
+        renderContext: (AiContextState) -> Unit = {},
+        localModels: dev.zeroinput.ime.localmodel.LocalModels? = null,
         referencesCurrent: () -> Boolean = { true }) {
         val worker = Queue()
         val ui = Queue()
@@ -1415,6 +1446,8 @@ class AiWorkbenchControllerTest {
                 if (standalone) AiStandalonePolicy.generationPolicy(config, allowed)
                 else AiEditorPolicy.generationPolicy(config.enabled, config.networkAllowed, privacy)
             },
+            renderContext = renderContext, localModels = localModels, localEnabled = { localModels != null },
+            localConversations = localModels?.let { AiConversationRepository(MemoryStore()) },
             renderHistoryStatus = { _, loading, failed -> historyLoading += loading; historyFailed += failed },
             contextCurrent = { contextCurrent && referencesCurrent() }, storageFailed = { storageFailures++ },
             conversationConflict = { conflicts++ }, listConflict = { listConflicts++ },

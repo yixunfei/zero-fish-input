@@ -1,0 +1,5 @@
+<resources>
+    <string name="ai_device_allowlist_limit">The maximum number of package names is %1$d. Each name has a character limit of %2$d.</string>
+    <string name="ai_device_search_more">Show more apps</string>
+    <string name="ai_device_search_limited">Only some apps are listed. If yours is missing, go back and enter its package name manually.</string>
+</resources>

@@ -38,7 +38,37 @@ class DeviceAgentAppChoicesTest {
             scope = DeviceCapabilityScope.ALLOWLIST,
             allowedPackages = setOf("public.allowed", "public.private", "dev.zeroinput.ime.debug"))
         val choices = DeviceAgentAppChoices.load(manager, policy, "dev.zeroinput.ime.debug")
-        assertEquals(listOf("public.allowed"), choices.map { it.packageName })
-        assertTrue(DeviceAgentAppChoices.load(manager, policy.copy(enabled = false), "dev.zeroinput.ime.debug").isEmpty())
+        assertEquals(listOf("public.allowed"), choices.apps.map { it.packageName })
+        assertTrue(DeviceAgentAppChoices.load(manager, policy.copy(enabled = false), "dev.zeroinput.ime.debug").apps.isEmpty())
+    }
+
+    @Test fun searchIncludesThe129thEligibleAppAndReportsDiscoveryOverflowWithoutLoadingMore() {
+        val manager = RuntimeEnvironment.getApplication().packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val policy = DeviceAgentPolicy(enabled = true, disclosureAccepted = true, scope = DeviceCapabilityScope.FULL_SUPPORT)
+        fun register(index: Int) {
+            val suffix = index.toString().padStart(3, '0')
+            shadowOf(manager).addResolveInfoForIntent(intent, ResolveInfo().apply {
+                nonLocalizedLabel = "Example $suffix"
+                activityInfo = ActivityInfo().apply {
+                    packageName = "public.app$suffix"
+                    name = "public.app$suffix.Main"
+                    exported = true
+                    enabled = true
+                    applicationInfo = ApplicationInfo().apply { packageName = "public.app$suffix"; enabled = true }
+                }
+            })
+        }
+        (1..129).forEach(::register)
+        val result = DeviceAgentAppChoices.load(manager, policy, "dev.zeroinput.ime.debug")
+        assertFalse(result.truncated)
+        assertEquals(129, result.apps.size)
+        for (query in listOf("Example 129", "PUBLIC.APP129")) {
+            assertEquals(listOf(result.apps.last()), DeviceAppChoiceDialog.filter(result.apps, query))
+        }
+        (130..513).forEach(::register)
+        val limited = DeviceAgentAppChoices.load(manager, policy, "dev.zeroinput.ime.debug")
+        assertTrue(limited.truncated)
+        assertEquals(512, limited.apps.size)
     }
 }

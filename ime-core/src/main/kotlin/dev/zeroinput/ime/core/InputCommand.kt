@@ -4,7 +4,7 @@ import dev.zeroinput.engine.api.PageDirection
 import dev.zeroinput.engine.api.CompositionSelection
 
 sealed interface InputCommand {
-    data class Text(val value: String) : InputCommand
+    data class Text(val value: String, val capsLock: Boolean = false) : InputCommand
 
     /** A symbol key is literal unless the active engine matches a continuation of its current code. */
     data class LiteralText(val value: String, val mayExtendPinyin: Boolean = false) : InputCommand

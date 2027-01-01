@@ -5,8 +5,10 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodSubtype
 import dev.zeroinput.engine.api.ChineseInputOptions
+import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.core.InputSessionController
+import dev.zeroinput.ime.input.languageForSubtype
 import dev.zeroinput.ime.model.ModelRankingCoordinator
 import dev.zeroinput.languagepack.LanguagePackRegistry
 
@@ -20,6 +22,16 @@ internal class InputSession(
     private val languagePacks: LanguagePackRegistry,
 ) {
     private var initialCursor = true
+
+    // Binding a temporary credential editor can repeat a system subtype. Only an explicit
+    // change should switch languages while that editor owns the connection.
+    fun notifiedLanguage(next: InputMethodSubtype?): InputLanguage? {
+        val changed = subtype != null && next != subtype
+        return if (changed || !controller.state.privacy.isSensitive) languageForSubtype(next) else null
+    }
+
+    fun matchesSubtype(next: InputMethodSubtype?, language: InputLanguage?, configured: InputLanguage): Boolean =
+        next != null && next == subtype && language == controller.state.language && language == configured
 
     fun invalidateInitialCursor() {
         initialCursor = false

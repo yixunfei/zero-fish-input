@@ -60,6 +60,7 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
         keyboard.onPlacementRequested = ::showPlacementMenu
         keyboard.onPanelExpansionChanged = {
             cancelPlacementGestures()
+            controls.render(placement.mode, keyboard.isPanelExpanded)
             requestLayout()
             onBoundsChanged()
         }
@@ -78,10 +79,11 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
         }
         controls.onMove = ::move
         controls.onResize = ::resize
-        controls.onAccessibleAdjust = { moving, direction ->
+        controls.onAccessibleAdjust = adjust@{ moving, direction ->
             cancelPlacementGestures()
             onInteraction()
             keyboard.cancelPendingGestures()
+            if (!moving && keyboard.isPanelExpanded) return@adjust
             update(if (moving) placement.copy(verticalPosition = placement.verticalPosition + direction * 0.1f)
                 else placement.resized(direction * 0.05f, direction * 0.05f), true)
         }
@@ -145,7 +147,7 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
 
     private fun render() {
         controls.visibility = if (!minimized && placement.mode != KeyboardPlacementMode.DOCKED) VISIBLE else GONE
-        controls.render(placement.mode)
+        controls.render(placement.mode, keyboard.isPanelExpanded)
         keyboard.visibility = if (minimized) GONE else VISIBLE
         restore.visibility = if (minimized) VISIBLE else GONE
         keyboard.setLayoutHeightScale(if (placement.mode == KeyboardPlacementMode.FLOATING) placement.heightScale else 1f)
@@ -176,6 +178,7 @@ class KeyboardLayoutHost(context: Context, val keyboard: ZeroInputView) : ViewGr
     }
 
     private fun resize(x: Float, y: Float, done: Boolean) {
+        if (keyboard.isPanelExpanded) return
         val available = (width - safeInsets.left - safeInsets.right).coerceAtLeast(1)
         val dx = if (gesturePlacement.mode == KeyboardPlacementMode.RIGHT_HAND) -x else x
         val keyboardHeight = (gestureBounds.height() - dp(48)).coerceAtLeast(1)

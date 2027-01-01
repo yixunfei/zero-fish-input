@@ -38,9 +38,11 @@ class RimeTextDictionaryParser : PublicDictionaryParser {
         }
         val metadata = Yaml(SafeConstructor(options)).load<Any>(header.toString()) as? Map<*, *>
             ?: error("Invalid dictionary header")
-        val columns = (metadata["columns"] as? List<*>)?.map {
-            require(it is String); it
-        } ?: listOf("text", "code", "weight")
+        val columns = if ("columns" in metadata) {
+            val declared = metadata["columns"]
+            require(declared is List<*>)
+            declared.map { require(it is String); it }
+        } else listOf("text", "code", "weight")
         require(columns.size in 1..4 && columns.toSet().size == columns.size && "text" in columns)
         require(columns.all { it in setOf("text", "code", "weight", "stem") })
         var count = 0

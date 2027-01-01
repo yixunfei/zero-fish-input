@@ -31,8 +31,8 @@ internal class AiSseReader {
             val data = event.toString().trim()
             event.setLength(0)
             if (data == "[DONE]") {
-                if (!finished || output.isBlank()) throw AiProviderError.Response("AI stream ended early")
-                return output.toString()
+                if (!finished) throw AiProviderError.Response("AI stream ended early")
+                return AiProtocolResponse.complete(output)
             }
             if (data.isEmpty()) continue
             val chunk = parse(data)

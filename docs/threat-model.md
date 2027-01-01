@@ -1,5 +1,69 @@
 # Threat model
 
+## Code review follow-up (2027-01-01)
+
+- Holding Enter through a composition change must not submit a host action.
+  A rejected clear can be retried only against the same editor and selection.
+  An ambiguous result cannot trigger another automatic edit. A failed AI
+  transfer discards its temporary copy.
+- Keyboard selection review lasts up to 120 seconds. Starting authentication
+  creates a separate 30-second window. Confirmation expires at the earlier
+  of 30 seconds and the grant deadline. Expiry and cancellation invalidate
+  pending work. A repeated subtype notification can surface a completed
+  private save only in its original eligible session and vault generation.
+  A full paste queue reports failure only while its binding remains current.
+- Interrupted imports retain a review flag across recreation, without
+  retaining the selected file or replaying the import. A GitHub dictionary
+  download must match the installed revision and file. A matching receipt
+  can support direct retrieval on a metadata read failure. Relays require
+  a verifiable archive identity. The normalized word-list hash is insufficient.
+- Oversized edits cannot silently replace drafts, configuration or skill
+  text with a prefix. Explicit non-assistant roles are rejected in streamed
+  and complete chat responses. Tool round 20 cannot authorize a new action.
+  Previously completed operations remain visible after a failed summary.
+- A keyboard device answer stays in the active panel until dismissal or
+  invalidation. It cannot become an insertable chat answer or appear in a
+  transient system message. Device drafts have no editor selection actions.
+  CSV decoding and size errors end the read without retrying the URI.
+
+## Code review follow-up (2026-12-31)
+
+- A declined final preedit deletion is retryable only while the original
+  connection owns the previous span. Uncertain writes, including secure
+  paste, shape lookup and emoji, are never replayed or learned. Repeating
+  the active subtype may keep an eligible foreground private draft on the
+  same editor. A real subtype change, privacy change or lock clears it.
+- A rejected edit in an isolated field remains unresolved until the user
+  acknowledges it or replaces the field. Shared receive-only workflows
+  carry their mode across file selection without retaining the old text.
+  A late completion cannot dismiss a replacement workspace.
+- A foreground clipboard inspection does not acknowledge a background
+  change. An eligible listener can handle it once if the inspection loses
+  focus before dispatch. An uncertain clearing attempt still blocks replay.
+  Consent deadlines start at authentication, including callback delay.
+- External labels, dictionary edits and AI references reject an oversized
+  edit as a whole. Explicit dictionary columns require a supported list with
+  distinct entries. Invalid references cannot replace a pending batch.
+  Context capacity is checked again on receipt. A recreated expression
+  importer remembers only an interruption flag. An unrelated edit preserves
+  a foreground draft, while clearing the library invalidates it.
+- Local speech reader failure stops capture and retires the PCM buffer.
+  Removing a model disables it before cleanup. Active readers retain their
+  leases, and failed file removal remains retryable. A fallback Rime reader
+  must own a matching grammar lease before opening a dependent dictionary.
+- Chat, tool and device decoders validate any explicit choice index as
+  integer zero. Schema string limits count code points within independent
+  local size bounds. Empty or incomplete answers cannot be inserted.
+- Screenshot conversion failure releases the buffer and completes the wait
+  without returning the original frame. A redacted scroll target is checked
+  using a service-local label digest tied to that snapshot. No label or
+  digest is forwarded for the masked target.
+- Device deletion checks the approved single document, its ID, MIME type,
+  delete support, temporary write access and live authorization before one
+  DocumentsContract call. Uncertain outcomes are never retried. Metadata
+  cancellation revokes late results even when the provider stays blocked.
+  The final model round cannot authorize or execute another action.
+
 ## Worktree review (2026-12-29)
 
 - Restore checks a process-local token for the displayed dictionary under
@@ -165,6 +229,41 @@ The enable guide displays static local text. Continuing starts the original auth
 - 当前敏感输入会话中的文本。
 - 本地导入的语言包和用户主动导出的数据。
 
+## Optional speech models and GitHub relays
+
+[ADR 0051](adr/0051-offline-dictation-downloads.md) extends the public
+file boundary. A relay learns a network address, timing and public file
+path. It could return a wrong file, a stale range, an HTML response or
+an untrusted redirect. Each download and resume starts with direct access
+selected. Only gh-proxy.com can be chosen as a relay. Shorter requests
+on slow links still require exact range and length checks. The relay
+cannot redirect, supply catalogs, receive signed links or
+silently replace a failed route. The app verifies downloaded content against
+an independent direct catalog or APK pins before use. Dynamic text tables
+use Git's blob ID for the exact revision or the original release digest.
+The Git identity is a consistency check and does not authenticate a publisher.
+The existing bounded parser remains mandatory. Loss of the source catalog
+can still block a download. There is no guarantee of improved throughput.
+
+SenseVoice and both ncnn models use project releases with fixed paths, lengths
+and SHA-256 digests. Zipformer filenames include the model ID on GitHub.
+For these releases the upstream repository and revision provide provenance only.
+[ADR 0052](adr/0052-offline-speech-readers.md) adds two directly fetched
+tinyasr files. Only their exact names, revision, compressed lengths and
+SHA-256 digests are accepted. Redirects and relays are forbidden. Native
+expansion requires an exact 49,852,403 or 2,204,103 bytes respectively.
+The VoxNexus SDK and its local test profile are excluded from ordinary
+builds. The model converter never runs on the device.
+The two SenseVoice readers share storage. Removal cancels by physical
+model ID, while the editor binding checks the actual reader selection.
+A known corrupt or unavailable selection blocks
+a hold. Changing selection cancels the previous worker, and the final
+delivery checks the selected ID. The CPU reader sees only verified file
+descriptors and bounded audio. PCM copies and returned UTF-8 bytes are
+wiped after use. Temporary native intermediate buffers belong to the
+reader until destruction. A native call in progress can delay cleanup.
+The native parser is part of the APK trust boundary.
+
 ## Local dictation capture
 
 Only a sustained touch on the enabled space key can request capture. A tap,
@@ -181,13 +280,24 @@ The editor policy rejects credentials, unknown fields, incognito mode and an
 explicit editor opt-out from personalized learning. Email, URI and global learning
 preferences grant no editor read access and do not prevent explicit dictation.
 
-Before opening the microphone the worker verifies the weights and token table
-under one lease. It then requests a fresh editor and permission check on the
-IME thread. Failed verification, an overdue check or release during preparation
-prevents recording. Platform startup can block. When it returns, the worker
+Before opening the microphone the worker pins the selected version,
+checks the directory, regular files and their attributes, and requests
+a fresh editor and permission check. Only an unchanged version previously
+verified at installation or on the storage worker can start capture
+without repeating the full read first. The loader then hashes every file
+again, checking the lease against the current version before invoking
+native code. Attributes alone cannot authorize inference. If an in-place
+change evades the metadata check, recording may already have started when
+the digest check fails. The reader must reject the model and discard
+the audio without delivering a result. A failed preflight, an overdue
+check or release during preparation prevents recording.
+Platform startup can block. When it returns, the worker
 rejects an expired preparation or a stopped hold and asks the IME to check
 the binding and permission again before reading samples or loading the model.
-Only a valid start gets a fresh 30-second recording interval. A single
+Only a valid start gets a fresh 30-second recording interval. The Android
+buffer can retain the first second during this check. Nonblocking reads
+still consume up to 20 ms at a time. No microphone is opened for model
+preparation alone. A single
 background loader may prepare the verified graph and token table under
 that same lease. It receives no audio or editor reference. Cancellation
 invalidates delivery immediately.
@@ -1338,6 +1448,11 @@ release cannot overwrite a newer layout. All secret-panel protections still
 apply to the same IME window.
 
 Official Emoji/CLDR metadata and Noto artwork are public, hash-checked and bundled.
+An AndroidX dependency can register an initializer that contacts a font
+provider such as Google Play services when the first activity resumes.
+The app removes that initializer. `privacyCheck` checks both merged manifests
+and allows only the process lifecycle and profile installer entries in
+AndroidX Startup.
 Parsing, filtering and decoding have byte/row/query/queue/cache limits. Stale cell
 callbacks cannot replace a newly bound image; stale query results cannot restore
 personal rows. A synchronous session reset during privacy review cancels the

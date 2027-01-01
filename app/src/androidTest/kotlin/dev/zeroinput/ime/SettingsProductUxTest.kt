@@ -3,11 +3,14 @@ package dev.zeroinput.ime
 import android.app.Activity
 import android.app.Instrumentation
 import android.app.LocaleManager
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.os.LocaleList
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.widget.EditText
 import android.widget.TextView
@@ -22,6 +25,7 @@ import dev.zeroinput.engine.api.EditorContext
 import dev.zeroinput.engine.api.EngineKey
 import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.clipboardguard.ClipboardDeviceTestSupport as Device
+import dev.zeroinput.ime.input.languageForSubtype
 import dev.zeroinput.ime.settings.MainActivity
 import dev.zeroinput.ime.settings.SettingsCategory
 import dev.zeroinput.ime.settings.SettingsDeletion
@@ -300,6 +304,70 @@ class SettingsProductUxTest {
         }
     }
 
+    @Test fun onlyAConflictingZeroInputSubtypeAsksForASwitchBeforeUsingThePack() {
+        val previous = graph.settings.lastLanguage to graph.settings.lastLanguagePackKey
+        val current = Settings.Secure.getString(Device.context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        val ours = ComponentName.unflattenFromString(current.orEmpty()) == ComponentName(Device.context, ZeroInputService::class.java)
+        val active = languageForSubtype(Device.context.getSystemService(InputMethodManager::class.java).currentInputMethodSubtype)
+        val target = if (active == InputLanguage.ENGLISH) InputLanguage.CHINESE else InputLanguage.ENGLISH
+        val tag = if (target == InputLanguage.ENGLISH) "en" else "zh"
+        val pack = languagePackArchive(java.util.UUID.randomUUID().toString(), "Switch fixture",
+            "nihao\tpublic\n".toByteArray(), tag).inputStream().use(graph.languagePacks::install)
+        try {
+            graph.refreshLanguagePacks()
+            graph.settings.selectBuiltInLanguage(active ?: InputLanguage.CHINESE)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    screen(activity).navigateTo(SettingsCategory.DICTIONARIES)
+                    assertTrue(useButton(activity, pack).performClick())
+                    if (ours && active != null) {
+                        val prompt = checkNotNull(dialog())
+                        val name = if (target == InputLanguage.ENGLISH) R.string.subtype_english else R.string.subtype_chinese
+                        assertTrue(hasText(prompt, activity.getString(R.string.language_pack_switch_first,
+                            activity.getString(name), activity.getString(R.string.language_pack_use))))
+                        prompt.findViewById<View>(android.R.id.button2).performClick()
+                        assertEquals(active, graph.settings.lastLanguage)
+                        assertNull(graph.settings.lastLanguagePackKey)
+                    } else {
+                        assertNull(dialog())
+                        assertEquals(target, graph.settings.lastLanguage)
+                        assertEquals(pack.key, graph.settings.lastLanguagePackKey)
+                    }
+                }
+            }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(previous.first, previous.second)
+        }
+    }
+
+    @Test fun returningFromPracticeToDictionariesRefreshesTheSelectedPackWithoutRestart() {
+        val previous = graph.settings.lastLanguage to graph.settings.lastLanguagePackKey
+        val pack = install(java.util.UUID.randomUUID().toString())
+        try {
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(InputLanguage.CHINESE, pack.key)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val settings = screen(activity)
+                    settings.navigateTo(SettingsCategory.DICTIONARIES)
+                    assertTrue(hasText(settings, activity.getString(R.string.language_pack_in_use)))
+                    settings.navigateTo(SettingsCategory.HOME)
+                    // The practice keyboard uses this same atomic selection when changing languages.
+                    graph.settings.selectBuiltInLanguage(InputLanguage.ENGLISH)
+                    settings.navigateTo(SettingsCategory.DICTIONARIES)
+                    assertTrue(useButton(activity, pack).isEnabled)
+                    assertFalse(hasText(settings, activity.getString(R.string.language_pack_in_use)))
+                }
+            }
+        } finally {
+            graph.languagePacks.remove(pack)
+            graph.refreshLanguagePacks()
+            graph.settings.selectLanguage(previous.first, previous.second)
+        }
+    }
+
     @Test fun oldUseButtonCannotSelectDifferentContentsUnderTheSameNameAndVersion() =
         withReplacedRow { scenario, originalUse, _, replacement ->
             scenario.onActivity { originalUse.performClick() }
@@ -344,9 +412,15 @@ class SettingsProductUxTest {
     private fun withReplacedRow(check: (ActivityScenario<MainActivity>, View, View, InstalledLanguagePack) -> Unit) {
         val language = graph.settings.lastLanguage
         val key = graph.settings.lastLanguagePackKey
-        val original = install("row")
+        // Keep the system language fixed so only the verified contents distinguish these rows.
+        val subtype = Device.context.getSystemService(InputMethodManager::class.java).currentInputMethodSubtype
+        val activeLanguage = languageForSubtype(subtype) ?: InputLanguage.CHINESE
+        val tag = if (activeLanguage == InputLanguage.ENGLISH) "en" else "zh"
+        fun installRow(value: String) = languagePackArchive("row", "Public UX fixture", "nihao\t$value\n".toByteArray(), tag)
+            .inputStream().use(graph.languagePacks::install)
+        val original = installRow("first")
         try {
-            graph.settings.selectBuiltInLanguage(InputLanguage.CHINESE)
+            graph.settings.selectBuiltInLanguage(activeLanguage)
             graph.refreshLanguagePacks()
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 lateinit var use: View
@@ -357,8 +431,7 @@ class SettingsProductUxTest {
                     val label = activity.getString(R.string.language_pack_remove_action, original.manifest.displayName, "row")
                     remove = descendants(activity.window.decorView).single { it.contentDescription == label }
                 }
-                val replacement = languagePackArchive("row", original.manifest.displayName, "替换词")
-                    .inputStream().use(graph.languagePacks::install)
+                val replacement = installRow("replacement")
                 assertEquals(original.key, replacement.key)
                 assertNotEquals(original.manifest, replacement.manifest)
                 check(scenario, use, remove, replacement)

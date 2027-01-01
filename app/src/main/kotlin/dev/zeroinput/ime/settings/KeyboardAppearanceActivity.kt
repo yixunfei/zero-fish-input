@@ -170,6 +170,7 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
                 isChecked = previewExpanded
                 minHeight = dp(48); setPadding(dp(16), 0, dp(16), 0)
                 setOnCheckedChangeListener { _, enabled ->
+                    if (previewExpanded == enabled) return@setOnCheckedChangeListener
                     previewExpanded = enabled
                     keyboard?.setCandidatesExpanded(enabled)
                 }
@@ -191,20 +192,22 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
         updatePreview()
     }
 
+    private fun syncCandidatePreview(expanded: Boolean) {
+        previewExpanded = expanded
+        candidatePreviewSwitch?.isChecked = expanded
+    }
+
     private fun select(edit: KeyboardAppearance.() -> KeyboardAppearance, commit: Boolean): KeyboardAppearance {
         val appearance = if (commit) settings.editKeyboardAppearance(edit) else selected.edit().sanitized()
         val deferBlur = !commit && selected.backgroundBlur != appearance.backgroundBlur
-        if (selected.expandedCandidates != appearance.expandedCandidates) {
-            previewExpanded = true
-            candidatePreviewSwitch?.isChecked = true
-        }
+        if (selected.expandedCandidates != appearance.expandedCandidates) syncCandidatePreview(true)
         selected = appearance
         if (!deferBlur) updatePreview()
         return appearance
     }
 
     private fun updatePreview() {
-        if (!visible) return
+        if (!visible || operation != null) return
         val workPanel = selectedSection == AppearanceSection.WORK_PANELS
         val toolbar = selectedSection == AppearanceSection.TOOLBAR
         candidatePreviewSwitch?.visibility = if (workPanel || toolbar) View.GONE else View.VISIBLE
@@ -214,6 +217,10 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
             keyboard = ZeroInputView(KeyboardThemeContext.create(this, selected.theme)).apply {
                 // No editor, engine or personal-data callbacks exist in the preview.
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                onCandidatesExpandedChanged = { expanded ->
+                    // A temporary toolbar or work panel preview should not overwrite this choice.
+                    if (candidatePreviewSwitch?.visibility == View.VISIBLE) syncCandidatePreview(expanded)
+                }
             }.also { preview.addView(it) }
             previewTheme = selected.theme
         }
@@ -255,7 +262,6 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 if (all) settings.keyboardAppearance = KeyboardAppearance()
-                binding.close()
                 beginOperation()
                 operation = graph.keyboardBackgrounds.remove(::operationReplaced) { success ->
                     operation = null
@@ -275,6 +281,8 @@ class KeyboardAppearanceActivity : AppCompatActivity() {
     private fun beginOperation() {
         // Withdraw this page's old callbacks before a new request can take over its busy state.
         operation?.close()
+        // The store advances its generation on import or deletion. A retired preview is not a load error.
+        binding.close()
         setBusy(true)
     }
 

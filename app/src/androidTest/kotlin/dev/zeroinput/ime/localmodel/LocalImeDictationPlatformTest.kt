@@ -346,11 +346,195 @@ class LocalImeDictationPlatformTest {
         }) { "Disconnect the test device first" }
     }
 
+    @Test fun zipformerDictationCommitsOnceAndDiscardsRevokedResults() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicZipformerProbe") == "true")
+        requireOffline()
+        val fixtures = app.noBackupFilesDir.resolve("local-model-cpu-probe")
+        for (modelId in listOf(NcnnModels.ZH, NcnnModels.BILINGUAL)) {
+            val bilingual = modelId == NcnnModels.BILINGUAL
+            val folder = fixtures.resolve(if (bilingual) "zh-en" else "zh")
+            val wave = folder.resolve(if (bilingual) "1.wav" else "0.wav")
+            val hash = if (bilingual) "8bfb42c963e623ebab31b81ff4404867d07d3102507c87ac14577c4c61663b8c"
+                else "668bf8df51a10027b84d5d8816a1ce11ae93545538dc05cfe2aa6811d399c250"
+            check(wave.length() in 1..200_000L && MessageDigest.getInstance("SHA-256").digest(wave.readBytes()).modelHex() == hash)
+            withModel(folder, modelId) { models ->
+                for (scenario in Scenario.entries) exercise(models, wave, scenario, modelId)
+            }
+        }
+    }
+
+    @Test fun extraSpeechEnginesUseTheVerifiedLeaseAndRejectCancelledOrDamagedInput() {
+        val choice = InstrumentationRegistry.getArguments().getString("publicExtraSpeech")
+        assumeTrue(choice != null)
+        requireOffline()
+        val selection = checkNotNull(choice)
+        check(selection in listOf(SpeechModels.ONNX, SpeechModels.TINY, SpeechModels.VOX))
+        val installation = SpeechModels.installation(selection)
+        val fixtures = app.noBackupFilesDir.resolve("local-model-cpu-probe")
+        val wave = fixtures.resolve("corpus/0.wav")
+        check(wave.length() in 45..180000 && MessageDigest.getInstance("SHA-256").digest(wave.readBytes()).modelHex() ==
+            "a62ab574e1e4168883ddb14d5284b9b5c15f05096671f469583a045ea0d82f77")
+        val folder = if (selection == SpeechModels.ONNX) fixtures else fixtures.resolve(selection)
+        withModel(folder, installation) { models ->
+            for (scenario in Scenario.entries) exercise(models, wave, scenario, selection)
+            val file = checkNotNull(models.store.acquire(installation) { false }).use { it.files.last() }
+            java.io.RandomAccessFile(file, "rw").use {
+                val value = it.read()
+                it.seek(0)
+                it.write(value xor 1)
+            }
+            assertNull(models.store.acquire(installation) { false })
+            var opened = false
+            val reader = LocalImeDictation(app, models, main, { _, _ -> }) { opened = true; null }
+            val stopped = CountDownLatch(1)
+            models.worker.observeUsage { if (models.worker.activeModelId() == null) stopped.countDown() }.use {
+                onMain { reader.begin({ true }, selection) { error("Unexpected commit") } }
+                assertTrue(stopped.await(10, TimeUnit.SECONDS))
+                onMain { reader.cancel() }
+            }
+            assertTrue(!opened)
+        }
+    }
+
+    @Test fun modifiedWeightCannotReachDecoderOrKeepRecordingOnAnUnreleasedHold() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicZipformerProbe") == "true")
+        requireOffline()
+        val name = NcnnModels.ZH
+        withModel(app.noBackupFilesDir.resolve("local-model-cpu-probe/zh"), name) { models ->
+            val file = checkNotNull(models.store.acquireForRecording(name) { false }).use { it.files[1] }
+            val modified = Files.getLastModifiedTime(file.toPath())
+            RandomAccessFile(file, "rw").use {
+                val byte = it.readUnsignedByte()
+                it.seek(0)
+                it.writeByte(byte xor 1)
+            }
+            Files.setLastModifiedTime(file.toPath(), modified)
+            val done = CountDownLatch(1)
+            var commits = 0
+            var opened = 0
+            var closed = 0
+            val dictation = LocalImeDictation(app, models, main, { state, _ ->
+                if (state == LocalImeDictation.State.MODEL_UNAVAILABLE) done.countDown()
+            }) {
+                object : DictationMicrophone {
+                    override fun start() { opened++ }
+                    override fun read(samples: ShortArray, offset: Int, maximum: Int) = 0
+                    override fun close() { closed++ }
+                }
+            }
+            try {
+                onMain { dictation.begin({ true }, name) { commits++; CommitTextResult.ACCEPTED } }
+                assertTrue(done.await(10, TimeUnit.SECONDS))
+                assertEquals(0, commits)
+                assertEquals(opened, closed)
+                assertTrue(models.store.status(name).failedCheck)
+            } finally {
+                onMain { dictation.cancel() }
+            }
+        }
+    }
+
+    // Two synthetic voices, each reading the same eight fixed sentences. Only aggregate errors leave the test.
+    @Test fun comparePublicMandarinOnsets() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicMandarinOnsets") == "true")
+        requireOffline()
+        val root = app.noBackupFilesDir.resolve("local-model-cpu-probe")
+        val phrases = listOf(
+            "明天早上我们一起去公园",
+            "今天下午记得带伞",
+            "北京的天气怎么样",
+            "周末去图书馆看书",
+            "帮我查一下附近的地铁站",
+            "请打开语音输入设置",
+            "你现在在哪里",
+            "收到消息以后给我回个电话",
+        )
+        val waves = List(phrases.size * 2) { root.resolve("corpus/$it.wav") }
+        val hash = MessageDigest.getInstance("SHA-256")
+        for (wave in waves) {
+            check(wave.length() in 45..180000)
+            hash.update(wave.readBytes())
+        }
+        check(hash.digest().modelHex() == "d85fd497b129efb5a60a2a12996af1a8a6c0f38a5ee15350a7ba80e9cff00d51")
+        for (model in LocalModelCatalog.speech) {
+            val name = model.release.id
+            val folder = when (name) {
+                SpeechModels.TINY, SpeechModels.VOX -> root.resolve(name)
+                NcnnModels.ZH -> root.resolve("zh")
+                NcnnModels.BILINGUAL -> root.resolve("zh-en")
+                else -> root
+            }
+            withModel(folder, name) { models ->
+                checkNotNull(models.store.acquire(name) { false }).use { lease ->
+                    for (noisy in listOf(false, true)) {
+                        var errors = 0
+                        var heads = 0
+                        var time = 0L
+                        for ((i, wave) in waves.withIndex()) {
+                            val pcm = readPublicLocalModelPcm(wave)
+                            if (noisy) {
+                                val random = java.util.Random(24L + i)
+                                val power = pcm.sumOf { it.toDouble() * it } / pcm.size
+                                val scale = kotlin.math.sqrt(power / 10)
+                                for (j in pcm.indices) {
+                                    val sample = pcm[j] + (random.nextGaussian() * scale).toInt()
+                                    pcm[j] = sample.coerceIn(-32768, 32767).toShort()
+                                }
+                            }
+                            val task = LocalModelExecutor.Task(name)
+                            val prepared = when (name) {
+                                id -> SenseVoiceRuntime().prepare(lease.files, task)
+                                SpeechModels.TINY, SpeechModels.VOX -> SpeechReader.prepare(name, lease.files, task)
+                                else -> NcnnDictation.prepare(lease.files, task)
+                            }
+                            val expected = phrases[i % phrases.size]
+                            val transcript = checkNotNull(prepared).use { engine ->
+                                val start = SystemClock.elapsedRealtime()
+                                val result = DictationCaptureResult.Audio(pcm, pcm.size).use { engine.transcribe(it) }
+                                time += SystemClock.elapsedRealtime() - start
+                                result.orEmpty().filter(Char::isLetter)
+                            }
+                            if (transcript.startsWith(expected.take(2))) heads++
+                            errors += characterErrors(expected, transcript)
+                        }
+                        assertTrue(heads >= 12)
+                        assertTrue(errors <= 10)
+                        instrumentation.sendStatus(2, android.os.Bundle().apply {
+                            putString("profile", name)
+                            putBoolean("noise_10db", noisy)
+                            putInt("errors", errors)
+                            putInt("characters", phrases.sumOf { it.length } * 2)
+                            putInt("first_two_correct", heads)
+                            putLong("total_ms", time)
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    private fun characterErrors(reference: String, actual: String): Int {
+        var last = IntArray(reference.length + 1) { it }
+        for ((i, c) in actual.withIndex()) {
+            val next = IntArray(last.size)
+            next[0] = i + 1
+            for ((j, expected) in reference.withIndex()) {
+                next[j + 1] = minOf(next[j] + 1, last[j + 1] + 1, last[j] + if (expected == c) 0 else 1)
+            }
+            last = next
+        }
+        return last.last()
+    }
+
     private fun withPublicSpeech(fixtures: File, run: (LocalModels, File) -> Unit) {
         val wave = fixtures.resolve("zh.wav")
         check(wave.length() == 178_988L)
         check(MessageDigest.getInstance("SHA-256").digest(wave.readBytes()).modelHex() ==
             "b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373")
+        withModel(fixtures, id) { run(it, wave) }
+    }
+
+    private fun withModel(fixtures: File, id: String, run: (LocalModels) -> Unit) {
         val root = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "dictation-delivery-").toFile()
         val isolated = object : ContextWrapper(app) {
             override fun getNoBackupFilesDir(): File = root
@@ -364,7 +548,7 @@ class LocalImeDictationPlatformTest {
                     models.refresh()
                     assertTrue(ready.await(10, TimeUnit.SECONDS))
                 }
-                run(models, wave)
+                run(models)
             }
         } finally {
             assertTrue(root.deleteRecursively())
@@ -472,7 +656,8 @@ class LocalImeDictationPlatformTest {
         editor to input
     }
 
-    private fun exercise(models: LocalModels, wave: File, scenario: Scenario) {
+    private fun exercise(models: LocalModels, wave: File, scenario: Scenario, modelId: String = id) {
+        var deliveredText = ""
         val (editor, input) = composingEditor()
         val microphone = PublicRecording(readPublicLocalModelPcm(wave))
         val idle = CountDownLatch(1)
@@ -491,9 +676,16 @@ class LocalImeDictationPlatformTest {
         models.worker.observeUsage { if (models.worker.activeModelId() == null) idle.countDown() }.use {
             try {
                 onMain {
-                    dictation.begin({ active }) { text ->
+                    dictation.begin({ active }, modelId) { text ->
                         commits++
-                        matched = text == "开放时间早上9点至下午5点。"
+                        deliveredText = text
+                        matched = when (modelId) {
+                            SpeechModels.TINY, SpeechModels.ONNX, SpeechModels.VOX ->
+                                text.filter(Char::isLetter) == "明天早上我们一起去公园"
+                            NcnnModels.ZH -> "研究" in text && "介绍" in text
+                            NcnnModels.BILINGUAL -> "第一种" in text && "ALWAYS" in text.uppercase()
+                            else -> text == "开放时间早上9点至下午5点。"
+                        }
                         input.commitLocalDictation(text)
                     }
                 }
@@ -524,7 +716,7 @@ class LocalImeDictationPlatformTest {
                 assertEquals(scenario == Scenario.RELEASED, matched)
                 onMain {
                     val delivered = scenario == Scenario.RELEASED
-                    val expected = if (delivered) "前ni开放时间早上9点至下午5点。后" else "前ni后"
+                    val expected = if (delivered) "前ni${deliveredText}后" else "前ni后"
                     assertTrue(editor.text.toString() == expected)
                     assertEquals(expected.length - 1, editor.selectionStart)
                     assertEquals(!delivered, input.state.snapshot.isComposing)

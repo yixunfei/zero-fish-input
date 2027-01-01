@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
 import java.io.File
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
@@ -7,16 +8,19 @@ import java.util.concurrent.CancellationException
 
 internal interface DictionaryFileDownload {
     fun download(address: String, target: File, limit: Long, timeoutMillis: Long = 300_000,
+        route: GitHubRoute = GitHubRoute.DIRECT,
         progress: (Long, Long) -> Unit = { _, _ -> })
 }
 
 /** Explicit public catalog/download requests only. No credentials, cookies, editor or personal data. */
 internal class DictionaryDownloadTransport : DictionaryFileDownload {
     override fun download(address: String, target: File, limit: Long, timeoutMillis: Long,
+        route: GitHubRoute,
         progress: (Long, Long) -> Unit) {
         require(timeoutMillis in 1..1_800_000)
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000
-        var uri = validate(address)
+        val origin = validate(address)
+        var uri = if (route == GitHubRoute.DIRECT) origin else URI(route.address(address))
         try {
             repeat(6) {
                 checkActive(deadline)
@@ -34,6 +38,7 @@ internal class DictionaryDownloadTransport : DictionaryFileDownload {
                     }
                     val status = connection.responseCode
                     if (status in listOf(301, 302, 303, 307, 308)) {
+                        require(route == GitHubRoute.DIRECT) { "Relay redirects are not permitted" }
                         val location = connection.getHeaderField("Location") ?: error("Missing download location")
                         uri = redirect(uri, location)
                         return@repeat

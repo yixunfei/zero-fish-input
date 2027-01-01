@@ -10,7 +10,12 @@ import androidx.activity.result.ActivityResultLauncher
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.management.UncertainBackupWrite
+import dev.zeroinput.ime.management.fixtureImportDocument
 import dev.zeroinput.userdata.UserLexiconRepository
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,6 +27,106 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = ZeroInputApplication::class)
 class UserDictionaryPickerStateTest {
+    @Test fun recreatedImportBeforeCommitWarnsWithoutReopeningTheSource() = interruptedImport(committed = false)
+
+    @Test fun recreatedImportAfterCommitWarnsAndReloadsTheImportedRowOnce() = interruptedImport(committed = true)
+
+    private fun interruptedImport(committed: Boolean) = withLexicon(decrypt = { it.copyOf() }) { repository ->
+        val existing = repository.addPhrase("fixture", "public fixture", dev.zeroinput.engine.api.InputLanguage.ENGLISH)
+        val payload = repository.exportJson()
+        repository.remove(existing)
+        val writes = AtomicInteger()
+        repository.onManagementChange = { writes.incrementAndGet() }
+        val first = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val state = Bundle()
+        try {
+            startImport(first.get(), payload) {
+                opens.incrementAndGet()
+                entered.countDown()
+                if (!committed) check(release.await(10, TimeUnit.SECONDS))
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            if (committed) finishWorker(first.get())
+            first.pause().saveInstanceState(state).stop().destroy()
+        } finally { release.countDown(); payload.fill(0) }
+        val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup(state)
+        try {
+            val activity = page.get()
+            settle(activity)
+            val status = activity.findViewById<android.widget.TextView>(R.id.management_status_message)
+            val warning = activity.getString(R.string.user_dictionary_import_uncertain)
+            assertTrue(status.text.contains(warning))
+            assertTrue(activity.findViewById<View>(R.id.management_status_retry).performClick())
+            settle(activity)
+            assertFalse(status.text.contains(warning))
+            assertEquals(1, opens.get())
+            assertEquals(if (committed) 1 else 0, writes.get())
+            assertEquals(writes.get(), repository.list().size)
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun delayedSearchUsesOnlyLatestPrefixAfterSuccessfulOrFailedImport() {
+        for (success in listOf(true, false)) {
+            val queries = mutableListOf<String>()
+            withLexicon(decrypt = { it.copyOf() }, readingMatches = { _, prefix ->
+                queries += prefix
+                false
+            }) { repository ->
+                repository.addPhrase("seed", "词", dev.zeroinput.engine.api.InputLanguage.CHINESE)
+                val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
+                val activity = page.get()
+                val entered = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                try {
+                    val payload = if (success) """{"format":1,"terms":[]}""".toByteArray() else byteArrayOf(0)
+                    startImport(activity, payload) {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                    }
+                    assertTrue(entered.await(5, TimeUnit.SECONDS))
+                    val search = searchField(activity.window.decorView)
+                    for (prefix in listOf("old", "final")) {
+                        search.setText(prefix)
+                        shadowOf(android.os.Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+                    }
+                    release.countDown()
+                    settle(activity)
+                    assertEquals(listOf("final"), queries)
+                    val message = activity.findViewById<android.widget.TextView>(R.id.management_status_message).text
+                    assertTrue(message.contains(activity.getString(R.string.user_dictionary_no_matches)))
+                    assertEquals(!success, message.contains(activity.getString(R.string.user_dictionary_invalid)))
+                } finally { release.countDown(); page.pause().stop().destroy() }
+            }
+        }
+    }
+
+    private fun finishWorker(activity: UserDictionaryActivity) {
+        val worker = UserDictionaryActivity::class.java.getDeclaredField("worker").apply { isAccessible = true }
+            .get(activity) as ExecutorService
+        worker.submit {}.get(5, TimeUnit.SECONDS)
+    }
+
+    private fun settle(activity: UserDictionaryActivity) = repeat(3) {
+        finishWorker(activity)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
+    private fun startImport(activity: UserDictionaryActivity, payload: ByteArray, onOpen: () -> Unit) {
+        settle(activity)
+        val type = UserDictionaryActivity::class.java
+        type.getDeclaredMethod("confirmImport").apply { isAccessible = true }.invoke(activity)
+        val dialog = type.getDeclaredField("phraseDialog").apply { isAccessible = true }
+            .get(activity) as androidx.appcompat.app.AlertDialog
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val request = shadowOf(activity).nextStartedActivityForResult
+        val document = fixtureImportDocument(payload, onOpen)
+        assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK, Intent().setData(document)))
+    }
+
     @Test fun importApprovedBeforeDeletionExpiresWhenThePickerReturns() = withLexicon { repository ->
         val page = Robolectric.buildActivity(UserDictionaryActivity::class.java).setup()
         val activity = page.get()
@@ -82,6 +187,7 @@ class UserDictionaryPickerStateTest {
 
     private fun withLexicon(
         encrypt: () -> ByteArray = { error("Unexpected export") },
+        decrypt: (ByteArray) -> ByteArray = { error("Unexpected import") },
         failDelete: Boolean = false,
         readingMatches: (String, String) -> Boolean = { _, _ -> false },
         test: (UserLexiconRepository) -> Unit,
@@ -101,7 +207,7 @@ class UserDictionaryPickerStateTest {
             }
         }, object : dev.zeroinput.userdata.EncryptedExportCipher {
             override fun encrypt(plaintext: ByteArray, associatedData: ByteArray) = encrypt()
-            override fun decrypt(payload: ByteArray, associatedData: ByteArray) = error("Unexpected import")
+            override fun decrypt(payload: ByteArray, associatedData: ByteArray) = decrypt(payload)
         }, readingMatches)
         slot.set(graph, repository)
         try { test(repository) } finally { slot.set(graph, old) }

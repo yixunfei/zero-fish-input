@@ -6,6 +6,8 @@
     <string name="cipher_expired">Encrypted input timed out. The draft and key have been cleared.</string>
     <string name="cipher_key_limit">Use valid text up to 1,024 UTF-8 bytes for the key or passphrase. Press Backspace to discard this edit or clear the field and start over.</string>
     <string name="cipher_invalid">Check the format and the complete ciphertext. The limit is 8,192 characters.</string>
+    <string name="cipher_carrier_chars_limit">The ciphertext exceeds 8,192 UTF-16 code units. Provide a complete ciphertext within the limit. Do not trim it.</string>
+    <string name="cipher_carrier_bytes_limit">The ciphertext exceeds 16,384 UTF-8 bytes. Provide a complete ciphertext within the limit. Do not trim it.</string>
     <string name="cipher_missing_key">Enter a passphrase or key first.</string>
     <string name="cipher_algorithms_title">Choose a cipher or cascade</string>
     <string name="cipher_credential_changed">Key type updated to match the message. Provide the matching credentials.</string>

@@ -7,6 +7,40 @@ import java.util.ArrayDeque
 import java.util.concurrent.Executor
 
 class DeviceAgentCoordinatorTest {
+    @Test fun lastRoundAcceptsOnlyAConclusionAndCannotApproveOrExecuteAnotherAction() {
+        for (complete in listOf(true, false)) {
+            val fixture = Fixture()
+            try {
+                val events = mutableListOf<DeviceAgentEvent>()
+                fixture.coordinator.start("Tap Continue", target.packageName, fixture.policy, events::add)
+                fixture.drain()
+                val last = DeviceAgentLimits.MAX_MODEL_ROUNDS - 1
+                repeat(last + 1) { index ->
+                    val frame = fixture.provider.requests[index].snapshot
+                    val id = "tap-$index"
+                    val response = if (index == last && complete) {
+                        DeviceAgentModelResponse("Finished", emptyList(), completed = true)
+                    } else {
+                        val call = DeviceActionCall(id, "click", frame.snapshotId, mapOf("element_ref" to "0"), index)
+                        DeviceAgentModelResponse(null, listOf(call), completed = false)
+                    }
+                    fixture.provider.complete(index, response)
+                    fixture.drain()
+                    assertEquals(index < last, fixture.coordinator.approve(id, true))
+                    fixture.drain()
+                }
+                assertFalse(fixture.coordinator.hasActiveTask)
+                assertEquals(last + 1, fixture.provider.requests.size)
+                assertEquals(last, fixture.port.actions)
+                assertEquals(last, events.count { it is DeviceAgentEvent.ApprovalRequired })
+                assertEquals(last, events.count { it is DeviceAgentEvent.ActionFinished })
+                val terminal = if (complete) DeviceAgentEvent.Completed("Finished")
+                    else DeviceAgentEvent.Failed(DeviceAgentDescriptions().roundLimit)
+                assertEquals(terminal, events.last())
+            } finally { fixture.close() }
+        }
+    }
+
     @Test fun textOnlyModelNeverOffersSensorsOrStartsScreenshotCapture() {
         val fixture = Fixture()
         val sensor = fixture.policy.copy(stage6DisclosureAccepted = true,

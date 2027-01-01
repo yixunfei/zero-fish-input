@@ -16,6 +16,34 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class HardwareKeyRouterTest {
+    @Test fun enterAndKeypadEnterCannotRepeatFromCompositionIntoActionOrNewline() {
+        val info = android.view.inputmethod.EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            for (action in listOf(android.view.inputmethod.EditorInfo.IME_ACTION_SEND,
+                android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH, android.view.inputmethod.EditorInfo.IME_ACTION_NONE)) {
+                info.imeOptions = action
+                val press = key(code)
+                fun press(event: KeyEvent, composing: Boolean) =
+                    router.down(event, true, false, false, allowsRepeatedNewline(info, composing))
+                actions.clear()
+                assertTrue(press(press, true))
+                assertTrue(press(repeat(press), false))
+                assertTrue(router.consumeMultiple(batch(press), false))
+                assertEquals(1, actions.size)
+                assertEquals(Release.CONSUME, up(press))
+                assertTrue(press(press, false))
+                assertTrue(press(repeat(press), false))
+                assertEquals(if (action == android.view.inputmethod.EditorInfo.IME_ACTION_NONE) 3 else 2, actions.size)
+                assertTrue(press(repeat(press), true))
+                assertTrue(press(repeat(press), false))
+                assertEquals(if (action == android.view.inputmethod.EditorInfo.IME_ACTION_NONE) 3 else 2, actions.size)
+                assertEquals(Release.CONSUME, up(press))
+            }
+        }
+    }
+
     private val actions = mutableListOf<KeyboardAction>()
     private val router = HardwareKeyRouter { actions.add(it) }
 

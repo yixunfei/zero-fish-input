@@ -1,0 +1,5 @@
+<resources>
+    <string name="ai_device_allowlist_limit">最多可填写 %1$d 个包名，每个包名不超过 %2$d 个字符。</string>
+    <string name="ai_device_search_more">显示更多应用</string>
+    <string name="ai_device_search_limited">这里只列出部分应用。找不到目标时，可返回手动填写包名。</string>
+</resources>

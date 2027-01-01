@@ -16,6 +16,9 @@
     <string name="dictionary_weight">Weight (0–2147483647)</string>
     <string name="dictionary_undo_entry">Undo local change to this entry</string>
     <string name="dictionary_name_required">Enter a dictionary name.</string>
+    <string name="dictionary_name_invalid">Remove unsupported characters such as control characters or invisible joiners.</string>
+    <string name="dictionary_name_changed">The dictionary name has changed. Cancel and reload the list before renaming it.</string>
+    <string name="dictionary_name_not_saved">Could not confirm the new name was saved. Check it before trying again.</string>
     <string name="dictionary_delete_entry_confirm">Delete this entry? You can undo it under Local changes only.</string>
     <string name="dictionary_required">Base characters · Always enabled</string>
     <string name="dictionary_deleted">Deleted · Offline restore available</string>

@@ -10,6 +10,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnglishInputEngineTest {
+    @Test fun singleCapitalCompletesInTitleCaseUnlessCapsLockWasActive() {
+        EnglishInputEngine(listOf("the")).use { engine ->
+            engine.start(context)
+            fun type(text: String, capsLock: Boolean = false) {
+                engine.handle(EngineKey.Character(text, capsLock))
+            }
+            fun completion() = engine.snapshot.candidates[1].text
+            type("T")
+            assertEquals("The", completion())
+            type("h")
+            assertEquals("The", completion())
+            engine.handle(EngineKey.Backspace)
+            type("H")
+            assertEquals("THE", completion())
+            engine.handle(EngineKey.Backspace)
+            assertEquals("The ", engine.selectCandidate(1).committedText)
+
+            type("T", capsLock = true)
+            assertEquals("THE", completion())
+            type("h")
+            assertEquals("The", completion())
+            engine.handle(EngineKey.Backspace)
+            assertEquals("THE ", engine.selectCandidate(1).committedText)
+            type("T")
+            assertEquals("The", completion())
+        }
+    }
+
+    @Test fun capitalIntentSurvivesPagingButNotDeletingTheWord() {
+        EnglishInputEngine(('a'..'z').map { "t$it" }).use { engine ->
+            engine.start(context)
+            for (locked in listOf(true, false)) {
+                engine.handle(EngineKey.Character("T", capsLock = locked))
+                val next = engine.changePage(PageDirection.NEXT).snapshot
+                assertEquals(if (locked) "TH" else "Th", next.candidates.first().text)
+                assertFalse(engine.handle(EngineKey.Backspace).snapshot.isComposing)
+            }
+        }
+    }
+
     @Test fun punctuationIsCommittedButOnlyTheTypedSpellingIsLearnable() {
         EnglishInputEngine(listOf("hello")).use { engine ->
             engine.start(context)

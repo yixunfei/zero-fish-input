@@ -25,6 +25,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class PrivateDraftCompletionTest {
+    @Test fun duplicateSubtypeRetainsTheCommittedPrefixAndCurrentSpellingOnlyWhileTheDraftIsValid() = withDraft {
+        input.type(KeyboardAction.Text("a"))
+        assertTrue(input.retainOnRepeatedSubtype(panel))
+        assertTrue(input.retainOnRepeatedSubtype(panel))
+        submit()
+        assertTrue(commits == listOf("firsta"))
+        assertFalse(input.retainOnRepeatedSubtype(panel))
+        reopen()
+        input.invalidate()
+        assertFalse(input.retainOnRepeatedSubtype(panel))
+    }
+
+    @Test fun maskedDraftRequiresCorrectionAfterARejectedPairAndAnAcceptedDigit() = withDraft {
+        startFresh()
+        val prefix = "a".repeat(dev.zeroinput.userdata.SecureClipboardVault.MAX_VALUE_LENGTH - 1)
+        input.type(KeyboardAction.LiteralText(prefix))
+        input.type(KeyboardAction.PairedText("(", ")"))
+        input.type(KeyboardAction.Text("1"))
+        messages.clear()
+        submit()
+        assertTrue(commits.isEmpty())
+        assertTrue(panel.isPrivateDraftOpen)
+        assertEquals(listOf(R.string.draft_rejected_edit), messages)
+        assertNull(input.copyForEncryption())
+        input.type(KeyboardAction.Backspace)
+        submit()
+        assertTrue(commits == listOf(prefix))
+    }
+
     @Test fun blankDraftCannotFinishMaskedOrRevealedAndSurroundingSpacesArePreserved() = withDraft {
         startFresh()
         val commands = listOf(UiR.string.private_draft_save_close, UiR.string.private_draft_save_submit,

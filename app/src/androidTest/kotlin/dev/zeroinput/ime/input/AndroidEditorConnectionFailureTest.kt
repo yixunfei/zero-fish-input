@@ -11,6 +11,78 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AndroidEditorConnectionFailureTest {
+    @Test fun preeditClearCannotFollowTheCursorToAnotherConnectionBeforeDispatchOrRetry() {
+        for (retry in listOf(false, true)) {
+            var extraClears = 0
+            val original = object : Fixture("") {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int) = !text.isNullOrEmpty()
+            }
+            val replacement = object : Fixture("") {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    extraClears++
+                    return true
+                }
+            }
+            var current: InputConnection = original
+            val adapter = AndroidEditorConnection(0, 0) { current }
+            adapter.setComposingText("n")
+            if (retry) assertEquals(CommitTextResult.REJECTED, adapter.clearComposingTextResult())
+            current = replacement
+            assertEquals(CommitTextResult.UNKNOWN, adapter.clearComposingTextResult())
+            assertEquals(0, extraClears)
+        }
+    }
+
+    @Test fun onlyAnUnacknowledgedRefusalOnTheSameConnectionAllowsAnotherClear() {
+        for (initial in listOf(-1, 3)) {
+            for (failure in listOf("refused", "reported", "rebound", "threw", "finish")) {
+                lateinit var adapter: AndroidEditorConnection
+                var current: InputConnection? = null
+                var clears = 0
+                val host = object : Fixture("") {
+                    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        if (!text.isNullOrEmpty() || ++clears > 1) return true
+                        when (failure) {
+                            "reported" -> adapter.updateSelection(3, 3, previousStart = 3, previousEnd = 3)
+                            "rebound" -> current = null
+                            "threw" -> throw IllegalStateException()
+                            "finish" -> return true
+                        }
+                        return false
+                    }
+                    override fun finishComposingText() = failure != "finish"
+                }
+                current = host
+                adapter = AndroidEditorConnection(initial, initial) { current }
+                adapter.setComposingText("n")
+                val refused = failure == "refused"
+                assertEquals(failure, if (refused) CommitTextResult.REJECTED else CommitTextResult.UNKNOWN,
+                    adapter.clearComposingTextResult())
+                current = host
+                assertEquals(failure, refused, adapter.clearComposingText())
+                assertEquals(if (refused) 2 else 1, clears)
+                assertEquals(0, host.deletes + host.keys)
+            }
+        }
+    }
+
+    @Test fun panelEditsReportTheOriginalOutcomeWithoutPublishingPrivateText() {
+        for (result in CommitTextResult.entries) {
+            var writes = 0
+            val host = object : Fixture("") {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (result == CommitTextResult.REJECTED) return false
+                    writes++
+                    if (result == CommitTextResult.UNKNOWN) throw IllegalStateException()
+                    return true
+                }
+            }
+            val adapter = AndroidEditorConnection(0, 0, onCommitted = { fail("Panel contents reached ranking") }) { host }
+            assertEquals(result, adapter.commitPanelTextResult("fixture"))
+            assertEquals(if (result == CommitTextResult.REJECTED) 0 else 1, writes)
+        }
+    }
+
     @Test fun rejectedFallbackCannotRestoreASelectionAfterTheEditorChangesIt() {
         lateinit var adapter: AndroidEditorConnection
         val input = object : Fixture("") {

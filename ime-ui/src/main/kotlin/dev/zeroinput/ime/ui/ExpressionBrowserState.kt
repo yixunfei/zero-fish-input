@@ -7,6 +7,7 @@ internal class ExpressionBrowserState {
     var searchActive = false
     var query = ""
         private set
+    val overLimit get() = query.length > EmojiPanelView.MAX_QUERY_UNITS
     var personalizationAllowed = false
         private set
     var personal = PersonalExpressionsUi()
@@ -31,10 +32,9 @@ internal class ExpressionBrowserState {
 
     fun append(value: String) {
         if (!searchActive) return
-        val room = 64 - query.codePointCount(0, query.length)
+        val room = EmojiPanelView.MAX_QUERY_UNITS - query.length
         if (room <= 0) return
-        val count = minOf(room, value.codePointCount(0, value.length))
-        query += value.substring(0, value.offsetByCodePoints(0, count))
+        query += value.take(room).dropLastWhile { it.isHighSurrogate() }
     }
 
     fun backspace() {
@@ -43,7 +43,9 @@ internal class ExpressionBrowserState {
 
     fun clearQuery() { query = "" }
 
-    fun replaceQuery(value: String) { clearQuery(); append(value) }
+    // The bounded draft may transiently include an uncommitted preedit. Keep the
+    // entire projection for the caret, but never filter against a partial query.
+    fun replaceQuery(value: String) { query = if (searchActive) value else "" }
 
     /** Capture on the UI thread; resolve on the panel worker without retaining this mutable state. */
     fun request() = ExpressionQuery(EmojiCatalog.snapshot, category, group, searchActive, query, personal, recent)
@@ -67,6 +69,7 @@ internal data class ExpressionQuery(
     val recent: List<String>,
 ) {
     fun resolve(): List<EmojiEntry> {
+        if (query.length > EmojiPanelView.MAX_QUERY_UNITS) return emptyList()
         val source = when {
             category == EmojiCategory.RECENT || category == EmojiCategory.FAVORITES -> {
                 val custom = personal.custom.associateBy(EmojiEntry::value)

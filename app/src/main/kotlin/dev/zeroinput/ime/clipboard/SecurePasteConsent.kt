@@ -21,11 +21,14 @@ internal class SecurePasteConsent(
 
     fun authorize(value: AuthenticationGrant?): Boolean {
         if (!valid() || authorized || value == null) { close(); return false }
+        deadline = minOf(value.deadlineMillis, now() + 30_000L)
+        if (!valid()) return false
         authorized = true
         grant = value
-        deadline = now() + 30_000L
         return true
     }
+
+    fun remainingMillis(): Long = (deadline - now()).coerceAtLeast(0L)
 
     fun bind(session: Long, editor: PasteEditorIdentity): Boolean {
         if (!valid() || editor != source || (targetSession != null && targetSession != session)) {

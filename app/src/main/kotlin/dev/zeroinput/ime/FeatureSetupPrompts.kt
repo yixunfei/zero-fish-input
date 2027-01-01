@@ -80,7 +80,7 @@ internal class FeatureSetupPrompts : AutoCloseable {
             .putExtra(MainActivity.EXTRA_AI_SWITCH, true)
         Target.HANDWRITING -> Intent(context, DictionaryManagerActivity::class.java)
             .putExtra(DictionaryManagerActivity.EXTRA_HANDWRITING_RESOURCE, true)
-        Target.DICTATION -> Intent(context, LocalModelSettingsActivity::class.java)
+        Target.DICTATION -> LocalModelSettingsActivity.voiceInput(context)
     }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun dismissShowing(): Boolean {

@@ -96,8 +96,12 @@ internal class AiLocalWorkflowView(context: Context) : ScrollView(context) {
         }
     }
 
-    private fun hasValidationNotice() =
-        status == R.string.ai_workflow_invalid_template || status == R.string.ai_workflow_invalid_csv
+    private fun hasValidationNotice() = when (status) {
+        R.string.ai_workflow_invalid_template, R.string.ai_workflow_invalid_csv,
+        R.string.ai_workflow_empty_csv, R.string.ai_workflow_large_csv,
+        R.string.ai_workflow_csv_encoding, R.string.ai_workflow_busy -> true
+        else -> false
+    }
 
     fun draft() = columns.text.toString() to steps.text.toString()
     fun loadExample() {

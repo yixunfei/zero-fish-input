@@ -91,10 +91,10 @@ class LocalModelUiPlatformTest {
             assertTrue("Polish facts: day=$keptDay, time=$keptTime, place=$keptPlace, empty=${polished.isBlank()}",
                 keptDay && keptTime && keptPlace)
             onMain { assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).setText("Public draft to clear") }
-            clickView("selected on-device model") {
-                it.contentDescription == it.context.getString(UiR.string.ai_switch_named_model, entry.name)
-            }
+            val switchLabel = assistant.getString(UiR.string.ai_switch_named_model, entry.name)
+            clickView("selected on-device model") { it.contentDescription == switchLabel }
             click(UiR.string.ai_remote_mode)
+            click(R.string.ai_chat_confirm_switch)
             await(15_000) {
                 assistant.findViewById<EditText>(UiR.id.ai_assistant_prompt).text.isEmpty() &&
                     assistant.findViewById<TextView>(UiR.id.ai_assistant_result).text.isEmpty()
@@ -1007,7 +1007,7 @@ class LocalModelUiPlatformTest {
             await(15_000) { models.isInstalled(id) }
             val table = checkNotNull(models.store.acquire(id) { false }).use { it.files.last() }
             check(table.delete())
-            ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+            ActivityScenario.launch<LocalModelSettingsActivity>(LocalModelSettingsActivity.voiceInput(context)).use {
                 await(10_000) {
                     !models.isInstalled(id) && models.status(id)?.failedCheck == true &&
                         views().filterIsInstance<TextView>().any { it.text.endsWith(it.context.getString(R.string.local_model_damaged)) }

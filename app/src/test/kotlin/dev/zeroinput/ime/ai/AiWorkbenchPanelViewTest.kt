@@ -1,9 +1,11 @@
 package dev.zeroinput.ime.ai
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
@@ -19,6 +21,7 @@ import dev.zeroinput.ai.api.AiMessage
 import dev.zeroinput.ai.api.AiRole
 import dev.zeroinput.ai.api.AiStreamEvent
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.localmodel.LocalModels
 import dev.zeroinput.ime.ui.AiWorkbenchPanelView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,8 +29,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import dev.zeroinput.ime.ui.R as UiR
 
@@ -209,6 +214,54 @@ class AiWorkbenchPanelViewTest {
             assertTrue(start.isEnabled)
             start.performClick()
             assertEquals(listOf("task"), tasks)
+        }
+    }
+
+    @Test fun aModelMenuOpenedBeforeSavingCannotSwitchModelsOrModesEvenAfterTheSaveFinishes() {
+        val page = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = page.get().apply { setTheme(R.style.Theme_ZeroInput) }
+            val panel = AiWorkbenchPanelView(activity)
+            activity.setContentView(panel)
+            panel.renderModels(listOf("current", "alternative"), "current")
+            var switches = 0
+            panel.onModelSelected = { switches++ }
+            panel.onModelModeSelected = { switches++ }
+            val model = panel.findViewById<View>(UiR.id.ai_model_button)
+            assertTrue(model.performClick())
+            val popup = checkNotNull(shadowOf(activity.application).latestPopupWindow)
+            val list = descendants(popup.contentView).filterIsInstance<ListView>().single()
+            val click = checkNotNull(list.onItemClickListener)
+            for (state in listOf(AiConversationSaveState.SAVING, AiConversationSaveState.WAITING,
+                    AiConversationSaveState.UNSAVED, AiConversationSaveState.IDLE)) {
+                panel.renderSaveState(state)
+                assertEquals(state == AiConversationSaveState.IDLE, model.isEnabled)
+                assertFalse(popup.isShowing)
+                for (position in listOf(1, 2)) {
+                    click.onItemClick(list, View(activity), position, list.getItemIdAtPosition(position))
+                }
+                assertEquals(0, switches)
+                assertFalse(panel.editing)
+            }
+        } finally {
+            page.pause().stop().destroy()
+        }
+    }
+
+    @Test fun switchingToAnEnabledLocalRouteCannotDiscardAPendingOrFailedSave() {
+        LocalModels(context).use { models ->
+            val f = AiWorkbenchControllerTest.Fixture(localModels = models)
+            f.store.failWrite = true
+            f.controller.submit(AiAction.ASK, "question", null)
+            f.provider.emit(AiStreamEvent.Completed("answer"))
+            f.ui.drain()
+            assertFalse(f.controller.selectMode(true))
+            f.controller.newConversation()
+            assertFalse(f.controller.selectMode(true))
+            f.flush()
+            assertEquals(AiConversationSaveState.UNSAVED, f.saves.last())
+            assertFalse(f.controller.selectMode(true))
+            assertEquals("answer", f.controller.consumeResult { true })
         }
     }
 

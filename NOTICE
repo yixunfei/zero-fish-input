@@ -132,3 +132,25 @@ The offline Han shape index includes selected word and pronunciation examples
 from the Wanxiang v18.1.1 base and polyphonic dictionaries by amzxyz and
 contributors, licensed under CC BY 4.0. Examples are grouped by character
 and reading. See LICENSES/wanxiang-CC-BY-4.0.txt.
+
+Offline Zipformer dictation uses sherpa-ncnn v2.1.15, Copyright (c) 2022
+Xiaomi Corporation, Fangjun Kuang, Pingfeng Luo and contributors, under
+Apache-2.0. ZeroInput builds the streaming reader with process exit on
+file errors replaced by local exceptions. Tencent ncnn, Copyright (C) 2017
+Tencent, is compiled without OpenMP or Vulkan. See LICENSES/ncnn.txt and
+LICENSES/Apache-2.0.txt. The optional Mandarin and bilingual Zipformer
+weights by marcoyang and csukuangfj are downloaded separately.
+
+ZeroInput builds a CPU-only SenseVoice reader from sherpa-onnx 1.13.3
+(Xiaomi Corporation and contributors, Apache-2.0). The build changes
+logging, error handling and short-input checks and omits external rules.
+See LICENSES/Apache-2.0.txt and the Eigen notices in
+LICENSES/onnxruntime-ThirdPartyNotices.txt.
+
+tinyasr by dkaraush and its Mandarin model use Apache-2.0. See
+LICENSES/tinyasr.txt for these terms and the Silero VAD MIT notice.
+The Rust standard library is copyright The Rust Project Developers
+and contributors. See LICENSES/rust-stdlib.txt for the applicable
+terms and third-party notices.
+The local verification build can include VoxNexus-sherpa-mnn 0.1.1
+with MNN 3.6.2. Its notices are in LICENSES/voxnexus.txt.

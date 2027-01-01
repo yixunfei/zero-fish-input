@@ -31,6 +31,7 @@ class AiLocalProgramActivity : AppCompatActivity() {
     private var request: LocalProgramWorker.Request? = null
     private var settingsObserver: AutoCloseable? = null
     private var configurationObserver: AutoCloseable? = null
+    private var availabilityObserver: AutoCloseable? = null
     private val rebindAfterPolicyChange = Runnable {
         if (resumed) {
             ownerGeneration = graph.aiDataGeneration.current()
@@ -80,6 +81,10 @@ class AiLocalProgramActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED)
         settingsObserver = graph.settings.addChangeListener(::policyChanged)
         configurationObserver = graph.observeAiConfiguration(::policyChanged)
+        val owner = WeakReference(this)
+        availabilityObserver = graph.observeAiAvailability {
+            main.post { owner.get()?.availabilityChanged() }
+        }
     }
 
     override fun onResume() {
@@ -101,8 +106,10 @@ class AiLocalProgramActivity : AppCompatActivity() {
         unregisterReceiver(screenOff)
         settingsObserver?.close()
         configurationObserver?.close()
+        availabilityObserver?.close()
         settingsObserver = null
         configurationObserver = null
+        availabilityObserver = null
         super.onStop()
     }
 
@@ -135,6 +142,12 @@ class AiLocalProgramActivity : AppCompatActivity() {
             val owner = WeakReference(this)
             main.post { owner.get()?.revokePolicy() }
         }
+    }
+
+    private fun availabilityChanged() {
+        if (!resumed || isFinishing || isDestroyed || !hasWindowFocus()) return
+        deviceAvailable = deviceAvailable && checkDevice()
+        if (eligible()) refresh() else resetWorkspace()
     }
 
     private fun revokePolicy() {

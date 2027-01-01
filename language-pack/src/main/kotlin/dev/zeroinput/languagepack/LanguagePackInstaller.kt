@@ -37,6 +37,10 @@ class LanguagePackInstaller(
     /** Last verified filesystem scan; null means discovery has not completed. */
     @Volatile
     private var installedCache: List<InstalledLanguagePack>? = null
+    /** Advanced under the installer lock only once a new directory is active. */
+    @Volatile
+    internal var installGeneration = 0L
+        private set
     private val enabledState = LanguagePackEnabledState(stateFile, ::installedKeys)
     private val revocations = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
 
@@ -253,6 +257,7 @@ class LanguagePackInstaller(
             checkActive()
             LanguagePackDirectoryReplacement.replace(staged.directory, installed.directory)
             staging = null
+            installGeneration++
             installedCache = next
             return installed
         } catch (error: Throwable) {

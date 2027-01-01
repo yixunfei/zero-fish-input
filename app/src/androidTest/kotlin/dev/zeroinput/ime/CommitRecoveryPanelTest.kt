@@ -31,6 +31,70 @@ import dev.zeroinput.ime.ui.R as UiR
 
 @RunWith(AndroidJUnit4::class)
 class CommitRecoveryPanelTest {
+    @Test fun wholePreeditClearOffersTheSameRecoveryAsLastLetterBackspace() = withEditor { panel, controller, editor ->
+        Device.onMain {
+            "ni".forEach { controller.handle(InputCommand.Text(it.toString())) }
+            val before = controller.state.snapshot
+            editor.clearResult = CommitTextResult.REJECTED
+            controller.clearCompositionByUser()
+            assertSame(before, controller.state.snapshot)
+            assertNotNull(label(panel, UiR.string.preedit_clear_refused))
+            editor.clearResult = CommitTextResult.ACCEPTED
+            assertTrue(checkNotNull(label(panel, UiR.string.preedit_clear_retry)).performClick())
+            assertTrue(editor.composing.isEmpty())
+            assertFalse(controller.state.snapshot.isComposing)
+            assertEquals(2, editor.clearAttempts)
+            assertEquals(0, editor.attempts)
+        }
+    }
+
+    @Test fun rejectedHandoffKeepsTheSpanForBackspaceOrAnotherTransfer() = withEditor { _, controller, editor ->
+        Device.onMain {
+            controller.updatePrivacy(PrivacyConfiguration(learningEnabled = true))
+            for (retry in listOf(false, true)) {
+                controller.handle(InputCommand.Text("n"))
+                val before = controller.state.snapshot
+                editor.clearResult = CommitTextResult.REJECTED
+                assertFalse(controller.handoffComposition(8) { true })
+                assertTrue(editor.composing == "n")
+                assertSame(before, controller.state.snapshot)
+                editor.clearResult = CommitTextResult.ACCEPTED
+                if (retry) assertTrue(controller.handoffComposition(8) { it == "n" })
+                else controller.handle(InputCommand.Backspace)
+                assertTrue(editor.composing.isEmpty())
+                assertFalse(controller.state.snapshot.isComposing)
+                assertNull(controller.state.commitFailure)
+            }
+            assertEquals(4, editor.clearAttempts)
+            assertEquals(0, editor.attempts)
+        }
+    }
+
+    @Test fun lastEnglishLetterRequiresAConfirmedDeletionOrExplicitRecovery() = withEditor { panel, controller, editor ->
+        Device.onMain {
+            controller.setLanguage(InputLanguage.ENGLISH)
+            editor.clearResult = CommitTextResult.REJECTED
+            controller.handle(InputCommand.Text("n"))
+            controller.handle(InputCommand.Backspace)
+            assertEquals(CommitTextResult.REJECTED, controller.state.commitFailure)
+            assertTrue(editor.composing == "n")
+            assertNotNull(label(panel, UiR.string.preedit_clear_refused))
+            editor.clearResult = CommitTextResult.ACCEPTED
+            assertTrue(checkNotNull(label(panel, UiR.string.preedit_clear_retry)).performClick())
+            assertTrue(editor.composing.isEmpty())
+            assertNull(controller.state.commitFailure)
+            editor.clearResult = CommitTextResult.UNKNOWN
+            controller.handle(InputCommand.Text("m"))
+            controller.handle(InputCommand.Backspace)
+            assertEquals(CommitTextResult.UNKNOWN, controller.state.commitFailure)
+            assertNull(label(panel, UiR.string.preedit_clear_retry))
+            assertTrue(checkNotNull(label(panel, UiR.string.commit_end_wait)).performClick())
+            assertEquals(3, editor.clearAttempts)
+            assertEquals(0, editor.attempts)
+            assertNull(controller.state.commitFailure)
+        }
+    }
+
     @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
     @Test fun cancelledRecoveryCannotRetryOrDiscardARejectedEdit() = withEditor { panel, controller, editor ->
         editor.result = CommitTextResult.REJECTED
@@ -261,11 +325,16 @@ class CommitRecoveryPanelTest {
                     UiR.string.commit_end_wait,
                 )
                 val outcomes = mapOf(
-                    CommitTextResult.REJECTED to rejected,
-                    CommitTextResult.UNKNOWN to unknown,
+                    InputSessionState(commitFailure = CommitTextResult.REJECTED) to rejected,
+                    InputSessionState(commitFailure = CommitTextResult.UNKNOWN) to unknown,
+                    InputSessionState(commitFailure = CommitTextResult.REJECTED, clearingComposition = true) to listOf(
+                        UiR.string.preedit_clear_refused,
+                        if (compact) UiR.string.commit_retry_compact else UiR.string.preedit_clear_retry,
+                        UiR.string.preedit_clear_keep,
+                    ),
                 )
-                for ((outcome, labels) in outcomes) {
-                    panel.renderSession(InputSessionState(commitFailure = outcome))
+                for ((state, labels) in outcomes) {
+                    panel.renderSession(state)
                     measure()
                     assertEquals(normalHeight, panel.measuredHeight)
                     for (id in labels) {
@@ -331,7 +400,18 @@ class CommitRecoveryPanelTest {
         var result = CommitTextResult.ACCEPTED
         var attempts = 0
         var received = ""
-        override fun setComposingText(text: CharSequence, newCursorPosition: Int) = true
+        var clearResult = CommitTextResult.ACCEPTED
+        var clearAttempts = 0
+        var composing = ""
+        override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
+            if (text.isEmpty()) {
+                clearAttempts++
+                if (clearResult == CommitTextResult.REJECTED) return false
+            }
+            composing = text.toString()
+            check(text.isNotEmpty() || clearResult != CommitTextResult.UNKNOWN)
+            return true
+        }
         override fun finishComposingText() = true
         override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
             attempts++

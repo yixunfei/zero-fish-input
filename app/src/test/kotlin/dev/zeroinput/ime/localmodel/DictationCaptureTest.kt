@@ -1,5 +1,8 @@
 package dev.zeroinput.ime.localmodel
 
+import java.util.concurrent.CompletionException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +11,57 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DictationCaptureTest {
+    @Test fun failedReaderStopsAHeldMicrophoneAndDiscardsSilenceOrSpeechWithoutWaitingForRelease() {
+        for (throws in listOf(false, true)) for (volume in listOf(0, 800)) {
+            val task = LocalModelExecutor.Task("voice")
+            val read = CountDownLatch(1)
+            val hold = DictationHold { 0 }
+            DictationWarmup().use { warmup ->
+                val microphone = LabeledPcm(volume.toShort()) { count ->
+                    assertEquals(1, count)
+                    read.countDown()
+                    try {
+                        assertEquals(null, warmup.awaitReady())
+                        assertFalse(throws)
+                    } catch (_: CompletionException) {
+                        assertTrue(throws)
+                    }
+                }
+                val result = DictationCapture { microphone }.record(hold, confirmStart = {
+                    warmup.load(task) {
+                        check(read.await(5, TimeUnit.SECONDS))
+                        if (throws) error("Reader failed")
+                        null
+                    }
+                    true
+                }) { !task.cancelled && !warmup.rejected }
+                assertSame(DictationCaptureResult.Cancelled, result)
+                assertEquals(null, hold.stopped())
+                assertTrue(warmup.rejected)
+                assertFalse(task.cancelled)
+                assertTrue(microphone.closed && microphone.buffer.all { it == 0.toShort() })
+            }
+        }
+    }
+
+    @Test fun cancellationAndMemoryPressureDuringLoadingTakePriorityOverAnEmptyReader() {
+        for (pressure in listOf(true, false)) {
+            val task = LocalModelExecutor.Task("voice")
+            task.beginSpeechWatch().use {
+                DictationWarmup().use { warmup ->
+                    warmup.load(task) {
+                        if (pressure) task.checkMemory { true } else task.cancel()
+                        null
+                    }
+                    assertEquals(null, warmup.awaitReady())
+                    assertFalse(warmup.rejected)
+                    assertEquals(if (pressure) LocalModelExecutor.Task.Stop.LOW_MEMORY
+                        else LocalModelExecutor.Task.Stop.CANCELLED, task.stopReason)
+                }
+            }
+        }
+    }
+
     @Test fun `timer follows actual start and skips drift after late callbacks`() {
         val start = 9_000L
         for (elapsed in listOf(0L, 24_999L, 25_000L, 29_999L)) {
@@ -52,6 +106,7 @@ class DictationCaptureTest {
     }
 
     @Test fun `normal release transfers bounded samples after closing the microphone`() {
+        assertTrue(AndroidDictationMicrophone.STARTUP_BUFFER_BYTES >= 16_000 * Short.SIZE_BYTES)
         val hold = DictationHold { 0 }
         val microphone = LabeledPcm(800) { if (it == 8) hold.release() }
         val result = DictationCapture { microphone }.record(hold) { true } as DictationCaptureResult.Audio

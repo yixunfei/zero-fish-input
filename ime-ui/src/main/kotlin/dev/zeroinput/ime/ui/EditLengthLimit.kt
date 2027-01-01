@@ -1,6 +1,7 @@
 package dev.zeroinput.ime.ui
 
 import android.text.InputFilter
+import android.text.Spanned
 import android.widget.EditText
 import androidx.core.widget.doAfterTextChanged
 
@@ -17,21 +18,39 @@ fun EditText.limitEditLength(
     warning: CharSequence,
     report: (CharSequence?) -> Unit = { error = it },
 ) {
-    var rejectedReplacement = false
-    filters = arrayOf(InputFilter { _, start, end, destination, from, to ->
-        val rejected = end - start > maxChars - (destination.length - (to - from))
+    val limit = EditLengthFilter(this, maxChars, warning, report)
+    filters = arrayOf(limit)
+    doAfterTextChanged { limit.finishReplacement() }
+}
+
+/** A valid edit, including setting the field to a known value, resets this flag. */
+fun EditText.hasRejectedEdit(): Boolean = filters.any { it is EditLengthFilter && it.rejected }
+
+private class EditLengthFilter(
+    private val field: EditText,
+    private val maxChars: Int,
+    private val warning: CharSequence,
+    private val report: (CharSequence?) -> Unit,
+) : InputFilter {
+    var rejected = false
+        private set
+    private var rejectedReplacement = false
+
+    override fun filter(source: CharSequence, start: Int, end: Int, destination: Spanned, from: Int, to: Int): CharSequence? {
+        rejected = end - start > maxChars - (destination.length - (to - from))
         rejectedReplacement = rejected && from != to
         // A rejected insertion does not invoke the watcher. A replacement does, and
         // EditText resets its error flag between filtering and notifying the watcher.
         if (!rejectedReplacement) report(if (rejected) warning else null)
-        when {
+        return when {
             !rejected -> null
             // setText passes an empty destination even when replacing a nonempty draft.
-            destination.isEmpty() -> text.toString()
+            destination.isEmpty() -> field.text.toString()
             else -> destination.subSequence(from, to)
         }
-    })
-    doAfterTextChanged {
+    }
+
+    fun finishReplacement() {
         if (rejectedReplacement) {
             rejectedReplacement = false
             report(warning)

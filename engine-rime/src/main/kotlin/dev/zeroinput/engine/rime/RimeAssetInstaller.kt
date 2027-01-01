@@ -1,10 +1,17 @@
 package dev.zeroinput.engine.rime
 
 import android.content.Context
-import java.io.File
+import dev.zeroinput.engine.api.PublicDictionarySnapshot
 import dev.zeroinput.engine.api.PublicDictionarySource
+import dev.zeroinput.engine.api.PublicResourceLease
 import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
+
+internal const val RIME_GRAMMAR_FILE = "wanxiang-lts-zh-hans.gram"
+internal const val RIME_GRAMMAR_ASSET = "rime/$RIME_GRAMMAR_FILE"
 
 internal class RimeAssetInstaller(
     private val context: Context,
@@ -12,6 +19,13 @@ internal class RimeAssetInstaller(
     private val managedResources: Boolean = false,
     private val grammar: dev.zeroinput.engine.api.PublicResourceFile? = null,
 ) {
+    private val dictionaryManifest by lazy {
+        context.assets.open("rime/public-dictionaries.json").bufferedReader().use { JSONObject(it.readText()) }
+    }
+    private val knownTables by lazy {
+        dictionaryManifest.getJSONObject("files").keys().asSequence()
+            .filter { it.startsWith("dicts/") }.map { it.removePrefix("dicts/").removeSuffix(".dict.yaml") }.toSet()
+    }
     private val archives by lazy {
         context.assets.open("rime/dictionary-archives.json").bufferedReader().use { reader ->
             JSONObject(reader.readText()).also { require(it.getInt("format") == 1) }.getJSONObject("files")
@@ -25,7 +39,42 @@ internal class RimeAssetInstaller(
     data class Directories(
         val shared: File,
         val user: File,
-    )
+    ) {
+        val grammarFile get() = File(shared, RIME_GRAMMAR_FILE)
+
+        /** A newer pack can have the same logical name while the old directory still links to another blob. */
+        fun acquireLinkedGrammar(acquire: () -> PublicResourceLease?): PublicResourceLease? {
+            val lease = acquire() ?: return null
+            var matched = false
+            try {
+                val file = lease.files[RIME_GRAMMAR_ASSET] ?: return null
+                val linked = grammarFile
+                matched = recoverable {
+                    linked.isFile && linked.length() == file.bytes && linked.canonicalFile == File(file.path).canonicalFile
+                }.getOrDefault(false)
+                return lease.takeIf { matched }
+            } finally {
+                if (!matched) lease.close()
+            }
+        }
+    }
+
+    fun fallback(previous: Directories, acquire: () -> PublicResourceLease?): Pair<Directories, PublicResourceLease?> {
+        if (!managedResources) return previous to null
+        // A dangling link is still a dependency. Also check the schema if the link itself was lost.
+        if (Files.notExists(previous.grammarFile.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            !JSONObject(File(previous.shared, "zeroinput_pinyin.schema.yaml").readText()).has("grammar")) {
+            return previous to null
+        }
+        previous.acquireLinkedGrammar(acquire)?.let { return previous to it }
+
+        // A failed source snapshot cannot be consulted again. Keep disabled tables out of the bundled core.
+        val core = RimeAssetInstaller(context, managedResources = true)
+        val disabled = core.knownTables.filterNotTo(mutableSetOf()) { table ->
+            table == "zi" || File(previous.shared, "dicts/$table.dict.yaml").isFile
+        }
+        return core.installSnapshot(PublicDictionarySnapshot(emptyList(), disabled)) to null
+    }
 
     fun lastVerified(): Directories? {
         val root = File(context.noBackupFilesDir, "rime")
@@ -55,10 +104,10 @@ internal class RimeAssetInstaller(
 
     fun install(): Directories = dictionaries.withSnapshot { installSnapshot(it) }
 
-    private fun installSnapshot(snapshot: dev.zeroinput.engine.api.PublicDictionarySnapshot): Directories {
+    private fun installSnapshot(snapshot: PublicDictionarySnapshot): Directories {
         check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { "Dictionary deployment requires worker thread" }
         val root = File(context.noBackupFilesDir, "rime")
-        val manifest = context.assets.open("rime/public-dictionaries.json").bufferedReader().use { JSONObject(it.readText()) }
+        val manifest = dictionaryManifest
         root.mkdirs()
         root.listFiles().orEmpty().filter {
             it.name.startsWith("prepare-") || it.name.startsWith("base-prepare-")
@@ -66,8 +115,6 @@ internal class RimeAssetInstaller(
         val extras = snapshot.extraFiles.sortedBy { it.id }
         val skipped = snapshot.disabledBuiltInTables + snapshot.builtInReplacements.keys
         require("zi" !in snapshot.disabledBuiltInTables)
-        val knownTables = manifest.getJSONObject("files").keys().asSequence()
-            .filter { it.startsWith("dicts/") }.map { it.removePrefix("dicts/").removeSuffix(".dict.yaml") }.toSet()
         require(skipped.all { it in knownTables })
         val base = prepareBase(root, manifest, skipped)
         val identity = ASSET_VERSION + assetIdentity(manifest) + grammarIdentity() + extras.joinToString { it.id + it.sha256 } +
@@ -93,7 +140,7 @@ internal class RimeAssetInstaller(
                     if (grammar == null) config.remove("grammar")
                     schema.writeText(config.toString())
                     if (grammar != null) android.system.Os.symlink(grammar.path,
-                        File(staging, "wanxiang-lts-zh-hans.gram").absolutePath)
+                        File(staging, RIME_GRAMMAR_FILE).absolutePath)
                 }
                 val dictionary = File(staging, "zeroinput_public.dict.yaml")
                 val metadata = JSONObject(dictionary.readLines().drop(1).takeWhile { it.trim() != "..." }.joinToString("\n"))

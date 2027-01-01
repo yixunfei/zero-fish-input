@@ -22,9 +22,11 @@ internal class LocalImeDictation(
     private var nextToken = 0L
     private val current = AtomicReference<Recording?>()
 
-    fun begin(active: () -> Boolean, commit: (String) -> CommitTextResult) {
+    fun begin(active: () -> Boolean, modelId: String = LocalModelCatalog.DICTATION_ID,
+        commit: (String) -> CommitTextResult) {
         cancel()
-        if (!active() || !models.isInstalled(LocalModelCatalog.DICTATION_ID)) return
+        val installation = LocalModelCatalog.speechModel(modelId)?.release?.id ?: return
+        if (!active() || !models.isInstalled(installation)) return
         val token = ++nextToken
         val hold = DictationHold(SystemClock::elapsedRealtime)
         fun deliver(task: LocalModelExecutor.Task, result: Outcome) {
@@ -40,8 +42,8 @@ internal class LocalImeDictation(
             (result as? Outcome.Fatal)?.error?.let { throw it }
         }
         val submitted = synchronized(current) {
-            val handle = models.worker.submit(LocalModelCatalog.DICTATION_ID, 75_000, ::deliver) { task ->
-                recognize(token, hold, task)
+            val handle = models.worker.submit(installation, 75_000, ::deliver) { task ->
+                recognize(token, hold, task, modelId)
             }
             if (handle == null) false else {
                 current.set(Recording(token, hold, handle, active, commit))
@@ -73,19 +75,24 @@ internal class LocalImeDictation(
         render(State.IDLE, 0)
     }
 
-    private fun recognize(token: Long, hold: DictationHold, task: LocalModelExecutor.Task): Outcome {
+    private fun recognize(token: Long, hold: DictationHold, task: LocalModelExecutor.Task, selection: String): Outcome {
         return try {
             if (task.cancelled) return Outcome.Failed(State.IDLE)
             if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
-            val lease = models.acquireForInference(LocalModelCatalog.DICTATION_ID, task)
+            val lease = models.acquireForRecording(task)
                 ?: return Outcome.Failed(State.MODEL_UNAVAILABLE)
             lease.use {
                 if (task.cancelled || hold.stopped() != null) return Outcome.Failed(State.IDLE)
                 if (!models.hasRuntimeMemory()) return Outcome.Failed(State.LOW_MEMORY)
                 if (!checkRecording(token, task, released = false)) return Outcome.Failed(State.IDLE)
-                SenseVoiceWarmup().use { warmup ->
-                    models.watchRuntimeMemory(task).use { captureAndTranscribe(token, hold, task, lease, warmup) }
+                val warmup = DictationWarmup()
+                val result = warmup.use {
+                    models.watchRuntimeMemory(task).use { captureAndTranscribe(token, hold, task, lease, warmup, selection) }
                 }
+                // A failed load can race a silent release or the capture deadline. close() has joined it.
+                if (warmup.rejected && !task.cancelled && result is Outcome.Failed && result.state != State.LOW_MEMORY) {
+                    Outcome.Failed(State.MODEL_UNAVAILABLE)
+                } else result
             }
         } catch (_: CancellationException) {
             Outcome.Failed(State.IDLE)
@@ -124,15 +131,15 @@ internal class LocalImeDictation(
     }
 
     private fun captureAndTranscribe(token: Long, hold: DictationHold, task: LocalModelExecutor.Task,
-        lease: LocalModelStore.Lease, warmup: SenseVoiceWarmup): Outcome {
+        lease: LocalModelStore.Lease, warmup: DictationWarmup, selection: String): Outcome {
         val capture = DictationCapture(openMicrophone).record(hold, confirmStart = { time ->
             if (!checkRecording(token, task, released = false) || task.cancelled || hold.stopped() != null) {
                 return@record false
             }
-            warmup.start(lease.files, task)
+            warmup.start(lease, task, models, selection)
             val accepted = main.post {
                 val recording = current.get()?.takeIf { it.token == token } ?: return@post
-                if (task.cancelled) return@post cancel()
+                if (task.cancelled || warmup.rejected) return@post
                 recording.loading = { warmup.loading }
                 recording.started = time
                 tick(token)
@@ -143,7 +150,7 @@ internal class LocalImeDictation(
                 return@record false
             }
             true
-        }) { !task.cancelled }
+        }) { !task.cancelled && !warmup.rejected }
         return when (capture) {
             DictationCaptureResult.Cancelled -> Outcome.Failed(State.IDLE)
             DictationCaptureResult.NoSpeech -> Outcome.Failed(State.NO_SPEECH)

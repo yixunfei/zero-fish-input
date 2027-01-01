@@ -151,7 +151,8 @@ class ExpressionManagerTest {
             onMain {
                 val value = roots().filterIsInstance<TextView>().first { it.text.toString() == "$text!" }
                 val row = value.parent.parent as ViewGroup
-                descendants(row).first { it.contentDescription?.toString() == activity.getString(R.string.expression_delete_custom) }.performClick()
+                val label = activity.getString(R.string.expression_delete_named, saved.name, "$text!")
+                descendants(row).single { it.contentDescription == label }.performClick()
                 button(activity.getString(R.string.delete)).performClick()
             }
             await { roots().filterIsInstance<TextView>().none { it.text.toString() == "$text!" } }
@@ -168,6 +169,34 @@ class ExpressionManagerTest {
 
     @Test fun staleDeleteKeepsNewerFavorite() = verifyConflict(edit = false)
 
+    @Test fun favoriteAndUnrelatedEditNotificationsKeepTheOpenDraftSavable() {
+        repository.clear()
+        val original = repository.save(null, "(public-original)", "Original", "", "happy")
+        val activity = launch(original.id)
+        try {
+            await { roots().filterIsInstance<EditText>().size == 3 && dev.zeroinput.ime.ui.EmojiCatalog.isReady }
+            val draft = "(public-changed)"
+            onMain { roots().filterIsInstance<EditText>().first().setText(draft) }
+            repository.favorite(original.value, true)
+            graph.notifyExpressionsChanged()
+            repository.save(null, "(public-other)", "Other", "", "happy")
+            graph.notifyExpressionsChanged()
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertTrue(roots().filterIsInstance<EditText>().first().text.toString() == draft)
+                assertTrue(button(activity.getString(R.string.save)).performClick())
+            }
+            await { roots().filterIsInstance<EditText>().isEmpty() && roots().filterIsInstance<TextView>().any { it.text == draft } }
+            val result = repository.read()
+            assertTrue(result.custom.single { it.id == original.id }.value == draft)
+            assertTrue(result.favorites == setOf(draft))
+            assertTrue(result.custom.any { it.value == "(public-other)" })
+        } finally {
+            onMain { activity.finish() }
+            repository.clear()
+        }
+    }
+
     private fun verifyConflict(edit: Boolean) {
         repository.clear()
         val original = repository.save(null, "(public-original)", "Original", "", "happy")
@@ -177,13 +206,14 @@ class ExpressionManagerTest {
                 await { roots().filterIsInstance<EditText>().size == 3 && dev.zeroinput.ime.ui.EmojiCatalog.isReady }
                 onMain { roots().filterIsInstance<EditText>().first().setText("(public-draft)") }
             } else {
-                val label = activity.getString(R.string.expression_delete_custom)
+                val label = activity.getString(R.string.expression_delete_named, original.name, original.value)
                 await { roots().any { it.contentDescription == label } }
                 onMain { roots().first { it.contentDescription == label }.performClick() }
                 await { roots().filterIsInstance<TextView>().any { it.text == activity.getString(R.string.delete) } }
             }
             val newer = repository.save(original, "(public-updated)", "Updated", "", "happy")
             repository.favorite(newer.value, true)
+            if (edit) graph.notifyExpressionsChanged()
             val expected = repository.snapshot()
             onMain { button(activity.getString(if (edit) R.string.save else R.string.delete)).performClick() }
             await { repository.revision() != expected.revision || roots().any { it.id == R.id.management_status_retry } }

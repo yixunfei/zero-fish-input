@@ -222,6 +222,17 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
     private val submit = button(R.string.ai_submit, primary = true) { submit() }
     private val deviceCancel = button(R.string.ai_device_agent_cancel) { onCancel() }
+    // Task output never enters the selectable chat result, history or insertion controls.
+    private val deviceResult = textView().apply {
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        if (android.os.Build.VERSION.SDK_INT >= 29) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
+    }
+    private val deviceResultViewport = ScrollView(context).apply {
+        visibility = GONE
+        isSaveEnabled = false
+        addView(deviceResult)
+    }
+    private var selectionMode: ActionMode? = null
     private val cancel = button(R.string.ai_cancel) { onCancel() }
     private val insert = button(R.string.ai_insert_all, primary = true) {
         if (completedResult) onInsert(result.text.toString(), false,
@@ -317,6 +328,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         controls.addView(attachmentViewport)
         addView(controlsViewport, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(detail, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(deviceResultViewport, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
             isBaselineAligned = false
@@ -362,6 +374,9 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun setDeviceAgentMode(value: Boolean) {
         if (deviceAgentMode == value) return
+        clearDeviceResult()
+        selectionMode?.finish()
+        selectionMode = null
         deviceAgentMode = value
         if (value) {
             showDetail(DetailMode.RESULT)
@@ -380,6 +395,26 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         updateDeviceAgentVisibility()
         refreshCommands()
         renderInputStatus()
+    }
+
+    internal fun showDeviceResult(message: String) {
+        if (!deviceAgentMode) return
+        renderDraft("")
+        deviceResult.text = message
+        deviceResultViewport.scrollTo(0, 0)
+        deviceResultViewport.visibility = VISIBLE
+        controlsViewport.visibility = GONE
+        submit.visibility = GONE
+        deviceCancel.setText(R.string.key_done)
+        setEditing(false)
+    }
+
+    private fun clearDeviceResult() {
+        deviceResult.text = ""
+        deviceResultViewport.visibility = GONE
+        controlsViewport.visibility = VISIBLE
+        submit.visibility = VISIBLE
+        deviceCancel.setText(R.string.ai_device_agent_cancel)
     }
 
     fun renderCandidates(value: dev.zeroinput.engine.api.EngineSnapshot) {
@@ -447,6 +482,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun setEditing(value: Boolean) {
+        if (value && deviceResultViewport.isVisible) return
         if (value) conversationRows.cancelConfirmation()
         if (editing == value) return
         if (value && detailMode == DetailMode.PAGE) {
@@ -457,7 +493,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         }
         editing = value
         candidates.visibility = if (value && hasCandidates) VISIBLE else GONE
-        detail.visibility = if (value) GONE else VISIBLE
+        detail.visibility = if (value || deviceAgentMode) GONE else VISIBLE
         refreshCommands()
         renderInputStatus()
         onEditingChanged(value)
@@ -467,6 +503,7 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
 
     fun renderSaveState(state: AiConversationSaveState) {
         saveState = state
+        modelMenu.setEnabled(state == AiConversationSaveState.IDLE)
         conversationRows.actions(state)
         newConversation.renderNewChatAction(state, compact = true)
         refreshCommands()
@@ -725,6 +762,9 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
     }
 
     fun reset() {
+        clearDeviceResult()
+        selectionMode?.finish()
+        selectionMode = null
         dismissMoreMenu()
         renderLoadState(AiConversationLoadState.IDLE)
         renderSaveState(AiConversationSaveState.IDLE)
@@ -847,15 +887,22 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
         draft.customSelectionActionModeCallback = object : ActionMode.Callback {
             private fun populate(menu: Menu) {
                 menu.clear()
+                if (deviceAgentMode) return
                 menu.add(Menu.NONE, SELECTION_ACTION_ID, Menu.NONE, R.string.ai_use_selection).apply {
                     isEnabled = !streaming && !renaming && !draftComposing
                     setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
                 }
             }
-            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean { populate(menu); return true }
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                populate(menu)
+                if (deviceAgentMode) return false
+                selectionMode = mode
+                return true
+            }
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean { populate(menu); return true }
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                if (item.itemId != SELECTION_ACTION_ID || streaming || renaming || draftComposing) return false
+                if (mode !== selectionMode || deviceAgentMode || item.itemId != SELECTION_ACTION_ID ||
+                    streaming || renaming || draftComposing) return false
                 val start = minOf(draft.selectionStart, draft.selectionEnd)
                 val end = maxOf(draft.selectionStart, draft.selectionEnd)
                 if (start < 0 || end <= start || end > committedDraftLength) return false
@@ -864,7 +911,9 @@ class AiWorkbenchPanelView(context: Context) : LinearLayout(context) {
                 if (source.substring(start, end).isNotBlank()) onUseDraftSelection(source, start, end)
                 return true
             }
-            override fun onDestroyActionMode(mode: ActionMode) = Unit
+            override fun onDestroyActionMode(mode: ActionMode) {
+                if (selectionMode === mode) selectionMode = null
+            }
         }
     }
 

@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.OperationCanceledException
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
@@ -21,9 +22,11 @@ import dev.zeroinput.ime.ZeroInputApplication
 import dev.zeroinput.ime.ai.AiDocumentTextReader
 import dev.zeroinput.ime.ai.AiNewDocumentWriter
 import dev.zeroinput.ime.ai.AiStandalonePolicy
+import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.input.isPrivateDraftDeviceAvailable
 import dev.zeroinput.program.LocalWorkflow
 import java.lang.ref.WeakReference
+import java.util.concurrent.CancellationException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -40,9 +43,11 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
     private var preview: Preview? = null
     private var approval: WorkflowApproval? = null
     private var operation: WorkflowOperation? = null
+    private var queuedTask: Runnable? = null
     private var phase = Phase.EDIT
     private var settings: AutoCloseable? = null
     private var configuration: AutoCloseable? = null
+    private var availability: AutoCloseable? = null
     private var uncertainWrite = false
     private var handoff: Handoff? = null
     private var lastPickerCode = 0
@@ -90,6 +95,10 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED)
         settings = graph.settings.addChangeListener(::policyChanged)
         configuration = graph.observeAiConfiguration(::policyChanged)
+        val owner = WeakReference(this)
+        availability = graph.observeAiAvailability {
+            main.post { owner.get()?.availabilityChanged() }
+        }
         if (uncertainWrite) panel.notice(R.string.ai_workflow_uncertain)
         update()
     }
@@ -134,6 +143,7 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
         reset(erase = true)
         settings?.close()
         configuration?.close()
+        availability?.close()
         unregisterReceiver(screenOff)
         super.onDestroy()
     }
@@ -151,6 +161,19 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
         foreground.set(resumed && hasWindowFocus() && !isFinishing && baseAllowed())
         if (foreground.get()) consumePickerResult()
         update()
+    }
+
+    private fun availabilityChanged() {
+        if (!resumed || isFinishing || isDestroyed || !hasWindowFocus()) return
+        deviceAvailable = deviceAvailable && checkDevice()
+        if (!baseAllowed() || lease?.current() == false) {
+            foreground.set(false)
+            reset(erase = true)
+        } else if (lease == null && handoff == null) {
+            // A configuration publication can enable editing, never resume an old picker or approval.
+            foreground.set(true)
+            update()
+        }
     }
 
     private fun baseAllowed() = graph.aiConfigurationSnapshot()?.enabled == true &&
@@ -288,18 +311,33 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
         val owner = WeakReference(this)
         main.postDelayed(operationExpiry, 30_000L)
         update()
-        try {
-            graph.aiDocumentExecutor.execute {
-                val outcome = try {
-                    check(pending.current())
-                    work(pending)
-                } catch (_: Exception) {
-                    Outcome.Failed(R.string.ai_workflow_document_error)
-                }
-                main.post { owner.get()?.publish(pending, outcome) }
+        val task = Runnable {
+            val outcome = try {
+                check(pending.current())
+                work(pending)
+            } catch (failure: AiDocumentTextReader.InvalidText) {
+                Outcome.Failed(when (failure.problem) {
+                    AiDocumentTextReader.Problem.EMPTY -> R.string.ai_workflow_empty_csv
+                    AiDocumentTextReader.Problem.TOO_LARGE -> R.string.ai_workflow_large_csv
+                    AiDocumentTextReader.Problem.ENCODING -> R.string.ai_workflow_csv_encoding
+                })
+            } catch (_: OperationCanceledException) {
+                Outcome.Failed(R.string.ai_workflow_ended)
+            } catch (_: CancellationException) {
+                Outcome.Failed(R.string.ai_workflow_ended)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                Outcome.Failed(R.string.ai_workflow_ended)
+            } catch (_: Exception) {
+                Outcome.Failed(R.string.ai_workflow_document_error)
             }
+            main.post { owner.get()?.publish(pending, outcome) }
+        }
+        queuedTask = task
+        try {
+            graph.aiDocumentExecutor.execute(task)
         } catch (_: RejectedExecutionException) {
-            reset(R.string.ai_workflow_document_error, erase = false)
+            reset(R.string.ai_workflow_busy, erase = false)
         }
     }
 
@@ -310,6 +348,7 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
             return
         }
         operation = null
+        queuedTask = null
         main.removeCallbacks(operationExpiry)
         when (outcome) {
             is Outcome.Checked -> { plan = outcome.plan; phase = Phase.READY }
@@ -349,6 +388,8 @@ class AiLocalWorkflowActivity : AppCompatActivity() {
         val running = operation
         val uncertain = running?.revokeBeforeWrite() == true
         if (uncertain || status == R.string.ai_workflow_uncertain) uncertainWrite = true
+        queuedTask?.let { task -> BoundedExecutors.cancelQueued(graph.aiDocumentExecutor) { it === task } }
+        queuedTask = null
         operation = null
         lease = null
         plan = null

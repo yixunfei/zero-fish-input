@@ -2,6 +2,7 @@ package dev.zeroinput.ime.clipboard
 
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.concurrency.recoverable
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.userdata.SecureClipboardVault
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -16,14 +17,18 @@ internal class KeyboardSecurePaste(
 ) {
     private val pending = AtomicReference<Read?>()
 
-    /** isBound is also checked on the worker, including inside the vault's serialization boundary. */
+    /**
+     * isBound is also checked on the worker, including inside the vault's serialization boundary.
+     * A null finish result means reading failed before any editor call was attempted.
+     */
     fun start(
         consent: ConfirmedSecurePaste,
         isBound: () -> Boolean,
         canDeliver: () -> Boolean,
         reset: () -> Unit,
-        commit: (String) -> Boolean,
-        finish: (Boolean) -> Unit,
+        commit: (String) -> CommitTextResult,
+        finish: (CommitTextResult?) -> Unit,
+        onBusy: () -> Unit,
     ) {
         cancel()
         val request = Read()
@@ -40,14 +45,14 @@ internal class KeyboardSecurePaste(
                 val value = request.text.getAndSet(null)
                 if (!ready()) return
                 if (value == null) {
-                    finish(false)
+                    finish(null)
                     return
                 }
                 // Clearing preedit and writing text can each synchronously revoke or replace this request.
                 reset()
                 if (!ready()) return
-                val accepted = commit(value)
-                if (ready()) finish(accepted)
+                val result = commit(value)
+                if (ready()) finish(result)
             } finally {
                 discard()
             }
@@ -68,7 +73,11 @@ internal class KeyboardSecurePaste(
                 }
             }
         } catch (_: RejectedExecutionException) {
-            discard()
+            try {
+                if (!worker.isShutdown && ready()) onBusy()
+            } finally {
+                discard()
+            }
         }
     }
 

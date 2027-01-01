@@ -3,6 +3,7 @@ package dev.zeroinput.ime.input
 import android.content.res.AssetManager
 import android.os.Handler
 import dev.zeroinput.ime.concurrency.BoundedExecutors
+import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ShapeChoice
 import dev.zeroinput.ime.ui.ZeroInputView
@@ -13,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class ShapeLookup(
     assets: AssetManager,
     private val main: Handler,
-    private val commit: (ZeroInputView, String, () -> Boolean) -> Boolean,
+    private val commit: (ZeroInputView, String, () -> Boolean) -> CommitTextResult,
 ) : AutoCloseable {
     private val worker = BoundedExecutors.singleThread("zeroinput-han-shapes", 1)
     private val index by lazy {
@@ -83,7 +84,11 @@ internal class ShapeLookup(
         if (seed != null) {
             committing = true
             try {
-                if (commit(owner, value, visible)) owner.returnToKeyboard()
+                val revision = generation
+                val result = commit(owner, value, visible)
+                if (result != CommitTextResult.REJECTED && generation == revision && view === owner && visible()) {
+                    owner.returnToKeyboard()
+                }
             } finally {
                 committing = false
             }

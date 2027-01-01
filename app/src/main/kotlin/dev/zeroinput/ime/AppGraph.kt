@@ -74,6 +74,7 @@ class AppGraph(context: Context) : AutoCloseable {
         queueCapacity = 2,
     )
     internal val aiDocumentExecutor: ExecutorService = BoundedExecutors.singleThread("zeroinput-ai-document", 1)
+    internal val deviceAttachmentExecutor: ExecutorService = BoundedExecutors.singleThread("zeroinput-device-attachment", 1)
     internal val aiRemoteExecutor: ExecutorService = BoundedExecutors.singleThread("zeroinput-ai-remote", 2)
     private val pageReferenceExecutor = BoundedExecutors.singleThread("zeroinput-page-reference", 1)
     internal val aiPersistenceExecutor: ExecutorService = BoundedExecutors.singleThread(
@@ -361,6 +362,7 @@ class AppGraph(context: Context) : AutoCloseable {
             publicDictionaries.onPublished = { factory.runtime.dictionariesChanged(); dictionaryDataChanged() }
             builtInDictionaries.onPublished = { factory.runtime.dictionariesChanged(); dictionaryDataChanged() }
             dictionaryEdits.onPublished = { dictionaryDataChanged() }
+            dictionaryEdits.onInvalidated = { dictionaryDataChanged() }
             publicResources.onPublished = { factory.runtime.dictionariesChanged() }
         }
     private val rimeWarmupQueued = AtomicBoolean()
@@ -467,7 +469,7 @@ class AppGraph(context: Context) : AutoCloseable {
         if (request.retryInitialization && request.language == InputLanguage.CHINESE &&
             request.languagePackKey == null && !rime.runtime.isReady) rime.warmUp()
         val candidate = if (request.languagePackKey != null) {
-            if (!languagePackDiscoveryComplete) refreshLanguagePacks(force = false)
+            if (!isLanguagePackDiscoveryComplete()) refreshLanguagePacks(force = false)
             createLanguagePackEngine(request.languagePackKey)
         } else {
             when (request.language) {
@@ -497,7 +499,7 @@ class AppGraph(context: Context) : AutoCloseable {
         var changed = true
         var refreshed = false
         val listeners = synchronized(languagePackRefreshLock) {
-            if (!force && languagePackDiscoveryComplete) return true
+            if (!force && isLanguagePackDiscoveryComplete()) return true
             if (change != null) {
                 changed = change()
                 if (changed) {
@@ -524,7 +526,7 @@ class AppGraph(context: Context) : AutoCloseable {
         return refreshed
     }
 
-    fun isLanguagePackDiscoveryComplete(): Boolean = languagePackDiscoveryComplete
+    fun isLanguagePackDiscoveryComplete(): Boolean = languagePackDiscoveryComplete && !languagePackRegistry.refreshPending
 
     /** Returns the last verified package snapshot without touching disk. */
     fun installedLanguagePacks(): List<InstalledLanguagePack> = languagePackSnapshot
@@ -596,6 +598,7 @@ class AppGraph(context: Context) : AutoCloseable {
         aiExecutor.shutdownNow()
         aiProbeExecutor.shutdownNow()
         aiDocumentExecutor.shutdownNow()
+        deviceAttachmentExecutor.shutdownNow()
         aiRemoteExecutor.shutdownNow()
         if (taskRuntimeDelegate.isInitialized()) aiTaskRuntime.close()
         aiImportSettingsObserver.close()

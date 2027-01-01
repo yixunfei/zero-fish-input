@@ -16,6 +16,9 @@
     <string name="dictionary_weight">权重（0–2147483647）</string>
     <string name="dictionary_undo_entry">撤销此词条的本地修改</string>
     <string name="dictionary_name_required">请输入词库名称。</string>
+    <string name="dictionary_name_invalid">名称中有不支持的字符，请删除控制符、隐形连接符或无效字符。</string>
+    <string name="dictionary_name_changed">词库名称已更改。请取消并重新加载词库，再修改名称。</string>
+    <string name="dictionary_name_not_saved">未能确认名称已保存。请核对后再试。</string>
     <string name="dictionary_delete_entry_confirm">删除此词条？可在“仅显示本地修改”中撤销。</string>
     <string name="dictionary_required">基础字表 · 始终启用</string>
     <string name="dictionary_deleted">已删除 · 可离线恢复</string>

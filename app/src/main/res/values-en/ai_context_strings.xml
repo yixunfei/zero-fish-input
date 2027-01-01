@@ -38,7 +38,6 @@
     <string name="ai_device_agent_task_hint">Describe the device task to complete</string>
     <string name="ai_device_agent_task_started">Device task started</string>
     <string name="ai_device_agent_task_busy">A device task is already running; wait for it or stop it first</string>
-    <string name="ai_device_agent_task_completed">Device task completed: %1$s</string>
     <string name="ai_device_agent_task_failed">Device task stopped: %1$s</string>
     <string name="ai_device_agent_activity_title">Standalone device task</string>
     <string name="ai_device_agent_activity_description">Enter a task and the target application package. The task runs only while the target is foreground, the device is unlocked, and accessibility is connected. You may choose one file or media attachment for this task; it remains in memory and is sent only to the configured AI service, never to agent history.</string>

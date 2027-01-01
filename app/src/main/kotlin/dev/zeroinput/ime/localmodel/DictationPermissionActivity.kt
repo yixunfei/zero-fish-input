@@ -19,7 +19,8 @@ class DictationPermissionActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val graph = (application as ZeroInputApplication).graph
-        if (!graph.settings.localDictationEnabled || !graph.localModels.isInstalled(LocalModelCatalog.DICTATION_ID)) {
+        val id = graph.settings.dictationModelId
+        if (!graph.settings.localDictationEnabled || !graph.localModels.isSpeechInstalled(id)) {
             finish()
         } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             show(R.string.local_dictation_hold_again)

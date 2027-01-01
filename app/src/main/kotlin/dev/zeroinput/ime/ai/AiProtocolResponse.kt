@@ -23,7 +23,7 @@ internal object AiProtocolResponse {
     internal fun objectValue(text: String): JSONObject = AiJsonResponse.objectValue(text)
 
     private fun responses(root: JSONObject, thinking: (String) -> Unit = {}): String {
-        if (root.optString("status") == "incomplete") throw outputLimit()
+        if (root.optString("status") == "incomplete") throw incompleteResponse(root)
         requireResponse(root.optString("status") == "completed" && root.isNull("error"))
         val output = root.getJSONArray("output")
         val text = StringBuilder()
@@ -81,10 +81,19 @@ internal object AiProtocolResponse {
                     }
                     return final
                 }
-                "response.incomplete" -> throw outputLimit()
+                "response.incomplete" -> throw incompleteResponse(root.optJSONObject("response"))
                 "error", "response.failed" -> throw AiProviderError.Response("AI generation failed")
             }
         }
+    }
+
+    private fun incompleteResponse(response: JSONObject?): AiProviderError.Response {
+        // Some providers signal budget exhaustion with only the incomplete status.
+        if (response != null && (response.isNull("incomplete_details") ||
+                response.optJSONObject("incomplete_details")?.opt("reason") == "max_output_tokens")) {
+            return outputLimit()
+        }
+        return AiProviderError.Response("AI response is incomplete")
     }
 
     private fun anthropic(root: JSONObject, thinking: (String) -> Unit): String {
@@ -117,7 +126,8 @@ internal object AiProtocolResponse {
         output.append(delta)
     }
 
-    internal fun complete(output: StringBuilder): String {
+    internal fun complete(output: CharSequence): String {
+        requireResponse(output.length <= AiLimits.MAX_OUTPUT_CHARS)
         if (output.isBlank()) throw AiProviderError.Response("AI response is empty", AiResponseFailure.EMPTY)
         return output.toString()
     }

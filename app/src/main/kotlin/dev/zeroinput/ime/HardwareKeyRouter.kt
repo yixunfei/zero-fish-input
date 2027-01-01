@@ -1,8 +1,16 @@
 package dev.zeroinput.ime
 
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import dev.zeroinput.ime.core.EditorInputOptions
+import dev.zeroinput.ime.core.EnterAction
 import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.ZeroInputView
+
+internal fun allowsRepeatedNewline(info: EditorInfo?, composing: Boolean): Boolean =
+    !composing && info != null && info.inputType and android.text.InputType.TYPE_MASK_CLASS == android.text.InputType.TYPE_CLASS_TEXT &&
+        info.inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0 &&
+        EditorInputOptions.enterAction(info) == EnterAction.NEW_LINE
 
 internal val ZeroInputView?.hasIsolatedHardwareTarget: Boolean
     get() = this != null && (isPrivateDraftOpen || isTextStegoOpen || isShapeLookupOpen || isSearchEditing ||
@@ -42,7 +50,8 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
         return isolated && (event.keyCode == KeyEvent.KEYCODE_UNKNOWN || isEditingKey(event))
     }
 
-    fun down(event: KeyEvent, bound: Boolean, isolated: Boolean, canNavigateBack: Boolean): Boolean {
+    fun down(event: KeyEvent, bound: Boolean, isolated: Boolean, canNavigateBack: Boolean,
+        repeatedNewline: Boolean = false): Boolean {
         val repeat = event.repeatCount > 0
         val previous = if (repeat) held.firstOrNull { it.matches(event) } else {
             // A new down replaces a lost release from this device, including a shortcut.
@@ -71,7 +80,13 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
         }
         // A repeat alone cannot establish ownership in a new IME session.
         if (repeat && previous == null) return true
-        if (!repeat) remember(event, isolated, active = true)
+        // Never reinterpret a held confirmation as a host action after the preedit disappears.
+        val repeatable = action != KeyboardAction.Enter || (!isolated && repeatedNewline)
+        if (!repeat) remember(event, isolated, active = repeatable)
+        else if (!repeatable) {
+            previous?.active = false
+            return true
+        }
         // Dispatch can synchronously switch panels and retire this very press.
         dispatch(action)
         return true
@@ -107,7 +122,7 @@ internal class HardwareKeyRouter(private val dispatch: (KeyboardAction) -> Unit)
             Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF && !Character.isISOControl(it)
         }?.let {
             val value = String(Character.toChars(it))
-            if (value.length == 1 && value[0].isLetter()) KeyboardAction.Text(value)
+            if (value.length == 1 && value[0].isLetter()) KeyboardAction.Text(value, capsLock = event.isCapsLockOn)
             else KeyboardAction.LiteralText(value, mayExtendPinyin = value == "'" || value == ";")
         }
     }

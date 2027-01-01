@@ -3,7 +3,6 @@ package dev.zeroinput.ime.clipboard
 import android.content.Context
 import android.graphics.Typeface
 import android.os.Build
-import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -17,6 +16,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import dev.zeroinput.ime.R
+import dev.zeroinput.ime.ui.limitEditLength
 import dev.zeroinput.userdata.SecureClipboardVault
 
 internal class ClipboardImportView(context: Context) : LinearLayout(context) {
@@ -36,7 +36,6 @@ internal class ClipboardImportView(context: Context) : LinearLayout(context) {
         isSaveEnabled = false
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        filters = arrayOf(InputFilter.LengthFilter(SecureClipboardVault.MAX_LABEL_LENGTH))
         setSingleLine()
         typeface = Typeface.DEFAULT
         isSaveEnabled = false
@@ -45,6 +44,10 @@ internal class ClipboardImportView(context: Context) : LinearLayout(context) {
     private val labelField = TextInputLayout(context).apply {
         setHint(R.string.secure_item_label)
         addView(labelInput)
+        val limit = SecureClipboardVault.MAX_LABEL_LENGTH
+        labelInput.limitEditLength(limit, context.getString(R.string.secure_clipboard_edit_too_long, limit)) {
+            error = it
+        }
         visibility = GONE
     }
     private val action = MaterialButton(context).apply {
@@ -149,6 +152,7 @@ internal class ClipboardImportView(context: Context) : LinearLayout(context) {
         content.text = ""
         content.visibility = GONE
         labelInput.text?.clear()
+        labelField.error = null
         labelField.visibility = GONE
         aiAction.visibility = GONE
     }

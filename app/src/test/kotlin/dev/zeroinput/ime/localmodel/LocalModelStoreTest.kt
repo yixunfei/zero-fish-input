@@ -11,6 +11,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.io.UncheckedIOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 
@@ -19,6 +22,99 @@ class LocalModelStoreTest {
 
     private val weights = "synthetic weights".toByteArray()
     private val altered = "synthetic weight!".toByteArray()
+
+    @Test fun failedCleanupAfterUnpublishingCanBeRetriedEvenWhenThereIsNoActivePointer() {
+        val release = gguf(weights)
+        val id = release.id
+        for (wrapped in listOf(false, true)) {
+            val root = temp.newFolder()
+            val marker = root.resolve("$id/active")
+            val store = LocalModelStore(root, listOf(release), deletePath = { path ->
+                if (path.fileName.toString() == release.files.single().name) {
+                    assertFalse(marker.exists())
+                    if (wrapped) throw UncheckedIOException(IOException())
+                    throw IOException()
+                }
+                Files.deleteIfExists(path)
+            })
+            install(store, release, weights)
+            val weightsFile = checkNotNull(store.acquire(id) { false }).use { it.files.single() }
+            assertEquals(LocalModelStore.Cleanup.FAILED, store.remove(id))
+            assertTrue(weightsFile.isFile)
+            assertFalse(marker.exists())
+            assertNull(store.acquire(id) { false })
+            assertEquals(LocalModelStore.Cleanup.FAILED, store.status(id).cleanup)
+
+            var blocked = true
+            val reopened = LocalModelStore(root, listOf(release), deletePath = { path ->
+                if (blocked) throw IOException()
+                Files.deleteIfExists(path)
+            })
+            assertEquals(LocalModelStore.Cleanup.FAILED, reopened.status(id).cleanup)
+            blocked = false
+            assertEquals(LocalModelStore.Cleanup.COMPLETE, reopened.remove(id))
+            assertFalse(checkNotNull(weightsFile.parentFile).exists())
+            assertEquals(LocalModelStore.Status(null, false), reopened.status(id))
+        }
+    }
+
+    @Test fun lastReaderDistinguishesDeferredRemovalFromFailedCleanupAndNotifiesOnlyOnce() {
+        val release = gguf(weights)
+        val id = release.id
+        val root = temp.newFolder()
+        var updates = 0
+        var blocked = false
+        val store = LocalModelStore(root, listOf(release), cleanupChanged = { updates++ }, deletePath = { path ->
+            if (blocked) throw IOException()
+            Files.deleteIfExists(path)
+        })
+        install(store, release, weights)
+        val first = checkNotNull(store.acquire(id) { false })
+        val last = checkNotNull(store.acquire(id) { false })
+        val file = first.files.single()
+        blocked = true
+        assertEquals(LocalModelStore.Cleanup.WAITING_FOR_READERS, store.remove(id))
+        assertNull(store.acquire(id) { false })
+        first.close()
+        assertEquals(0, updates)
+        assertTrue(file.isFile)
+        last.close()
+        last.close()
+        assertEquals(1, updates)
+        assertEquals(LocalModelStore.Cleanup.FAILED, store.status(id).cleanup)
+        assertTrue(file.exists())
+        blocked = false
+        assertEquals(LocalModelStore.Cleanup.COMPLETE, store.remove(id))
+        assertFalse(file.exists())
+    }
+
+    @Test fun voiceStartupReusesOnlyTheCheckedVersionAndDecodeStillRequiresEveryDigest() {
+        val files = listOf(spec("model.int8.onnx", weights), spec("tokens.txt", weights))
+        val speech = LocalModelRelease("voice", LocalModelFormat.SENSE_VOICE_INT8, 2L * weights.size, "b".repeat(64), files)
+        val root = temp.newFolder()
+        val store = LocalModelStore(root, listOf(speech))
+        fun install() = store.install(speech, { weights.inputStream() }, {}, { false }, {})
+        install()
+        val old = checkNotNull(store.acquireForRecording("voice") { false })
+        assertTrue(old.needsDigest)
+        val cold = LocalModelStore(root, listOf(speech))
+        checkNotNull(cold.acquireForRecording("voice") { false }).use { assertFalse(it.needsDigest) }
+        checkNotNull(cold.acquireForRecording("voice") { false }).use { assertTrue(it.needsDigest) }
+        val table = old.files.last()
+        val time = java.nio.file.Files.getLastModifiedTime(table.toPath())
+        table.writeBytes(altered)
+        java.nio.file.Files.setLastModifiedTime(table.toPath(), time)
+        assertNull(store.acquire("voice") { false })
+        assertNull(store.acquireForRecording("voice") { false })
+        install()
+        checkNotNull(store.acquireForRecording("voice") { false }).use {
+            assertNotEquals(old.files, it.files)
+            assertTrue(it.needsDigest)
+        }
+        old.close()
+        store.remove("voice")
+        assertNull(store.acquireForRecording("voice") { false })
+    }
 
     @Test fun cancellationInTheTokenArrayStopsBeforeTheTruncatedTailAndReleasesTheInstallSlot() {
         val data = java.io.ByteArrayOutputStream()
@@ -93,6 +189,88 @@ class LocalModelStoreTest {
             }, {}, {})
         }
         assertEquals(release.installedBytes - weights.size + 5, retry.bytes)
+    }
+
+    @Test fun retryingDiscardPreservesTheInstalledVersionAndANewerResumableDownload() {
+        val root = temp.newFolder()
+        val current = gguf(altered)
+        val release = gguf(weights)
+        val id = current.id
+        var blocked = true
+        val store = LocalModelStore(root, listOf(current, release), deletePath = { path ->
+            if (blocked) throw IOException()
+            Files.deleteIfExists(path)
+        })
+        install(store, current, altered)
+        val discarded = LocalModelStore.Retry(release)
+        pause(store, discarded)
+        val abandoned = root.resolve(id).listFiles().orEmpty().single { it.name.startsWith("staging-") }
+        discarded.revoke()
+        store.discardRevoked()
+        assertEquals(0L, discarded.bytes)
+        assertTrue(abandoned.isDirectory)
+        assertTrue(store.status(id).stagingCleanupFailed)
+        assertEquals(LocalModelStore.Cleanup.COMPLETE, store.status(id).cleanup)
+        val newer = LocalModelStore.Retry(release)
+        pause(store, newer)
+        blocked = false
+        store.retryStagingCleanup(id)
+        assertFalse(abandoned.exists())
+        assertEquals(LocalModelStore.Status(current, false), store.status(id))
+        assertEquals(5L, newer.bytes)
+        store.acquire(id) { false }.use { assertEquals(current, it?.release) }
+        store.download(newer, LocalModelTransfer(), { _, offset ->
+            assertEquals(5L, offset)
+            weights.inputStream(5, weights.size - 5)
+        }, {}, {})
+        assertEquals(release, store.installed(id))
+    }
+
+    @Test fun cancelledDownloadCleanupCanBeRetriedWhileAnotherInstallIsVerifyingItsFiles() {
+        val root = temp.newFolder()
+        val release = gguf(weights)
+        val id = release.id
+        var blocked = true
+        val store = LocalModelStore(root, listOf(release), deletePath = { path ->
+            if (blocked) throw UncheckedIOException(IOException())
+            Files.deleteIfExists(path)
+        })
+        val task = LocalModelTransfer()
+        assertThrows(CancellationException::class.java) {
+            store.download(LocalModelStore.Retry(release), task, { _, _ -> weights.inputStream() }, {}, { task.cancel() })
+        }
+        assertTrue(store.status(id).stagingCleanupFailed)
+        val abandoned = root.resolve(id).listFiles().orEmpty().single()
+        blocked = false
+        install(store, release, weights) { files ->
+            store.retryStagingCleanup(id)
+            assertFalse(abandoned.exists())
+            assertTrue(files.single().isFile)
+        }
+        assertEquals(LocalModelStore.Status(release, false), store.status(id))
+    }
+
+    @Test fun startupReportsPartialCleanupFailureAndOnlyRetriesRecognizedStagingNames() {
+        val root = temp.newFolder()
+        val release = gguf(weights)
+        val id = release.id
+        val abandoned = root.resolve("$id/staging-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        val unrelated = root.resolve("$id/staging-unrelated")
+        assertTrue(abandoned.mkdirs())
+        assertTrue(unrelated.mkdir())
+        var blocked = true
+        val store = LocalModelStore(root, listOf(release), deletePath = { path ->
+            if (blocked) throw IOException()
+            Files.deleteIfExists(path)
+        })
+        assertTrue(store.status(id).stagingCleanupFailed)
+        store.retryStagingCleanup(id)
+        assertTrue(store.status(id).stagingCleanupFailed)
+        blocked = false
+        store.retryStagingCleanup(id)
+        assertEquals(LocalModelStore.Status(null, false), store.status(id))
+        assertFalse(abandoned.exists())
+        assertTrue(unrelated.exists())
     }
 
     @Test fun samePageRetryRechecksEarlierShardsAndRequestsOnlyTheMissingBytes() {

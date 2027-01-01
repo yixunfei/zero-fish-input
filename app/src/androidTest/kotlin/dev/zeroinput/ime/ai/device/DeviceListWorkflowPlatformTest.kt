@@ -79,7 +79,8 @@ class DeviceListWorkflowPlatformTest {
             settings.deviceAgentAllowedPackages = setOf(fixture)
             settings.deviceAgentAllowedCategories = DeviceActionCategory.entries.toSet()
         }
-        shell("run-as $fixture rm -f files/${PublicDeviceListActivity.COUNTER} files/${PublicDeviceListActivity.SENSITIVE}")
+        shell("run-as $fixture rm -f files/${PublicDeviceListActivity.COUNTER} " +
+            "files/${PublicDeviceListActivity.SENSITIVE} files/${PublicDeviceListActivity.SEARCH}")
         val service = "${context.packageName}/dev.zeroinput.ime.ai.device.DeviceAgentAccessibilityService"
         shell("settings put secure enabled_accessibility_services $service")
         shell("settings put secure accessibility_enabled 1")
@@ -149,6 +150,22 @@ class DeviceListWorkflowPlatformTest {
         clickGlobal(R.string.ai_device_agent_decline)
         await("Rejected local task remains active") { !graph.deviceAgentCoordinator.hasActiveTask }
         assertEquals(0, actions())
+    }
+
+    @Test fun describedListWithEditableSearchRowScrollsOnlyAfterApproval() {
+        shell("run-as $fixture touch files/${PublicDeviceListActivity.SEARCH}")
+        try {
+            openAndAwaitApproval()
+            assertEquals(0, actions())
+            clickGlobal(R.string.ai_device_agent_approve)
+            await("Described list did not complete") {
+                events.any { it is DeviceAgentEvent.Completed || it is DeviceAgentEvent.Failed }
+            }
+            assertEquals(context.getString(R.string.ai_device_list_found),
+                events.filterIsInstance<DeviceAgentEvent.Completed>().singleOrNull()?.message)
+            assertEquals(1, actions())
+            assertEquals(1, approvals().size)
+        } finally { shell("run-as $fixture rm -f files/${PublicDeviceListActivity.SEARCH}") }
     }
 
     @Test fun foregroundChangeOrOldApprovalCannotScroll() {

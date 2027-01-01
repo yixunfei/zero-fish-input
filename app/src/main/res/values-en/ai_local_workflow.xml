@@ -12,6 +12,10 @@
     <string name="ai_workflow_expired">This task timed out or expired.</string>
     <string name="ai_workflow_invalid_template">The template is invalid or exceeds its limits. Check the columns, input names, and expressions.</string>
     <string name="ai_workflow_invalid_csv">The CSV format, column types, or calculation result did not pass validation.</string>
+    <string name="ai_workflow_empty_csv">This CSV file is empty. Choose a file that contains data.</string>
+    <string name="ai_workflow_large_csv">This CSV file is too large. Choose a file up to 32 KiB.</string>
+    <string name="ai_workflow_csv_encoding">Use a UTF-8 CSV file and remove any unsupported control characters.</string>
+    <string name="ai_workflow_busy">Another task is processing a document. Try again later.</string>
     <string name="ai_workflow_document_error">Could not access the selected document.</string>
     <string name="ai_workflow_write_failed">The destination is unavailable or contains data. The result was not written.</string>
     <string name="ai_workflow_uncertain">The write could not be confirmed. Check the file with the document provider.</string>

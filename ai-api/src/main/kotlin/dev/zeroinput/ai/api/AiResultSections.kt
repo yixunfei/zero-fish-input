@@ -3,6 +3,14 @@ package dev.zeroinput.ai.api
 /** A bounded, plain-text section extracted from an AI response. */
 data class AiResultSection(val index: Int, val text: String)
 
+/** A fence may have at most three leading spaces. Tabs only count as trailing padding. */
+object AiCodeFences {
+    fun acceptsRun(indent: Int, marker: Char, length: Int, minimum: Int = 3): Boolean =
+        indent in 0..3 && (marker == '`' || marker == '~') && length >= minimum
+
+    fun isPadding(c: Char): Boolean = c == ' ' || c == '\t'
+}
+
 /** Splits common provider formatting without interpreting or executing markup. */
 object AiResultSections {
     const val MAX_SECTIONS = 128
@@ -40,51 +48,44 @@ object AiResultSections {
             else sections[sections.lastIndex] = sections.last().first until end
             blockStart = -1
         }
+        val breaks = charArrayOf('\r', '\n')
         while (start < value.length) {
-            val newline = value.indexOf('\n', start).let { if (it < 0) value.length else it }
-            val end = if (newline < value.length && newline > start && value[newline - 1] == '\r') newline - 1 else newline
+            val end = value.indexOfAny(breaks, start).let { if (it < 0) value.length else it }
             val line = value.substring(start, end)
             if (fence != null) {
-                if (isClosingFence(line, fence)) {
+                if (fenceRun(line, fence) != null) {
                     finishBlock(end)
                     fence = null
                 }
             } else if (line.isBlank()) {
                 finishBlock(previousEnd)
             } else {
-                fence = openingFence(line)
+                fence = fenceRun(line)
                 val standalone = fence == null && isStandaloneSection(line)
                 if (fence != null || standalone) finishBlock(previousEnd)
                 if (blockStart < 0) blockStart = start
                 if (standalone) finishBlock(end)
             }
             previousEnd = end
-            start = newline + 1
+            start = end + 1
+            if (value.getOrNull(end) == '\r' && value.getOrNull(start) == '\n') start++
         }
         finishBlock(previousEnd)
         return sections
     }
 
-    private fun openingFence(line: String): String? {
-        val indentation = line.takeWhile { it == ' ' }.length
-        if (indentation > 3) return null
-        val content = line.drop(indentation)
-        val marker = content.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
-        var length = 0
-        while (content.getOrNull(length) == marker) length++
-        if (length < 3) return null
-        if (marker == '`' && '`' in content.substring(length)) return null
-        return marker.toString().repeat(length)
-    }
-
-    private fun isClosingFence(line: String, fence: String): Boolean {
-        val indentation = line.takeWhile { it == ' ' }.length
-        if (indentation > 3 || fence.isEmpty()) return false
-        val content = line.drop(indentation)
-        val marker = fence.first()
-        var length = 0
-        while (content.getOrNull(length) == marker) length++
-        return length >= fence.length && content.drop(length).all { it == ' ' || it == '\t' }
+    private fun fenceRun(line: String, opening: String? = null): String? {
+        val indent = line.indexOfFirst { it != ' ' }
+        val marker = line.getOrNull(indent) ?: return null
+        var end = indent + 1
+        while (line.getOrNull(end) == marker) end++
+        if (!AiCodeFences.acceptsRun(indent, marker, end - indent, opening?.length ?: 3)) return null
+        if (opening != null) {
+            if (marker != opening.first() || !line.drop(end).all(AiCodeFences::isPadding)) return null
+            return opening
+        }
+        if (marker == '`' && line.indexOf('`', end) >= 0) return null
+        return line.substring(indent, end)
     }
 
     private val heading = Regex("#{1,6}\\s+.*")

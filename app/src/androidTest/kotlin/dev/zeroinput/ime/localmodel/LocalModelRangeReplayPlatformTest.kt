@@ -164,7 +164,7 @@ class LocalModelRangeReplayPlatformTest {
                 replay(store, entry, LocalModelTransfer(), retry = retry, onDisconnect = {}) {}
             }
             assertNull(store.installed(release.id))
-            assertEquals(INTERRUPTION_BYTES, retry.bytes)
+            assertEquals(interruptedAt(entry), retry.bytes)
             replay(store, entry, LocalModelTransfer(), retry = retry) { received = it }
             assertEquals(0L, retry.bytes)
             assertEquals(release.downloadBytes, received)
@@ -192,18 +192,43 @@ class LocalModelRangeReplayPlatformTest {
         }
     }
 
+    private fun interruptedAt(entry: LocalModelEntry): Long {
+        // An ncnn transfer has one verified graph before the first large binary.
+        val files = entry.release.files
+        return files.takeWhile { it.bytes <= INTERRUPTION_BYTES }.sumOf { it.bytes } + INTERRUPTION_BYTES
+    }
+
     private fun replay(store: LocalModelStore, entry: LocalModelEntry, transfer: LocalModelTransfer,
         damaged: LocalModelFile? = null, retry: LocalModelStore.Retry = LocalModelStore.Retry(entry.release),
         onDisconnect: (() -> Unit)? = null, progress: (Long) -> Unit) {
         val source = checkNotNull(entry.source)
         val retained = retry.bytes
+        val fixtureDir = when (entry.release.id) {
+            SpeechModels.TINY -> fixtureRoot.resolve(SpeechModels.TINY)
+            NcnnModels.ZH -> fixtureRoot.resolve("zh")
+            NcnnModels.BILINGUAL -> fixtureRoot.resolve("zh-en")
+            else -> fixtureRoot
+        }
+        val expected = entry.release.files.filterIndexed { i, _ ->
+            entry.release.files.take(i + 1).sumOf { it.bytes } > retained
+        }
         // Keep the public fixture inside one reuse window, independent of emulator speed.
         val origins = entry.release.files.associateBy { source.url(it).toString() }
         val assets = mutableMapOf<String, LocalModelFile>()
         val reader = LocalModelDownloadTransport(nanoTime = { 0L }, utcNow = { java.time.Instant.EPOCH }) { address, start, until, _ ->
             val origin = origins[address]
-            if (origin != null) {
-                assertEquals(if (origin == entry.release.files.first()) retained else 0L, start)
+            if (source.directOnly) {
+                val direct = checkNotNull(origin)
+                if (assets.isEmpty()) {
+                    val preceding = entry.release.files.takeWhile { it != direct }.sumOf { it.bytes }
+                    assertEquals(retained, preceding + start)
+                }
+                assets[address] = direct
+            } else if (origin != null) {
+                if (assets.isEmpty()) {
+                    val preceding = entry.release.files.takeWhile { it != origin }.sumOf { it.bytes }
+                    assertEquals(retained, preceding + start)
+                }
                 val asset = "https://release-assets.githubusercontent.com/github-production-release-asset/" +
                     "1358954728/${java.util.UUID.nameUUIDFromBytes(origin.name.toByteArray())}?se=1970-01-01T00:45:00Z"
                 assertNull(assets.put(asset, origin))
@@ -216,7 +241,7 @@ class LocalModelRangeReplayPlatformTest {
                 onDisconnect()
                 throw java.io.IOException("Interrupted fixture connection")
             }
-            val fixture = fixtureRoot.resolve(spec.name)
+            val fixture = fixtureDir.resolve(spec.name)
             assertEquals(spec.bytes, fixture.length())
             val size = until - start
             require(start >= 0 && until <= spec.bytes && size in 1L..8L * 1024 * 1024)
@@ -232,7 +257,7 @@ class LocalModelRangeReplayPlatformTest {
                 null -> Unit
             }
         }, progress)
-        assertEquals(entry.release.files.toSet(), assets.values.toSet())
+        assertEquals(expected.toSet(), assets.values.toSet())
     }
 
     private fun exerciseText(entry: LocalModelEntry, template: LocalChatTemplate, files: List<File>) {

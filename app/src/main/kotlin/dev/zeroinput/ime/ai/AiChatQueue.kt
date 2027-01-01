@@ -10,6 +10,7 @@ internal class AiChatQueue(
     private val post: (() -> Unit) -> Boolean,
     private val submit: (Message) -> Unit,
     private val cancel: () -> Unit,
+    private val focused: () -> Boolean = { true },
     private val changed: (List<Message>, Boolean) -> Unit,
 ) {
     class Message(val action: AiAction, val text: String, val target: String?)
@@ -19,12 +20,13 @@ internal class AiChatQueue(
     var paused = false
         private set
     val hasEntries get() = pending.isNotEmpty()
+    val hasActivePrompt get() = active != null
     private var running = false
     private var scheduled = false
     val busy get() = running || scheduled
 
     fun send(message: Message, interrupt: Boolean = false, localMode: Boolean = false): Boolean {
-        if (!ready() || message.text.isBlank() || message.text.length > AiLimits.MAX_INPUT_CHARS) return false
+        if (!ready() || !focused() || message.text.isBlank() || message.text.length > AiLimits.MAX_INPUT_CHARS) return false
         if (localMode && (message.action !in LocalTextRequest.SUPPORTED_ACTIONS ||
                 message.text.length > LocalTextRequest.MAX_DRAFT_CHARS || '\u0000' in message.text)) return false
         if (interrupt) reset()
@@ -41,6 +43,7 @@ internal class AiChatQueue(
 
     fun remove(index: Int): Message? {
         if (!ready()) { reset(); return null }
+        if (!focused()) return null
         val value = pending.getOrNull(index) ?: return null
         pending.removeAt(index)
         if (pending.isEmpty()) paused = false
@@ -57,10 +60,23 @@ internal class AiChatQueue(
 
     fun answered() { active = null }
 
+    /** A dialog may take focus while the current reply is still streaming or saving. */
+    fun focusLost() {
+        if (!busy && !hasEntries) return
+        if (!ready()) reset()
+        else if (scheduled) failed(recoverActive = false)
+        else if (running && hasEntries && !paused) {
+            paused = true
+            publish()
+        }
+    }
+
     fun completed() {
         if (!running) return
         running = false
         active = null
+        if (!ready()) { reset(); return }
+        if (!focused() && hasEntries) paused = true
         if (paused || pending.isEmpty()) { publish(); return }
         scheduled = true
         val token = revision
@@ -69,6 +85,7 @@ internal class AiChatQueue(
             if (token == revision && scheduled) {
                 scheduled = false
                 if (!ready()) reset()
+                else if (!focused()) failed(recoverActive = false)
                 else if (pending.isEmpty()) publish()
                 else dispatch(pending.removeAt(0))
             }

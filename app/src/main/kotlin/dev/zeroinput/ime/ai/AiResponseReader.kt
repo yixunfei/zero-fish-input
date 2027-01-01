@@ -5,6 +5,7 @@ import dev.zeroinput.ai.api.AiProviderError
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Reader
+import java.math.BigDecimal
 
 /** Bounded JSON responses for servers returning non-streaming completions and model catalogs. */
 internal object AiResponseReader {
@@ -26,16 +27,22 @@ internal object AiResponseReader {
         require(choice.get("finish_reason") == "stop")
         val message = choice.getJSONObject("message")
         requireTextOnly(message)
-        val content = message.get("content") as? String ?: throw IllegalArgumentException()
-        require(content.isNotBlank() && content.length <= AiLimits.MAX_OUTPUT_CHARS)
-        reasoning(message).takeIf(String::isNotEmpty)?.let(thinking)
-        content
+        val detail = reasoning(message)
+        val content = if (message.isNull("content") && detail.isNotEmpty()) ""
+            else AiProtocolResponse.string(message, "content")
+        val answer = AiProtocolResponse.complete(content)
+        if (detail.isNotEmpty()) thinking(detail)
+        answer
     }
 
     internal fun singleChoice(choices: JSONArray): JSONObject {
         require(choices.length() == 1)
         val choice = choices.getJSONObject(0)
-        require(!choice.has("index") || choice.get("index") == 0)
+        // AiToolJson preserves numbers as BigDecimal. Scale-sensitive equality excludes 0.0.
+        if (choice.has("index")) {
+            val index = choice.get("index")
+            require(index == 0 || index == 0L || index == BigDecimal.ZERO)
+        }
         return choice
     }
 
@@ -48,6 +55,7 @@ internal object AiResponseReader {
     }
 
     internal fun requireTextOnly(message: JSONObject) {
+        require(!message.has("role") || message.get("role") == "assistant")
         require(message.isNull("function_call"))
         require(message.isNull("tool_calls") || message.optJSONArray("tool_calls")?.length() == 0)
     }

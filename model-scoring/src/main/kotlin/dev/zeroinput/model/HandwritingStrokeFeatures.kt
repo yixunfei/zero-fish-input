@@ -34,12 +34,13 @@ internal class HandwritingStrokeFeatures private constructor(private val values:
     }
 
     private fun vertices(points: FloatArray, first: Int, last: Int, stroke: Int, node: Int) {
-        if (node > 50) return
+        // Node 50 would address the next stroke's root in the trained feature layout.
+        if (node >= STROKE_STRIDE / NODE_STRIDE) return
         val x1 = points[first]
         val y1 = points[first + 1]
         val x2 = points[last]
         val y2 = points[last + 1]
-        basic(stroke * 1000 + node * 20, x1, y1, x2, y2)
+        basic(stroke * STROKE_STRIDE + node * NODE_STRIDE, x1, y1, x2, y2)
         val dx = x2 - x1
         val dy = y2 - y1
         val divisor = dx * dx + dy * dy
@@ -60,6 +61,8 @@ internal class HandwritingStrokeFeatures private constructor(private val values:
     }
 
     companion object {
+        private const val STROKE_STRIDE = 1_000
+        private const val NODE_STRIDE = 20
         private const val GLOBAL_FEATURE = 2_000_000
         private const val COMPACT_GLOBAL = 150_000
         private const val SIZE = COMPACT_GLOBAL + 49
@@ -85,7 +88,7 @@ internal class HandwritingStrokeFeatures private constructor(private val values:
                         index += 2
                     }
                     result.vertices(points, 0, points.size - 2, strokeIndex, 0)
-                    if (strokeIndex > 0) result.basic(100_000 + strokeIndex * 1000, previousX, previousY, points[0], points[1])
+                    if (strokeIndex > 0) result.basic(100_000 + strokeIndex * STROKE_STRIDE, previousX, previousY, points[0], points[1])
                     previousX = points[points.size - 2]
                     previousY = points.last()
                 } finally { points.fill(0f) }

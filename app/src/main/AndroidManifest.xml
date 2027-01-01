@@ -51,6 +51,17 @@
         android:theme="@style/Theme.ZeroInput"
         android:usesCleartextTraffic="false">
 
+        <!-- Use system fonts and bundled keyboard artwork without querying a font provider at startup. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
+
         <!-- AppCompat restores the selected language before an activity inflates its views on API 26–32. -->
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"

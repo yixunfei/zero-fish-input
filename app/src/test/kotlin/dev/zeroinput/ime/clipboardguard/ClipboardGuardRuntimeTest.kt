@@ -2,12 +2,16 @@ package dev.zeroinput.ime.clipboardguard
 
 import android.content.Context
 import android.os.Looper
+import dev.zeroinput.ime.R
+import dev.zeroinput.security.AuthenticationGrant
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import java.util.concurrent.Executors
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -17,6 +21,99 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class ClipboardGuardRuntimeTest {
+    @Test fun cancellingAManualCheckDropsOnlyThatTicketAndNeverReportsAnUnchangedBaseline() {
+        for (newItem in listOf(false, true)) InspectionFixture(automatic = false).use { fixture ->
+            fixture.selected = true
+            fixture.stamp = 42L
+            fixture.runtime.attachIme()
+            fixture.drain()
+            val callback = checkNotNull(fixture.changed)
+            val replies = mutableListOf<ClipboardInspection>()
+            fixture.runtime.inspectCurrent({ true }, { replies += it })
+            fixture.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            val inspected = (replies.single() as ClipboardInspection.Completed).state
+            val id = checkNotNull(inspected.ticket).id
+            assertFalse(inspected.hasPendingChange)
+            assertEquals(R.string.clipboard_guard_inspected, inspected.statusText())
+            callback()
+            fixture.drain()
+            assertEquals(id, fixture.runtime.state.ticket?.id)
+            assertFalse(fixture.runtime.state.hasPendingChange)
+            if (newItem) {
+                fixture.stamp = 43L
+                callback()
+            }
+            fixture.runtime.dismissInspection(id)
+            fixture.drain()
+            callback()
+            fixture.drain()
+            val state = fixture.runtime.state
+            assertEquals(newItem, state.hasPendingChange)
+            if (newItem) {
+                val ticket = checkNotNull(state.ticket)
+                assertFalse(ticket.userRequested)
+                assertEquals(43L, ticket.timestamp)
+                fixture.runtime.dismissInspection(ticket.id)
+                fixture.drain()
+                assertEquals(state, fixture.runtime.state)
+            } else {
+                assertNull(state.ticket)
+                assertEquals(ClipboardGuardStatus.WAITING, state.status)
+            }
+            val outcomes = mutableListOf<ClipboardClearResult>()
+            fixture.runtime.clear(id, null, { true }) { outcomes += it }
+            fixture.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ClipboardClearResult.EXPIRED), outcomes)
+            assertEquals(0, fixture.clears)
+        }
+    }
+
+    @Test fun theClearWorkerRejectsTheDeadlineEvenWhenThePageTimerIsAsleepAndRequiresAFreshGrant() {
+        InspectionFixture(automatic = false).use { fixture ->
+            fixture.preferences.options = fixture.preferences.options.copy(authenticate = true)
+            fixture.drain()
+            fixture.stamp = 101L
+            fixture.runtime.inspectCurrent({ true }, {})
+            fixture.drain()
+            val ticket = checkNotNull(fixture.runtime.state.ticket)
+            val replies = mutableListOf<ClipboardClearResult>()
+            val stale = AuthenticationGrant.afterSuccessfulSystemAuthentication()
+            ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(30))
+            fixture.runtime.clear(ticket.id, stale, { true }) { replies += it }
+            fixture.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ClipboardClearResult.EXPIRED), replies)
+            assertEquals(0, fixture.clears)
+            val fresh = AuthenticationGrant.afterSuccessfulSystemAuthentication()
+            fixture.runtime.clear(ticket.id, fresh, { true }) { replies += it }
+            fixture.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(ClipboardClearResult.CLEARED, replies.last())
+            assertEquals(1, fixture.clears)
+        }
+    }
+
+    @Test fun aGrantExpiringDuringTheLastMetadataReadCannotClear() {
+        InspectionFixture(automatic = false).use { fixture ->
+            fixture.preferences.options = fixture.preferences.options.copy(authenticate = true)
+            fixture.drain()
+            fixture.stamp = 101L
+            fixture.runtime.inspectCurrent({ true }, {})
+            fixture.drain()
+            val ticket = checkNotNull(fixture.runtime.state.ticket)
+            val replies = mutableListOf<ClipboardClearResult>()
+            val grant = AuthenticationGrant.afterSuccessfulSystemAuthentication()
+            fixture.onRead = { ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(30)) }
+            fixture.runtime.clear(ticket.id, grant, { true }) { replies += it }
+            fixture.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ClipboardClearResult.EXPIRED), replies)
+            assertEquals(0, fixture.clears)
+        }
+    }
+
     @Test fun aRejectedCheckCannotRepeatTheLastEmptyOrClearedResult() {
         for (stamp in listOf(null, 101L)) InspectionFixture().use { fixture ->
             fixture.stamp = stamp
@@ -48,6 +145,46 @@ class ClipboardGuardRuntimeTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(listOf(ClipboardInspection.Expired), replies)
             assertEquals(0, fixture.clears)
+        }
+    }
+
+    @Test fun losingFocusBeforeAutomaticDispatchLeavesTheChangeForAnEligibleListenerOnly() {
+        for (detach in listOf(false, true)) InspectionFixture().use { fixture ->
+            fixture.selected = true
+            fixture.runtime.attachIme()
+            fixture.drain()
+            val callback = checkNotNull(fixture.changed)
+            val active = AtomicBoolean(true)
+            val replies = mutableListOf<ClipboardInspection>()
+            fixture.stamp = 101L
+            var reads = 0
+            fixture.onRead = { if (++reads == 2) active.set(false) }
+            fixture.runtime.inspectCurrent(active::get, { replies += it }, automatic = true)
+            fixture.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ClipboardInspection.Expired), replies)
+            assertEquals(0, fixture.clears)
+            if (detach) fixture.runtime.detachIme()
+            repeat(2) {
+                callback()
+                fixture.drain()
+            }
+            assertEquals(if (detach) 0 else 1, fixture.clears)
+        }
+    }
+
+    @Test fun aListenerCannotReplayAnAutomaticClearThatLostFocusAfterDispatch() {
+        InspectionFixture().use { fixture ->
+            fixture.selected = true
+            fixture.runtime.attachIme()
+            fixture.drain()
+            fixture.stamp = 101L
+            val callback = checkNotNull(fixture.changed)
+            fixture.whileInspectionBlocked(duringClear = true) { callback() }
+            callback()
+            fixture.drain()
+            assertEquals(1, fixture.clears)
+            assertEquals(ClipboardGuardStatus.FAILED, fixture.runtime.state.status)
         }
     }
 

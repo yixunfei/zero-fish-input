@@ -36,12 +36,15 @@ internal class AndroidDictationMicrophone private constructor(private val record
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minimum !in 1..MAX_PLATFORM_BUFFER) return null
             val record = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, DICTATION_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 4096))
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, STARTUP_BUFFER_BYTES))
             if (record.state == AudioRecord.STATE_INITIALIZED) return AndroidDictationMicrophone(record)
             record.release()
             return null
         }
 
+        // Keep the first second while the IME rechecks the editor after startRecording().
+        // Capacity does not delay reads. The worker still polls non-blocking 20 ms frames.
+        internal const val STARTUP_BUFFER_BYTES = DICTATION_SAMPLE_RATE * Short.SIZE_BYTES
         private const val MAX_PLATFORM_BUFFER = 64 * 1024
     }
 }

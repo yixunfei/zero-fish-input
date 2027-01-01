@@ -48,7 +48,6 @@ import dev.zeroinput.ime.handwriting.OnnxHandwritingRecognizer
 import dev.zeroinput.ime.localmodel.DictationPermissionActivity
 import dev.zeroinput.languagepack.PublicResourceCatalog
 import dev.zeroinput.model.OfflineHandwritingRecognizer
-import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 import dev.zeroinput.ai.api.AiAction
 import dev.zeroinput.ai.api.AiStreamEvent
@@ -115,7 +114,7 @@ class ZeroInputService : InputMethodService() {
                 inputView?.renderCopyConfirmation(it)
             },
             onAuthenticated = ::bindCopyConfirmation,
-            onAuthenticationFailed = { Toast.makeText(this, R.string.authentication_failed, Toast.LENGTH_SHORT).show() },
+            onAuthenticationFailed = { if (isDeviceUnlocked()) Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
             onSaved = { outcome, enable ->
                 if (enable) graph.settings.secureClipboardEnabled = true
                 inputView?.let(::renderLocalPanels)
@@ -144,7 +143,19 @@ class ZeroInputService : InputMethodService() {
     )
     @Volatile
     private var localPanelRevision = 0L
-    private var localPanelTask: Future<*>? = null
+    private val expressionWork = dev.zeroinput.ime.expressions.ExpressionWorkQueue(
+        localDataExecutor, history = { graph.emojiHistory }, library = { graph.expressions },
+        current = { token, generation -> activeSession?.token == token && personalizationWriteGeneration.get() == generation },
+        changed = { graph.notifyExpressionsChanged() },
+        finished = { token, generation, failed ->
+            postForSession(token) {
+                if (personalizationWriteGeneration.get() == generation) {
+                    if (failed) Toast.makeText(this, R.string.expression_operation_failed, Toast.LENGTH_SHORT).show()
+                    inputView?.let(::renderLocalPanels)
+                }
+            }
+        },
+    )
     @Volatile
     private var sessionSequence = 0L
     private var destroying = false
@@ -173,6 +184,7 @@ class ZeroInputService : InputMethodService() {
                 cancelLocalDictation()
                 editorConnection?.cancelPendingEditorWork()
                 val privateOpen = inputView?.let { it.isPrivateDraftOpen || it.isTextStegoOpen } == true
+                if (inputView?.isAiDeviceAgentMode == true) invalidateAiRequest()
                 inputView?.closeAuxiliaryInput()
                 privateDraftToggle?.close()
                 clipboardCopy.cancel()
@@ -209,14 +221,14 @@ class ZeroInputService : InputMethodService() {
     private val aiDraft = dev.zeroinput.ime.input.LocalDraftInput(
         graph = { graph }, post = { mainHandler.post(it) }, removePosted = mainHandler::removeCallbacks,
         render = { text, preedit, state -> inputView?.renderAiDraft(text, state, preedit, sessionChineseOptions) },
-        maxChars = dev.zeroinput.ai.api.AiLimits.MAX_INPUT_CHARS, onLengthLimit = { showAiFeedback(R.string.private_draft_length_limit) },
+        maxChars = dev.zeroinput.ai.api.AiLimits.MAX_INPUT_CHARS, onLengthLimit = { showAiFeedback(R.string.draft_rejected_edit) },
         renderCaret = { inputView?.renderAiDraftCaret(it) },
     )
     /** Device tasks use a fresh draft and never inherit editor composition or AI context. */
     private val deviceAgentDraft = dev.zeroinput.ime.input.LocalDraftInput(
         graph = { graph }, post = { mainHandler.post(it) }, removePosted = mainHandler::removeCallbacks,
         render = { text, preedit, state -> inputView?.renderAiDeviceAgentDraft(text, state, preedit, sessionChineseOptions) },
-        maxChars = dev.zeroinput.ai.api.DeviceAgentLimits.MAX_TASK_CHARS, onLengthLimit = { showAiFeedback(R.string.private_draft_length_limit) },
+        maxChars = dev.zeroinput.ai.api.DeviceAgentLimits.MAX_TASK_CHARS, onLengthLimit = { showAiFeedback(R.string.draft_rejected_edit) },
         renderCaret = { inputView?.renderAiDraftCaret(it, deviceTask = true) },
     )
     private val aiDraftInput = dev.zeroinput.ime.ai.AiDraftInputBinding(
@@ -229,7 +241,8 @@ class ZeroInputService : InputMethodService() {
         // The emoji search matches live against everything typed, including the
         // unfinished pre-edit, so the query keeps the engine's formatted string.
         render = { text, _, state -> inputView?.renderSearchDraft(text + state.snapshot.composition, state) },
-        maxChars = 64, multiline = false,
+        maxChars = dev.zeroinput.ime.ui.EmojiPanelView.MAX_QUERY_UNITS, multiline = false,
+        onLengthLimit = { Toast.makeText(this, dev.zeroinput.ime.ui.R.string.expression_query_limit, Toast.LENGTH_SHORT).show() },
         renderCaret = { inputView?.renderSearchDraftCaret(it) },
     )
     private var aiObserver: AutoCloseable? = null
@@ -329,13 +342,7 @@ class ZeroInputService : InputMethodService() {
         setTheme(R.style.Theme_ZeroInput_InputMethod)
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        refreshConfiguredSettings()
-        privateDraftDefault = graph.settings.privateDraftEnabled
-        androidx.core.content.ContextCompat.registerReceiver(this, screenOff,
-            android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-        screenOffRegistered = true
+    private fun observeSecureClipboard() {
         pasteConsentObserver = graph.securePaste.observe { bindPasteConsent(authenticationFinished = true) }
         clipboardDeletionObserver = graph.secureClipboard.observeDeletion {
             mainHandler.post {
@@ -345,15 +352,24 @@ class ZeroInputService : InputMethodService() {
                 }
             }
         }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        refreshConfiguredSettings()
+        privateDraftDefault = graph.settings.privateDraftEnabled
+        androidx.core.content.ContextCompat.registerReceiver(this, screenOff,
+            android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenOffRegistered = true
+        observeSecureClipboard()
         expressionObserver = graph.observeExpressions {
-            mainHandler.post {
-                expressionCache.clearLibrary()
-                inputView?.let(::renderLocalPanels)
+            postForSession {
+                if (inputViewActive && syncSessionPrivacy()) inputView?.let(::renderLocalPanels)
             }
         }
         graph.clipboardGuard.attachIme()
         clipboardGuardObserver = graph.clipboardGuard.observe { state ->
-            inputView?.renderClipboardGuard(state.options.listening && state.options.keyboardReminder, state.ticket != null)
+            inputView?.renderClipboardGuard(state.options.listening && state.options.keyboardReminder, state.hasPendingChange)
             inputView?.let { it.renderImportAvailable(state.options.foregroundImport && eligibleForClipboardImport(it)) }
         }
         editorWarmup = EditorEngineWarmup(
@@ -829,7 +845,7 @@ class ZeroInputService : InputMethodService() {
         secureClipboardExecutor.shutdownNow()
         selectionReader.close()
         BoundedExecutors.purge(secureClipboardExecutor)
-        localPanelTask?.cancel(true)
+        expressionWork.invalidate()
         clipboardIndex.clear()
         BoundedExecutors.purge(localDataExecutor)
         localDataExecutor.shutdownNow()
@@ -859,7 +875,9 @@ class ZeroInputService : InputMethodService() {
         val visible = view != null && isInputViewShown
         val isolated = view.hasIsolatedHardwareTarget
         val bound = (!isolated || visible) && activeSession?.connectionBinding?.resolve(currentInputConnection) != null
-        return hardwareKeys.down(event, bound, isolated, visible && (features.prompts.isShowing || view?.canNavigateBack == true)) ||
+        val newline = (keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+            allowsRepeatedNewline(currentInputEditorInfo, controller?.state?.snapshot?.isComposing != false)
+        return hardwareKeys.down(event, bound, isolated, visible && (features.prompts.isShowing || view?.canNavigateBack == true), newline) ||
             super.onKeyDown(keyCode, event)
     }
 
@@ -969,21 +987,19 @@ class ZeroInputService : InputMethodService() {
     }
 
     override fun onCurrentInputMethodSubtypeChanged(newSubtype: InputMethodSubtype?) {
-        // Android may deliver the subtype already read in onStartInput after generation began.
-        // A duplicate must not close an offline model picker or interrupt local generation.
+        // A repeated notification can arrive mid-draft or during local generation.
         val session = activeSession
-        // The system also announces a subtype while binding the IME, before it supplies an editor.
-        // Let onStartInput reconcile it once the editor type is known.
-        val changed = session?.subtype != null && newSubtype != session.subtype
-        val language = if (session != null && (changed || !session.controller.state.privacy.isSensitive))
-            languageForSubtype(newSubtype) else null
-        val duplicateLocal = session != null && language != null && newSubtype == session.subtype &&
-            language == session.controller.state.language && language == graph.settings.lastLanguage &&
+        val language = session?.notifiedLanguage(newSubtype)
+        val duplicate = session?.matchesSubtype(newSubtype, language, graph.settings.lastLanguage) == true
+        val duplicateLocal = duplicate &&
             inputView?.isAiDeviceAgentMode == false && aiAllowed() && isDeviceUnlocked() &&
             (aiWorkbench.localMode || inputView?.isAiEditing == true && graph.aiConfigurationSnapshot()?.networkAllowed == false)
+        val draftView = inputView?.takeIf { it.isPrivateDraftOpen }
+        val keepDraft = draftView != null && duplicate && isDeviceUnlocked() &&
+            sessionChineseOptions == configuredChineseOptions && session?.controller?.state?.languagePackKey == configuredLanguagePackKey &&
+            privateDraft.retainOnRepeatedSubtype(draftView)
         session?.subtype = newSubtype
-        val reopenDraft = inputView?.isPrivateDraftOpen == true
-        inputView?.closeAuxiliaryInput()
+        if (!keepDraft) inputView?.closeAuxiliaryInput()
         inputView?.clearExpressionSession()
         if (!duplicateLocal) invalidateAiRequest()
         super.onCurrentInputMethodSubtypeChanged(newSubtype)
@@ -998,12 +1014,13 @@ class ZeroInputService : InputMethodService() {
         if (language != null) applySubtypeLanguage(session, language)
         if (session !== activeSession) return
         scheduleEngineWarmup(session, force = true)
-        if (reopenDraft && session === activeSession) openDefaultPrivateDraft()
+        if (draftView != null && !keepDraft && session === activeSession) openDefaultPrivateDraft()
     }
 
     private fun bindView(view: ZeroInputView) {
         val glide = glideInput ?: dev.zeroinput.ime.glide.GlideInputBinding(applicationContext, mainHandler,
             identity = ::glideIdentity, controller = { controller },
+            beforeTouch = { registerInteraction(preserveWordAssociations = true); syncSessionPrivacy() },
             beforeAction = { registerInteraction(); syncSessionPrivacy() }).also { glideInput = it }
         glide.bind(view)
         bindHandwritingView(view)
@@ -1059,7 +1076,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun bindInputActions(view: ZeroInputView) {
         val guard = graph.clipboardGuard.state
-        view.renderClipboardGuard(guard.options.listening && guard.options.keyboardReminder, guard.ticket != null)
+        view.renderClipboardGuard(guard.options.listening && guard.options.keyboardReminder, guard.hasPendingChange)
         view.onClipboardGuardRequested = {
             registerInteraction()
             launchActivity(ClipboardGuardSettingsActivity::class.java)
@@ -1098,7 +1115,7 @@ class ZeroInputService : InputMethodService() {
             val hadComposition = controller?.state?.snapshot?.isComposing == true
             if (!syncSessionPrivacy()) return@clearComposition true
             val composing = controller?.state?.snapshot?.isComposing == true
-            if (composing) controller?.reset()
+            if (composing) controller?.clearCompositionByUser()
             maybeReloadEngine()
             hadComposition || composing
         }
@@ -1234,7 +1251,7 @@ class ZeroInputService : InputMethodService() {
         view.onAiModelModeSelected = { local -> selectAiModelMode(view, local) }
         view.onLocalModelSettings = {
             syncSessionPrivacy()
-            if (aiAllowed()) launchActivity(dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java)
+            if (aiAllowed() && aiWorkbench.canSwitchModel) launchActivity(dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java)
         }
         bindAiNavigation(view)
         view.onAiAddContentRequested = {
@@ -1284,7 +1301,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun selectAiModelMode(view: ZeroInputView, local: Boolean) {
         syncSessionPrivacy()
-        if (!aiAllowed()) return
+        if (!aiAllowed() || !aiWorkbench.canSwitchModel) return
         if (local && !graph.settings.localAiEnabled) {
             launchActivity(dev.zeroinput.ime.localmodel.LocalModelSettingsActivity::class.java)
             return
@@ -1388,25 +1405,32 @@ class ZeroInputService : InputMethodService() {
             // The panel separately checks that the original row still owns the strokes.
             return if (result == CommitTextResult.REJECTED && bound()) result else CommitTextResult.UNKNOWN
         }
-        if (result != CommitTextResult.ACCEPTED) {
-            val message = if (result == CommitTextResult.UNKNOWN) dev.zeroinput.ime.ui.R.string.direct_commit_uncertain
-                else dev.zeroinput.ime.ui.R.string.direct_commit_rejected
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        return result.also(::reportPanelCommit)
+    }
+
+    private fun reportPanelCommit(result: CommitTextResult) {
+        val message = when (result) {
+            CommitTextResult.ACCEPTED -> return
+            CommitTextResult.UNKNOWN -> dev.zeroinput.ime.ui.R.string.direct_commit_uncertain
+            CommitTextResult.REJECTED -> dev.zeroinput.ime.ui.R.string.direct_commit_rejected
         }
-        return result
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun canUseShapeLookup(view: ZeroInputView): Boolean =
         view === inputView && view.isShapeLookupOpen && inputViewActive &&
             activeSession?.controller?.state?.privacy?.isSensitive == false
 
-    private fun commitShape(view: ZeroInputView, value: String, visible: () -> Boolean): Boolean {
-        val session = boundDraftSession(view) ?: return false
+    private fun commitShape(view: ZeroInputView, value: String, visible: () -> Boolean): CommitTextResult {
+        val session = boundDraftSession(view) ?: return CommitTextResult.REJECTED
         fun current() = visible() && canUseShapeLookup(view) && boundDraftSession(view) === session
         syncSessionPrivacy()
-        if (!current()) return false
+        if (!current()) return CommitTextResult.REJECTED
         registerInteraction()
-        return current() && editorConnection?.commitPanelText(value) == true && current()
+        if (!current()) return CommitTextResult.REJECTED
+        val result = editorConnection?.commitPanelTextResult(value) ?: return CommitTextResult.REJECTED
+        if (!current()) return CommitTextResult.REJECTED
+        return result.also(::reportPanelCommit)
     }
 
     private fun boundDraftSession(view: ZeroInputView): InputSession? {
@@ -1651,11 +1675,18 @@ class ZeroInputService : InputMethodService() {
             launchActivity(dev.zeroinput.ime.ai.device.DeviceAgentSettingsActivity::class.java)
             return
         }
-        fun finishDeviceAgentUi(message: Int, detail: String) {
+        fun finishDeviceAgentUi(detail: String, completed: Boolean = false) {
             deviceAgentRequestHandle = null
-            if (deviceAgentDraft.sessionRevision != draftSession || inputView?.isAiDeviceAgentMode != true || !aiAllowed()) return
-            android.widget.Toast.makeText(this, getString(message, detail), android.widget.Toast.LENGTH_LONG).show()
-            exitDeviceAgentTaskMode()
+            val view = inputView ?: return
+            if (deviceAgentDraft.sessionRevision != draftSession || !view.isAiDeviceAgentMode || !aiAllowed() || !isDeviceUnlocked()) return
+            if (completed) {
+                deviceAgentDraft.close()
+                view.renderAiDeviceResult(detail.ifBlank { getString(R.string.ai_device_agent_activity_complete) })
+                showAiFeedback(R.string.ai_device_agent_activity_complete)
+            } else {
+                Toast.makeText(this, getString(R.string.ai_device_agent_task_failed, detail), Toast.LENGTH_LONG).show()
+                exitDeviceAgentTaskMode()
+            }
         }
         // The keyboard task surface has no separate screenshot confirmation;
         // keep its request strictly structural. The standalone task activity
@@ -1665,17 +1696,11 @@ class ZeroInputService : InputMethodService() {
             // The main queue can deliver the outcome after this keyboard session has cancelled its request.
             if (deviceAgentRequestHandle !== request) return@start
             when (event) {
-                is dev.zeroinput.ai.api.DeviceAgentEvent.Completed -> finishDeviceAgentUi(
-                    dev.zeroinput.ime.R.string.ai_device_agent_task_completed, event.message,
-                )
-                is dev.zeroinput.ai.api.DeviceAgentEvent.Failed -> finishDeviceAgentUi(
-                    dev.zeroinput.ime.R.string.ai_device_agent_task_failed, event.message,
-                )
+                is dev.zeroinput.ai.api.DeviceAgentEvent.Completed -> finishDeviceAgentUi(event.message, completed = true)
+                is dev.zeroinput.ai.api.DeviceAgentEvent.Failed -> finishDeviceAgentUi(event.message)
                 is dev.zeroinput.ai.api.DeviceAgentEvent.State ->
                     if (event.state == dev.zeroinput.ai.api.DeviceAgentState.PAUSED) {
-                        finishDeviceAgentUi(
-                            dev.zeroinput.ime.R.string.ai_device_agent_task_failed, event.message,
-                        )
+                        finishDeviceAgentUi(event.message)
                     }
                 else -> Unit
             }
@@ -1692,7 +1717,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun useSelectedAiDraftText(source: String, start: Int, end: Int) {
         syncSessionPrivacy()
-        if (!aiAllowed() || aiNameEditor.active || !aiPages.ensureCurrent()) return
+        if (!aiAllowed() || inputView?.isAiDeviceAgentMode != false || aiNameEditor.active || !aiPages.ensureCurrent()) return
         val committed = aiDraft.committedText()
         val selected = dev.zeroinput.ime.ai.validatedAiDraftSelection(source, committed, start, end)
         if (selected == null) {
@@ -1735,6 +1760,7 @@ class ZeroInputService : InputMethodService() {
     }
 
     private fun invalidateAiRequest(keepLocalPanel: Boolean = false) {
+        cancelDeviceAgentTask()
         aiNameEditor.reset()
         if (aiPageBinding.isInitialized()) aiPages.invalidate()
         clearAiAttachments()
@@ -1801,7 +1827,7 @@ class ZeroInputService : InputMethodService() {
         }
         when (action) {
             is KeyboardAction.MoveDraftCaret -> Unit
-            is KeyboardAction.Text -> controller?.handle(InputCommand.Text(action.value))
+            is KeyboardAction.Text -> controller?.handle(InputCommand.Text(action.value, action.capsLock))
             is KeyboardAction.LiteralText -> controller?.handle(InputCommand.LiteralText(action.value, action.mayExtendPinyin))
             is KeyboardAction.PairedText -> controller?.handle(InputCommand.PairedText(action.opening, action.closing))
             KeyboardAction.Backspace -> controller?.handle(InputCommand.Backspace)
@@ -1919,21 +1945,14 @@ class ZeroInputService : InputMethodService() {
         val emojiRevision = graph.emojiHistory.currentRevision()
         val writeGeneration = personalizationWriteGeneration.get()
         session.controller.reset()
-        if (!current() || editorConnection?.commitPanelText(value) != true || !current()) return
-        if (personalizationAllowed) recordEmoji(session.token, value, emojiRevision, writeGeneration)
+        if (!current()) return
+        val result = editorConnection?.commitPanelTextResult(value) ?: return
+        if (!current()) return
+        reportPanelCommit(result)
+        if (result == CommitTextResult.UNKNOWN) view.returnToKeyboard()
+        if (result != CommitTextResult.ACCEPTED) return
+        if (personalizationAllowed) expressionWork.record(session.token, value, emojiRevision, writeGeneration)
         renderLocalPanels(view)
-    }
-
-    private fun recordEmoji(token: Long, value: String, revision: Long, generation: Long) {
-        val current = { personalizationWriteGeneration.get() == generation }
-        runCatching {
-            BoundedExecutors.purge(localDataExecutor)
-            localDataExecutor.execute {
-                if (!current()) return@execute
-                runCatching { graph.emojiHistory.recordIfRevision(value, revision, current) }
-                postForSession(token) { if (current()) inputView?.let(::renderLocalPanels) }
-            }
-        }
     }
 
     /** Clearing the old composing span can synchronously restart even the same editor connection. */
@@ -1978,21 +1997,9 @@ class ZeroInputService : InputMethodService() {
         if (session.connectionBinding.resolve(currentInputConnection) == null) return
         val generation = personalizationWriteGeneration.get()
         val deletion = graph.expressions.generation()
-        val contentRevision = graph.expressions.revision()
         if (!session.controller.state.privacy.personalizationAllowed || !expressionIsCurrent(entry, true)) return
-        val current = { personalizationWriteGeneration.get() == generation &&
-            activeSession?.token == token && (entry.customId == null || contentRevision == graph.expressions.revision()) }
-        runCatching {
-            localDataExecutor.execute {
-                val result = runCatching { graph.expressions.favorite(entry.value, selected, deletion, current) }
-                if (result.isSuccess) graph.notifyExpressionsChanged()
-                postForSession(token) {
-                    if (personalizationWriteGeneration.get() != generation) return@postForSession
-                    if (result.isFailure) Toast.makeText(this, R.string.expression_operation_failed, Toast.LENGTH_SHORT).show()
-                    inputView?.let(::renderLocalPanels)
-                }
-            }
-        }.onFailure { Toast.makeText(this, R.string.expression_operation_failed, Toast.LENGTH_SHORT).show() }
+        val displayed = if (entry.customId == null) null else expressionCache.displayed(entry) ?: return
+        expressionWork.favorite(token, entry.value, selected, displayed, deletion, generation)
     }
 
     private fun unlockAndCommitSecureItem(id: String) {
@@ -2046,13 +2053,17 @@ class ZeroInputService : InputMethodService() {
         fun canDeliver() = interactionSequence == interaction + 1 && target()
         if (!canDeliver()) return
         keyboardPaste.start(consent,
+            onBusy = { Toast.makeText(this, R.string.secure_clipboard_paste_busy, Toast.LENGTH_SHORT).show() },
             isBound = { pasteBindingActive(token, generation) },
             canDeliver = ::canDeliver,
             reset = session.controller::reset,
-            commit = { editorConnection?.commitPanelText(it) == true },
-            finish = { accepted ->
-                if (accepted) view.returnToKeyboard()
-                else Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
+            commit = { editorConnection?.commitPanelTextResult(it) ?: CommitTextResult.REJECTED },
+            finish = { result ->
+                if (result == null) Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
+                else {
+                    reportPanelCommit(result)
+                    if (result != CommitTextResult.REJECTED) view.returnToKeyboard()
+                }
             },
         )
     }
@@ -2135,7 +2146,7 @@ class ZeroInputService : InputMethodService() {
         view.renderImportAvailable(graph.clipboardGuardPreferences.options.foregroundImport && eligibleForClipboardImport(view))
         view.renderCopySelectionAvailable(inputViewActive && session?.controller?.state?.privacy?.isSensitive == false)
         if (!personalizationAllowed) expressionCache.clear()
-        view.renderExpressions(personalizationAllowed, expressionCache.personal, expressionCache.recent)
+        renderExpressions(view, personalizationAllowed)
         scheduleLocalPanelRefresh(personalizationAllowed)
         refreshClipboardIndex(view)
     }
@@ -2180,11 +2191,15 @@ class ZeroInputService : InputMethodService() {
         }
     }
 
+    private fun renderExpressions(view: ZeroInputView, allowed: Boolean) {
+        view.renderExpressions(allowed, expressionCache.personal, expressionCache.recent)
+        if (allowed && inputViewActive && configuredPrivacy.learningEnabled && !configuredPrivacy.incognitoMode)
+            boundDraftSession(view)?.controller?.refreshKaomojiCandidates()
+    }
+
     private fun scheduleLocalPanelRefresh(personalizationAllowed: Boolean) {
         val revision = ++localPanelRevision
-        localPanelTask?.cancel(false)
-        localPanelTask = null
-        BoundedExecutors.purge(localDataExecutor)
+        expressionWork.cancelRefresh()
         if (!personalizationAllowed) return
         val token = activeSession?.token ?: return
         val generation = personalizationWriteGeneration.get()
@@ -2193,27 +2208,23 @@ class ZeroInputService : InputMethodService() {
         val current = { revision == localPanelRevision && activeSession?.token == token &&
             generation == personalizationWriteGeneration.get() }
         val historyCurrent = { current() && graph.emojiHistory.currentRevision() == historyRevision }
-        localPanelTask = runCatching {
-            localDataExecutor.submit {
-                if (!current()) return@submit
-                val personal = runCatching { graph.expressions.snapshot(deletion, current) }.getOrNull()
-                val recent = if (historyCurrent()) {
-                    runCatching { graph.emojiHistory.recent(isCurrent = historyCurrent) }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                postForSession(token) { session ->
-                    if (!current() || inputView == null) return@postForSession
-                    val allowed = inputViewActive && session.controller.state.privacy.personalizationAllowed
-                    if (allowed) expressionCache.publish(personal, historyRevision, recent) else expressionCache.clear()
-                    inputView?.renderExpressions(allowed, expressionCache.personal, expressionCache.recent)
-                }
+        val queued = expressionWork.refresh {
+            if (!current()) return@refresh
+            val personal = runCatching { graph.expressions.snapshot(deletion, current) }.getOrNull()
+            val recent = if (historyCurrent()) {
+                runCatching { graph.emojiHistory.recent(isCurrent = historyCurrent) }.getOrDefault(emptyList())
+            } else emptyList()
+            postForSession(token) { session ->
+                if (!current() || inputView == null) return@postForSession
+                val allowed = inputViewActive && session.controller.state.privacy.personalizationAllowed
+                if (allowed) expressionCache.publish(personal, historyRevision, recent) else expressionCache.clear()
+                inputView?.let { renderExpressions(it, allowed) }
             }
-        }.getOrNull()
-        if (localPanelTask == null && current()) {
+        }
+        if (!queued && current()) {
             Toast.makeText(this, R.string.operation_failed, Toast.LENGTH_SHORT).show()
             expressionCache.clear()
-            inputView?.renderExpressions(personalizationAllowed, expressionCache.personal, emptyList())
+            inputView?.let { renderExpressions(it, personalizationAllowed) }
         }
     }
 
@@ -2301,8 +2312,7 @@ class ZeroInputService : InputMethodService() {
 
     private fun clearLocalPanelCaches() {
         localPanelRevision++
-        localPanelTask?.cancel(false)
-        BoundedExecutors.purge(localDataExecutor)
+        expressionWork.cancelRefresh()
         expressionCache.clear()
         inputView?.clearExpressionSession()
         clipboardIndex.clear()
@@ -2452,6 +2462,7 @@ class ZeroInputService : InputMethodService() {
         glideInput?.invalidate()
         modelRanking.invalidate()
         personalizationWriteGeneration.incrementAndGet()
+        expressionWork.invalidate()
     }
 
     private fun cancelSecureClipboardRequest() {

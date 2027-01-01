@@ -1,16 +1,17 @@
 package dev.zeroinput.ime.clipboard
 
 import android.os.Handler
-import android.os.SystemClock
 import android.text.InputType
 import androidx.annotation.StringRes
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.clipboard.ClipboardImportRequest.Phase
+import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.ime.ui.ClipboardCopyUi
 import dev.zeroinput.security.AuthenticationGrant
 import dev.zeroinput.userdata.ClipboardFullException
 import dev.zeroinput.userdata.SecureClipboardVault
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicReference
 
@@ -29,7 +30,7 @@ internal class KeyboardClipboardCopy(
     private val authenticate: ((AuthenticationGrant?) -> Unit) -> AutoCloseable,
     private val render: (ClipboardCopyUi?) -> Unit,
     private val onAuthenticated: () -> Unit,
-    private val onAuthenticationFailed: () -> Unit,
+    private val onAuthenticationFailed: (message: Int) -> Unit,
     private val onSaved: (outcome: ClipboardSaveOutcome, enable: Boolean) -> Unit,
     private val postMain: (Runnable) -> Boolean = main::post,
     private val postDelayedMain: (Runnable, Long) -> Boolean = main::postDelayed,
@@ -50,7 +51,7 @@ internal class KeyboardClipboardCopy(
         }
         val copy = Copy(draft, generation, source, session, enable = !enabled)
         pending.set(copy)
-        if (!setDeadline(copy, SystemClock.elapsedRealtime() + 120_000L)) return
+        if (!scheduleExpiry(copy)) return
         render(ClipboardCopyUi.Review(draft.length, !enabled))
     }
 
@@ -104,37 +105,36 @@ internal class KeyboardClipboardCopy(
     }
 
     private fun requestAuthentication(copy: Copy) {
-        if (!copy.draft.beginAuthentication()) return
+        if (!copy.draft.beginAuthentication()) return cancel()
         copy.session = null
-        if (!setDeadline(copy, SystemClock.elapsedRealtime() + 30_000L)) return
+        if (!scheduleExpiry(copy)) return
         render(ClipboardCopyUi.Authenticating)
         authentication = authenticate { grant ->
-            if (current() !== copy) return@authenticate
+            if (pending.get() !== copy || current() !== copy || copy.draft.phase != Phase.AUTHENTICATING) return@authenticate
             authentication = null
             if (grant == null || !copy.draft.authorize(grant.deadlineMillis)) {
                 cancel()
-                onAuthenticationFailed()
+                onAuthenticationFailed(if (grant == null) R.string.authentication_failed else R.string.clipboard_copy_expired)
                 return@authenticate
             }
             copy.grant = grant
-            if (setDeadline(copy, grant.deadlineMillis)) onAuthenticated()
+            if (scheduleExpiry(copy)) onAuthenticated()
         }
     }
 
     private fun save(copy: Copy) {
         val grant = copy.grant ?: return
-        if (!copy.draft.beginSave()) return
+        if (!copy.draft.beginSave()) return cancel()
         copy.grant = null
         val receipt = SaveReceipt(copy.generation, settingsRevision, copy.enable)
         copy.receipt = receipt
         render(ClipboardCopyUi.Saving)
+        if (pending.get() !== copy) return
         try {
-            worker.execute {
+            copy.task = worker.submit {
                 val chars = copy.draft.copyChars()
                 val outcome = if (chars == null) ClipboardSaveOutcome.FAILED else try {
-                    vault.add("", chars, grant, copy.generation) {
-                        copy.draft.isSaving() && SystemClock.elapsedRealtime() < copy.deadline
-                    }
+                    vault.add("", chars, grant, copy.generation, copy.draft::isSaving)
                     ClipboardSaveOutcome.SAVED
                 } catch (_: ClipboardFullException) {
                     ClipboardSaveOutcome.FULL
@@ -171,6 +171,8 @@ internal class KeyboardClipboardCopy(
 
     private fun dispose(copy: Copy, renderEmpty: Boolean) {
         copy.draft.close()
+        // A committed write still owns its receipt. Only remove this copy's queued operation.
+        copy.task?.let { task -> BoundedExecutors.cancelQueued(worker) { it === task } }
         copy.grant = null
         copy.expiry?.let(main::removeCallbacks)
         authentication?.close()
@@ -180,19 +182,40 @@ internal class KeyboardClipboardCopy(
 
     private fun current(): Copy? {
         val copy = pending.get() ?: return null
-        if (SystemClock.elapsedRealtime() >= copy.deadline || copy.generation != vault.captureGeneration()) {
-            if (pending.compareAndSet(copy, null)) dispose(copy, renderEmpty = true)
+        if (copy.generation != vault.captureGeneration()) {
+            cancel()
+            return null
+        }
+        if (copy.draft.remainingMillis() == 0L) {
+            expire(copy)
             return null
         }
         return copy
     }
 
-    private fun setDeadline(copy: Copy, deadline: Long): Boolean {
-        copy.deadline = deadline
+    private fun expire(copy: Copy) {
+        if (!pending.compareAndSet(copy, null)) return
+        val authenticating = copy.draft.phase == Phase.AUTHENTICATING
+        dispose(copy, renderEmpty = true)
+        if (authenticating && copy.generation == vault.captureGeneration()) {
+            onAuthenticationFailed(R.string.clipboard_copy_expired)
+        }
+    }
+
+    private fun scheduleExpiry(copy: Copy): Boolean {
         copy.expiry?.let(main::removeCallbacks)
-        val expiry = Runnable { if (pending.compareAndSet(copy, null)) dispose(copy, renderEmpty = true) }
+        val expiry = object : Runnable {
+            override fun run() {
+                if (copy.expiry === this) expire(copy)
+            }
+        }
         copy.expiry = expiry
-        val accepted = postDelayedMain(expiry, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        val remaining = copy.draft.remainingMillis()
+        if (remaining == 0L) {
+            expire(copy)
+            return false
+        }
+        val accepted = postDelayedMain(expiry, remaining)
         if (!accepted && pending.compareAndSet(copy, null)) dispose(copy, renderEmpty = true)
         return accepted
     }
@@ -205,8 +228,8 @@ internal class KeyboardClipboardCopy(
         val enable: Boolean,
     ) {
         var receipt: SaveReceipt? = null
+        var task: Future<*>? = null
         @Volatile var grant: AuthenticationGrant? = null
-        @Volatile var deadline = 0L
         @Volatile var expiry: Runnable? = null
     }
 

@@ -2,6 +2,7 @@ package dev.zeroinput.ime.dictionaries
 
 import android.content.Intent
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -13,6 +14,7 @@ import dev.zeroinput.ime.R
 import dev.zeroinput.languagepack.BuiltInDictionary
 import dev.zeroinput.languagepack.InstalledPublicDictionary
 import dev.zeroinput.userdata.DictionaryEditRepository
+import dev.zeroinput.userdata.DictionaryEdits
 
 internal class DictionaryManagementRows(
     private val activity: AppCompatActivity,
@@ -24,6 +26,8 @@ internal class DictionaryManagementRows(
     private val restoreOriginal: (String, String?, DictionaryEditRepository.Displayed) -> Unit,
 ) {
     private var dialog: AlertDialog? = null
+    private var renameField: EditText? = null
+    val renaming get() = renameField != null && dialog?.isShowing == true
 
     fun builtIn(item: BuiltInDictionary, displayed: DictionaryEditRepository.Displayed) {
         val title = displayed.name ?: builtInTitle(item.table)
@@ -99,24 +103,51 @@ internal class DictionaryManagementRows(
     }
 
     private fun rename(id: String, title: String, localName: String?, generation: Long) {
-        val field = dictionaryField(activity, R.string.dictionary_name, 160, title)
+        val fields = DictionaryEditorFields(activity)
+        val field = fields.field(R.string.dictionary_name, DictionaryEdits.MAX_NAME_LENGTH, title)
         val shown = MaterialAlertDialogBuilder(activity).setTitle(R.string.dictionary_rename).setView(field)
-            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.save, null).create()
-        shown.setOnDismissListener { field.text.clear() }
+            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.save, null).create().secure()
+        shown.setOnDismissListener {
+            field.text.clear()
+            if (dialog === shown) { dialog = null; renameField = null }
+        }
         shown.setOnShowListener {
-            shown.secure()
             shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (dialog !== shown || !shown.isShowing || !field.isEnabled || !fields.canSubmit()) return@setOnClickListener
                 val name = field.text.toString().trim()
-                if (name.isBlank()) {
+                if (!DictionaryEdits.isValidName(name)) {
                     field.requestFocus()
-                    field.error = activity.getString(R.string.dictionary_name_required)
+                    field.error = activity.getString(if (name.isBlank()) R.string.dictionary_name_required
+                        else R.string.dictionary_name_invalid)
                     return@setOnClickListener
                 }
-                operation { current -> graph.dictionaryEdits.rename(id, name, generation, localName, current) }
+                run({ current -> graph.dictionaryEdits.rename(id, name, generation, localName, current) }) {
+                    if (dialog === shown) {
+                        close()
+                        refresh()
+                    }
+                }
             }
         }
         dialog = shown
+        renameField = field
         shown.show()
+    }
+
+    fun setRenameSaving(saving: Boolean) {
+        val field = renameField ?: return
+        val shown = dialog?.takeIf { it.isShowing } ?: return
+        field.isEnabled = !saving
+        shown.setCancelable(!saving)
+        shown.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = !saving
+        shown.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = !saving
+    }
+
+    fun renameFailed(conflict: Boolean) {
+        val field = renameField?.takeIf { renaming } ?: return
+        field.requestFocus()
+        field.error = activity.getString(if (conflict) R.string.dictionary_name_changed
+            else R.string.dictionary_name_not_saved)
     }
 
     private fun confirm(message: Int, action: () -> Unit) {
@@ -126,7 +157,7 @@ internal class DictionaryManagementRows(
     private fun operation(work: (() -> Boolean) -> Unit) {
         run(work, refresh)
     }
-    fun close() { dialog?.dismiss(); dialog = null }
+    fun close() { dialog?.dismiss(); dialog = null; renameField = null }
     private fun AlertDialog.secure(): AlertDialog = apply { window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     private fun builtInTitle(table: String): String {
         val index = graphTableOrder.indexOf(table)

@@ -1,0 +1,3 @@
+<resources>
+    <string name="expression_query_limit">搜索内容太长，请按退格键缩短后再试。</string>
+</resources>

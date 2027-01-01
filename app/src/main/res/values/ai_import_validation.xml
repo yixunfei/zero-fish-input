@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_import_invalid_text">引用中含有不支持的字符，请修改文本后重试。</string>
+</resources>

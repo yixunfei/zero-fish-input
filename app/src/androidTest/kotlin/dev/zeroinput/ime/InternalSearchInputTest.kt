@@ -29,6 +29,7 @@ import dev.zeroinput.ime.ui.KeyboardAction
 import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.KeyboardPlacement
 import dev.zeroinput.ime.ui.ZeroInputView
+import dev.zeroinput.languagepack.PublicResourceCatalog
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -461,6 +462,57 @@ class InternalSearchInputTest {
     }
 
     @Suppress("DEPRECATION")
+    @Test fun lostShapeAndExpressionReceiptsRetireTheOriginalActions() = withEditor {
+        val service = onMain { inputService() }
+        val ime = onMain { service.onCreateInputMethodInterface() }
+        val original = onMain { checkNotNull(service.currentInputConnection) }
+        val info = onMain { checkNotNull(service.currentInputEditorInfo) }
+        val history = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph.emojiHistory
+        val before = history.recent()
+        var attempts = 0
+        var writes = 0
+        val editor = object : InputConnectionWrapper(original, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (++attempts % 2 == 1) return false
+                writes++
+                throw IllegalStateException()
+            }
+        }
+        try {
+            onMain { ime.restartInput(editor, info) }
+            openShapeQuery()
+            onMain { checkNotNull(shapeChoice("青")).performClick() }
+            awaitShapeChoice("青", "清")
+            onMain {
+                val cell = checkNotNull(shapeChoice("清"))
+                cell.performClick()
+                assertTrue(checkNotNull(panel()).isShapeLookupOpen)
+                cell.performClick()
+                assertFalse(checkNotNull(panel()).isShapeLookupOpen)
+                cell.performClick()
+                assertEquals(2, attempts)
+            }
+            openExpressions()
+            await { EmojiCatalog.find("😀") != null && panel()?.expressionRevision != null }
+            onMain {
+                val keyboard = checkNotNull(panel())
+                val entry = checkNotNull(EmojiCatalog.find(if (before.firstOrNull() == "😀") "😃" else "😀"))
+                keyboard.onEmojiSelected(entry)
+                assertNotNull(keyboard.expressionRevision)
+                keyboard.onEmojiSelected(entry)
+                assertNull(keyboard.expressionRevision)
+                keyboard.onEmojiSelected(entry)
+                assertEquals(4, attempts)
+                assertEquals(2, writes)
+            }
+            instrumentation.waitForIdleSync()
+            assertTrue(before == history.recent())
+        } finally {
+            onMain { ime.restartInput(original, info) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
     @Test fun nestedEmojiSelectionCannotRepeatAWriteButLaterTapsStillWork() = withEditor { activity ->
         val service = onMain { inputService() }
         val ime = onMain { service.onCreateInputMethodInterface() }
@@ -578,6 +630,7 @@ class InternalSearchInputTest {
             }
             labelled(UiR.string.handwriting_open).performClick()
         }
+        dismissHandwritingSetupIfNeeded()
         SystemClock.sleep(500)
         onMain { assertTrue("Handwriting layout must settle: $layouts $sizes", layouts < 10) }
         val imePanel = onMain { checkNotNull(panel()) }
@@ -605,6 +658,7 @@ class InternalSearchInputTest {
         orientEditor(activity, landscape = true)
         openToolsIfNeeded()
         onMain { labelled(UiR.string.handwriting_open).performClick() }
+        dismissHandwritingSetupIfNeeded()
         instrumentation.waitForIdleSync()
         fun canvas() = labelled(UiR.string.handwriting_canvas)
         val compact = onMain { checkNotNull(panel()).height }
@@ -625,6 +679,21 @@ class InternalSearchInputTest {
         }
         DeviceTouch.tapVisible { labelled(UiR.string.handwriting_exit_fullscreen) }
         await { panel()?.let { !it.isPanelExpanded && it.height == compact && canvas().height == compactCanvas } == true }
+    }
+
+    private fun dismissHandwritingSetupIfNeeded() {
+        if (!BuildConfig.LITE_RESOURCES) return
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        val status = graph.publicResources.status(PublicResourceCatalog.HANDWRITING_ID)
+        if (status.available && status.enabled) return
+        // An outside tap dismisses the setup dialog and never reaches the fullscreen control.
+        fun prompt() = WindowInspector.getGlobalWindowViews().firstOrNull {
+            it.isShown && it.findViewById<TextView>(android.R.id.message)?.text?.toString() ==
+                it.context.getString(R.string.feature_setup_handwriting_message)
+        }
+        await { prompt() != null }
+        DeviceTouch.tapVisible { checkNotNull(prompt()).findViewById(android.R.id.button2) }
+        await { prompt() == null }
     }
 
     private fun orientEditor(activity: InputFixtureActivity, landscape: Boolean) {

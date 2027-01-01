@@ -63,6 +63,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     private val composer = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
     private val queueRows = LinearLayout(context).apply { orientation = VERTICAL }
     private var queueBusy = false
+    private var hasPendingPrompts = false
     private val readiness = label(14f).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
     private val chatSettings = button(R.string.ai_chat_open_settings) { onSettings() }.apply { visibility = GONE }
     private val status = label(14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -396,6 +397,7 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
     fun renderQueue(messages: List<String>, busy: Boolean, paused: Boolean = false) {
         history.actions(queued = busy || messages.isNotEmpty())
         queueBusy = busy
+        hasPendingPrompts = messages.isNotEmpty()
         queueRows.removeAllViews()
         if (paused) queueRows.addView(label(14f).apply { setText(R.string.ai_queue_paused) })
         messages.forEachIndexed { index, text ->
@@ -436,10 +438,11 @@ class AiAssistantPanelView(context: Context) : LinearLayout(context) {
         val ready = allowed && prompt.isEnabled && loadState == AiConversationLoadState.IDLE
         send.isEnabled = ready && (saveState != AiConversationSaveState.SAVING || queueBusy)
         send.setText(if (streaming || queueBusy) R.string.ai_queue_send else R.string.ai_submit)
-        stop.isEnabled = streaming || queueBusy
+        stop.isEnabled = streaming || queueBusy && hasPendingPrompts
+        stop.setText(if (!streaming && queueBusy && hasPendingPrompts) R.string.ai_queue_pause else R.string.ai_cancel)
         interrupt.visibility = if (streaming || queueBusy) VISIBLE else GONE
         interrupt.isEnabled = ready && saveState != AiConversationSaveState.SAVING
-        model.isEnabled = modelChoiceAvailable && !streaming && !queueBusy
+        modelMenu.setEnabled(modelChoiceAvailable && !streaming && !queueBusy && saveState == AiConversationSaveState.IDLE)
     }
 
     private var modelChoiceAvailable = false

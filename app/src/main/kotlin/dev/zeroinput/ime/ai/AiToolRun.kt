@@ -21,7 +21,9 @@ internal interface AiDispatchHandle : AiRequestHandle {
     val dispatched: Boolean
 }
 
-internal enum class AiToolRunFailure { UNAVAILABLE, INVALID_CALL, LIMIT, MODEL, EXECUTION, UNCERTAIN, REMOTE_UNCERTAIN, CATALOG_CHANGED }
+internal enum class AiToolRunFailure {
+    UNAVAILABLE, INVALID_CALL, LIMIT, ROUND_LIMIT, MODEL, EXECUTION, UNCERTAIN, REMOTE_UNCERTAIN, CATALOG_CHANGED
+}
 internal class AiToolRunEvent(val state: AiToolRunState, val message: String = "",
     val approval: String? = null, val call: AiToolCall? = null, val tool: AiToolDefinition? = null,
     val result: AiToolResult? = null, val failure: AiToolRunFailure? = null, val networkFailure: AiNetworkFailure? = null) {
@@ -42,6 +44,10 @@ internal class AiToolRun(
     private val changed: (AiToolRunEvent) -> Unit,
     private val terminalRejected: () -> Unit = {},
 ) : AutoCloseable {
+    companion object {
+        const val MAX_MODEL_ROUNDS = 20
+    }
+
     private val lock = Any()
     private val generation = AtomicLong()
     private var active: Task? = null
@@ -146,7 +152,8 @@ internal class AiToolRun(
         }
         fun next() {
             if (!current()) return fail(AiToolRunFailure.UNAVAILABLE)
-            if (rounds >= 20 || turns.size >= 40) return fail(AiToolRunFailure.LIMIT)
+            if (rounds >= MAX_MODEL_ROUNDS) return fail(AiToolRunFailure.ROUND_LIMIT)
+            if (turns.size >= 40) return fail(AiToolRunFailure.LIMIT)
             val base = request ?: return fail(AiToolRunFailure.UNAVAILABLE)
             rounds++; val ticket = ++serial
             val next = runCatching { AiToolRequest(base.input, base.tools, base.workspace, turns, base.model) }.getOrNull()
@@ -179,11 +186,16 @@ internal class AiToolRun(
 
         private fun response(response: AiToolResponse) {
             val call = response.call ?: return end(AiToolRunEvent(AiToolRunState.COMPLETED, response.message))
+            // Never offer an action if its result cannot be sent back for a final answer.
+            if (rounds >= MAX_MODEL_ROUNDS) return fail(AiToolRunFailure.ROUND_LIMIT)
             val tool = request?.tools?.singleOrNull { it.name == call.name }
             if (tool == null || !used.add(call.id) || used.size > 40) return fail(AiToolRunFailure.INVALID_CALL)
             try {
                 val args = AiToolJson.arguments(schemas.getValue(call.name), call.arguments)
-                if (tool.origin == AiToolOrigin.FILE && call.name == AiFileTools.SAVE) AiFileTools.output(args)
+                if (tool.origin == AiToolOrigin.FILE) when (call.name) {
+                    AiFileTools.SAVE -> AiFileTools.output(args)
+                    AiFileTools.SEARCH -> AiFileTools.requireSearchQuery(args.getString("query"))
+                }
             } catch (_: Exception) { return fail(AiToolRunFailure.INVALID_CALL) }
             pending = call; pendingTool = tool; continuation = response.continuation
             approval = UUID.randomUUID().toString()

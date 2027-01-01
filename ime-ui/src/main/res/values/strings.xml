@@ -271,10 +271,10 @@
     <string name="commit_discard">撤销本次输入</string>
     <string name="commit_discard_compact">撤销</string>
     <string name="commit_end_wait">结束等待</string>
-    <string name="dictation_hold">空格，长按听写</string>
+    <string name="dictation_hold">空格，长按使用语音输入</string>
     <string name="dictation_preparing">正在准备，请继续按住，等计时开始再说话</string>
     <string name="dictation_release_now">还剩不到 5 秒，请松开转写</string>
     <string name="dictation_elapsed_description">正在录音 · %1$d 秒　松开转写，滑出取消</string>
-    <string name="dictation_loading">正在加载听写模型…</string>
+    <string name="dictation_loading">正在加载语音模型…</string>
     <string name="dictation_processing">正在本机转写…</string>
 </resources>

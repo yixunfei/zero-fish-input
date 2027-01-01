@@ -40,7 +40,11 @@ internal class LocalDraftInput(
         private set
     private var hiddenPrefix = 0
     private var displayedPrefix = 0
-    private var lengthLimitReached = false
+    enum class LengthLimit { CHARACTERS, UTF8_BYTES }
+    private var pendingLimit: LengthLimit? = null
+    private var rejectedDirectLimit: LengthLimit? = null
+    val lengthLimit: LengthLimit? get() = pendingLimit ?: rejectedDirectLimit
+    private val lengthLimitReached get() = lengthLimit != null
     var showFullPrivateDraft = false
         private set
     private var controller: InputSessionController? = null
@@ -67,7 +71,13 @@ internal class LocalDraftInput(
             connection = DraftConnection(), engineProvider = { owner.createDraftEngine(it, chineseOptions) },
             personalization = NoPersonalization,
             deferHeavyEngineCreation = true,
-            onStateChanged = { if (generation == session) emit(it) },
+            onStateChanged = { state ->
+                if (generation == session) {
+                    if (state.directCommitFailure != null && state.commitFailure == null && !state.snapshot.isComposing)
+                        retainRejectedDirectInput()
+                    emit(state)
+                }
+            },
         )
         controller = input
         input.start(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, language,
@@ -110,7 +120,7 @@ internal class LocalDraftInput(
         val recovering = input.state.commitFailure != null
         when (action) {
             is KeyboardAction.MoveDraftCaret -> moveCaret(action.offset)
-            is KeyboardAction.Text -> input.handle(InputCommand.Text(action.value))
+            is KeyboardAction.Text -> input.handle(InputCommand.Text(action.value, action.capsLock))
             is KeyboardAction.LiteralText -> input.handle(InputCommand.LiteralText(action.value, action.mayExtendPinyin))
             is KeyboardAction.PairedText -> input.handle(InputCommand.PairedText(action.opening, action.closing))
             KeyboardAction.InsertPinyinSeparator -> input.handle(InputCommand.InsertPinyinSeparator)
@@ -123,7 +133,7 @@ internal class LocalDraftInput(
         if (revision != editRevision) return
         if (action == KeyboardAction.SwitchLanguage) prepare()
         if (revision != editRevision) return
-        if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
+        if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) pendingLimit = null
         // Editor fallbacks (notably deleting committed text) run after the
         // controller publishes its engine snapshot. Publish the final draft too.
         emit(input.state)
@@ -139,19 +149,26 @@ internal class LocalDraftInput(
         val recovering = input.state.commitFailure != null || (backspace && input.state.snapshot.isComposing)
         input.handle(command)
         if (revision != editRevision) return
-        if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) lengthLimitReached = false
+        if (recovering && input.state.commitFailure == null && !input.state.snapshot.isComposing) pendingLimit = null
         emit(input.state)
         resumePreparation()
     }
 
+    // A literal or paired edit has no pending candidate. A later successful commit
+    // may clear a recoverable engine failure, but cannot acknowledge this rejection.
+    private fun retainRejectedDirectInput() {
+        if (pendingLimit == null) return
+        rejectedDirectLimit = pendingLimit
+        pendingLimit = null
+    }
+
     private fun cancelRejectedDirectInput(): Boolean {
         val state = controller?.state ?: return false
-        if (!preserveTextOnRejectedBackspace || !lengthLimitReached ||
-            state.commitFailure != null || state.snapshot.isComposing) return false
-        // Literal, paired and idle Enter commits have no pending engine update.
-        // Match candidate-rejection recovery: the first backspace acknowledges
-        // the rejected input without deleting any already accepted characters.
-        lengthLimitReached = false
+        if (rejectedDirectLimit == null) return false
+        rejectedDirectLimit = null
+        // Ordinary drafts still delete on Backspace. Only protected fields
+        // consume the first press without modifying the accepted text.
+        if (!preserveTextOnRejectedBackspace) return false
         emit(state)
         resumePreparation()
         return true
@@ -173,7 +190,7 @@ internal class LocalDraftInput(
         val composing = input.state.snapshot.isComposing
         if (composing) {
             editRevision++
-            lengthLimitReached = false
+            pendingLimit = null
             input.reset()
         }
         resumePreparation()
@@ -216,6 +233,10 @@ internal class LocalDraftInput(
 
     private fun finishComposition(): Boolean {
         val input = controller ?: return false
+        if (rejectedDirectLimit != null) {
+            if (!preserveTextOnRejectedBackspace) onLengthLimit()
+            return false
+        }
         val revision = editRevision
         // Some engines select one syllable at a time. Bound conversion by the
         // draft budget and stop if an engine fails to advance its preedit.
@@ -435,13 +456,16 @@ internal class LocalDraftInput(
             return commit(text, cursorOffset)
         }
         private fun commit(value: String, cursorOffset: Int): Boolean {
-            if (value.length > maxChars - text.length || !withinByteBudget(value, text)) {
-                lengthLimitReached = true
+            pendingLimit = when {
+                value.length > maxChars - text.length -> LengthLimit.CHARACTERS
+                !withinByteBudget(value, text) -> LengthLimit.UTF8_BYTES
+                else -> null
+            }
+            if (pendingLimit != null) {
                 onLengthLimit()
                 return false
             }
             insert(value, cursorOffset)
-            lengthLimitReached = false
             return true
         }
         override fun deleteBeforeCursor() {
@@ -457,10 +481,13 @@ internal class LocalDraftInput(
                 caret = UnicodeDeletionBoundary.caretAfterEdit(text, end)
             }
             // Backspace at offset zero can still dismiss a failed insertion.
-            lengthLimitReached = false
+            pendingLimit = null
         }
         override fun performEditorAction(actionId: Int): Boolean = false
-        override fun sendEnterKey() { if (multiline) commitText("\n") }
+        override fun sendEnterKey() {
+            // Idle Enter has no commit result in the controller snapshot.
+            if (multiline && !commitText("\n")) retainRejectedDirectInput()
+        }
     }
 
     private fun wipeText() {
@@ -468,7 +495,8 @@ internal class LocalDraftInput(
         for (index in 0 until text.length) text.setCharAt(index, '\u0000')
         text.setLength(0)
         caret = 0
-        lengthLimitReached = false
+        pendingLimit = null
+        rejectedDirectLimit = null
         caretRevision++
     }
 

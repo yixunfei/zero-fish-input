@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -47,7 +48,11 @@ class ClipboardClearActivity : AppCompatActivity() {
         main.postDelayed(expire, 60_000L)
     }
 
-    override fun onResume() { super.onResume(); resumed = true }
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (grantExpired()) cancelAndFinish()
+    }
 
     override fun onPause() {
         resumed = false
@@ -76,6 +81,8 @@ class ClipboardClearActivity : AppCompatActivity() {
             (state.options.clearMode != ClipboardClearMode.NONE || state.ticket.userRequested)
     }
 
+    private fun grantExpired(): Boolean = grant?.let { SystemClock.elapsedRealtime() >= it.deadlineMillis } == true
+
     private fun showConfirmation() {
         val requiresAuthentication = graph.clipboardGuardPreferences.options.authenticate
         dialog = MaterialAlertDialogBuilder(this)
@@ -89,6 +96,7 @@ class ClipboardClearActivity : AppCompatActivity() {
                     alert.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).apply {
                         filterTouchesWhenObscured = true
                         setOnClickListener {
+                            if (grantExpired()) return@setOnClickListener cancelAndFinish()
                             if (canConfirmClear(resumed, alert.window?.decorView?.hasWindowFocus() == true, busy, valid())) {
                                 focused.set(true)
                                 alert.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener { hasFocus ->
@@ -111,11 +119,12 @@ class ClipboardClearActivity : AppCompatActivity() {
             authenticating = false
             authentication = null
             busy = false
-            if (!valid() || result == null) cancelAndFinish() else {
+            if (!valid() || result == null) return@requestCancellable cancelAndFinish()
+            main.removeCallbacks(expire)
+            val remaining = result.deadlineMillis - SystemClock.elapsedRealtime()
+            if (remaining <= 0 || !main.postDelayed(expire, remaining)) cancelAndFinish() else {
                 grant = result
                 dialog?.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setText(R.string.clipboard_guard_confirm_action)
-                main.removeCallbacks(expire)
-                main.postDelayed(expire, 30_000L)
             }
         }
     }
@@ -145,7 +154,7 @@ class ClipboardClearActivity : AppCompatActivity() {
     private fun cancelAndFinish() { cancel(); finish() }
 
     private fun cancel() {
-        active.set(false)
+        if (active.getAndSet(false) && ticket.isNotEmpty()) graph.clipboardGuard.dismissInspection(ticket)
         focused.set(false)
         grant = null
         authentication?.close()

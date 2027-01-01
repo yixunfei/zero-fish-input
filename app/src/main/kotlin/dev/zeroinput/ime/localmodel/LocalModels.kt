@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import dev.zeroinput.ime.download.GitHubRoute
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -12,8 +13,10 @@ import dev.zeroinput.ai.api.LocalTextRequest
 import dev.zeroinput.ime.BuildConfig
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,7 +28,7 @@ internal data class LocalModelEntry(
     val chat: LocalChatTemplate?,
     val source: LocalModelSource?,
     val openForDownloads: Boolean,
-    val parameterCount: Long,
+    val parameterCount: Long?,
     val modelCard: String,
     val recommendedRamGb: Int?,
     val upstreamWeights: LocalModelWeightOrigin,
@@ -60,7 +63,7 @@ internal object LocalModelCatalog {
                 LocalModelFile("tokens.txt", 315_894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
             ),
         ), null, LocalModelSource(LocalModelSource.SMALL_MODELS, LocalModelLicense.FUN_ASR_1_1),
-            openForDownloads = BuildConfig.DEBUG,
+            openForDownloads = true,
             upstreamWeights = LocalModelWeightOrigin("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
                 "2365baeacb507f821a0c8120fcee3d484dba7a07"),
             parameterCount = 234_000_000, modelCard = "https://huggingface.co/FunAudioLLM/SenseVoiceSmall",
@@ -95,7 +98,10 @@ internal object LocalModelCatalog {
             parameterCount = 4_000_000_000, modelCard = "https://huggingface.co/Qwen/Qwen3-4B",
             recommendedRamGb = 8,
             upstreamWeights = LocalModelWeightOrigin("Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b")),
-    )
+    ) + NcnnModels.profiles.map { it.entry() } + SpeechModels.entries()
+
+    val speech = entries.filter { it.chat == null }
+    fun speechModel(id: String) = speech.singleOrNull { it.release.id == SpeechModels.installation(id) }
 
     private fun qwen(
         size: String, id: String, parameterCount: Long, bytes: Long, hash: String, revision: String,
@@ -122,17 +128,22 @@ internal object LocalModelCatalog {
 /** App-scoped owner for public model files and the single local inference worker. */
 internal class LocalModels(
     context: Context,
+    createStore: (File, List<LocalModelRelease>, () -> Unit) -> LocalModelStore = { root, releases, changed ->
+        LocalModelStore(root, releases, cleanupChanged = changed)
+    },
     private val isLowMemory: () -> Boolean = { systemLowMemory(context) },
 ) : LocalTextGenerator, AutoCloseable {
     private val application = context.applicationContext
     private val catalog = LocalModelCatalog.entries.associateBy { it.release.id }
     val store by lazy {
-        LocalModelStore(File(context.noBackupFilesDir, "local-models"), catalog.values.flatMap { listOf(it.release) + it.previousReleases })
+        createStore(File(context.noBackupFilesDir, "local-models"),
+            catalog.values.flatMap { listOf(it.release) + it.previousReleases }, ::refresh)
     }
     private val installations = AtomicReference<Map<String, LocalModelStore.Status>>(emptyMap())
     // Storage can be busy hashing another model. Revoke inference before queuing deletion.
     enum class Removal { REMOVING, FAILED }
     private val removals = AtomicReference<Map<String, Removal>>(emptyMap())
+    private val stagingJobs = ConcurrentHashMap<String, Any>()
     val removalStates: Map<String, Removal> get() = removals.get()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val management = BoundedExecutors.singleThread("zeroinput-model-storage", 4, idleTimeoutMillis = 15_000)
@@ -149,17 +160,20 @@ internal class LocalModels(
     fun isInstalled(id: String): Boolean =
         removalStates[id] != Removal.REMOVING && status(id)?.let { it.release != null && !it.failedCheck } == true
 
+    fun isSpeechInstalled(selection: String): Boolean =
+        LocalModelCatalog.speechModel(selection)?.release?.id?.let(::isInstalled) == true
+
     fun refresh() {
         try { management.execute(::reload) } catch (_: RejectedExecutionException) { /* Refresh on the next foreground request. */ }
     }
 
     /** Ordinary refresh reads pointers and file metadata. Only an explicit settings check hashes all models. */
-    fun verifyInstalled(completed: () -> Unit): AutoCloseable? {
+    fun verifyInstalled(ids: List<String> = catalog.keys.toList(), completed: () -> Unit): AutoCloseable? {
         val cancelled = AtomicBoolean()
         try {
             management.execute {
                 try {
-                    for (id in catalog.keys) {
+                    for (id in ids) {
                         if (cancelled.get()) break
                         store.acquire(id, cancelled::get)?.close()
                     }
@@ -174,6 +188,37 @@ internal class LocalModels(
         return AutoCloseable { cancelled.set(true) }
     }
 
+    private val speechPreparation = AtomicReference<String?>()
+
+    /** At most one check per selected model. No microphone, native session or editor references. */
+    fun prepareSpeech(selection: String) {
+        val id = SpeechModels.installation(selection)
+        if (speechPreparation.get() == id || !isInstalled(id) || LocalModelCatalog.speechModel(id) == null) return
+        if (speechPreparation.getAndSet(id) == id) return
+        try {
+            management.execute {
+                try {
+                    store.acquireForRecording(id) { speechPreparation.get() != id || !isInstalled(id) }?.close()
+                } catch (_: CancellationException) {
+                    return@execute
+                } finally {
+                    // A full storage queue can leave revoked downloads for any queued job to collect.
+                    reload()
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            speechPreparation.compareAndSet(id, null)
+        }
+    }
+
+    fun acquireForRecording(task: LocalModelExecutor.Task): LocalModelStore.Lease? {
+        val id = task.modelId
+        if (!isInstalled(id)) return null
+        val lease = store.acquireForRecording(id) { task.cancelled || !isInstalled(id) }
+        if (lease == null) refresh()
+        return lease
+    }
+
     fun acquireForInference(id: String, task: LocalModelExecutor.Task): LocalModelStore.Lease? {
         // A request may have passed its initial eligibility check before remove() cancelled the worker.
         if (removalStates[id] == Removal.REMOVING) return null
@@ -186,6 +231,7 @@ internal class LocalModels(
         require(id in catalog)
         val previous = removals.getAndUpdate { it + (id to Removal.REMOVING) }
         if (previous[id] == Removal.REMOVING) return completed(false)
+        speechPreparation.compareAndSet(id, null)
         worker.cancel(id)
         listeners.forEach { it() }
         fun finish(removed: Boolean) {
@@ -195,7 +241,13 @@ internal class LocalModels(
         }
         try {
             management.execute {
-                val removed = runCatching { store.remove(id) }.isSuccess
+                val removed = try {
+                    store.remove(id) != LocalModelStore.Cleanup.FAILED
+                } catch (_: IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
                 try { reload() } finally { finish(removed) }
             }
         } catch (_: RejectedExecutionException) { finish(false) }
@@ -215,19 +267,47 @@ internal class LocalModels(
     fun discard(retries: Collection<LocalModelStore.Retry>) {
         if (retries.isEmpty()) return
         retries.forEach { it.revoke() }
-        // If the queue is full, already queued operations run the same cleanup in reload().
-        try { management.execute { store.discardRevoked() } } catch (_: RejectedExecutionException) { }
+        // Revocation is immediate. Any queued reload can also collect these files if the queue is full.
+        scheduleStagingCleanup(retries.map { it.release.id }.toSet())
     }
 
-    fun install(retry: LocalModelStore.Retry, progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
+    fun stagingCleanupRunning(id: String) = stagingJobs.containsKey(id)
+
+    fun retryStagingCleanup(id: String) {
+        if (status(id)?.stagingCleanupFailed != true || stagingCleanupRunning(id)) return
+        scheduleStagingCleanup(setOf(id)) { store.retryStagingCleanup(id) }
+    }
+
+    private fun scheduleStagingCleanup(ids: Set<String>, retry: () -> Unit = {}) {
+        // Another page can revoke a newer download before the first cleanup finishes.
+        val ticket = Any()
+        ids.forEach { stagingJobs[it] = ticket }
+        listeners.forEach { it() }
+        fun finish() {
+            ids.forEach { stagingJobs.remove(it, ticket) }
+            listeners.forEach { it() }
+        }
+        try {
+            management.execute {
+                try {
+                    retry()
+                    reload()
+                } finally { finish() }
+            }
+        } catch (_: RejectedExecutionException) { finish() }
+    }
+
+    fun install(retry: LocalModelStore.Retry, route: GitHubRoute = GitHubRoute.DIRECT,
+        progress: (Long) -> Unit, completed: (InstallResult) -> Unit): LocalModelTransfer? {
         val entry = catalog[retry.release.id]?.takeIf { it.openForDownloads && it.release == retry.release } ?: return null
         if (retry.revoked || removalStates[entry.release.id] == Removal.REMOVING) return null
         val source = entry.source ?: return null
+        if (source.directOnly && route != GitHubRoute.DIRECT) return null
         val task = LocalModelTransfer()
         if (!transfer.compareAndSet(null, task)) return null
         return try {
             management.execute {
-                val result = install(entry, source, task, retry, progress)
+                val result = install(entry, source, task, retry, route, progress)
                 transfer.compareAndSet(task, null)
                 if (result == InstallResult.INSTALLED) removals.updateAndGet {
                     if (it[entry.release.id] == Removal.FAILED) it - entry.release.id else it
@@ -243,8 +323,8 @@ internal class LocalModels(
     }
 
     private fun install(entry: LocalModelEntry, source: LocalModelSource, task: LocalModelTransfer,
-        retry: LocalModelStore.Retry, progress: (Long) -> Unit): InstallResult = try {
-        store.download(retry, task, open = { file, offset -> download.open(source, file, task, offset) },
+        retry: LocalModelStore.Retry, route: GitHubRoute, progress: (Long) -> Unit): InstallResult = try {
+        store.download(retry, task, open = { file, offset -> download.open(source, file, task, offset, route) },
             validate = { files ->
                 fun checkActive() {
                     task.checkActive()
@@ -254,7 +334,7 @@ internal class LocalModels(
                     when (entry.chat) {
                         LocalChatTemplate.QWEN3 -> GgufMetadata.verify(files, "qwen3", ::checkActive)
                         LocalChatTemplate.PHI_4_MINI -> GgufMetadata.verify(files, "phi3", ::checkActive)
-                        null -> Unit // The supported ONNX graph and token table are fixed by both file hashes.
+                        null -> Unit // Each speech graph, weight file and token table has an exact hash.
                     }
                 } catch (_: IllegalArgumentException) {
                     throw DamagedLocalModel()

@@ -75,7 +75,15 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         addView(progress, LayoutParams(dp(18), dp(18)))
         addView(status, LayoutParams(0, dp(48), 0.45f).apply { marginEnd = dp(8) })
     }
-    private val actionRow = LinearLayout(context).apply {
+    private val actionRow = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // The inline composition editor and the trailing control have already taken their share.
+            if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                updateRetryVisibility(MeasureSpec.getSize(widthMeasureSpec))
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }.apply {
         gravity = Gravity.CENTER_VERTICAL
         addView(tools, LayoutParams(dp(48), dp(48)))
         addView(reconvert, LayoutParams(dp(48), dp(48)))
@@ -229,15 +237,21 @@ class CandidateStripView @JvmOverloads constructor(context: Context, attrs: Attr
         val snapshot = previousSnapshot
         val associations = snapshot?.candidates?.firstOrNull()?.kind == dev.zeroinput.engine.api.CandidateKind.NEXT_WORD
         val canExpand = snapshot?.candidates?.isNotEmpty() == true && !associations
-        val canRetry = lastStatus == InputEngineStatus.FAILED
         val compact = actionDensity != CandidateActionDensity.FULL
         val hasCandidates = snapshot?.candidates?.isNotEmpty() == true
         tools.visibility = if (privateDraftMode) GONE else VISIBLE
         reconvert.visibility = if (!hasCandidates && !compact && reconversionAvailable) VISIBLE else GONE
         ai.visibility = if (!hasCandidates && aiEntryVisible) VISIBLE else GONE
-        retry.visibility = if (canRetry && !privateDraftMode) VISIBLE else GONE
         expand.isVisible = canExpand && !privateDraftMode
         loadMore.isVisible = privateDraftMode && snapshot?.hasNextPage == true && !associations
+        updateRetryVisibility(actionRow.measuredWidth)
+    }
+
+    private fun updateRetryVisibility(width: Int) {
+        // Retry remains available in More when the shortcut would crowd out the first candidate.
+        val fixed = tools.layoutParams.width + if (expand.isVisible) expand.layoutParams.width else 0
+        retry.isVisible = lastStatus == InputEngineStatus.FAILED && !privateDraftMode &&
+            (previousSnapshot?.candidates.isNullOrEmpty() || width - fixed - retry.layoutParams.width >= dp(48))
     }
 
     private fun updateStatusVisibility() {

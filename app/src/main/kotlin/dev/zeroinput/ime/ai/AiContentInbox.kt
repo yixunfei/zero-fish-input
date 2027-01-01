@@ -19,13 +19,29 @@ internal class AiContentInbox(
     private var timer: AutoCloseable? = null
     private var revision = 0L
 
-    @Synchronized fun put(content: AiImportedContent) {
+    enum class PutResult { READY, INVALID_TEXT, UNAVAILABLE }
+
+    /** Only INVALID_TEXT leaves the attachments with the caller for correction and retry. */
+    @Synchronized fun put(content: AiImportedContent): PutResult {
+        try {
+            importedReferences(String(content.text))
+        } catch (_: IllegalArgumentException) {
+            content.text.fill('\u0000')
+            return PutResult.INVALID_TEXT
+        }
+        // Keep the previous batch and its deadline until the new one can expire independently.
+        val token = revision + 1
+        val deadline = now() + LIFETIME_MS
+        val nextTimer = schedule(LIFETIME_MS, Runnable { expireTransfer(token) })
+        if (nextTimer == null) {
+            content.close()
+            return PutResult.UNAVAILABLE
+        }
         clear()
         pending = content
-        expiresAt = now() + LIFETIME_MS
-        val token = revision
-        timer = schedule(LIFETIME_MS, Runnable { expireTransfer(token) })
-        if (timer == null) clear()
+        expiresAt = deadline
+        timer = nextTimer
+        return PutResult.READY
     }
 
     @Synchronized private fun expireTransfer(token: Long) {

@@ -57,7 +57,9 @@ class PublicResourceStore(context: Context) : PublicResourceSource {
     }
 
     override fun acquire(id: String): PublicResourceLease? = synchronized(monitor) {
-        val state = stateForRead().optJSONObject(id)
+        // Lease consumers must be able to retry I/O failures. A malformed registry still disables all packs.
+        val registry = readState() ?: return null
+        val state = registry.optJSONObject(id)
         if (state?.optBoolean("enabled", true) == false) return null
         val downloaded = state?.optJSONObject("pack")?.let(PublicResourceCatalog::pack)
         val pack = downloaded ?: bundledCatalog().singleOrNull { it.id == id } ?: return null

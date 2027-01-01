@@ -38,7 +38,6 @@
     <string name="ai_device_agent_task_hint">描述要完成的设备任务</string>
     <string name="ai_device_agent_task_started">设备任务已开始</string>
     <string name="ai_device_agent_task_busy">已有设备任务运行，请先等待或停止当前任务</string>
-    <string name="ai_device_agent_task_completed">设备任务已完成：%1$s</string>
     <string name="ai_device_agent_task_failed">设备任务已停止：%1$s</string>
     <string name="ai_device_agent_activity_title">独立设备任务</string>
     <string name="ai_device_agent_activity_description">输入任务和目标应用包名。任务只在目标应用处于前台、设备解锁且辅助功能服务可用时运行。你可为本任务选择一个文件或媒体附件；附件只在内存中暂存并发送到当前 AI 服务，不保存为代理历史。</string>

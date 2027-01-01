@@ -1,0 +1,5 @@
+<resources>
+    <string name="preedit_clear_refused">未删除</string>
+    <string name="preedit_clear_retry">重试删除</string>
+    <string name="preedit_clear_keep">保留</string>
+</resources>

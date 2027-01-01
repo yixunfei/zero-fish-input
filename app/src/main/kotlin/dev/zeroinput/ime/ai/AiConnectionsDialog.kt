@@ -1,7 +1,6 @@
 package dev.zeroinput.ime.ai
 
 import android.os.Handler
-import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -13,6 +12,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.management.setEditorSaving
+import dev.zeroinput.ime.ui.hasRejectedEdit
+import dev.zeroinput.ime.ui.limitAiDraft
 import dev.zeroinput.userdata.AiConnectionRepository
 import java.lang.ref.WeakReference
 import java.util.UUID
@@ -116,6 +117,10 @@ internal class AiConnectionsDialog(private val activity: AppCompatActivity, priv
                 }
                 submit.setOnClickListener {
                     if (!live() || busy || !submit.isEnabled || !edit.isShowing) return@setOnClickListener
+                    listOf(name, endpoint, token).firstOrNull(EditText::hasRejectedEdit)?.let {
+                        it.requestFocus()
+                        return@setOnClickListener
+                    }
                     val value = runCatching {
                         AiConnection(existing?.id ?: UUID.randomUUID().toString(), name.text.toString().trim(), kind,
                             endpoint.text.toString().trim(), token.text.toString().trim()).also { AiRemotePolicy.endpoint(it.endpoint) }
@@ -255,7 +260,7 @@ internal class AiConnectionsDialog(private val activity: AppCompatActivity, priv
         status.setText(R.string.ai_remote_failed)
     }
     private fun field(hint: Int, limit: Int, value: String) = EditText(activity).apply {
-        setHint(hint); setText(value); isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(limit)); privateView(this)
+        setHint(hint); setText(value); isSingleLine = true; limitAiDraft(limit); privateView(this)
         imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
     }
     private fun button(label: Int, action: () -> Unit) = MaterialButton(activity).apply {

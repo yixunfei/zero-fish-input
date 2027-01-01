@@ -19,6 +19,7 @@ import dev.zeroinput.engine.api.InputLanguage
 import dev.zeroinput.ime.personalization.QueuedPersonalizationStore
 import dev.zeroinput.ime.testing.InputFixtureActivity
 import dev.zeroinput.ime.ui.KeyboardAction
+import dev.zeroinput.ime.ui.KeyboardPanel
 import dev.zeroinput.ime.ui.ZeroInputView
 import org.junit.Assert.*
 import org.junit.Test
@@ -172,6 +173,46 @@ class WordAssociationIntegrationTest {
             choose("help")
             await { activity.editor.text.toString() == "could you please help" }
         }
+
+    @Test fun customExpressionChangesReachAnExistingPinyinCompositionWithoutAnotherKey() =
+        withEditor(InputLanguage.CHINESE) { activity ->
+            type("kaixin")
+            await { words().isNotEmpty() }
+            val item = graph.expressions.save(null, "(public-smile)", "Smile", "kaixin", "happy")
+            try {
+                graph.notifyExpressionsChanged()
+                await { item.value in words() }
+            } finally {
+                graph.expressions.remove(item)
+                graph.notifyExpressionsChanged()
+            }
+            await { words().isNotEmpty() && item.value !in words() }
+            onMain { assertFalse(item.value in activity.editor.text.toString()) }
+        }
+
+    @Test fun tappingLettersKeepsBothWordsOfAnAssociationWithAndWithoutGlide() {
+        val previous = graph.settings.glideTypingEnabled
+        try {
+            for (enabled in listOf(true, false)) {
+                onMain { graph.settings.glideTypingEnabled = enabled }
+                withEditor(InputLanguage.ENGLISH) { activity ->
+                    await { (panel().availableGlideLayout != null) == enabled }
+                    for (word in listOf("please", "review")) {
+                        onMain {
+                            val keyboard = views(panel()).filterIsInstance<KeyboardPanel>().single { it.isShown }
+                            word.forEach { keyboard.traceGlide(it.toString()) }
+                            panel().onKeyboardAction(KeyboardAction.Space)
+                        }
+                    }
+                    await { activity.editor.text.toString() == "please review " && "the" in words() }
+                    if (enabled) onMain {
+                        views(panel()).filterIsInstance<KeyboardPanel>().single { it.isShown }.traceGlide("hello")
+                        assertFalse("the" in words())
+                    }
+                }
+            }
+        } finally { onMain { graph.settings.glideTypingEnabled = previous } }
+    }
 
     @Test fun reviewRequestContinuesThroughTheNewPublicSceneRows() =
         withEditor(InputLanguage.ENGLISH) { activity ->

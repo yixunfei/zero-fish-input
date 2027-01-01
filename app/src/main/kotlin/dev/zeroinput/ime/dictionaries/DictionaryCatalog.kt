@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
 import org.jsoup.Jsoup
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +19,10 @@ internal enum class DictionarySource(val website: String, val format: String = "
 internal data class CatalogItem(
     val id: String, val title: String, val address: String,
     val category: Boolean = false, val format: String = "rime", val version: String = "",
-)
+    val fileIdentity: String? = null,
+) {
+    val canAccelerate get() = fileIdentity != null && GitHubRoute.eligible(address)
+}
 
 /** Converts bounded public catalogs into native rows. HTML scripts are never executed. */
 internal class DictionaryCatalog(private val cache: File, private val transport: DictionaryFileDownload) {
@@ -102,13 +106,58 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
         val metadata = JSONObject(read("https://api.github.com/repos/$repo"))
         val commit = JSONObject(read("https://api.github.com/repos/$repo/commits/${metadata.getString("default_branch")}"))
             .getString("sha")
-        require(commit.matches(Regex("[a-f0-9]{40}")))
+        return githubTreeAt(repo, prefix, commit)
+    }
+
+    /** The existing receipt has no revision field. Its original URL must encode the installed revision. */
+    fun matchesRevision(source: DictionarySource, item: CatalogItem): Boolean {
+        if (item.category || item.format != source.format || item.address.length !in 1..2048) return false
+        val name = "${item.id}.dict.yaml"
+        if (source == DictionarySource.ZHWIKI) {
+            // An encoded release filename can be valid for direct access but ineligible for a relay.
+            if (!RELEASE_TAG.matches(item.version) || item.id.length !in 1..160 ||
+                item.id.any { it == '/' || it == '\\' || it.isISOControl() }) return false
+            val path = "/felixonmars/fcitx5-pinyin-zhwiki/releases/download/${item.version}/$name"
+            return item.address == URI("https", "github.com", path, null).toASCIIString()
+        }
+        if (!GitHubRoute.eligible(item.address) || item.address.substringAfterLast('/') != name) return false
+        return when (source) {
+            DictionarySource.WANXIANG -> COMMIT.matches(item.version) && item.address.startsWith(
+                "https://raw.githubusercontent.com/amzxyz/rime-wanxiang/${item.version}/dicts/")
+            DictionarySource.ICE -> COMMIT.matches(item.version) && item.address.startsWith(
+                "https://raw.githubusercontent.com/iDvel/rime-ice/${item.version}/cn_dicts/")
+            else -> false
+        }
+    }
+
+    /** A direct metadata lookup may yield a valid file with no identity suitable for a relay. */
+    fun reviewedFile(source: DictionarySource, item: CatalogItem): CatalogItem {
+        require(matchesRevision(source, item))
+        return revisionFiles(source, item.version).single { it.id == item.id && it.address == item.address }
+    }
+
+    /** Never fall back to the current default branch or latest release during recovery. */
+    fun revisionFiles(source: DictionarySource, version: String): List<CatalogItem> =
+        when (source) {
+            DictionarySource.WANXIANG -> githubTreeAt("amzxyz/rime-wanxiang", "dicts/", version)
+            DictionarySource.ICE -> githubTreeAt("iDvel/rime-ice", "cn_dicts/", version)
+            DictionarySource.ZHWIKI -> {
+                require(RELEASE_TAG.matches(version))
+                val files = parseZhwiki(read("https://api.github.com/repos/felixonmars/fcitx5-pinyin-zhwiki/releases/tags/$version"))
+                require(files.all { it.version == version })
+                files
+            }
+            else -> error("Unsupported dictionary")
+        }
+
+    private fun githubTreeAt(repo: String, prefix: String, commit: String): List<CatalogItem> {
+        require(COMMIT.matches(commit))
         val response = JSONObject(read("https://api.github.com/repos/$repo/git/trees/$commit?recursive=1"))
         return parseGithubTree(response, repo, prefix, commit)
     }
 
     internal fun parseGithubTree(response: JSONObject, repo: String, prefix: String, commit: String): List<CatalogItem> {
-        require(commit.matches(Regex("[a-f0-9]{40}")))
+        require(COMMIT.matches(commit))
         require(!response.optBoolean("truncated"))
         val entries = response.getJSONArray("tree")
         val output = ArrayList<CatalogItem>()
@@ -125,7 +174,8 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
             require(output.size < MAX_ITEMS)
             require(path.matches(Regex("[a-zA-Z0-9_./-]+")) && !path.contains(".."))
             output += CatalogItem(id, path.substringAfterLast('/'),
-                validatedAddress("https://raw.githubusercontent.com/$repo/$commit/$path"), version = commit)
+                validatedAddress("https://raw.githubusercontent.com/$repo/$commit/$path"), version = commit,
+                fileIdentity = entry.optString("sha").takeIf { it.matches(COMMIT) })
         }
         return output.filter { counts[it.id] == 1 }
     }
@@ -145,7 +195,8 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
             if (asset.optLong("size", -1) > DictionarySource.ZHWIKI.downloadLimit) continue
             require(output.size < MAX_ITEMS)
             output += CatalogItem(name.removeSuffix(".dict.yaml"), name,
-                validatedAddress(asset.getString("browser_download_url")), version = release.getString("tag_name"))
+                validatedAddress(asset.getString("browser_download_url")), version = release.getString("tag_name"),
+                fileIdentity = asset.optString("digest").takeIf { it.matches(Regex("sha256:[a-f0-9]{64}")) }?.removePrefix("sha256:"))
         }
         return output
     }
@@ -167,6 +218,8 @@ internal class DictionaryCatalog(private val cache: File, private val transport:
 
     private companion object {
         const val MAX_ITEMS = 1024
+        val COMMIT = Regex("[a-f0-9]{40}")
+        val RELEASE_TAG = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]{0,79}")
         val ID = Regex("[a-zA-Z0-9]{1,40}")
         val SOGOU_CATEGORY = Regex("/dict/cate/index/([0-9]{1,40})(?:/(?:default|updatetime|download)(?:/[0-9]{1,8})?)?/?")
         val SOGOU_DETAIL = Regex("/dict/detail/index/([0-9]{1,40})/?")

@@ -298,6 +298,48 @@ class KeyboardInteractionIntegrationTest {
     }
 
     @Suppress("DEPRECATION")
+    @Test fun repeatedSubtypeKeepsThePrivateDraftAndPreeditUntilALanguageChange() = withEditor(ordinary = true) { activity ->
+        val settings = (activity.application as ZeroInputApplication).graph.settings
+        val wasEnabled = settings.privateDraftEnabled
+        val vault = settings.secureClipboardEnabled
+        fun toggle(enabled: Boolean) = settings.setPrivateDraftEnabled(enabled,
+            dev.zeroinput.security.AuthenticationGrant.afterSuccessfulSystemAuthentication())
+        fun subtype(tag: String) = InputMethodSubtype.InputMethodSubtypeBuilder()
+            .setLanguageTag(tag).setSubtypeMode("keyboard").build()
+        val chinese = subtype("zh-CN")
+        val ime = onMain { checkNotNull(panelOrNull()).imeService().onCreateInputMethodInterface() }
+        fun visible(text: String) = views(checkNotNull(panelOrNull())).filterIsInstance<TextView>()
+            .any { it.isShown && it.text.toString() == text }
+        try {
+            onMain {
+                if (!wasEnabled) assertTrue(toggle(true))
+                ime.changeInputMethodSubtype(chinese)
+            }
+            instrumentation.waitForIdleSync()
+            await { panelOrNull()?.isPrivateDraftOpen == true }
+            onMain {
+                val panel = checkNotNull(panelOrNull())
+                panel.onKeyboardAction(KeyboardAction.LiteralText("abc"))
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                panel.onKeyboardAction(KeyboardAction.Text("i"))
+            }
+            await { visible("•••") && visible("你") }
+            onMain {
+                ime.changeInputMethodSubtype(chinese)
+                assertTrue(visible("•••") && visible("你"))
+                ime.changeInputMethodSubtype(subtype("en-US"))
+                assertFalse(visible("•••") || visible("你"))
+                assertTrue(activity.editor.text.isEmpty())
+            }
+        } finally {
+            onMain {
+                if (!wasEnabled) toggle(false)
+                settings.secureClipboardEnabled = vault
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
     @Test fun repeatedSubtypeDuringPreeditKeepsBackspaceWorkingInChineseAndEnglish() = withEditor { activity ->
         instrumentation.waitForIdleSync()
         onMain {
@@ -460,6 +502,67 @@ class KeyboardInteractionIntegrationTest {
                 assertTrue(views(panel).any { it is KeyboardPanel && it.isShown })
                 panel.onKeyboardAction(KeyboardAction.Text("x"))
                 assertTrue(newInput)
+            } finally { ime.restartInput(original, info) }
+        }
+    }
+
+    @Test fun heldBackspaceWaitsForTheUserToRetryARefusedClear() = withFirstClearRefused { panel, composing ->
+        assertTrue(panel.onClearCompositionRequested())
+        assertTrue(composing() == "n")
+        val label = panel.context.getString(UiR.string.preedit_clear_retry)
+        val retry = views(panel).first { it.isShown && it.contentDescription == label }
+        assertTrue(retry.performClick())
+        assertFalse(retry.isShown)
+    }
+
+    @Test fun rejectedAiTransferClearsTheTemporaryDraftAndRetriesOnlyTheCurrentComposition() {
+        val graph = (instrumentation.targetContext.applicationContext as ZeroInputApplication).graph
+        AiImeFixtureConfiguration(graph).use { config ->
+            config.setEnabled(true)
+            withFirstClearRefused { panel, composing ->
+                val strip = views(panel).filterIsInstance<CandidateStripView>().single()
+                strip.onAiRequested()
+                assertFalse(panel.isAiOpen)
+                assertTrue(composing() == "n")
+                val hint = panel.context.getString(UiR.string.ai_input_hint)
+                assertTrue(views(panel).filterIsInstance<TextView>().any { it.hint?.toString() == hint && it.text.isEmpty() })
+                strip.onAiRequested()
+                assertDraft(panel, ai = true, expected = "n")
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun withFirstClearRefused(action: (ZeroInputView, () -> String) -> Unit) = withEditor(ordinary = true) {
+        instrumentation.waitForIdleSync()
+        onMain {
+            val panel = checkNotNull(panelOrNull())
+            val service = panel.imeService()
+            val ime = service.onCreateInputMethodInterface()
+            val original = checkNotNull(service.currentInputConnection)
+            val info = checkNotNull(service.currentInputEditorInfo)
+            var clears = 0
+            var commits = 0
+            var composing = ""
+            val editor = object : InputConnectionWrapper(original, false) {
+                override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (text.isNullOrEmpty() && ++clears == 1) return false
+                    composing = text.toString()
+                    return true
+                }
+                override fun finishComposingText() = true
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    commits++
+                    return false
+                }
+            }
+            try {
+                ime.restartInput(editor, info)
+                panel.onKeyboardAction(KeyboardAction.Text("n"))
+                action(panel) { composing }
+                assertEquals(2, clears)
+                assertTrue(composing.isEmpty())
+                assertEquals(0, commits)
             } finally { ime.restartInput(original, info) }
         }
     }

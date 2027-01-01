@@ -13,6 +13,42 @@ class DictionaryEntrySearchTest {
     private val edits = DictionaryEditRepository(MemoryStore())
     private var originalReads = 0
 
+    @Test fun resultGenerationBelongsToTheReadAndIsRevokedByEvenAnUnfinishedReset() {
+        val original = DictionaryWord("词", "ci", 1)
+        val search = search(listOf(original))
+        val old = search.search(id, "", 0, false)
+        assertEquals(edits.generation(), old.generation)
+        assertThrows(CancellationException::class.java) {
+            edits.reset(id) { edits.generation() == old.generation }
+        }
+        val fresh = search.search(id, "", 0, false)
+        assertNotEquals(old.generation, fresh.generation)
+        val change = old.entries.single().entry.copy(replacement = original.copy(weight = 5))
+        assertThrows(CancellationException::class.java) { edits.save(change, old.generation) }
+        edits.save(change, fresh.generation)
+        assertEquals(listOf(change), edits.read().entries)
+        val interrupted = DictionaryEntrySearch({ _, consume ->
+            edits.reset(id)
+            "---\nname: fixture\n...\n词\tci\t1\n".byteInputStream().use(consume)
+        }, edits)
+        assertThrows(CancellationException::class.java) { interrupted.search(id, "", 0, false) }
+    }
+
+    @Test fun searchUsesSavedPinyinSpellingRulesForLocalAndPublicRowsAndKeepsLiteralMatches() {
+        val added = DictionaryEdit(id, null, DictionaryWord("女儿", "nv er", 1))
+        edits.save(added)
+        val publicRow = DictionaryWord("女儿节", "nv er jie", 2)
+        val literal = DictionaryWord("编号12345", "bian hao", 3)
+        val search = search(listOf(publicRow, literal))
+        for (spelling in listOf("nv3 er2", "nǚ ér", "nu: er", "NÜER", "nv er")) {
+            val rows = search.search(id, spelling, 0, false).entries
+            assertEquals(listOf(added.replacement, publicRow), rows.map { it.entry.replacement })
+        }
+        assertEquals(literal, search.search(id, "12345", 0, false).entries.single().entry.original)
+        assertTrue(search.search(id, "555", 0, false).entries.isEmpty())
+        assertEquals(3, search.search(id, "", 0, false).entries.size)
+    }
+
     @Test fun mergedOffsetsCanReachTheLastLocalPageBeyondThePublicLimit() {
         val search = search(listOf(DictionaryWord("公开词", "gong kai ci", 1)))
         assertFalse(search.search(id, "", 5_000_040, false).hasMore)

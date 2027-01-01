@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -19,7 +20,7 @@ class PublicDownloadFilesTest {
         val keep = listOf(directory.newFile("catalog-custom.tmp"), directory.newFile("download-123.tmp"),
             directory.newFile(stage.name + "/unrelated.tmp"), directory.newFolder("resource-download-12.zip"))
         fun catalog(write: (File) -> Unit) = DictionaryCatalog(cache, object : DictionaryFileDownload {
-            override fun download(address: String, target: File, limit: Long, timeoutMillis: Long,
+            override fun download(address: String, target: File, limit: Long, timeoutMillis: Long, route: GitHubRoute,
                 progress: (Long, Long) -> Unit) = write(target)
         })
         val html = """<a href="/detail?dict_id=s332">Words</a>"""

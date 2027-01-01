@@ -2,7 +2,6 @@ package dev.zeroinput.ime.ai
 
 import android.content.Context
 import android.os.Build
-import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -13,6 +12,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ai.api.*
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.management.setEditorSaving
+import dev.zeroinput.ime.ui.hasRejectedEdit
+import dev.zeroinput.ime.ui.limitAiDraft
 import dev.zeroinput.userdata.AiContextLibraryRepository
 import java.util.UUID
 import java.util.concurrent.Executor
@@ -224,6 +225,10 @@ internal class AiContextLibraryDialog(
         submit.setOnClickListener {
             if (!allowed()) { close(); return@setOnClickListener }
             if (closed || child !== edit || !edit.isShowing || loading || !submit.isEnabled) return@setOnClickListener
+            views.filterIsInstance<EditText>().firstOrNull(EditText::hasRejectedEdit)?.let {
+                it.requestFocus()
+                return@setOnClickListener
+            }
             val value = try { draft() } catch (_: IllegalArgumentException) {
                 showError(R.string.ai_library_invalid)
                 return@setOnClickListener
@@ -274,8 +279,8 @@ internal class AiContextLibraryDialog(
 
     private fun input(hint: Int, limit: Int, value: String) = EditText(context).apply {
         setHint(hint); setText(value); maxLines = 6; isSaveEnabled = false
-        filters = arrayOf(InputFilter.LengthFilter(limit))
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        limitAiDraft(limit)
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
     }
     private fun label(value: String) = TextView(context).apply { text = value; setTextIsSelectable(true) }

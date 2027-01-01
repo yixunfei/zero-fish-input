@@ -7,7 +7,11 @@ import dev.zeroinput.ime.management.fixtureImportDocument
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.core.view.descendants
 import androidx.recyclerview.widget.RecyclerView
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
@@ -29,6 +33,197 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ExpressionExportLifecycleTest {
+    @Test fun requestedEditSurvivesAnUnrelatedRevisionButNotRemovalOrClear() {
+        for (change in listOf("add", "remove", "clear")) {
+            val intent = Intent().putExtra("edit-first-fixture", true)
+            val page = Robolectric.buildActivity(ExportFixtureActivity::class.java, intent).create().start().resume()
+            val activity = page.get()
+            try {
+                finishWorker(activity)
+                when (change) {
+                    "add" -> activity.addFixture()
+                    "remove" -> activity.removeFixture()
+                    "clear" -> activity.clearFixture()
+                }
+                val graph = (activity.application as ZeroInputApplication).graph
+                graph.notifyExpressionsChanged()
+                settle(activity)
+                fun editor() = ExpressionManagerActivity::class.java.getDeclaredField("form")
+                    .apply { isAccessible = true }.get(activity) as? ExpressionEditorDialog
+                if (change == "add") {
+                    val dialog = requireNotNull(editor()).dialog
+                    val root = requireNotNull(dialog.window).decorView as ViewGroup
+                    assertTrue(root.descendants.filterIsInstance<EditText>().first().text.toString() == "public fixture")
+                    dialog.dismiss()
+                    settle(activity)
+                    graph.notifyExpressionsChanged()
+                    settle(activity)
+                }
+                assertNull(editor())
+            } finally { page.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun libraryChangesDuringAnImportDeferRefreshUnlessTheLibraryIsCleared() {
+        for (clear in listOf(false, true)) {
+            val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+            val activity = page.get()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val opens = AtomicInteger()
+            try {
+                settle(activity)
+                val request = startImport(activity)
+                val uri = fixtureImportDocument(importBytes()) {
+                    opens.incrementAndGet()
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                assertTrue(activity.activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                if (clear) activity.clearFixture() else activity.addFixture()
+                (activity.application as ZeroInputApplication).graph.notifyExpressionsChanged()
+                release.countDown()
+                settle(activity)
+                assertEquals(1, opens.get())
+                assertEquals(if (clear) 0 else 1, activity.decryptions)
+                assertEquals(if (clear) 0 else 3, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
+                val expected = if (clear) R.string.expression_import_uncertain else R.string.expression_imported
+                assertEquals(activity.getString(expected), org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            } finally { release.countDown(); page.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun recreationDuringAnOpenSourceWarnsWithoutReopeningIt() {
+        val first = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val state = Bundle()
+        try {
+            settle(first.get())
+            val request = startImport(first.get())
+            val uri = fixtureImportDocument(importBytes()) {
+                opens.incrementAndGet()
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            assertTrue(first.get().activityResultRegistry.dispatchResult(request, Activity.RESULT_OK, Intent().setData(uri)))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            first.pause().saveInstanceState(state).stop().destroy()
+        } finally { release.countDown() }
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup(state)
+        try {
+            val activity = page.get()
+            settle(activity)
+            val status = field(activity, "status") as View
+            assertTrue(status.findViewById<TextView>(R.id.management_status_message).text
+                .contains(activity.getString(R.string.expression_import_uncertain)))
+            assertTrue(status.findViewById<View>(R.id.management_status_retry).performClick())
+            settle(activity)
+            assertEquals(1, opens.get())
+            assertEquals(0, activity.decryptions)
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun ordinaryRevisionsRetireRowsButOnlyClearingTheLibraryDiscardsAnOpenDraft() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        val graph = (activity.application as ZeroInputApplication).graph
+        try {
+            settle(activity)
+            val adapter = field(activity, "adapter") as ExpressionManagerAdapter
+            val row = adapter.onCreateViewHolder(RecyclerView(activity), 0)
+            fun edit(): Pair<AlertDialog, EditText> {
+                adapter.onBindViewHolder(row, 0)
+                assertTrue(row.texts.performClick())
+                shadowOf(Looper.getMainLooper()).idle()
+                val dialog = (field(activity, "form") as ExpressionEditorDialog).dialog
+                val root = requireNotNull(dialog.window).decorView as ViewGroup
+                return dialog to root.descendants.filterIsInstance<EditText>().first().apply { setText("public draft") }
+            }
+            val (first, text) = edit()
+            activity.addFixture()
+            graph.notifyExpressionsChanged()
+            settle(activity)
+            assertTrue(first.isShowing && text.isEnabled && text.text.toString() == "public draft")
+            assertNull(row.texts.contentDescription)
+            first.dismiss()
+            settle(activity)
+            assertEquals(2, adapter.itemCount)
+            val (second, newText) = edit()
+            activity.clearFixture()
+            graph.notifyExpressionsChanged()
+            settle(activity)
+            assertFalse(second.isShowing)
+            assertTrue(newText.text.isEmpty())
+            assertEquals(0, adapter.itemCount)
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN")
+    fun chineseDeleteActionAndConfirmationIdentifyTheBoundRow() = verifyDeleteTarget()
+
+    @Test @Config(qualifiers = "en")
+    fun englishDeleteActionAndConfirmationIdentifyTheBoundRow() = verifyDeleteTarget()
+
+    private fun verifyDeleteTarget() {
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        val activity = page.get()
+        try {
+            settle(activity)
+            activity.addFixture()
+            (activity.application as ZeroInputApplication).graph.notifyExpressionsChanged()
+            settle(activity)
+            val adapter = field(activity, "adapter") as ExpressionManagerAdapter
+            val row = adapter.onCreateViewHolder(RecyclerView(activity), 0)
+            val names = listOf("fixture", "Other item")
+            val values = listOf("public fixture", "second fixture")
+            values.forEachIndexed { index, value ->
+                adapter.onBindViewHolder(row, index)
+                val label = row.delete.contentDescription.toString()
+                assertTrue(label.contains(names[index]) && label.contains(value) && !label.contains(values[1 - index]))
+                assertTrue(row.delete.performClick())
+                val dialog = field(activity, "confirmation") as AlertDialog
+                assertTrue(requireNotNull(dialog.window).attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                val message = requireNotNull(dialog.findViewById<TextView>(android.R.id.message)).text
+                assertTrue(message.contains(names[index]) && message.contains(value) && !message.contains(values[1 - index]))
+                dialog.dismiss()
+            }
+            adapter.onViewRecycled(row)
+            assertNull(row.delete.contentDescription)
+            assertFalse(row.delete.performClick())
+        } finally { page.pause().stop().destroy() }
+    }
+
+    @Test fun recreatedImportWarnsAndCannotOpenThePreviousSelection() {
+        val first = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
+        settle(first.get())
+        val previous = startImport(first.get())
+        val state = Bundle()
+        first.pause().saveInstanceState(state).stop().destroy()
+        assertTrue(state.keySet().all { state.get(it) is Boolean })
+        val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).create(state).start()
+        val activity = page.get()
+        try {
+            val opens = AtomicInteger()
+            val old = fixtureImportDocument(importBytes()) { opens.incrementAndGet() }
+            activity.activityResultRegistry.dispatchResult(previous, Activity.RESULT_OK, Intent().setData(old))
+            page.resume()
+            settle(activity)
+            assertEquals(activity.getString(R.string.expression_import_interrupted),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertEquals(0, opens.get())
+            assertEquals(0, activity.decryptions)
+            val fresh = startImport(activity)
+            val uri = fixtureImportDocument(importBytes())
+            assertTrue(activity.activityResultRegistry.dispatchResult(fresh, Activity.RESULT_OK, Intent().setData(uri)))
+            settle(activity)
+            assertEquals(1, activity.decryptions)
+            assertEquals(0, opens.get())
+        } finally { page.pause().stop().destroy() }
+    }
+
     @Test fun aCommittedImportStillNotifiesOtherViewsWhenTheManagerPausesBeforeDelivery() {
         val page = Robolectric.buildActivity(ExportFixtureActivity::class.java).setup()
         val activity = page.get()
@@ -50,6 +245,9 @@ class ExpressionExportLifecycleTest {
             settle(activity)
             assertEquals(2, (field(activity, "adapter") as RecyclerView.Adapter<*>).itemCount)
             assertEquals(1, updates.get())
+            assertEquals(activity.getString(R.string.expression_import_uncertain),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertEquals(1, activity.decryptions)
         } finally {
             observer.close()
             page.pause().stop().destroy()
@@ -373,9 +571,14 @@ class ExportFixtureActivity : ExpressionManagerActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_ZeroInput)
+        if (intent.getBooleanExtra("edit-first-fixture", false)) {
+            intent.putExtra(ExpressionManagerActivity.EDIT_ID, repository.read().custom.single().id)
+        }
         super.onCreate(savedInstanceState)
     }
     fun clearFixture() { repository.clear() }
+    fun removeFixture() { repository.remove(repository.read().custom.single()) }
+    fun addFixture() { repository.save(null, "second fixture", "Other item", "", "custom") }
     fun values() = repository.read().custom.map { it.value }.toSet()
 
     companion object {

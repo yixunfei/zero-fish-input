@@ -32,6 +32,7 @@ internal class ExpressionEditorDialog(
     context: Context,
     entry: PersonalExpression?,
     retryCatalog: () -> Unit,
+    onDismiss: () -> Unit = {},
     onSave: (ExpressionDraft) -> Unit,
 ) {
     private var saving = false
@@ -80,7 +81,10 @@ internal class ExpressionEditorDialog(
         .create()
 
     init {
-        dialog.setOnDismissListener { fields.forEach { it.text?.clear() } }
+        dialog.setOnDismissListener {
+            fields.forEach { it.text?.clear() }
+            onDismiss()
+        }
         dialog.bindEditorActions {
             if (!catalogReady || !EmojiCatalog.isReady) return@bindEditorActions
             val text = value.editText?.text?.toString().orEmpty()

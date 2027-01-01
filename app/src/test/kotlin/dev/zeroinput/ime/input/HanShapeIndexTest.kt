@@ -1,8 +1,10 @@
 package dev.zeroinput.ime.input
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class HanShapeIndexTest {
     private val index = HanShapeIndex(
@@ -30,6 +32,23 @@ class HanShapeIndexTest {
         assertEquals(index.similar("氵", radical = true), index.similar("水", radical = true))
         assertTrue(index.similar("水", radical = true).any { it.character == "海" })
         assertTrue(index.similar("不存在", radical = false).isEmpty())
+    }
+
+    @Test fun bundledGrassAndLeatherRadicalsRecognizeTheirStructuralVariants() {
+        val bundled = File("src/main/assets/shape/han-shapes.tsv").bufferedReader().use(::HanShapeIndex)
+        fun matches(radical: String) = bundled.similar(radical, radical = true).map { it.character }.toSet()
+        val grass = matches("艸")
+        val direct = listOf("花", "茶", "草", "药", "蓝", "艺", "节")
+        assertTrue(grass.containsAll(direct))
+        assertTrue(matches("卄").containsAll(direct))
+        assertTrue(grass.containsAll(listOf("猫", "描", "荒")))
+        for (other in listOf("前", "立", "开", "弄", "甘", "升", "并", "共", "研")) {
+            assertFalse(other in grass)
+        }
+        assertTrue("前" in matches("䒑"))
+        for (radical in listOf("韋", "韦")) {
+            assertTrue(matches(radical).containsAll(listOf("韩", "韓", "韧", "韌")))
+        }
     }
 
     @Test fun pinyinSeedsIncludePolyphonesAndToneMarkedUmlaut() {

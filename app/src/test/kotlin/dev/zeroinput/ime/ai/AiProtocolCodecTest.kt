@@ -117,6 +117,26 @@ class AiProtocolCodecTest {
         }
     }
 
+    @Test fun incompleteResponsesDistinguishBudgetFromFilterAndUnknownReasons() {
+        for ((details, expected) in listOf(
+            """{"reason":"max_output_tokens"}""" to AiResponseFailure.OUTPUT_LIMIT,
+            null to AiResponseFailure.OUTPUT_LIMIT,
+            """{"reason":"content_filter"}""" to AiResponseFailure.INVALID,
+            """{"reason":"unknown"}""" to AiResponseFailure.INVALID,
+            """{"reason":23}""" to AiResponseFailure.INVALID,
+        )) {
+            val field = details?.let { ",\"incomplete_details\":$it" }.orEmpty()
+            val response = """{"status":"incomplete"$field}"""
+            val stream = "data: {\"type\":\"response.incomplete\",\"response\":$response}\n\n"
+            for (json in listOf(true, false)) {
+                val error = assertThrows(AiProviderError.Response::class.java) {
+                    read(AiProtocol.RESPONSES, if (json) response else stream, json)
+                }
+                assertEquals(expected, error.reason)
+            }
+        }
+    }
+
     @Test fun everyAnthropicBlockEventRequiresAnExactIntegerIndex() {
         for (type in listOf("start", "delta", "stop")) {
             val prefix = "\"content_block_$type\",\"index\":"

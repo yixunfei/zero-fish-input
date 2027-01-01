@@ -1,0 +1,3 @@
+<resources>
+    <string name="draft_rejected_edit">Some text did not fit in the draft. Check the text and use Backspace to edit it before trying again.</string>
+</resources>

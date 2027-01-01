@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var failedAiWrite: ((Boolean) -> Unit)? = null
     private var deletionDialog: androidx.appcompat.app.AlertDialog? = null
     private var languagePackRemoval: Pair<InstalledLanguagePack, androidx.appcompat.app.AlertDialog>? = null
+    private var languagePackSwitch: androidx.appcompat.app.AlertDialog? = null
     private var languagePackOperationGeneration = 0L
     private val operations = SettingsTaskRunner(
         worker = java.util.concurrent.Executor { graph.languagePackExecutor.execute(it) },
@@ -88,10 +89,15 @@ class MainActivity : AppCompatActivity() {
         val app = graph
         packImports.execute(
             work = { current ->
-                app.languagePacks.installDocument(resolver, uri, current).also { app.refreshLanguagePacks() }
+                val pack = app.languagePacks.installDocument(resolver, uri, current)
+                pack to app.refreshAfterLanguagePackImport(pack)
             },
-        ) { pack ->
-            Toast.makeText(this, getString(R.string.language_pack_imported, pack.manifest.displayName), Toast.LENGTH_SHORT).show()
+        ) { (pack, refreshed) ->
+            if (refreshed) {
+                Toast.makeText(this, getString(R.string.language_pack_imported, pack.manifest.displayName), Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, R.string.language_pack_refresh_pending, Toast.LENGTH_LONG).show()
+            }
             render()
         }
     }
@@ -111,7 +117,7 @@ class MainActivity : AppCompatActivity() {
         screen.onCategoryChanged = {
             categoryBack.isEnabled = it != SettingsCategory.HOME
             if (it != SettingsCategory.AI) intent.removeExtra(EXTRA_AI_SETTINGS)
-            if (it == SettingsCategory.INPUT) render()
+            if (it == SettingsCategory.INPUT || it == SettingsCategory.DICTIONARIES) render()
         }
         screen.restoreNavigation(savedInstanceState)
         if (savedInstanceState == null) openRequestedPage(intent)
@@ -305,6 +311,9 @@ class MainActivity : AppCompatActivity() {
         screen.onSoundEffectsChanged = { graph.settings.soundEffectsEnabled = it; render() }
         screen.onWordAssociationsChanged = { graph.settings.wordAssociationsEnabled = it; render() }
         screen.onPairedSymbolsChanged = { graph.settings.pairedSymbolsEnabled = it; render() }
+        screen.onVoiceInputRequested = {
+            startActivity(dev.zeroinput.ime.localmodel.LocalModelSettingsActivity.voiceInput(this))
+        }
         bindAiSettings()
         screen.onInterfaceLanguageChanged = { tag ->
             AppCompatDelegate.setApplicationLocales(
@@ -316,10 +325,7 @@ class MainActivity : AppCompatActivity() {
         screen.bindChineseOptions { graph.settings.chineseInputOptions }
         screen.onChineseOptionsChanged = { graph.settings.chineseInputOptions = it; render() }
         screen.onModelRankingChanged = { graph.settings.experimentalModelRanking = it; render() }
-        screen.onBuiltInEngineSelected = {
-            graph.settings.selectBuiltInLanguage(InputLanguage.CHINESE)
-            render()
-        }
+        screen.onBuiltInEngineSelected = { selectKeyboardLanguage(InputLanguage.CHINESE, null) }
         screen.onDictionaryRequested = { startActivity(Intent(this, UserDictionaryActivity::class.java)) }
         screen.onExpressionsRequested = {
             startActivity(Intent(this, dev.zeroinput.ime.expressions.ExpressionManagerActivity::class.java))
@@ -341,14 +347,30 @@ class MainActivity : AppCompatActivity() {
         return graph.installedLanguagePacks().any(::matches) && graph.languagePacks.installedSnapshot().any(::matches)
     }
 
-    private fun selectLanguagePack(pack: InstalledLanguagePack) {
-        if (!pack.enabled || !languagePackRowCurrent(pack) || !graph.languagePackRegistry.contains(pack.key)) return
-        val language = LanguagePackLanguage.fromTag(pack.manifest.languageTag)
+    private fun selectKeyboardLanguage(language: InputLanguage?, pack: InstalledLanguagePack?) {
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val subtype = if (isCurrentIme()) {
+            getSystemService(InputMethodManager::class.java).currentInputMethodSubtype
+        } else null
+        if (pack != null && (!pack.enabled || !languagePackRowCurrent(pack) || !graph.languagePackRegistry.contains(pack.key))) return
         if (language == null) {
             Toast.makeText(this, R.string.language_pack_unsupported, Toast.LENGTH_SHORT).show()
+        } else if (graph.settings.selectCompatibleLanguage(language, pack?.key, subtype)) {
+            if (pack != null) Toast.makeText(this, R.string.language_pack_selected, Toast.LENGTH_SHORT).show()
         } else {
-            graph.settings.selectLanguage(language, pack.key)
-            Toast.makeText(this, R.string.language_pack_selected, Toast.LENGTH_SHORT).show()
+            val target = if (language == InputLanguage.ENGLISH) R.string.subtype_english else R.string.subtype_chinese
+            val action = if (pack == null) R.string.select_builtin_chinese else R.string.language_pack_use
+            languagePackSwitch?.dismiss()
+            languagePackSwitch = MaterialAlertDialogBuilder(this)
+                .setMessage(getString(R.string.language_pack_switch_first, getString(target), getString(action)))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.setting_switch) { source, _ ->
+                    if (source === languagePackSwitch && !isFinishing && !isDestroyed &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        (pack == null || languagePackRowCurrent(pack))) screen.onSwitchRequested()
+                }
+                .setOnDismissListener { if (it === languagePackSwitch) languagePackSwitch = null }
+                .show()
         }
         render()
     }
@@ -634,6 +656,8 @@ class MainActivity : AppCompatActivity() {
         packImports.cancel()
         screen.closeKeyboardPractice()
         languagePackRemoval?.second?.dismiss()
+        languagePackSwitch?.dismiss()
+        languagePackSwitch = null
         deletionDialog?.dismiss()
         deletionDialog = null
         contentResolver.unregisterContentObserver(defaultImeObserver)
@@ -702,13 +726,17 @@ class MainActivity : AppCompatActivity() {
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
+    private fun isCurrentIme(): Boolean {
+        val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+        return ComponentName.unflattenFromString(current) == ComponentName(this, ZeroInputService::class.java)
+    }
+
     private fun render() {
         val inputMethodManager = getSystemService(InputMethodManager::class.java)
         val component = ComponentName(this, ZeroInputService::class.java)
         val isEnabled = inputMethodManager.enabledInputMethodList.any {
             it.serviceInfo.packageName == packageName && it.serviceInfo.name == component.className
         }
-        val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
         val engine = when (graph.rime.runtime.state) {
             RimeRuntimeState.READY -> getString(R.string.engine_status_ready)
             RimeRuntimeState.FAILED -> getString(R.string.engine_status_failed)
@@ -719,7 +747,7 @@ class MainActivity : AppCompatActivity() {
         screen.render(
             SettingsScreenState(
                 isEnabled = isEnabled,
-                isCurrent = current == component.flattenToShortString() || current == component.flattenToString(),
+                isCurrent = isCurrentIme(),
                 learningEnabled = graph.settings.learningEnabled,
                 learnFromCommittedText = graph.settings.learnFromCommittedText,
                 personalPromotionThreshold = graph.settings.personalPromotionThreshold,
@@ -746,7 +774,7 @@ class MainActivity : AppCompatActivity() {
                         selected = selectedPackKey == pack.key &&
                             graph.languagePackRegistry.supports(pack.key, graph.settings.lastLanguage),
                         available = graph.languagePackRegistry.contains(pack.key),
-                        onSelected = { selectLanguagePack(pack) },
+                        onSelected = { selectKeyboardLanguage(LanguagePackLanguage.fromTag(pack.manifest.languageTag), pack) },
                         onRemoveRequested = { confirmRemoveLanguagePack(pack) },
                         onEnabledChanged = { enabled -> setLanguagePackEnabled(pack, enabled) },
                     )

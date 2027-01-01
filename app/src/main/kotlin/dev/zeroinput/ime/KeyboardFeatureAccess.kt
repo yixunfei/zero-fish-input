@@ -6,7 +6,6 @@ import dev.zeroinput.ime.FeatureSetupPrompts.Target
 import dev.zeroinput.ime.ai.AiEditorPolicy
 import dev.zeroinput.ime.core.CommitTextResult
 import dev.zeroinput.ime.localmodel.LocalImeDictation
-import dev.zeroinput.ime.localmodel.LocalModelCatalog
 import dev.zeroinput.ime.ui.ZeroInputView
 
 /** Setup gestures must never grant access to a model, the microphone or the current editor. */
@@ -24,7 +23,7 @@ internal class KeyboardFeatureAccess(
     val prompts = FeatureSetupPrompts()
     private var dictation: LocalImeDictation? = null
     val dictationAllowed get() = dictationEligible() && graph().settings.localDictationEnabled &&
-        graph().localModels.isInstalled(LocalModelCatalog.DICTATION_ID)
+        graph().localModels.isSpeechInstalled(graph().settings.dictationModelId)
 
     fun bind(view: ZeroInputView, begin: () -> Unit) {
         view.onDisabledAiRequested = { show(view, Target.AI) }
@@ -48,7 +47,7 @@ internal class KeyboardFeatureAccess(
 
     fun renderDictation(view: ZeroInputView) {
         val allowed = dictationAllowed
-        if (!allowed) cancel()
+        if (!allowed) cancel() else graph().localModels.prepareSpeech(graph().settings.dictationModelId)
         // In the lite build an unavailable hold offers setup only. Begin checks eligibility again.
         view.renderDictationAvailability(allowed || BuildConfig.LITE_RESOURCES && dictationEligible())
     }
@@ -79,7 +78,8 @@ internal class KeyboardFeatureAccess(
     fun begin(view: ZeroInputView, current: () -> Boolean, commit: (String) -> CommitTextResult) {
         val engine = dictation ?: LocalImeDictation(view.context.applicationContext, graph().localModels, handler,
             ::renderProgress).also { dictation = it }
-        engine.begin(current, commit)
+        val modelId = graph().settings.dictationModelId
+        engine.begin({ current() && graph().settings.dictationModelId == modelId }, modelId, commit)
     }
 
     fun cancel() { dictation?.cancel() }

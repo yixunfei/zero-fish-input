@@ -90,7 +90,11 @@ public final class PublicWorkflowDocuments extends DocumentsProvider {
         if (csv != null && "r".equals(mode)) {
             count("reads");
             File file = new File(folder(), id);
-            write(file, csv);
+            if (flag("unavailable")) throw new FileNotFoundException();
+            if (flag("empty")) write(file, "");
+            else if (flag("too-large")) write(file, new byte[32_769]);
+            else if (flag("invalid-encoding")) write(file, new byte[]{(byte) 0xC0});
+            else write(file, csv);
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
         }
         File file = destination(id);
@@ -135,8 +139,12 @@ public final class PublicWorkflowDocuments extends DocumentsProvider {
     }
 
     private static void write(File file, String value) throws FileNotFoundException {
+        write(file, value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void write(File file, byte[] value) throws FileNotFoundException {
         try {
-            Files.write(file.toPath(), value.getBytes(StandardCharsets.UTF_8));
+            Files.write(file.toPath(), value);
         } catch (IOException error) {
             throw new FileNotFoundException();
         }

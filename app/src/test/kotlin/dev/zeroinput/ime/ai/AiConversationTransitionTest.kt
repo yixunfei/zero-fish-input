@@ -18,6 +18,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AiConversationTransitionTest {
+    @Test fun aFailedStreamAfterValidDeltasNeverOffersOrPersistsAPartialAnswer() {
+        val f = Fixture()
+        f.controller.submit(AiAction.ASK, "question", null)
+        f.provider.emit(AiStreamEvent.Delta("partial"))
+        f.ui.drain()
+        assertTrue(f.events.last() is AiStreamEvent.Delta)
+        f.provider.emit(AiStreamEvent.Failed(AiProviderError.Response("invalid response")))
+        f.flush()
+        assertTrue(f.events.last() is AiStreamEvent.Failed)
+        assertNull(f.controller.consumeResult { fail(); false })
+        assertTrue(f.controller.contextState.messages.isEmpty())
+        assertEquals(0, f.store.writes)
+    }
+
     private fun withSelectedPage(test: (Fixture, AiPageReferenceBinding, PageReferenceBroker) -> Unit) {
         lateinit var pages: AiPageReferenceBinding
         val f = Fixture(referencesCurrent = { pages.referencesCurrent() })

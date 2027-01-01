@@ -11,6 +11,13 @@ ZeroInput 自有源码使用 Apache-2.0。下列运行时组件和数据保持�
 | OkHttp / Okio JVM | 4.12.1 / 3.6.0 | Apache-2.0 | `Apache-2.0.txt` | E4 opt-in HTTPS tools with socket-bound public DNS checks; no initialization networking or Android components |
 | librime | 1.13.1 (`1c233581`) | BSD-3-Clause | `librime-BSD-3-Clause.txt` | 中文输入引擎 |
 | llama.cpp and ggml | b7415 (`c45f89d5`) | MIT | `llama.cpp-MIT.txt` | Pure CPU generation for explicitly selected GGUF data. Build disables runtime backends, RPC, HTTP, tools and server. |
+| [sherpa-ncnn](https://github.com/k2-fsa/sherpa-ncnn/tree/v2.1.15) | 2.1.15 | Apache-2.0 | [Apache-2.0](LICENSES/Apache-2.0.txt) | Streaming CPU recognizer. The build converts fatal reader exits into exceptions. |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/tree/330609dab49be6ee8b30702918ca7abbbad1286a) | 1.13.3 | Apache-2.0 | [Apache-2.0](LICENSES/Apache-2.0.txt) | Source-built CPU SenseVoice reader with local error handling and the existing reduced ORT. |
+| [Eigen](https://github.com/eigen-mirror/eigen/tree/1d8b82b0740839c0de7f1242a3585e3390ff5f33) | 1d8b82b0 | MPL-2.0 | [Notices](LICENSES/onnxruntime-ThirdPartyNotices.txt) | Unchanged headers, same source as ORT, EIGEN_MPL2_ONLY. |
+| [tinyasr](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) | c2e03f26 | Apache-2.0 | [Terms](LICENSES/tinyasr.txt) | Static Rust reader. Mandarin INT4 and Silero VAD (MIT) are downloaded separately. |
+| [Rust standard library](https://github.com/rust-lang/rust/tree/1.99.1/library) | 1.99.1 | Apache-2.0 or MIT with third-party terms | [Notices](LICENSES/rust-stdlib.txt) | Linked statically into the tinyasr reader. |
+| [VoxNexus-sherpa-mnn](https://github.com/VoxNexusAI/VoxNexus-sherpa-mnn/releases/tag/v0.1.1) | 0.1.1 | Apache-2.0 and bundled notices | [Notices](LICENSES/voxnexus.txt) | Local Debug verification only. MNN 3.6.2 and the C API. No official VoxNexus weights. |
+| [ncnn](https://github.com/Tencent/ncnn/tree/c4193aadbbb56582aa87b1850dd3d98fb8fd936d) | c4193aad | BSD-3-Clause and bundled notices | [ncnn](LICENSES/ncnn.txt) | Static CPU kernels for Zipformer. OpenMP and Vulkan disabled. |
 | kaldi-native-fbank | 1.22.3 | Apache-2.0 | `Apache-2.0.txt` | Offline log-mel feature extraction for keyboard dictation. |
 | KissFFT | `febd4cae` | BSD-3-Clause | `kissfft-BSD-3-Clause.txt` | CPU FFT for kaldi-native-fbank. |
 | darts-clone | librime bundled copy | BSD-3-Clause | `darts-clone-BSD-3-Clause.txt` | librime 数据结构 |
@@ -235,8 +242,21 @@ download separately. The model details screen lists exact filenames,
 sizes and SHA-256 digests. The following revisions identify the source
 weights for those downloads.
 
+The [Zipformer release](https://github.com/yixunfei/zero-fish-input/releases/tag/resources-zipformer-20261231-v1)
+redistributes the two sets of seven model files unchanged with the Apache
+2.0 license. A model ID prefix distinguishes the two sets of asset names.
+
+The local VoxNexus test uses a separate
+[Mandarin 14M ONNX export](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/tree/204ad334e2e683fd295359930cc16fc0432a23ac)
+under [Apache-2.0](LICENSES/Apache-2.0.txt). The
+[fixture procedure](tools/local-models/speech.md) uses the GitHub archive
+and the pinned MNN converter to create three W8 models. The token table
+is unchanged. These files are local test inputs only.
+
 | Model | Source and conversion | License |
 | --- | --- | --- |
+| Zipformer ZH 14M | [marcoyang, streaming Mandarin 2023-02-23](https://huggingface.co/marcoyang/sherpa-ncnn-streaming-zipformer-zh-14M-2023-02-23/tree/caf018c3b4ab7fabb313cbf89066283d38324682) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| Zipformer ZH-EN | [csukuangfj, small bilingual 2023-02-16](https://huggingface.co/csukuangfj/sherpa-ncnn-streaming-zipformer-small-bilingual-zh-en-2023-02-16/tree/5fb2fb06fe78a776dbda78226c42d435359064f7) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) | FunAudioLLM model, [sherpa-onnx 2024-07-17 INT8 export and tokens](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07) | [FunASR Model Open Source License 1.1](LICENSES/FunASR-Model-1.1.txt) |
 | [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) | [Unsloth Q4_K_M](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/tree/50968a4468ef4233ed78cd7c3de230dd1d61a56b) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) | [Unsloth Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/tree/d7f544eead698dbd1f15126ef60b45a1e1933222) | [Apache-2.0](LICENSES/Apache-2.0.txt) |

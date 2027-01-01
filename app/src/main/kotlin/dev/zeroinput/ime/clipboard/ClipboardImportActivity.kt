@@ -10,6 +10,8 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.ai.AiContentInbox
+import dev.zeroinput.ime.ai.AiImportedContent
 import dev.zeroinput.ime.auth.AuthenticationBroker
 import dev.zeroinput.ime.concurrency.BoundedExecutors
 import dev.zeroinput.security.AuthenticationGrant
@@ -138,11 +140,14 @@ class ClipboardImportActivity : AppCompatActivity() {
             !graph.settings.learningEnabled || graph.settings.incognitoMode) return
         val current = request ?: return
         val text = current.copyForAi() ?: return
-        graph.aiContentInbox.put(
-            dev.zeroinput.ime.ai.AiImportedContent(text.toCharArray(), emptyList())
-        )
-        Toast.makeText(this, R.string.ai_import_ready, Toast.LENGTH_LONG).show()
-        discardAndFinish()
+        when (graph.aiContentInbox.put(AiImportedContent(text.toCharArray(), emptyList()))) {
+            AiContentInbox.PutResult.INVALID_TEXT -> showMessage(R.string.ai_import_invalid_text)
+            AiContentInbox.PutResult.UNAVAILABLE -> showMessage(R.string.operation_failed)
+            AiContentInbox.PutResult.READY -> {
+                Toast.makeText(this, R.string.ai_import_ready, Toast.LENGTH_LONG).show()
+                discardAndFinish()
+            }
+        }
     }
 
     private fun importStegoText() {

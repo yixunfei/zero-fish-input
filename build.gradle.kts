@@ -382,8 +382,40 @@ fun approvedPrivacyResource(path: String): Boolean {
         path in setOf("app/src/main/res/xml-v30/$name", "app/src/main/res/xml-v31/$name")
 }
 
+private fun validStartupInitializers(provider: org.w3c.dom.Element): Boolean {
+    val approved = setOf(
+        "androidx.lifecycle.ProcessLifecycleInitializer",
+        "androidx.profileinstaller.ProfileInstallerInitializer",
+    )
+    val entries = provider.getElementsByTagName("meta-data")
+    if (entries.length != approved.size) return false
+    val names = (0 until entries.length).map { index ->
+        val entry = entries.item(index) as org.w3c.dom.Element
+        if (entry.getAttributeNS(androidNamespace, "value") != "androidx.startup") return false
+        entry.getAttributeNS(androidNamespace, "name")
+    }
+    return names.toSet() == approved
+}
+
+private fun testStartupInitializers(document: org.w3c.dom.Document) {
+    val provider = document.createElement("provider")
+    fun add(name: String) = document.createElement("meta-data").apply {
+        setAttributeNS(androidNamespace, "android:name", name)
+        setAttributeNS(androidNamespace, "android:value", "androidx.startup")
+        provider.appendChild(this)
+    }
+    add("androidx.lifecycle.ProcessLifecycleInitializer")
+    val profile = add("androidx.profileinstaller.ProfileInstallerInitializer")
+    check(validStartupInitializers(provider))
+    add("androidx.emoji2.text.EmojiCompatInitializer")
+    check(!validStartupInitializers(provider))
+    provider.removeChild(profile)
+    check(!validStartupInitializers(provider))
+}
+
 fun testManifestAndBackupBoundaries(root: File) {
     val source = File(root, "app/src/main/AndroidManifest.xml")
+    testStartupInitializers(readXml(source))
     check(manifestBoundaryViolations(readXml(source), true).isEmpty())
     val programManifest = readXml(source)
     val activitiesInProgramManifest = programManifest.getElementsByTagName("activity")
@@ -725,7 +757,6 @@ fun Project.checkBuildPrivacySources(violations: MutableList<String>) {
 }
 
 fun Project.checkMergedPrivacyManifests(violations: MutableList<String>) {
-    val androidNamespace = "http://schemas.android.com/apk/res/android"
     listOf("debug", "release").forEach { variant ->
         val manifestRoot = project(":app").layout.buildDirectory.dir("intermediates/merged_manifest/$variant").get().asFile
         val manifests = manifestRoot.walkTopDown()
@@ -735,13 +766,15 @@ fun Project.checkMergedPrivacyManifests(violations: MutableList<String>) {
             violations += "Missing merged $variant manifest; packaged permissions were not verified"
         }
         manifests.forEach { manifest ->
-            val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
-                isNamespaceAware = true
-                isExpandEntityReferences = false
-                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            }
-            val document = manifest.inputStream().use { factory.newDocumentBuilder().parse(it) }
+            val document = readXml(manifest)
             violations += manifestBoundaryViolations(document, variant == "release")
+            // Only the merged manifest reflects initializers contributed by transitive dependencies.
+            val providers = document.getElementsByTagName("provider")
+            val startup = (0 until providers.length).map { providers.item(it) as org.w3c.dom.Element }
+                .singleOrNull { it.getAttributeNS(androidNamespace, "name") == "androidx.startup.InitializationProvider" }
+            if (startup == null || !validStartupInitializers(startup)) {
+                violations += "Unexpected AndroidX Startup configuration in $variant. Only lifecycle and profile initialization are allowed."
+            }
             val packageName = document.documentElement.getAttribute("package")
             val services = document.getElementsByTagName("service")
             val pageName = "dev.zeroinput.ime.ai.page.PageReferenceService"

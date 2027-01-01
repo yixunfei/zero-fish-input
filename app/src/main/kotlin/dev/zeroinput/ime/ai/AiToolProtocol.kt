@@ -12,20 +12,28 @@ internal object AiToolProtocol {
         "Do not retry an uncertain write. Return a concise answer in the user's language."
 
     fun encode(request: AiToolRequest, model: String, protocol: AiProtocol): String {
+        // Each continuing round adds one tool turn, including a declined operation.
+        val finalRound = request.turns.size >= AiToolRun.MAX_MODEL_ROUNDS - 1
+        val instruction = if (finalRound) {
+            INSTRUCTION + " This is the final round. Do not call any tools. Summarize the results and any unfinished work."
+        } else INSTRUCTION
         val task = AiWorkspaceJson.append(JSONObject().put("task", request.input), request.workspace).toString()
         return JSONObject().put("model", model).put("stream", false).apply {
             when (protocol) {
                 AiProtocol.CHAT_COMPLETIONS -> {
-                    put("messages", chat(request, task)); put("tools", definitions(request, protocol))
-                    put("parallel_tool_calls", false); put("tool_choice", "auto"); put("max_tokens", 4_096)
+                    put("messages", chat(request, task, instruction)); put("tools", definitions(request, protocol))
+                    put("parallel_tool_calls", false); put("tool_choice", if (finalRound) "none" else "auto")
+                    put("max_tokens", 4_096)
                 }
                 AiProtocol.RESPONSES -> {
-                    put("instructions", INSTRUCTION); put("input", responses(request, task)); put("tools", definitions(request, protocol))
-                    put("parallel_tool_calls", false); put("tool_choice", "auto"); put("max_output_tokens", 4_096)
+                    put("instructions", instruction); put("input", responses(request, task)); put("tools", definitions(request, protocol))
+                    put("parallel_tool_calls", false); put("tool_choice", if (finalRound) "none" else "auto")
+                    put("max_output_tokens", 4_096)
                     put("store", false); put("include", JSONArray().put("reasoning.encrypted_content"))
                 }
                 AiProtocol.ANTHROPIC_MESSAGES -> {
-                    put("system", INSTRUCTION); put("messages", anthropic(request, task))
+                    put("system", instruction); put("messages", anthropic(request, task))
+                    if (finalRound) put("tool_choice", JSONObject().put("type", "none"))
                     put("tools", definitions(request, protocol)); put("max_tokens", 4_096)
                 }
             }
@@ -46,7 +54,7 @@ internal object AiToolProtocol {
     private fun args(request: AiToolRequest, call: AiToolCall) = AiToolJson.arguments(
         AiToolJson.schema(request.tools.single { it.name == call.name }.schema), call.arguments)
 
-    private fun chat(request: AiToolRequest, task: String) = JSONArray().put(message("system", INSTRUCTION)).put(message("user", task)).also { messages ->
+    private fun chat(request: AiToolRequest, task: String, instruction: String) = JSONArray().put(message("system", instruction)).put(message("user", task)).also { messages ->
         request.turns.forEach { turn ->
             messages.put(JSONObject().put("role", "assistant").put("tool_calls", JSONArray().put(
                 JSONObject().put("id", turn.call.id).put("type", "function").put("function",
@@ -87,8 +95,8 @@ internal object AiToolProtocol {
         return AiToolCall(id, name, arguments)
     }
     private fun decodeChat(root: JSONObject): AiToolResponse {
-        val choices = root.getJSONArray("choices"); require(choices.length() == 1)
-        val choice = choices.getJSONObject(0); val message = choice.getJSONObject("message")
+        val choice = AiResponseReader.singleChoice(root.getJSONArray("choices"))
+        val message = choice.getJSONObject("message")
         require(message.get("role") == "assistant" && message.isNull("function_call") && message.isNull("refusal"))
         val calls = message.optJSONArray("tool_calls") ?: JSONArray().also { require(message.isNull("tool_calls")) }
         require(calls.length() <= 1)

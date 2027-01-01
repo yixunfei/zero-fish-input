@@ -3,9 +3,11 @@ package dev.zeroinput.ime
 import android.content.Intent
 import android.os.SystemClock
 import android.text.InputType
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -127,6 +129,56 @@ class ChineseInputAvailabilityTest {
         }
     }
 
+    @Test fun holdingEnterThroughConfirmationRequiresAFreshPressToSend() {
+        withEditor(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND) { activity ->
+            for (key in listOf("KEYCODE_ENTER", "KEYCODE_NUMPAD_ENTER")) {
+                typePinyin()
+                await { BaseInputConnection.getComposingSpanStart(activity.editor.text) >= 0 }
+                shell("input keyevent --longpress $key")
+                await { BaseInputConnection.getComposingSpanStart(activity.editor.text) == -1 }
+                instrumentation.waitForIdleSync()
+                onMain { assertTrue(activity.editorActions.isEmpty()) }
+            }
+            onMain { assertTrue(activity.editor.text.toString() == "nihaonihao") }
+            shell("input keyevent --longpress KEYCODE_ENTER")
+            await { activity.editorActions.isNotEmpty() }
+            instrumentation.waitForIdleSync()
+            onMain { assertEquals(listOf(EditorInfo.IME_ACTION_SEND), activity.editorActions) }
+        }
+    }
+
+    @Test fun releasingScreenEnterAfterHardwareSpaceCannotSendTheSelectedWord() {
+        withEditor(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND) { activity ->
+            typePinyin()
+            await { candidate() != null }
+            val down = SystemClock.uptimeMillis()
+            lateinit var enter: View
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    enter.width / 2f, enter.height / 2f, 0)
+                try { enter.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            onMain {
+                enter = views(panel()).first {
+                    it.isShown && it.contentDescription == it.context.getString(UiR.string.key_enter)
+                }
+                touch(MotionEvent.ACTION_DOWN)
+                assertTrue(enter.isPressed)
+            }
+            shell("input keyevent KEYCODE_SPACE")
+            await { activity.editor.text.toString() == "你好" &&
+                enter.contentDescription == enter.context.getString(UiR.string.key_send) }
+            onMain { touch(MotionEvent.ACTION_UP) }
+            instrumentation.waitForIdleSync()
+            onMain {
+                assertTrue(activity.editorActions.isEmpty())
+                enter.performClick()
+            }
+            await { activity.editorActions.isNotEmpty() }
+            onMain { assertEquals(listOf(EditorInfo.IME_ACTION_SEND), activity.editorActions) }
+        }
+    }
+
     @Test fun keypadEnterCommitsTheRawSpellingBeforeSendingANewline() {
         withEditor(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE) { activity ->
             typePinyin()
@@ -185,7 +237,7 @@ class ChineseInputAvailabilityTest {
         }
     }
 
-    private fun withEditor(inputType: Int, action: (InputFixtureActivity) -> Unit) {
+    private fun withEditor(inputType: Int, imeOptions: Int = 0, action: (InputFixtureActivity) -> Unit) {
         val originalMethod = shell("settings get secure default_input_method").trim()
         val settings = graph.settings
         val options = settings.chineseInputOptions
@@ -201,7 +253,8 @@ class ChineseInputAvailabilityTest {
             shell("ime enable $method")
             shell("ime set $method")
             activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, InputFixtureActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("input_type", inputType)) as InputFixtureActivity
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("input_type", inputType)
+                .putExtra("ime_options", imeOptions)) as InputFixtureActivity
             await { panelOrNull() != null }
             onMain {
                 if (views(panel()).filterIsInstance<TextView>().any {

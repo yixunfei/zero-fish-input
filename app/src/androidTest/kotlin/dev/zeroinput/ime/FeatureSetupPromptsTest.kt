@@ -47,11 +47,11 @@ class FeatureSetupPromptsTest {
             val (component, extra) = when (target) {
                 Target.AI -> MainActivity::class.java to MainActivity.EXTRA_AI_SWITCH
                 Target.HANDWRITING -> DictionaryManagerActivity::class.java to DictionaryManagerActivity.EXTRA_HANDWRITING_RESOURCE
-                Target.DICTATION -> LocalModelSettingsActivity::class.java to null
+                Target.DICTATION -> LocalModelSettingsActivity::class.java to "dev.zeroinput.ime.VOICE_INPUT"
             }
             assertEquals(component.name, intent.component?.className)
-            assertEquals(setOfNotNull(extra), intent.extras?.keySet().orEmpty())
-            if (extra != null) assertTrue(intent.getBooleanExtra(extra, false))
+            assertEquals(setOf(extra), intent.extras?.keySet().orEmpty())
+            assertTrue(intent.getBooleanExtra(extra, false))
         }
     }
 

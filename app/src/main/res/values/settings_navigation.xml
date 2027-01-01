@@ -7,7 +7,7 @@
     <string name="settings_dictionaries">词库与语言</string>
     <string name="settings_privacy">隐私与剪贴板</string>
     <string name="settings_general">通用与关于</string>
-    <string name="settings_input_summary">中文输入、听写、按键反馈、联想与符号</string>
+    <string name="settings_input_summary">中文输入、按键反馈、联想与符号</string>
     <string name="settings_appearance_summary">配色、按键、工具栏、候选与背景</string>
     <string name="settings_dictionaries_summary">个人词组、公开词库、表情与语言包</string>
     <string name="settings_privacy_summary">个性化、隐身、私密输入与数据清理</string>

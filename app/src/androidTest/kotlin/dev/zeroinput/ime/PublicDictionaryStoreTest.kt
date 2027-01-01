@@ -50,6 +50,10 @@ class PublicDictionaryStoreTest {
             assertEquals(1L, good.entries)
             assertEquals(1, publications)
             assertThrows(IllegalArgumentException::class.java) { install("---\nname: fixture\n...\n") }
+            assertThrows(IllegalArgumentException::class.java) {
+                install("---\ncolumns: 'code, text, weight'\n...\nabc\tdef\t1\n")
+            }
+            assertEquals(listOf(good.id), store.enabledFiles().map { it.id })
             assertEquals(good, store.list().single())
             Thread.currentThread().interrupt()
             try {

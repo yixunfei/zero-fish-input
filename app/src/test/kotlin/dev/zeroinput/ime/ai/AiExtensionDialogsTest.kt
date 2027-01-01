@@ -24,6 +24,32 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class AiExtensionDialogsTest {
+    @Test fun skillFieldsRejectOversizedReplacementsWithoutSavingOldOrPartialValues() = host { activity ->
+        val saved = mutableListOf<AiSkill>()
+        val existing = AiSkill("skill", "Public", "Brief", "Original", listOf("files/read"))
+        val editor = AiSkillEditorDialog.show(activity, existing, null, { true }) { skill, done ->
+            saved += skill
+            done(AiSkillSaveResult.SAVED)
+        }
+        try {
+            val fields = descendants(requireNotNull(editor.window).decorView).filterIsInstance<EditText>()
+            val save = editor.getButton(AlertDialog.BUTTON_POSITIVE)
+            fields.zip(listOf(80, 512, AiSkill.MAX_BYTES, 1_552)).forEach { (field, limit) ->
+                val original = field.text.toString()
+                field.text.replace(0, field.length(), "x".repeat(limit + 1))
+                assertTrue(field.text.contentEquals(original))
+                assertNotNull(field.error)
+                save.performClick()
+                assertTrue(editor.isShowing && saved.isEmpty())
+                field.setText(original)
+                assertNull(field.error)
+            }
+            fields.first().setText("s".repeat(80))
+            save.performClick()
+            assertEquals(80, saved.single().name.length)
+        } finally { editor.dismiss() }
+    }
+
     @Test fun importedSkillMustFitWithItsNameAndDescriptionBeforeSaving() = host { activity ->
         val draft = AiSkillDocument.parse("x".repeat(AiSkill.MAX_BYTES))
         val saved = mutableListOf<AiSkill>()

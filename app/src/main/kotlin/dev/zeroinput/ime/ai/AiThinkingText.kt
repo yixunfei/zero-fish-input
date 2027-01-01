@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.ai
 
+import dev.zeroinput.ai.api.AiCodeFences
 import dev.zeroinput.ai.api.AiLimits
 import dev.zeroinput.ai.api.AiStreamEvent
 
@@ -65,7 +66,8 @@ internal object AiThinkingText {
         private var fenced = false
         private var run = ' '
         private var count = 0
-        private var runAtStart = false
+        private var runIndent = -1
+        private var indent = 0
         private var infoLength = 0
         private var closingFence = false
         private var lineStart = true
@@ -105,7 +107,7 @@ internal object AiThinkingText {
         fun before(text: CharSequence, start: Int, final: Boolean): Boolean {
             if (count == 0 || text[start] == run) return true
             if (width == 0) {
-                var fence = count >= 3 && runAtStart
+                var fence = AiCodeFences.acceptsRun(runIndent, run, count)
                 if (fence && run == '`') {
                     // A backtick anywhere in the info string rules out a fence. Resume
                     // scanning at the first new character when the line spans chunks.
@@ -125,7 +127,7 @@ internal object AiThinkingText {
                     afterNewline = false
                 }
             } else if (run == delimiter) {
-                if (fenced) closingFence = runAtStart && count >= width
+                if (fenced) closingFence = AiCodeFences.acceptsRun(runIndent, run, count, width)
                 else if (count == width) width = 0
             }
             count = 0
@@ -133,13 +135,13 @@ internal object AiThinkingText {
         }
 
         fun consume(c: Char) {
-            if (closingFence && c != ' ' && c != '\t') {
+            if (closingFence && !AiCodeFences.isPadding(c)) {
                 if (c == '\n' || c == '\r') width = 0
                 closingFence = false
             }
             if (lineStart && c == '>' && width == 0) quoted = true
             if (!quoted && (c == '`' || c == '~')) {
-                if (count == 0) { run = c; runAtStart = lineStart }
+                if (count == 0) { run = c; runIndent = indent }
                 count++
             }
             if (c == '\n' && lineStart && !fenced && !previousWasCr) width = 0
@@ -147,8 +149,13 @@ internal object AiThinkingText {
             previousWasCr = c == '\r'
             if (c == '\n' || c == '\r') {
                 lineStart = true
+                indent = 0
                 quoted = false
-            } else if (c != ' ' && c != '\t') lineStart = false
+            } else {
+                // A tab still allows a blank line, but disqualifies the line as a fence.
+                indent = if (c == ' ' && indent >= 0) indent + 1 else -1
+                if (!AiCodeFences.isPadding(c)) lineStart = false
+            }
         }
 
         fun reset() {
@@ -157,6 +164,7 @@ internal object AiThinkingText {
             count = 0
             infoLength = 0
             lineStart = true
+            indent = 0
             quoted = false
             previousWasCr = false
         }

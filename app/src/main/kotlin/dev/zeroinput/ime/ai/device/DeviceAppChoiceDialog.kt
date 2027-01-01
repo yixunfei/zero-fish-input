@@ -8,24 +8,42 @@ import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.zeroinput.ime.R
 
 internal object DeviceAppChoiceDialog {
-    fun filter(choices: List<DeviceAgentAppChoice>, query: String): List<DeviceAgentAppChoice> =
-        choices.take(128).filter { it.label.contains(query.trim(), true) || it.packageName.contains(query.trim(), true) }
+    private const val PAGE_SIZE = 128
 
-    fun show(context: Context, choices: List<DeviceAgentAppChoice>, selected: (DeviceAgentAppChoice) -> Unit): AlertDialog {
+    fun filter(choices: List<DeviceAgentAppChoice>, query: String): List<DeviceAgentAppChoice> {
+        val term = query.trim()
+        return if (term.isEmpty()) choices else choices.filter {
+            it.label.contains(term, true) || it.packageName.contains(term, true)
+        }
+    }
+
+    fun show(context: Context, choices: List<DeviceAgentAppChoice>, discoveryLimited: Boolean = false,
+        selected: (DeviceAgentAppChoice) -> Unit): AlertDialog {
         val input = EditText(context).apply {
             setHint(R.string.ai_target_search); isSingleLine = true; isSaveEnabled = false
-            filters = arrayOf(InputFilter.LengthFilter(96))
+            filters = arrayOf(InputFilter.LengthFilter(255))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
-        var visible = choices
-        val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, visible.map { "${it.label}\n${it.packageName}" }.toMutableList())
+        var matches = choices
+        var visibleCount = 0
+        val adapter = ArrayAdapter<String>(context, android.R.layout.simple_list_item_1)
+        fun showRows(limit: Int) {
+            visibleCount = minOf(limit, matches.size)
+            adapter.setNotifyOnChange(false)
+            adapter.clear()
+            adapter.addAll(matches.take(visibleCount).map { "${it.label}\n${it.packageName}" })
+            if (visibleCount < matches.size) adapter.add(context.getString(R.string.ai_device_search_more))
+            adapter.notifyDataSetChanged()
+        }
+        showRows(PAGE_SIZE)
         val list = object : ListView(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val maxHeight = (280 * resources.displayMetrics.density).toInt()
@@ -38,14 +56,23 @@ internal object DeviceAppChoiceDialog {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             if (android.os.Build.VERSION.SDK_INT >= 30) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             addView(input)
+            if (discoveryLimited) addView(TextView(context).apply { setText(R.string.ai_device_search_limited) })
             addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         val dialog = MaterialAlertDialogBuilder(context).setTitle(R.string.ai_device_choose_app)
             .setView(body).setNegativeButton(R.string.cancel, null).create()
-        list.setOnItemClickListener { _, _, position, _ -> visible.getOrNull(position)?.let(selected); dialog.dismiss() }
+        list.setOnItemClickListener { _, _, position, _ ->
+            if (position == visibleCount && visibleCount < matches.size) {
+                showRows(visibleCount + PAGE_SIZE)
+            } else if (position in 0 until visibleCount) {
+                selected(matches[position])
+                dialog.dismiss()
+            }
+        }
         input.doAfterTextChanged {
-            visible = filter(choices, it?.toString().orEmpty())
-            adapter.clear(); adapter.addAll(visible.map { choice -> "${choice.label}\n${choice.packageName}" })
+            matches = filter(choices, it?.toString().orEmpty())
+            showRows(PAGE_SIZE)
+            list.setSelection(0)
         }
         dialog.setOnDismissListener { input.text?.clear() }
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

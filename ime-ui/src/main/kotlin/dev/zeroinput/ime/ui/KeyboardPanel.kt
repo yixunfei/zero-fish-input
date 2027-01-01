@@ -65,6 +65,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     private var doublePinyinScheme = DoublePinyinScheme.OFF
     private var editor = EditorInputOptions()
     private var composing = false
+    private var shapeQuery = false
     private var syllableSelection = false
     private var shiftSpec: KeySpec? = null
     private var heightPreset = KeyboardHeight.STANDARD
@@ -131,7 +132,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     private fun updateGlideLayout() {
-        glide.layout = if (page == KeyboardPage.LETTERS && editor.layout == EditorLayout.TEXT) glideLayout else null
+        glide.layout = if (!shapeQuery && page == KeyboardPage.LETTERS && editor.layout == EditorLayout.TEXT) glideLayout else null
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -275,8 +276,9 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         pairedSymbolsEnabled = value
     }
 
-    fun startEditor(value: EditorInputOptions, restarting: Boolean = false) {
-        val preservePage = restarting && editor == value
+    fun startEditor(value: EditorInputOptions, restarting: Boolean = false, shapeQuery: Boolean = false) {
+        val preservePage = restarting && editor == value && this.shapeQuery == shapeQuery
+        this.shapeQuery = shapeQuery
         editor = value
         composing = false
         resetCase()
@@ -296,7 +298,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             applySentenceCase(false)
             return
         }
-        // Otherwise only the action label changes when composition starts or ends.
+        // Rebind the intent even when a newline and a confirmation have the same label.
         // Every layout exposes at most one Enter key, so the spec captured
         // during the last render is reused instead of rebuilding the layout.
         val spec = enterSpec ?: return
@@ -385,7 +387,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
         return true
     }
 
-    private fun specs(): List<List<KeySpec>> = (when (page) {
+    private fun specs(): List<List<KeySpec>> = if (shapeQuery) KeyboardLayouts.shapeQuery(context) else (when (page) {
         KeyboardPage.LETTERS -> if (keyboardLayout == ChineseKeyboardLayout.NINE_KEY) {
             KeyboardLayouts.nineKey(context, languageLabel, chinesePunctuation && language.usesChinesePunctuation)
         } else {
@@ -472,6 +474,7 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
     }
 
     private fun alternativesFor(spec: KeySpec): List<String>? {
+        if (shapeQuery) return null
         val value = (spec.action as? KeyboardAction.Text)?.value ?: return null
         if (value.length != 1 || !value[0].isLetterOrDigit()) return null
         return letterAlternatives(value)
@@ -534,8 +537,12 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             if (syllableSelection) original.copy(label = context.getString(R.string.key_segment),
                 contentDescription = context.getString(R.string.pinyin_separator), action = KeyboardAction.InsertPinyinSeparator)
             else original.copy(label = if (shift == Shift.LOCKED) "⇪" else "⇧")
+        } else if (shift == Shift.LOCKED && language.language == InputLanguage.ENGLISH &&
+            original.action is KeyboardAction.Text && original.action.value.singleOrNull()?.isUpperCase() == true) {
+            // Capture the intent with the pressed letter, before a redraw can change Shift.
+            original.copy(action = original.action.copy(capsLock = true))
         } else original
-        view.bind(spec, preserveCaseGesture)
+        view.bind(spec, preserveCaseGesture, confirmPreedit = original.action == KeyboardAction.Enter && composing)
         view.dictation = spaceDictation.takeIf { spec.action == KeyboardAction.Space }
         if (original.action == KeyboardAction.Shift) {
             val longPressLabel = if (syllableSelection) R.string.select_single_syllable else R.string.key_caps_lock
@@ -607,13 +614,12 @@ class KeyboardPanel @JvmOverloads constructor(context: Context, attrs: Attribute
             is KeyboardAction.Text -> dispatchWithCase(preserveCaseGestures = true) { onAction(action) }
             is KeyboardAction.LiteralText -> dispatchWithCase(preserveCaseGestures = true) { onAction(action) }
             is KeyboardAction.PairedText -> dispatchWithCase {
-                // An apostrophe inside an active Chinese composition is the
-                // pinyin segment delimiter.  Treating the symbol as a paired
-                // literal commits the preedit and inserts "''" at the editor
-                // cursor, which loses the requested caret position.
-                val delimiter = action.opening == "'" && composing && language.supportsCompositionDelimiter
+                // Keep pinyin and pack delimiters. For contractions, use the same
+                // engine-checked apostrophe as the physical keyboard.
+                val apostrophe = action.opening == "'" && composing
                 onAction(when {
-                    delimiter -> KeyboardAction.Text("'")
+                    apostrophe && language.supportsCompositionDelimiter -> KeyboardAction.Text("'")
+                    apostrophe -> KeyboardAction.LiteralText("'", mayExtendPinyin = true)
                     pairedSymbolsEnabled -> action
                     else -> KeyboardAction.LiteralText(action.opening)
                 })

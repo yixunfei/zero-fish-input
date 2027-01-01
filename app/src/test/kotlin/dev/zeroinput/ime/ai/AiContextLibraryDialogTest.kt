@@ -28,6 +28,49 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class AiContextLibraryDialogTest {
+    @Test fun oversizedRoleAndMemoryEditsPreserveTheOriginalAndBlockSaveUntilCorrected() {
+        val repo = repository()
+        withReview(repo) { main, _ ->
+            find(main, main.context.getString(R.string.ai_library_new_role)).performClick()
+            val editor = ShadowDialog.getLatestDialog() as AlertDialog
+            val fields = descendants(requireNotNull(editor.window).decorView).filterIsInstance<EditText>()
+            fields[0].setText("Role")
+            fields[2].setText("Instructions")
+            val save = editor.getButton(AlertDialog.BUTTON_POSITIVE)
+            fields.zip(listOf(80, 512, 4_096)).forEach { (field, limit) ->
+                val before = field.text.toString()
+                field.setText("x".repeat(limit + 1))
+                assertTrue(field.text.contentEquals(before))
+                assertNotNull(field.error)
+                save.performClick()
+                assertTrue(editor.isShowing && repo.read().personas.isEmpty())
+                field.setText("a".repeat(limit))
+                assertEquals(limit, field.length())
+                assertNull(field.error)
+                field.setText(before)
+            }
+            save.performClick()
+            assertEquals(1, repo.read().personas.size)
+            find(main, "Role").performClick()
+            find(main, main.context.getString(R.string.ai_library_new_memory)).performClick()
+            val memory = ShadowDialog.getLatestDialog() as AlertDialog
+            val text = descendants(requireNotNull(memory.window).decorView).filterIsInstance<EditText>().single()
+            text.setText("x".repeat(2_049))
+            assertTrue(text.text.isEmpty())
+            assertNotNull(text.error)
+            text.setText("a".repeat(2_048))
+            text.text.replace(8, 10, "xyz")
+            assertTrue(text.text.contentEquals("a".repeat(2_048)))
+            assertNotNull(text.error)
+            memory.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertTrue(memory.isShowing && repo.read().memories.isEmpty())
+            text.text.replace(8, 10, "xy")
+            assertNull(text.error)
+            memory.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(2_048, repo.read().memories.single().text.length)
+        }
+    }
+
     @Test fun navigationAndSaveDoNotApplyUntilExplicitSelectionAndReview() {
         val host = Robolectric.buildActivity(AppCompatActivity::class.java)
         val activity = host.get(); activity.setTheme(R.style.Theme_ZeroInput); host.setup()

@@ -16,7 +16,14 @@ internal class ClipboardImportRequest(private val text: CharArray, val allowsAiI
         private set
 
     @Synchronized
-    fun beginAuthentication(): Boolean = transition(Phase.REVIEW, Phase.AUTHENTICATING)
+    fun beginAuthentication(): Boolean {
+        if (!transition(Phase.REVIEW, Phase.AUTHENTICATING)) return false
+        deadline = now() + 30_000L
+        return true
+    }
+
+    @Synchronized
+    fun remainingMillis(): Long = (deadline - now()).coerceAtLeast(0L)
 
     @Synchronized
     fun authorize(grantDeadline: Long = Long.MAX_VALUE): Boolean {

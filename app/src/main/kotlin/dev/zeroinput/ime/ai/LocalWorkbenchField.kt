@@ -2,7 +2,6 @@ package dev.zeroinput.ime.ai
 
 import android.content.Context
 import android.graphics.Typeface
-import android.text.InputFilter
 import android.text.InputType
 import android.view.ActionMode
 import android.view.DragEvent
@@ -13,6 +12,8 @@ import android.view.inputmethod.EditorInfo
 import androidx.core.view.children
 import androidx.core.widget.addTextChangedListener
 import com.google.android.material.textfield.TextInputEditText
+import dev.zeroinput.ime.ui.R as UiR
+import dev.zeroinput.ime.ui.limitEditLength
 
 internal class LocalWorkbenchField(context: Context) : TextInputEditText(context) {
     var onLimit: () -> Unit = {}
@@ -30,13 +31,9 @@ internal class LocalWorkbenchField(context: Context) : TextInputEditText(context
     }
 
     fun limitTo(limit: Int) {
-        filters = arrayOf(InputFilter { _, start, end, destination, from, to ->
-            if (end - start <= limit - (destination.length - (to - from))) null
-            else {
-                onLimit()
-                destination.subSequence(from, to)
-            }
-        })
+        limitEditLength(limit, context.getString(UiR.string.ai_draft_too_long, limit)) {
+            if (it != null) onLimit()
+        }
     }
 
     /** A rejected replacement can still notify watchers with the original selection. */

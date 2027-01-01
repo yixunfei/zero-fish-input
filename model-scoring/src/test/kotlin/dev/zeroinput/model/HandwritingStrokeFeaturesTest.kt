@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HandwritingStrokeFeaturesTest {
+    @Test fun lastSubsegmentCannotSupplyTheNextStrokesRoot() {
+        // The split path 0, 2, 5, 11, 24 produces children 49 and 50.
+        val deep = floatArrayOf(0f, 0f, .2f, .8f, 0f, .1f, .9f, .9f, 1f, .8f, .1f, 0f, 1f, 1f)
+        val next = floatArrayOf(0f, .5f, 1f, .5f)
+        requireNotNull(HandwritingStrokeFeatures.from(listOf(deep))).use { single ->
+            assertEquals(10.837435f, single[981], .0001f)
+            for (index in 1001..1012) assertEquals(0f, single[index], 0f)
+            requireNotNull(HandwritingStrokeFeatures.from(listOf(deep, next))).use { both ->
+                assertEquals(single[981], both[981], 0f)
+                assertEquals(9f, both[1001], .0001f)
+                assertEquals(0f, both[1002], .0001f)
+                assertEquals(0f, both[2001], 0f)
+            }
+        }
+    }
+
     @Test fun publicHorizontalStrokeMatchesZinniaFeatureEquations() {
         requireNotNull(HandwritingStrokeFeatures.from(listOf(floatArrayOf(.1f, .5f, .9f, .5f)))).use { features ->
             assertEquals(1f, features[0], 0f)

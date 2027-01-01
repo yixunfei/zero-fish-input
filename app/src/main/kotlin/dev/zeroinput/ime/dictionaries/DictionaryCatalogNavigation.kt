@@ -8,7 +8,17 @@ internal data class CatalogPage(
     val navigation: Boolean,
     val offset: Int = 0,
     val scrollY: Int = 0,
-)
+    private val otherOffset: Int = 0,
+    private val otherScrollY: Int = 0,
+) {
+    fun switchList(currentScrollY: Int): CatalogPage = copy(
+        navigation = !navigation,
+        offset = otherOffset,
+        scrollY = otherScrollY,
+        otherOffset = offset,
+        otherScrollY = currentScrollY,
+    )
+}
 
 internal class DictionaryCatalogNavigation {
     private val history = java.util.ArrayDeque<CatalogPage>()
@@ -47,10 +57,10 @@ internal class DictionaryCatalogNavigation {
         page = value
     }
 
-    fun back(): CatalogPage? {
+    fun back(scrollY: Int = page?.scrollY ?: 0): CatalogPage? {
         val current = page
         return if (current?.navigation == true && current.downloads.isNotEmpty()) {
-            current.copy(navigation = false, offset = 0, scrollY = 0)
+            current.switchList(scrollY)
         } else history.pollLast()
     }
 

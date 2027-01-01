@@ -28,6 +28,8 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
     fun revision(): Revision = revocations.get()
     fun generation(): Long = revision().generation
     var onPublished: () -> Unit = {}
+    /** A failed reset or clear still revokes every form bound to the previous generation. */
+    var onInvalidated: () -> Unit = {}
 
     fun read(): DictionaryEdits = synchronized(lock) {
         val expected = completedRevocations
@@ -57,9 +59,9 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
         isCurrent: () -> Boolean = { true },
     ) {
         DictionaryEditLimits.id(id)
-        DictionaryEditLimits.text(name, 160)
+        require(DictionaryEdits.isValidName(name)) { "Invalid dictionary name" }
         update(id, expected, isCurrent) {
-            check(it.names[id] == displayedName) { "Dictionary name changed" }
+            if (it.names[id] != displayedName) throw ContentChanged()
             it.copy(names = it.names + (id to name))
         }
     }
@@ -120,8 +122,13 @@ class DictionaryEditRepository(private val store: EncryptedStore) {
     }
 
     private fun revoke(target: Revision, operation: (Long) -> Unit) {
-        synchronized(lock) {
-            try { operation(target.generation) } finally { completedRevocations++ }
+        try {
+            synchronized(lock) {
+                try { operation(target.generation) } finally { completedRevocations++ }
+            }
+        } catch (failure: Exception) {
+            onInvalidated()
+            throw failure
         }
         onPublished()
     }

@@ -1,5 +1,7 @@
 package dev.zeroinput.ime.dictionaries
 
+import dev.zeroinput.ime.download.GitHubRoute
+import dev.zeroinput.ime.download.GitHubRoutePicker
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -35,7 +37,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
     private val catalog by lazy { DictionaryCatalog(cacheDir, transport) }
     private val downloads by lazy { DictionaryDownloads(this, transport, catalog, graph.publicDictionaries, graph.builtInDictionaries) }
     private val management by lazy { DictionaryManagementRows(this, graph, ::command,
-        { work, complete -> runTask(work) { complete() } }, { changed(); showInstalled() }, ::confirmRedownload,
+        ::runManagementTask, { changed(); showInstalled() }, ::confirmRedownload,
         ::restoreOriginal) }
     private lateinit var content: LinearLayout
     private lateinit var status: ManagementStatusView
@@ -48,11 +50,13 @@ class DictionaryManagerActivity : AppCompatActivity() {
     private val tasks by lazy { ManagementTaskRunner(worker, { runOnUiThread(it) },
         { !isFinishing && !isDestroyed && !refreshAfterStop }, { value ->
             busy = value
+            management.setRenameSaving(value)
             progress.visibility = if (value) View.VISIBLE else View.GONE
             cancelButton.visibility = if (value) View.VISIBLE else View.GONE
             content.visibility = if (value) View.GONE else View.VISIBLE
         }, {
             content.removeAllViews()
+            management.renameFailed(conflict = it is DictionaryEditRepository.ContentChanged)
             val message = when (it) {
                 is DictionaryCommentEntryException -> R.string.dictionary_comment_entry
                 is IncompleteDictionaryRestore -> R.string.dictionary_restore_incomplete
@@ -117,7 +121,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 cancel()
-                val page = navigation.back()
+                val page = navigation.back(scroll.scrollY)
                 if (page != null) renderCatalog(page)
                 else if (navigation.source != null) showInstalled() else finish()
             }
@@ -182,15 +186,32 @@ class DictionaryManagerActivity : AppCompatActivity() {
     }
 
     private fun confirmRedownload(table: String?, item: InstalledPublicDictionary?) {
-        showDialog(MaterialAlertDialogBuilder(this).setMessage(R.string.dictionary_redownload_confirm)
+        if (table == null && item != null && DictionarySource.entries.firstOrNull { it.name == item.source }?.format == "rime") {
+            showDialog(confirmOriginalDictionary(this) {
+                runTask({ downloads.prepareRedownload(item) }, failure = R.string.dictionary_original_unavailable) { verified ->
+                    showDialog(confirmDictionaryRoute(this, verified) { route ->
+                        val progress = downloadProgress()
+                        runTask({ downloads.redownload(item, verified, route, progress) },
+                            failure = R.string.public_dictionary_failed, complete = ::installed)
+                    })
+                }
+            })
+            return
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+        val picker = if (table != null) GitHubRoutePicker(builder.context) else null
+        if (picker == null) builder.setMessage(R.string.dictionary_redownload_confirm)
+        else builder.setView(picker.withMessage(getString(R.string.dictionary_redownload_confirm)))
+        showDialog(builder
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.dictionary_redownload) { _, _ ->
                 val progress = downloadProgress()
+                val route = picker?.route ?: GitHubRoute.DIRECT
                 runTask({
                     if (table != null) {
-                        downloads.redownloadBuiltIn(table, progress)
+                        downloads.redownloadBuiltIn(table, route, progress)
                         DictionaryDownloads.InstallResult.INSTALLED
-                    } else downloads.redownload(requireNotNull(item), progress)
+                    } else downloads.redownload(requireNotNull(item), route, progress)
                 }, failure = R.string.public_dictionary_failed, complete = ::installed)
             }.create())
     }
@@ -226,7 +247,7 @@ class DictionaryManagerActivity : AppCompatActivity() {
         if (page.address != null) command(getString(R.string.public_dictionary_catalog_home)) { browse(source, null) }
         if (page.links.isNotEmpty() && page.downloads.isNotEmpty()) {
             val toggle = if (page.navigation) R.string.public_dictionary_show_downloads else R.string.public_dictionary_categories
-            command(getString(toggle)) { renderCatalog(page.copy(navigation = !page.navigation, offset = 0, scrollY = 0)) }
+            command(getString(toggle)) { renderCatalog(page.switchList(scroll.scrollY)) }
         }
         if (offset > 0) command(getString(R.string.public_dictionary_previous_page)) {
             renderCatalog(page.copy(offset = offset - CATALOG_PAGE_SIZE, scrollY = 0))
@@ -258,15 +279,19 @@ class DictionaryManagerActivity : AppCompatActivity() {
     }
 
     private fun confirmInstall(source: DictionarySource, item: CatalogItem) {
-        showDialog(MaterialAlertDialogBuilder(this).setTitle(item.title).setMessage(R.string.public_dictionary_install_notice)
+        val builder = MaterialAlertDialogBuilder(this).setTitle(item.title)
+        val picker = if (item.canAccelerate) GitHubRoutePicker(builder.context) else null
+        if (picker == null) builder.setMessage(R.string.public_dictionary_install_notice)
+        else builder.setView(picker.withMessage(getString(R.string.public_dictionary_install_notice)))
+        showDialog(builder
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.public_dictionary_download) { _, _ -> install(source, item) }.create())
+            .setPositiveButton(R.string.public_dictionary_download) { _, _ -> install(source, item, picker?.route ?: GitHubRoute.DIRECT) }.create())
     }
 
-    private fun install(source: DictionarySource, item: CatalogItem) {
+    private fun install(source: DictionarySource, item: CatalogItem, route: GitHubRoute) {
         if (busy || !navigation.beginInstall(source, item, scroll.scrollY)) return
         val progress = downloadProgress()
-        runTask({ downloads.install(source, item, progress) }, failure = R.string.public_dictionary_failed,
+        runTask({ downloads.install(source, item, route, progress) }, failure = R.string.public_dictionary_failed,
             loading = R.string.public_dictionary_importing, complete = ::installed)
     }
 
@@ -294,13 +319,17 @@ class DictionaryManagerActivity : AppCompatActivity() {
         }
     }
 
+    private fun runManagementTask(work: (() -> Boolean) -> Unit, complete: () -> Unit) {
+        runTask(work, keepRename = management.renaming) { complete() }
+    }
+
     private fun <T> runTask(work: (() -> Boolean) -> T, failure: Int = R.string.management_operation_failed,
-        loading: Int = R.string.public_dictionary_working, complete: (T) -> Unit) {
+        loading: Int = R.string.public_dictionary_working, keepRename: Boolean = false, complete: (T) -> Unit) {
         if (busy) {
             android.widget.Toast.makeText(this, R.string.public_dictionary_working, android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        closeDialogs()
+        if (!keepRename) closeDialogs()
         cancel()
         taskFailure = failure
         progress.isIndeterminate = true

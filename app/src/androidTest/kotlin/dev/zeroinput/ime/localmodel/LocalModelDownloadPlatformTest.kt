@@ -1,5 +1,6 @@
 package dev.zeroinput.ime.localmodel
 
+import android.content.Intent
 import android.icu.text.CompactDecimalFormat
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -9,6 +10,7 @@ import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.RadioButton
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -18,6 +20,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import dev.zeroinput.ime.R
 import dev.zeroinput.ime.ZeroInputApplication
+import dev.zeroinput.ime.download.GitHubRoute
+import dev.zeroinput.ime.download.GitHubRoutePicker
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -36,13 +40,29 @@ class LocalModelDownloadPlatformTest {
     private val context = instrumentation.targetContext
     private val models = (context.applicationContext as ZeroInputApplication).graph.localModels
 
+    private fun page(voice: Boolean): ActivityScenario<LocalModelSettingsActivity> {
+        val intent = if (voice) LocalModelSettingsActivity.voiceInput(context)
+            else Intent(context, LocalModelSettingsActivity::class.java)
+        return ActivityScenario.launch(intent)
+    }
+
     @Test fun reviewedSpeechTokenTableIsReachableOverDeviceHttps() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicSpeechSourceProbe") == "true")
+        verifySpeechTokens(GitHubRoute.DIRECT)
+    }
+
+    @Test fun reviewedSpeechTokenTableCanBeVerifiedThroughSelectedRelay() {
+        val relay = InstrumentationRegistry.getArguments().getString("publicSpeechRelayProbe")
+        assumeTrue(relay != null)
+        verifySpeechTokens(GitHubRoute.entries.single { it.relay == relay })
+    }
+
+    private fun verifySpeechTokens(route: GitHubRoute) {
         val entry = LocalModelCatalog.entries.single { it.release.id == LocalModelCatalog.DICTATION_ID }
         val source = checkNotNull(entry.source)
         val file = entry.release.files.single { it.name == "tokens.txt" }
         val transfer = LocalModelTransfer()
-        val data = LocalModelDownloadTransport().open(source, file, transfer).use { it.readBytes() }
+        val data = LocalModelDownloadTransport().open(source, file, transfer, route = route).use { it.readBytes() }
         assertTrue(data.size.toLong() == file.bytes)
         assertTrue(MessageDigest.getInstance("SHA-256").digest(data).modelHex() == file.sha256)
     }
@@ -89,8 +109,181 @@ class LocalModelDownloadPlatformTest {
         }
     }
 
+    @Test fun verifiedSpeechDownloadOffersOneExplicitSwitchAndRejectsStaleButtons() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicZipformerProbe") == "true")
+        val settings = (context.applicationContext as ZeroInputApplication).graph.settings
+        val entry = checkNotNull(LocalModelCatalog.speechModel(NcnnModels.ZH))
+        val release = entry.release
+        val previous = settings.dictationModelId
+        val enabled = settings.localDictationEnabled
+        check(models.store.status(release.id) == LocalModelStore.Status(null, false))
+        val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe/zh")
+        fun button(label: Int) = views().filterIsInstance<Button>().singleOrNull { it.text == context.getString(label) }
+        try {
+            settings.dictationModelId = LocalModelCatalog.DICTATION_ID
+            settings.localDictationEnabled = false
+            page(true).use { scenario ->
+                val retry = java.util.concurrent.atomic.AtomicReference<LocalModelStore.Retry>()
+                scenario.onActivity { retry.set(it.downloadRow(release)) }
+                models.store.install(release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
+                models.refresh()
+                await(10_000) { models.isInstalled(release.id) }
+                scenario.onActivity { activity ->
+                    assertTrue(button(R.string.voice_use_now) == null)
+                    activity.finishDownload(retry.get(), LocalModels.InstallResult.VERIFICATION_FAILED)
+                    assertTrue(button(R.string.voice_use_now) == null)
+                    activity.finishDownload(activity.downloadRow(release), LocalModels.InstallResult.INSTALLED)
+                    assertTrue(settings.dictationModelId == LocalModelCatalog.DICTATION_ID)
+                    assertFalse(settings.localDictationEnabled)
+                }
+                press { it.text == context.getString(R.string.voice_not_now) }
+                instrumentation.waitForIdleSync()
+                val current = java.util.concurrent.atomic.AtomicReference<LocalModelStore.Retry>()
+                scenario.onActivity { activity ->
+                    assertTrue(settings.dictationModelId == LocalModelCatalog.DICTATION_ID)
+                    assertFalse(settings.localDictationEnabled)
+                    current.set(activity.downloadRow(release))
+                    activity.finishDownload(current.get(), LocalModels.InstallResult.INSTALLED)
+                }
+                await(5_000) { onMain { button(R.string.voice_use_now) != null } }
+                scenario.onActivity { activity ->
+                    val use = checkNotNull(button(R.string.voice_use_now))
+                    assertTrue(use.filterTouchesWhenObscured)
+                    use.performClick()
+                    assertTrue(settings.dictationModelId == release.id && settings.localDictationEnabled)
+                    activity.finishDownload(current.get(), LocalModels.InstallResult.INSTALLED)
+                }
+                instrumentation.waitForIdleSync()
+                val stale = java.util.concurrent.atomic.AtomicReference<Button>()
+                scenario.onActivity { activity ->
+                    assertTrue(button(R.string.voice_use_now) == null)
+                    assertTrue(views().filterIsInstance<RadioButton>().single { it.text.startsWith(entry.name) }.isChecked)
+                    assertTrue(views().filterIsInstance<android.widget.CompoundButton>().single {
+                        it.text == context.getString(R.string.local_model_enable_dictation)
+                    }.isChecked)
+                    settings.dictationModelId = SpeechModels.ONNX
+                    activity.finishDownload(activity.downloadRow(release), LocalModels.InstallResult.INSTALLED)
+                }
+                await(5_000) { onMain { button(R.string.voice_use_now) != null } }
+                scenario.onActivity { stale.set(checkNotNull(button(R.string.voice_use_now))) }
+                scenario.recreate()
+                scenario.onActivity {
+                    stale.get().performClick()
+                    assertTrue(settings.dictationModelId == SpeechModels.ONNX)
+                    assertTrue(button(R.string.voice_use_now) == null)
+                }
+            }
+        } finally {
+            settings.dictationModelId = previous
+            settings.localDictationEnabled = enabled
+            models.store.remove(release.id)
+            models.refresh()
+        }
+    }
+
+    @Test fun speechSelectionSurvivesRecreationAndRemovalNeverSwitchesToAnotherModel() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicZipformerProbe") == "true")
+        val settings = (context.applicationContext as ZeroInputApplication).graph.settings
+        val previous = settings.dictationModelId
+        val enabled = settings.localDictationEnabled
+        val ids = listOf(NcnnModels.ZH, NcnnModels.BILINGUAL)
+        check(ids.all { models.store.status(it) == LocalModelStore.Status(null, false) })
+        val installed = mutableListOf<String>()
+        fun choice(id: String) = views().filterIsInstance<android.widget.RadioButton>().singleOrNull {
+            val name = checkNotNull(LocalModelCatalog.speechModel(id)).name
+            it.text.startsWith(name)
+        }
+        try {
+            for (id in ids) {
+                val release = checkNotNull(LocalModelCatalog.speechModel(id)).release
+                val folder = if (id == NcnnModels.ZH) "zh" else "zh-en"
+                val fixtures = context.noBackupFilesDir.resolve("local-model-cpu-probe/$folder")
+                models.store.install(release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
+                installed += id
+            }
+            page(true).use { scenario ->
+                await(10_000) { onMain { ids.all { choice(it)?.isEnabled == true } } }
+                for (id in ids) {
+                    assertTrue(onMain { checkNotNull(choice(id)).performClick() })
+                    assertTrue(settings.dictationModelId == id)
+                    scenario.recreate()
+                    await(10_000) { onMain { choice(id)?.isChecked == true } }
+                }
+                val done = CountDownLatch(1)
+                models.remove(NcnnModels.BILINGUAL) { if (it) done.countDown() }
+                assertTrue(done.await(10, TimeUnit.SECONDS))
+                await(10_000) { onMain {
+                    choice(NcnnModels.BILINGUAL) == null && choice(NcnnModels.ZH)?.isChecked == false
+                } }
+                assertFalse(models.isInstalled(settings.dictationModelId))
+                assertTrue(settings.localDictationEnabled == enabled)
+            }
+        } finally {
+            settings.dictationModelId = previous
+            installed.forEach { models.store.remove(it) }
+            models.refresh()
+        }
+    }
+
+    @Test fun extraSpeechChoicesSurviveRecreationAndOnlyRemoveTheirOwnInstallation() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicExtraChoices") == "true")
+        val settings = (context.applicationContext as ZeroInputApplication).graph.settings
+        val previous = settings.dictationModelId
+        val enabled = settings.localDictationEnabled
+        val ids = buildList {
+            add(LocalModelCatalog.DICTATION_ID)
+            add(SpeechModels.TINY)
+            if (dev.zeroinput.ime.BuildConfig.VERIFY_VOX) add(SpeechModels.VOX)
+        }
+        check(ids.all { models.store.status(it) == LocalModelStore.Status(null, false) })
+        val installed = mutableListOf<String>()
+        fun choice(id: String) = views().filterIsInstance<RadioButton>().singleOrNull {
+            val name = when (id) {
+                SpeechModels.ONNX -> context.getString(R.string.voice_sherpa_onnx)
+                LocalModelCatalog.DICTATION_ID -> context.getString(R.string.voice_original_onnx)
+                else -> checkNotNull(LocalModelCatalog.speechModel(id)).name
+            }
+            it.text.startsWith(name)
+        }
+        try {
+            val root = context.noBackupFilesDir.resolve("local-model-cpu-probe")
+            for (id in ids) {
+                val release = checkNotNull(LocalModelCatalog.speechModel(id)).release
+                val fixtures = if (id == LocalModelCatalog.DICTATION_ID) root else root.resolve(id)
+                models.store.install(release, { fixtures.resolve(it.name).inputStream() }, {}, { false }, {})
+                installed += id
+            }
+            page(true).use { scenario ->
+                for (id in ids + SpeechModels.ONNX) {
+                    await(10_000) { onMain { choice(id)?.isEnabled == true } }
+                    assertTrue(onMain { checkNotNull(choice(id)).performClick() })
+                    assertTrue(settings.dictationModelId == id)
+                    scenario.recreate()
+                    await(10_000) { onMain { choice(id)?.isChecked == true } }
+                    if (id == LocalModelCatalog.DICTATION_ID) continue
+                    val entry = checkNotNull(LocalModelCatalog.speechModel(id))
+                    press { it.contentDescription == context.getString(R.string.local_model_remove_named, entry.name) }
+                    if (id == SpeechModels.ONNX) {
+                        assertTrue(onMain { views().filterIsInstance<TextView>().any {
+                            it.text == context.getString(R.string.voice_remove_shared)
+                        } })
+                    }
+                    press { it.text == context.getString(R.string.local_model_remove) && it.contentDescription == null }
+                    await(20_000) { onMain { choice(id) == null } && models.store.installed(entry.release.id) == null }
+                    assertTrue(settings.dictationModelId == id)
+                    assertTrue(onMain { (choice(LocalModelCatalog.DICTATION_ID) == null) == (id == SpeechModels.ONNX) })
+                }
+                assertTrue(settings.localDictationEnabled == enabled)
+            }
+        } finally {
+            settings.dictationModelId = previous
+            installed.forEach { models.store.remove(it) }
+            models.refresh()
+        }
+    }
+
     @Test fun modelSummariesSeparateDownloadSizeFromRecommendedDeviceRam() {
-        val sizes = listOf("239.5 MB", "396.7 MB", "1.11 GB", "2.49 GB", "2.50 GB")
+        val sizes = listOf("239.5 MB", "396.7 MB", "1.11 GB", "2.49 GB", "2.50 GB", "25.0 MB", "53.0 MB", "39.2 MB", "26.0 MB")
         for (locale in listOf(java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.US)) {
             val config = android.content.res.Configuration(context.resources.configuration).apply { setLocale(locale) }
             val localized = context.createConfigurationContext(config)
@@ -107,16 +300,34 @@ class LocalModelDownloadPlatformTest {
 
     @Test fun offlineCatalogExposesPinnedDetailsInDownloadOrder() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("publicLocalCatalogProbe") == "true")
-        val entries = LocalModelCatalog.entries
-        assertTrue(entries.map { it.release.downloadBytes } == listOf(
-            239_549_735L, 396_705_472L, 1_107_409_472L, 2_491_874_464L, 2_497_280_448L,
-        ))
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+        val entries = LocalModelCatalog.entries.sortedBy { it.release.downloadBytes }
+        val expectedSizes = listOf(24_958_874L, 39_185_302L, 53_023_752L, 239_549_735L, 396_705_472L,
+            1_107_409_472L, 2_491_874_464L, 2_497_280_448L)
+        val local = if (dev.zeroinput.ime.BuildConfig.VERIFY_VOX) listOf(26_004_433L) else emptyList()
+        assertTrue(entries.map { it.release.downloadBytes } == (expectedSizes + local).sorted())
+        for (voice in listOf(true, false)) {
+            val visible = if (voice) LocalModelCatalog.speech else entries.filter { it.chat != null }
+            verifyPage(voice, visible)
+        }
+        assertTrue(entries.none { models.isInstalled(it.release.id) })
+        assertTrue(models.worker.activeModelId() == null)
+    }
+
+    private fun verifyPage(voice: Boolean, entries: List<LocalModelEntry>) {
+        page(voice).use {
             val buttons = entries.map { context.getString(R.string.local_model_view_details_named, it.name) }
             val acceptLabel = context.getString(R.string.local_model_accept_download)
             await(10_000) { onMain {
                 views().filterIsInstance<Button>().map { it.contentDescription }.filter { it in buttons }.toList() == buttons
             } }
+            onMain {
+                val expected = if (voice) R.string.local_model_enable_dictation else R.string.local_model_enable_ai
+                val hidden = if (voice) R.string.local_model_enable_ai else R.string.local_model_enable_dictation
+                val labels = views().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                assertTrue(context.getString(expected) in labels && context.getString(hidden) !in labels)
+                assertTrue(LocalModelCatalog.entries.filter { it !in entries }.none { it.name in labels })
+                true
+            }
             for ((entry, button) in entries.zip(buttons)) {
                 assertTrue(onMain { views().filterIsInstance<TextView>().any { it.text == context.modelListSummary(entry) } })
                 press { it.contentDescription == button }
@@ -128,21 +339,32 @@ class LocalModelDownloadPlatformTest {
                     true
                 } }
                 press { it.text == context.getString(R.string.local_model_details_close) }
-                press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
-                checkFreshChoice()
+                val download = context.getString(R.string.local_model_download_named, entry.name)
+                if (entry.release.id == SpeechModels.VOX) {
+                    assertTrue(onMain { views().filterIsInstance<Button>().none { it.contentDescription == download } })
+                    continue
+                }
+                press { it.contentDescription == download }
+                if (entry.release.id == SpeechModels.TINY) {
+                    checkDirectOnly()
+                } else {
+                    checkFreshChoice()
+                    for (relay in GitHubRoute.entries.filter { it.relay != null }) {
+                        chooseRoute(relay)
+                        chooseRoute(GitHubRoute.DIRECT)
+                    }
+                    chooseRoute(GitHubRoute.entries.first { it.relay != null })
+                }
                 await(10_000) { onMain {
                     val message = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
                         ?: return@onMain false
-                    val purpose = if (entry.chat == null) R.string.local_model_purpose_speech else R.string.local_model_purpose_text
-                    message.text.contains(context.getString(purpose)) && hasExpectedAdvice(entry, message.text) &&
+                    message.text.contains(context.purpose(entry)) && hasExpectedAdvice(entry, message.text) &&
                         message.text.contains(checkNotNull(entry.source).license.displayName) &&
                         views().filterIsInstance<Button>().any { it.text == acceptLabel }
                 } }
                 press { it.text == context.getString(R.string.cancel) }
             }
         }
-        assertTrue(entries.none { models.isInstalled(it.release.id) })
-        assertTrue(models.worker.activeModelId() == null)
     }
 
     private fun hasExpectedAdvice(entry: LocalModelEntry, text: CharSequence) =
@@ -152,25 +374,35 @@ class LocalModelDownloadPlatformTest {
 
     private fun verifyCatalogMessage(entry: LocalModelEntry, message: TextView) {
         val release = entry.release
-        val source = checkNotNull(entry.source)
         val locale = message.resources.configuration.locales[0]
         val sizes = NumberFormat.getIntegerInstance(locale)
         val parameters = CompactDecimalFormat.getInstance(locale, CompactDecimalFormat.CompactStyle.SHORT)
             .apply { maximumFractionDigits = 2 }
         val text = message.text.toString()
         assertTrue(hasExpectedAdvice(entry, text))
-        assertTrue(parameters.format(entry.parameterCount) in text)
+        entry.parameterCount?.let { assertTrue(parameters.format(it) in text) }
         assertTrue(sizes.format(release.downloadBytes) in text && sizes.format(release.installedBytes) in text)
-        assertTrue(source.repository in text && source.revision in text && source.license.displayName in text)
-        entry.upstreamWeights.let { weights ->
-            assertTrue(message.context.getString(R.string.local_model_catalog_upstream_weights, weights.repository,
-                weights.revision) in text)
+        if (release.id == SpeechModels.VOX) {
+            assertTrue(entry.source == null && !entry.openForDownloads)
+        } else {
+            val source = checkNotNull(entry.source)
+            assertTrue(source.repository in text && source.revision in text && source.license.displayName in text)
+            entry.upstreamWeights.let { weights ->
+                assertTrue(message.context.getString(R.string.local_model_catalog_upstream_weights, weights.repository,
+                    weights.revision) in text)
+            }
         }
         assertTrue(entry.modelCard in text && release.fingerprint in text)
-        assertTrue(text.contains(message.context.getString(if (entry.chat == null) R.string.local_model_format_onnx
-            else R.string.local_model_format_gguf)))
-        assertTrue(text.contains(message.context.getString(if (entry.chat == null) R.string.local_model_languages_speech
-            else R.string.local_model_languages_text)))
+        val (format, languages) = when (entry.release.id) {
+            SpeechModels.TINY -> R.string.voice_tiny_format to R.string.local_model_languages_zh
+            SpeechModels.VOX -> R.string.voice_vox_format to R.string.local_model_languages_zh
+            NcnnModels.ZH -> R.string.local_model_format_ncnn to R.string.local_model_languages_zh
+            NcnnModels.BILINGUAL -> R.string.local_model_format_ncnn to R.string.local_model_languages_bilingual
+            LocalModelCatalog.DICTATION_ID -> R.string.local_model_format_onnx to R.string.local_model_languages_speech
+            else -> R.string.local_model_format_gguf to R.string.local_model_languages_text
+        }
+        assertTrue(text.contains(message.context.getString(format)))
+        assertTrue(text.contains(message.context.getString(languages)))
         assertTrue((message.context.getString(R.string.local_model_stego_unavailable) in text) == (entry.chat != null))
         var nextFile = 0
         for (file in release.files) {
@@ -188,24 +420,25 @@ class LocalModelDownloadPlatformTest {
             instrumentation.uiAutomation.executeShellCommand("dumpsys connectivity"),
         ).bufferedReader().use { it.readText() }
         check("Active default network: none" in connectivity) { "Test requires an offline emulator" }
-        val entries = LocalModelCatalog.entries
+        val entries = LocalModelCatalog.entries.filterNot { it.release.id == SpeechModels.VOX }
         assertTrue(entries.all { it.openForDownloads })
         entries.forEach(::verifyOfflineRetry)
     }
 
     private fun verifyOfflineRetry(entry: LocalModelEntry) {
         check(models.store.installed(entry.release.id) == null) { "Use a clean emulator without this model" }
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+        page(entry.chat == null).use { scenario ->
             // Between activities the test context can temporarily use the system language.
             val networkFailure = context.getString(R.string.local_model_source_unavailable)
             press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
-            confirmScreenChoice(scenario, keepAwake = entry.chat != null)
+            val directOnly = entry.release.id == SpeechModels.TINY
+            confirmScreenChoice(scenario, keepAwake = entry.chat != null, directOnly = directOnly)
             await(25_000) { onMain { views().filterIsInstance<TextView>().any { it.text == networkFailure } } }
             assertScreenChoice(scenario, false)
             assertFalse(models.isInstalled(entry.release.id))
             assertTrue(models.store.installed(entry.release.id) == null)
             press { it.contentDescription == context.getString(R.string.local_model_download_named, entry.name) }
-            checkFreshChoice()
+            if (directOnly) checkDirectOnly() else checkFreshChoice()
             await(10_000) { onMain { views().filterIsInstance<Button>().any {
                 it.isEnabled && it.text == context.getString(R.string.local_model_accept_download)
             } } }
@@ -217,20 +450,65 @@ class LocalModelDownloadPlatformTest {
         scenario.onActivity { assertTrue((it.window.attributes.flags and FLAG_KEEP_SCREEN_ON != 0) == expected) }
     }
 
+    private fun chooseRoute(route: GitHubRoute) {
+        assertTrue(onMain {
+            val picker = views().filterIsInstance<GitHubRoutePicker>().single()
+            val buttons = walk(picker).filterIsInstance<RadioButton>().toList()
+            val label = route.relay?.let { context.getString(R.string.github_route_relay, it) }
+                ?: context.getString(R.string.github_route_direct)
+            val option = buttons.single { it.text == label }
+            option.requestRectangleOnScreen(android.graphics.Rect(0, 0, option.width, option.height), true)
+            assertTrue(option.isEnabled && option.isClickable && option.getGlobalVisibleRect(android.graphics.Rect()))
+            // CompoundButton toggles before reporting whether a separate click listener handled it.
+            option.performClick()
+            assertTrue(picker.route == route && buttons.single { it.isChecked } === option)
+            val disclosed = walk(picker).filterIsInstance<TextView>().any {
+                it.text == context.getString(R.string.github_route_notice)
+            }
+            disclosed == (route.relay != null)
+        })
+    }
+
+    private fun checkDirectOnly() {
+        await(10_000) { onMain {
+            val text = views().filterIsInstance<TextView>().singleOrNull { it.id == android.R.id.message }
+                ?: return@onMain false
+            if ("raw.githubusercontent.com/dkaraush/tinyasr" !in text.text) return@onMain false
+            assertFalse(views().any { it is GitHubRoutePicker })
+            assertFalse(views().filterIsInstance<TextView>().any { it.text == context.getString(R.string.github_route_notice) })
+            true
+        } }
+    }
+
     private fun checkFreshChoice() {
+        await(10_000) { onMain {
+            val picker = views().filterIsInstance<GitHubRoutePicker>().singleOrNull() ?: return@onMain false
+            val title = walk(picker).filterIsInstance<TextView>().single { it.text == context.getString(R.string.github_route_title) }
+            val buttons = walk(picker).filterIsInstance<RadioButton>().toList()
+            if (!title.getGlobalVisibleRect(android.graphics.Rect()) || buttons.any { it.height == 0 }) return@onMain false
+            assertTrue(buttons.size == GitHubRoute.entries.size && picker.route == GitHubRoute.DIRECT)
+            assertTrue(buttons.single { it.isChecked }.text == context.getString(R.string.github_route_direct))
+            assertTrue(buttons.all { it.height >= 48 * context.resources.displayMetrics.density && it.filterTouchesWhenObscured })
+            assertFalse(walk(picker).filterIsInstance<TextView>().any { it.text == context.getString(R.string.github_route_notice) })
+            true
+        } }
+        // Short landscape screens scroll. Every control and the license must be reachable.
         await(10_000) { onMain {
             val box = views().filterIsInstance<CheckBox>().singleOrNull {
                 it.text == context.getString(R.string.local_model_keep_awake)
             } ?: return@onMain false
             val terms = views().filterIsInstance<TextView>().firstOrNull { it.id == android.R.id.message }
+            val start = terms ?: return@onMain false
+            val area = android.graphics.Rect(0, 0, start.width, 1)
+            start.requestRectangleOnScreen(area, true)
             !box.isChecked && box.isEnabled && box.getGlobalVisibleRect(android.graphics.Rect()) &&
-                terms?.getGlobalVisibleRect(android.graphics.Rect()) == true
+                start.getGlobalVisibleRect(android.graphics.Rect())
         } }
     }
 
     private fun confirmScreenChoice(scenario: ActivityScenario<LocalModelSettingsActivity>, keepAwake: Boolean,
-        accept: Int = R.string.local_model_accept_download) {
-        checkFreshChoice()
+        accept: Int = R.string.local_model_accept_download, directOnly: Boolean = false) {
+        if (directOnly) checkDirectOnly() else checkFreshChoice()
         if (keepAwake) assertTrue(onMain {
             val option = views().filterIsInstance<CheckBox>().single { it.text == context.getString(R.string.local_model_keep_awake) }
             option.performClick()
@@ -282,7 +560,7 @@ class LocalModelDownloadPlatformTest {
         val modelDir = context.noBackupFilesDir.resolve("local-models/$id")
         fun staged() = modelDir.listFiles().orEmpty().any { it.name.startsWith("staging-") }
         fun visible(label: String) = onMain { views().any { it.isEnabled && it.contentDescription == label } }
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+        page(entry.chat == null).use { scenario ->
             val resume = context.getString(R.string.local_model_resume_named, entry.name)
             val discard = context.getString(R.string.local_model_discard_named, entry.name)
             val download = context.getString(R.string.local_model_download_named, entry.name)
@@ -310,7 +588,9 @@ class LocalModelDownloadPlatformTest {
                         views().filterIsInstance<TextView>().any { it.id == android.R.id.message && hasExpectedAdvice(entry, it.text) }
                 } }
                 assertTrue(staged() && row.bytes == 4096L)
+                checkFreshChoice()
                 if (attempt == 0) {
+                    chooseRoute(GitHubRoute.entries.first { it.relay != null })
                     press { it.contentDescription == null && it.text == context.getString(R.string.local_model_discard) }
                     await(10_000) { visible(download) && !staged() }
                 } else if (attempt == 1) {
@@ -398,7 +678,7 @@ class LocalModelDownloadPlatformTest {
             }
             return reason
         }
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+        page(entry.chat == null).use { scenario ->
             val before = if (seed) {
                 val prefix = stageSplitPrefix(scenario, entry)
                 signal("seeded", prefix)
@@ -499,7 +779,7 @@ class LocalModelDownloadPlatformTest {
             putString("model_network_event", event)
             putLong("model_progress_bytes", bytes)
         })
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use { scenario ->
+        page(entry.chat == null).use { scenario ->
             var retained = 0L
             var partial: java.io.File? = null
             var nextReport = 128L * 1024 * 1024
@@ -511,7 +791,7 @@ class LocalModelDownloadPlatformTest {
                 assertTrue(staged() == partial)
                 signal("confirm", retained)
                 confirmScreenChoice(scenario, true, if (retained == 0L) R.string.local_model_accept_download
-                    else R.string.local_model_accept_resume)
+                    else R.string.local_model_accept_resume, directOnly = id == SpeechModels.TINY)
                 var retryable = false
                 await(deadline - SystemClock.elapsedRealtime()) {
                     val received = staged()?.listFiles().orEmpty().sumOf { it.length() }
@@ -559,7 +839,19 @@ class LocalModelDownloadPlatformTest {
         val entry = LocalModelCatalog.entries.single { it.release.id == id }
         assertTrue(entry.openForDownloads)
         check(models.store.installed(entry.release.id) == null) { "Use a clean emulator without this model" }
-        ActivityScenario.launch(LocalModelSettingsActivity::class.java).use {
+        val relay = InstrumentationRegistry.getArguments().getString("publicModelRelay")
+        val route = GitHubRoute.entries.single { it.relay == relay }
+        fun confirm() {
+            if (entry.release.id == SpeechModels.TINY) {
+                check(route == GitHubRoute.DIRECT)
+                checkDirectOnly()
+            } else {
+                checkFreshChoice()
+                chooseRoute(route)
+            }
+            press { it.text == context.getString(R.string.local_model_accept_download) }
+        }
+        page(entry.chat == null).use {
             val download = context.getString(R.string.local_model_download_named, entry.name)
             val cancel = context.getString(R.string.local_model_cancel_named, entry.name)
             val resume = context.getString(R.string.local_model_resume_named, entry.name)
@@ -578,7 +870,7 @@ class LocalModelDownloadPlatformTest {
             }
             press { button -> button.contentDescription == download }
             assertFalse(models.isInstalled(entry.release.id))
-            press { button -> button.text == context.getString(R.string.local_model_accept_download) }
+            confirm()
             await(120_000) {
                 checkStillDownloading()
                 percent in 1..99
@@ -588,7 +880,7 @@ class LocalModelDownloadPlatformTest {
             assertFalse(models.isInstalled(entry.release.id))
             percent = 0
             press { button -> button.contentDescription == download }
-            press { button -> button.text == context.getString(R.string.local_model_accept_download) }
+            confirm()
             await(46 * 60_000L) {
                 checkStillDownloading()
                 models.isInstalled(entry.release.id)

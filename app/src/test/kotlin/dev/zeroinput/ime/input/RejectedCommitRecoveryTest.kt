@@ -375,6 +375,29 @@ class RejectedCommitRecoveryTest {
         }
     }
 
+    @Test fun smallerSuccessfulEditCannotAcknowledgeAnEarlierDirectRejection() {
+        val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
+        var notices = 0
+        LocalDraftInput({ application.graph }, { false }, {}, { _, _, _ -> }, maxChars = 4,
+            onLengthLimit = { notices++ }).use { draft ->
+            draft.start(InputLanguage.ENGLISH)
+            for (edit in listOf(KeyboardAction.PairedText("(", ")"), KeyboardAction.LiteralText("😀"))) {
+                assertTrue(draft.replaceCommittedText("ABC"))
+                draft.handle(edit)
+                draft.handle(KeyboardAction.Text("1"))
+                assertEquals("ABC1", draft.committedText())
+                assertEquals(LocalDraftInput.SubmissionBlockReason.LENGTH_LIMIT, draft.submissionBlockReason)
+                val before = notices
+                assertNull(draft.submittedText())
+                assertNull(draft.submittedChars())
+                assertTrue(notices > before)
+                draft.handle(KeyboardAction.Backspace)
+                assertEquals("ABC", draft.submittedText())
+                assertNull(draft.submissionBlockReason)
+            }
+        }
+    }
+
     @Test fun ordinaryDraftKeepsItsExistingBackspaceDeletionAfterLiteralRejection() {
         val application = RuntimeEnvironment.getApplication() as ZeroInputApplication
         val draft = LocalDraftInput({ application.graph }, { false }, {}, { _, _, _ -> }, maxChars = 3)

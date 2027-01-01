@@ -78,6 +78,56 @@ language-pack -> engine-dictionary
 
 ## Runtime boundaries
 
+### Input, storage and task completion (2027-01-01)
+
+The hardware router remembers whether the initial Enter press was eligible
+for repeated line breaks. The on-screen key cancels an active touch when the
+meaning of Enter changes, even if the label stays the same. Returning from a
+local editor restores the visible composition after keyboard initialization.
+The session controller owns recovery for a refused whole-preedit deletion
+and for a failed transfer to an isolated AI draft.
+
+The Rime runtime can continue on the core vocabulary when the optional
+grammar lease is temporarily unreadable. It retries on an idle preparation
+after the cooldown, including at the same revision. A confirmed disabled
+resource requires no retry. Dictionary restore invalidates open edit sessions
+once it claims the edit generation, including on failure.
+
+Expression history and favorites share a serial worker with space for 32
+pending writes and one replaceable refresh. A custom favorite checks the
+displayed entry against the current entry. A change to another favorite
+leaves that comparison valid. A search that exceeds its limit keeps the
+composition and caret visible while filtering is suspended.
+
+The standalone chat queue can pause independently of an in-flight history
+save and its pending navigation. A transient focus loss requires an explicit
+resume. The keyboard displays a device task's final answer in a separate
+scrollable result view. The local workflow removes a cancelled validation
+from the waiting slot and checks its generation again at delivery.
+
+### Editor and resource lifetimes (2026-12-31)
+
+The IME distinguishes a repeated Android subtype notification from a language
+change. An eligible private draft on the same live editor keeps its text and
+preedit. The notification still revokes pending operations. A key press retires
+old glide work immediately, but only a recognized stroke discards the typed
+association context. The English engine receives the Caps Lock state separately
+from the typed character. A single shifted initial uses title case.
+
+The expression cache checks the library revision on access. Both invalidation
+and delivery refresh the expression suffix of an eligible Rime composition.
+The controller preserves conversion order and publishes a new candidate revision
+only when the rows change. Keyboard geometry and toolbar configuration apply
+before image decoding. A late background swap leaves held keys intact.
+
+Language pack publication advances an installation generation. A registry
+scan acknowledges the generation it verified. A pending scan is retried during
+engine preparation, without reopening the source URI. Selecting a pack respects
+the current ZeroInput system subtype. Rime fallback reacquires the actual
+grammar resource referenced by the old directory or starts the core without it.
+Local speech capture observes reader failure while the user is still holding
+the key. Model removal reports outstanding readers and failed cleanup separately.
+
 ### Drafts, publishing edits and task handoff (2026-12-29)
 
 An isolated draft can finish a composition with its confirmed prefix and
@@ -484,7 +534,7 @@ of a possible pair and removes only the last indicator and its trailing marks.
    系统子类型回调先同步当前隐私策略，再切换语言。只有原会话仍有效且控制器已切到目标语言时，
    才更新本地语言设置。同步隐私策略时，清除组合文本可能触发编辑器重启。服务会复核会话，
    避免把原来的按键、选词或清除操作交给新会话。
-   提交组合、候选或听写期间，控制器按编辑代次拦截同步回调中的重复提交、语言切换和引擎交接。
+   提交组合、候选或语音输入期间，控制器按编辑代次拦截同步回调中的重复提交、语言切换和引擎交接。
    候选刷新不改变编辑代次，重启输入或收紧隐私后可以立即处理新输入。
    如果提交组合被拒绝或结果不明，保留原语言。若提交期间启动了新会话，由新会话自行确定语言。
    中文软键盘首次绘制、隐藏键盘时真正收到的硬件字母键，以及隔离中文草稿分别触发原生准备。
@@ -1107,6 +1157,11 @@ are independent preferences. See [ADR 0008](adr/0008-clipboard-overlay.md).
 
 ## Expressions
 
+The app removes `EmojiCompatInitializer` from AndroidX Startup so the first
+activity can resume without querying a downloadable emoji font provider.
+Text uses system fonts. The keyboard renders bundled emoji artwork and
+commits the selected Unicode sequence to the editor.
+
 `ime-ui` owns the immutable public emoji/kaomoji catalog, bounded keyword search,
 kaomoji subtags and presentation models. It performs no file I/O. The new
 `app/expressions` management surface maps user-data models to UI values;
@@ -1495,8 +1550,10 @@ The workbench header exposes the current model and New chat while editing or
 viewing results. Quick selection uses only the active provider's saved model IDs;
 `AiWorkbenchController` owns this transient choice. `AiRequest.model` binds it to
 the request, and the transport validates membership and media capabilities against
-that model in the captured configuration. Switching starts empty context, revokes
-pending output/persistence, and clears draft attachments. Closing the workbench or
+that model in the captured configuration. Switching requires an idle save state,
+starts empty context and clears draft attachments. A failed save keeps the
+answer available for retry or explicit discard. Undoing compression retires
+queued items only after the controller accepts the undo. Closing the workbench or
 changing configuration restores the saved default. New chat retains the transient
 model but discards the draft/context. Neither action sends a request or changes
 the stored configuration/conversation formats.
@@ -1691,11 +1748,11 @@ controllers authorize the route and send a bounded draft plus explicitly
 selected conversation turns. `LocalModels` owns the verified model store and
 the shared text and speech task reservation. It passes leased data files to
 the CPU runtime on a worker. The keyboard recorder produces one bounded PCM
-buffer for its SenseVoice frontend and recognizer. After a normal release,
+buffer for the selected speech recognizer. After a normal release,
 the worker shortens runs of digital zeros lasting at least one second at
 either end. It moves samples within that buffer in 10 ms filterbank steps
 and retains at least 100 ms. Quiet nonzero samples and internal pauses stay
-intact. The capture deadline applies before this step. A synchronous JNI callback
+intact. The capture deadline applies before this step. For SenseVoice, a synchronous JNI callback
 binds the graph output to a bounded native buffer for one recognition call.
 Decoding reads that buffer directly, avoiding a full score copy into the IME
 heap. IME rendering and editor binding checks stay on the main thread.
@@ -1717,9 +1774,35 @@ a second edit. The controller checks the edit revision after dispatch.
 Refreshing candidates leaves that revision intact. A new edit or session
 advances it and keeps the earlier cleanup from resetting the new input.
 
+[ADR 0051](adr/0051-offline-dictation-downloads.md) adds two Zipformer
+profiles to the local model catalog. The keyboard binds the selected model
+ID to one hold and rechecks it together with the original editor. The same
+worker owns the verified lease, warmup and decoder lifetime for both
+SenseVoice and sherpa-ncnn. The latter uses an APK-built CPU reader with
+a bounded PCM feed and a cancellation check between steps. The settings
+home opens a dedicated voice page. AI entries only expose text models.
+The storage worker can precheck the selected speech installation. After
+a successful check, an unchanged installation may overlap a full digest
+recheck with recording. Native loading still waits for that recheck.
+
+[ADR 0052](adr/0052-offline-speech-readers.md) separates the selected
+reader from its file lease. Both SenseVoice choices reserve one installation.
+The sherpa-onnx reader builds the upstream CPU recognizer against the
+existing reduced runtime. The tinyasr reader feeds Mandarin PCM to a
+private Rust transcription. VoxNexus MNN uses a streaming decoder in the
+local verification build only. All three use the existing hold and worker.
+
+Both public download adapters offer the same route picker for eligible
+GitHub downloads and resumes. Direct access is preselected.
+The two tinyasr GitHub raw files only support direct access.
+Catalog queries stay direct. A relay can receive only a validated public
+file URL with an independent integrity check. The two Zipformer models use
+the same GitHub release rules as SenseVoice. The AI adapters, language
+packs and editing session have no access to this choice.
+
 Dictation ticks use the elapsed clock at microphone startup. The toolbar
-announces the final five seconds once and leaves Space in place. The input
-settings shortcut opens the existing model page without starting a download
+announces the final five seconds once and leaves Space in place. The voice
+shortcut opens the speech page without starting a download
 or requesting a permission.
 
 The shared executor distinguishes chat, dictation and carrier reservations.
@@ -1961,6 +2044,12 @@ supplies the marker result. The route bypasses model transport and Stage 6
 execution and captures no screenshot. [ADR 0045](adr/0045-approved-target-app-workflow.md)
 
 ## AI device agent (2026-10-19)
+
+The last of 24 model requests is reserved for a final answer. An action in
+that response is refused before approval or dispatch. The activity checks
+attachment metadata on a separate bounded worker. Stop and the 15-second
+deadline retire the result before requesting cancellation. A provider that
+ignores cancellation can occupy that worker until its call returns.
 
 Device tasks intersect the active model and protocol with the selected media
 type. Sensor tools also require platform support and permission. The selected

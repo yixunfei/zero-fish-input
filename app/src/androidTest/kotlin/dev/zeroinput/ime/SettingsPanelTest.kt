@@ -290,19 +290,20 @@ class SettingsPanelTest {
             languagePacks = listOf(dev.zeroinput.ime.settings.LanguagePackScreenState(
                 "Public language pack with a long display name", "en", "1.0", true, false, true,
                 onSelected = {}, onRemoveRequested = {}, onEnabledChanged = {}))))
+        panel.navigateTo(SettingsCategory.HOME)
+        var requests = 0
+        panel.onVoiceInputRequested = { requests++ }
+        panel.onLocalModelSettingsRequested = { error("Voice settings opened chat models") }
+        val voice = descendants(panel).single { it.tag == R.string.local_dictation_settings }
+        assertTrue(voice.contentDescription.contains(context.getString(R.string.voice_input_summary)))
+        assertTrue(voice.performClick())
+        assertEquals(1, requests)
         panel.navigateTo(SettingsCategory.INPUT)
         val width = (320 * context.resources.displayMetrics.density).toInt()
         panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(width * 2, View.MeasureSpec.EXACTLY))
         panel.layout(0, 0, panel.measuredWidth, panel.measuredHeight)
         val all = descendants(panel)
-        var requests = 0
-        panel.onLocalModelSettingsRequested = { requests++ }
-        val dictation = all.filterIsInstance<MaterialButton>()
-            .single { it.text == context.getString(R.string.local_dictation_settings) }
-        assertEquals(0, requests)
-        assertTrue(dictation.performClick())
-        assertEquals(1, requests)
         val association = all.filterIsInstance<com.google.android.material.materialswitch.MaterialSwitch>()
             .single { it.text == context.getString(R.string.setting_word_associations) }
         assertTrue(association.isChecked)

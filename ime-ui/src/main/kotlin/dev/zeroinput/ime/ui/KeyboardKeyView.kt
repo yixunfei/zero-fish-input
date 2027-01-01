@@ -48,6 +48,7 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
     private var gestureAction: KeyboardAction? = null
     private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
     private var action: KeyboardAction? = null
+    private var confirmsComposition = false
     internal val boundAction: KeyboardAction? get() = action
     private var longPressed = false
     private var palette: KeyPalette? = null
@@ -90,10 +91,14 @@ internal class KeyboardKeyView @JvmOverloads constructor(context: Context, attrs
         setOnClickListener { (gestureAction ?: action)?.let(onAction) }
     }
 
-    fun bind(spec: KeySpec, preserveCaseGesture: Boolean = false) {
+    fun bind(spec: KeySpec, preserveCaseGesture: Boolean = false, confirmPreedit: Boolean = false) {
         val sameLetter = action is KeyboardAction.Text && spec.action is KeyboardAction.Text &&
             (action as KeyboardAction.Text).value.equals(spec.action.value, ignoreCase = true)
-        if (action != spec.action && !(preserveCaseGesture && holding && sameLetter)) { revision++; cancelTouch() }
+        if (confirmsComposition != confirmPreedit || action != spec.action && !(preserveCaseGesture && holding && sameLetter)) {
+            revision++
+            cancelTouch()
+        }
+        confirmsComposition = confirmPreedit
         action = spec.action
         if (text != spec.label) text = spec.label
         contentDescription = if (action == KeyboardAction.Space && dictation != null) {

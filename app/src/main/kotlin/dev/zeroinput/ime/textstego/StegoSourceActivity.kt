@@ -38,6 +38,7 @@ class StegoSourceActivity : AppCompatActivity() {
     private val graph by lazy { (application as ZeroInputApplication).graph }
     private val main = Handler(Looper.getMainLooper())
     private var request: StegoHandoff.Request? = null
+    private var receiveOnly = false
     private var workspace: StegoWorkspace? = null
     private var keyboard: ZeroInputView? = null
     private var authentication: AuthenticationBroker.RequestHandle? = null
@@ -85,6 +86,8 @@ class StegoSourceActivity : AppCompatActivity() {
         incoming.replaceExtras(null as Bundle?)
         request = if (savedInstanceState == null) graph.stegoHandoff.take(token) else null
         if (request == null || !isPrivateDraftDeviceAvailable(this)) { discard(); return }
+        // Subsequent vault and file detours can replace the request or consume its text.
+        receiveOnly = request?.kind == StegoHandoff.Kind.CARRIER
         generation = requireNotNull(request).generation
         vaultTarget = requireNotNull(request).target
         vaultWording = requireNotNull(request).wording
@@ -213,7 +216,7 @@ class StegoSourceActivity : AppCompatActivity() {
         })
         controller.open(InputLanguage.CHINESE, ChineseInputOptions(), carrier, file,
             localNote = request?.kind == StegoHandoff.Kind.LOCAL_NOTE, wording = request?.wording,
-            fileUse = fileUse.takeIf { file != null })
+            fileUse = fileUse.takeIf { file != null }, receiveOnly = receiveOnly)
         fileUse = null
         request?.let { source -> if (source.target != StegoField.CARRIER)
             source.text?.let { controller.pasteText(source.target, String(it)) } }

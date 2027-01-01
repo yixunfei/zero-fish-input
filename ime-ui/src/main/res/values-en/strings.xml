@@ -269,10 +269,10 @@
     <string name="commit_discard">Discard input</string>
     <string name="commit_discard_compact">Discard</string>
     <string name="commit_end_wait">End wait</string>
-    <string name="dictation_hold">Space, hold to dictate</string>
+    <string name="dictation_hold">Space, hold for voice input</string>
     <string name="dictation_preparing">Keep holding. Speak when the timer starts.</string>
     <string name="dictation_release_now">Under 5 s left. Release to transcribe.</string>
     <string name="dictation_elapsed_description">Recording · %1$d s  Release to transcribe, slide off to cancel.</string>
-    <string name="dictation_loading">Loading dictation model…</string>
+    <string name="dictation_loading">Loading speech model…</string>
     <string name="dictation_processing">Transcribing on this device…</string>
 </resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="preedit_clear_refused">Not deleted</string>
+    <string name="preedit_clear_retry">Retry deletion</string>
+    <string name="preedit_clear_keep">Keep</string>
+</resources>

@@ -11,8 +11,6 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -27,8 +25,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.scale
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import dev.zeroinput.ai.api.DeviceActionCall
@@ -65,6 +61,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var connectionGeneration = 0L
     private val windowPackages = LinkedHashMap<Int, String>()
+    private val scrollLabels = DeviceScrollLabels()
     private val lockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             graph.deviceAgentBroker.invalidate()
@@ -81,6 +78,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         invalidation?.close()
         val generation = connectionGeneration
         invalidation = graph.deviceAgentBroker.observeInvalidation {
+            scrollLabels.clear()
             mainHandler.post {
                 if (generation == connectionGeneration) clearOverlay()
             }
@@ -129,6 +127,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
 
     private fun cleanup() {
         connectionGeneration++
+        scrollLabels.clear()
         clearOverlay()
         invalidation?.close()
         invalidation = null
@@ -177,6 +176,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
 
         override fun snapshot(includeScreenshot: Boolean, current: () -> Boolean): DeviceScreenSnapshot {
             check(unlocked() && current()) { "Device is unavailable" }
+            scrollLabels.clear()
             val focused = focusedWindow() ?: error("Application window unavailable")
             try {
                 val root = rootOf(focused) ?: error("Application content unavailable")
@@ -184,7 +184,10 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
                     val packageName = root.packageName?.toString()?.takeIf { it.isNotBlank() }
                         ?: error("Application package unavailable")
                     val collected = collectElements(root, focused, current)
-                    check(current() && unlocked()) { "Device task expired" }
+                    if (!current() || !unlocked()) {
+                        scrollLabels.clear()
+                        error("Device task expired")
+                    }
                     val redactions = collected.elements.filter { it.editable || it.sensitive || it.password }
                         .map { Rect(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
                         .plus(occludedRegions(focused))
@@ -222,6 +225,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
                     root.recycle()
                 }
             } finally {
+                scrollLabels.clear()
                 focused.recycle()
             }
         }
@@ -319,7 +323,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         return try {
             val action = deviceScrollAction(call.arguments["direction"], node.actionList.map { it.id })
                 ?: return rejected(call, "Scroll direction is unavailable")
-            if (current() && matches(node, element) && node.isScrollable && !sensitive(node) &&
+            if (matches(node, element, scrolling = true) && node.isScrollable && current() &&
                 node.performAction(action)) success(call, "Scroll completed") else failed(call, "Scroll was not accepted")
         } finally { node.recycle() }
     }
@@ -372,7 +376,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         val element = snapshot.elements.firstOrNull { it.ref == call.arguments["element_ref"] }
             ?: return rejected(call, "Scrollable element not found")
         val node = resolve(root, element.ref) ?: return expired(call)
-        try { if (!matches(node, element) || !node.isScrollable) return expired(call) } finally { node.recycle() }
+        try { if (!matches(node, element, scrolling = true) || !node.isScrollable) return expired(call) } finally { node.recycle() }
         val startX = call.arguments["start_x"]?.toIntOrNull() ?: return rejected(call, "Invalid swipe coordinates")
         val startY = call.arguments["start_y"]?.toIntOrNull() ?: return rejected(call, "Invalid swipe coordinates")
         val endX = call.arguments["end_x"]?.toIntOrNull() ?: return rejected(call, "Invalid swipe coordinates")
@@ -441,11 +445,7 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
             state.pending.clear()
         }
         // Container text may aggregate editor descendants. Never expose those aggregates.
-        val protectedRefs = state.elements.filter { it.editable || it.sensitive || it.password }.map { it.ref }
-        val elements = state.elements.map { element ->
-            if (protectedRefs.any { it.startsWith(element.ref + ".") }) element.copy(label = null, text = null) else element
-        }
-        return CollectedElements(elements, state.incomplete)
+        return CollectedElements(scrollLabels.redact(state.elements), state.incomplete)
     }
 
     private fun collectNode(item: PendingNode, state: CollectionState) {
@@ -510,118 +510,25 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         redactions: List<Rect>,
     ): ByteArray? {
         if (!current() || !isDeviceUnlocked()) return null
-        val resultLock = Any()
-        var result: ByteArray? = null
-        var expired = false
-        val completed = CountDownLatch(1)
+        val capture = DeviceScreenshotCapture({ current() && isDeviceUnlocked() })
         runCatching {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
                 graph.deviceAgentScreenshotExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(value: ScreenshotResult) {
-                        try {
-                            val encoded = if (current() && isDeviceUnlocked()) {
-                                encodeScreenshot(value, cropBounds, redactions)
-                            } else {
-                                runCatching { value.hardwareBuffer.close() }
-                                null
-                            }
-                            synchronized(resultLock) {
-                                if (expired || !current() || !isDeviceUnlocked()) encoded?.fill(0)
-                                else result = encoded
-                            }
-                        } finally {
-                            completed.countDown()
-                        }
+                        capture.success(
+                            cropBounds, redactions,
+                            read = { Bitmap.wrapHardwareBuffer(value.hardwareBuffer, value.colorSpace) },
+                            release = { value.hardwareBuffer.close() },
+                        )
                     }
 
-                    override fun onFailure(errorCode: Int) {
-                        completed.countDown()
-                    }
+                    override fun onFailure(errorCode: Int) = capture.fail()
                 },
             )
-        }.onFailure { completed.countDown() }
-        val callbackFinished = try {
-            completed.await(1_500L, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        val bytes = synchronized(resultLock) {
-            if (!callbackFinished) {
-                expired = true
-                result?.fill(0)
-                result = null
-                null
-            } else result.also { result = null }
-        } ?: return null
-        if (current() && isDeviceUnlocked()) return bytes
-        bytes.fill(0)
-        return null
-    }
-
-    @RequiresApi(30)
-    private fun encodeScreenshot(value: ScreenshotResult, cropBounds: Rect, redactions: List<Rect>): ByteArray? {
-        val buffer: HardwareBuffer = value.hardwareBuffer
-        var bitmap: Bitmap? = null
-        var cropped: Bitmap? = null
-        var redacted: Bitmap? = null
-        var scaled: Bitmap? = null
-        return try {
-            bitmap = Bitmap.wrapHardwareBuffer(buffer, value.colorSpace) ?: return null
-            val bounds = Rect(cropBounds)
-            if (!bounds.intersect(0, 0, bitmap.width, bitmap.height) || bounds.isEmpty) return null
-            if (bounds.left != 0 || bounds.top != 0 || bounds.right != bitmap.width || bounds.bottom != bitmap.height) {
-                cropped = Bitmap.createBitmap(bitmap, bounds.left, bounds.top, bounds.width(), bounds.height())
-            }
-            val base = cropped ?: bitmap
-            val sourceBase = if (redactions.isEmpty()) base else {
-                base.copy(Bitmap.Config.ARGB_8888, true).also { copy ->
-                    redacted = copy
-                    val canvas = Canvas(copy)
-                    val paint = android.graphics.Paint().apply { color = 0xff000000.toInt() }
-                    redactions.forEach { original ->
-                        val safe = Rect(original).apply { offset(-bounds.left, -bounds.top) }
-                        if (safe.intersect(0, 0, copy.width, copy.height)) canvas.drawRect(safe, paint)
-                    }
-                }
-            }
-            val pixels = sourceBase.width.toLong() * sourceBase.height.toLong()
-            val source = (if (pixels > dev.zeroinput.ai.api.DeviceAgentLimits.MAX_SCREENSHOT_PIXELS) {
-                val scale = kotlin.math.sqrt(
-                    dev.zeroinput.ai.api.DeviceAgentLimits.MAX_SCREENSHOT_PIXELS.toDouble() / pixels,
-                )
-                scaled = sourceBase.scale(
-                    (sourceBase.width * scale).toInt().coerceAtLeast(1),
-                    (sourceBase.height * scale).toInt().coerceAtLeast(1),
-                    filter = true,
-                )
-                scaled
-            } else sourceBase) ?: return null
-            val jpeg = compressScreenshot(source, 72) ?: return null
-            if (jpeg.size <= dev.zeroinput.ai.api.DeviceAgentLimits.MAX_SCREENSHOT_BYTES) jpeg
-            else null.also { jpeg.fill(0) }
-        } finally {
-            runCatching { buffer.close() }
-            listOfNotNull(scaled, redacted, cropped, bitmap).distinct().forEach { image ->
-                runCatching { image.recycle() }
-            }
-        }
-    }
-
-    private fun compressScreenshot(bitmap: Bitmap, quality: Int): ByteArray? {
-        val output = WipingByteArrayOutputStream()
-        return runCatching {
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) null else output.toByteArray()
-        }.getOrNull().also { output.wipe() }
-    }
-
-    private class WipingByteArrayOutputStream : ByteArrayOutputStream() {
-        fun wipe() {
-            buf.fill(0)
-            reset()
-        }
+        }.onFailure { capture.fail() }
+        return capture.await()
     }
 
     private fun resolve(root: AccessibilityNodeInfo, ref: String): AccessibilityNodeInfo? {
@@ -677,15 +584,20 @@ class DeviceAgentAccessibilityService : AccessibilityService() {
         safeText(node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id }?.label)
     } else null
 
-    private fun matches(node: AccessibilityNodeInfo, element: DeviceElement): Boolean {
+    private fun matches(node: AccessibilityNodeInfo, element: DeviceElement, scrolling: Boolean = false): Boolean {
         val actual = Rect().also(node::getBoundsInScreen)
+        val description = node.contentDescription
+        val label = safeText(description)
+        val sameLabel = if (scrolling) {
+            (description.isNullOrEmpty() || label != null) && scrollLabels.matches(element, label)
+        } else label == element.label
         return node.isVisibleToUser && node.isEnabled && !sensitive(node) &&
             actual.left == element.bounds.left && actual.top == element.bounds.top &&
             actual.right == element.bounds.right && actual.bottom == element.bounds.bottom &&
             DeviceAgentSafety.roleLabel(node.className) == element.role &&
             node.isEditable == element.editable && node.isClickable == element.clickable &&
             node.isLongClickable == element.longClickable && node.isScrollable == element.scrollable &&
-            safeText(node.contentDescription) == element.label &&
+            sameLabel &&
             (node.isEditable || node.childCount > 0 || safeText(node.text) == element.text)
     }
 

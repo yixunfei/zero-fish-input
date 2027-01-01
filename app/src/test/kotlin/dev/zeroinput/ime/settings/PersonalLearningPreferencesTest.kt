@@ -12,6 +12,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class)
 class PersonalLearningPreferencesTest {
+    @Test fun thresholdObserverOnlyTracksTheSharedThresholdUntilClosed() {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = SettingsRepository(context)
+        val other = SettingsRepository(context)
+        other.personalPromotionThreshold = 3
+        val values = mutableListOf<Int>()
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        settings.observePersonalPromotionThreshold { values += settings.personalPromotionThreshold }.use {
+            other.learnFromCommittedText = !settings.learnFromCommittedText
+            other.personalPromotionThreshold = 4
+            main.idle()
+        }
+        other.personalPromotionThreshold = 5
+        main.idle()
+        assertEquals(listOf(4), values)
+    }
+
     @Test fun `implicit learning defaults off and threshold defaults to one and persists independently`() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("zeroinput-settings", Context.MODE_PRIVATE).edit().clear().commit()

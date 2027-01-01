@@ -8,6 +8,28 @@ import java.net.URI
 class DictionaryCatalogTest {
     private val catalog = DictionaryCatalog(File("unused"), DictionaryDownloadTransport())
 
+    @Test fun receiptAddressMustMatchSourceRevisionAndStableFileName() {
+        val revision = "a".repeat(40)
+        val raw = CatalogItem("fixture", "fixture.dict.yaml",
+            "https://raw.githubusercontent.com/iDvel/rime-ice/$revision/cn_dicts/nested/fixture.dict.yaml",
+            version = revision)
+        assertTrue(catalog.matchesRevision(DictionarySource.ICE, raw))
+        assertFalse(catalog.matchesRevision(DictionarySource.WANXIANG, raw))
+        for (different in listOf(raw.copy(version = "b".repeat(40)), raw.copy(id = "other"),
+            raw.copy(address = raw.address.replace("cn_dicts/", "dicts/")),
+            raw.copy(address = raw.address + "?extra=1"), raw.copy(format = "qq"))) {
+            assertFalse(catalog.matchesRevision(DictionarySource.ICE, different))
+        }
+        val release = raw.copy(version = "v1",
+            address = "https://github.com/felixonmars/fcitx5-pinyin-zhwiki/releases/download/v1/fixture.dict.yaml")
+        assertTrue(catalog.matchesRevision(DictionarySource.ZHWIKI, release))
+        assertFalse(catalog.matchesRevision(DictionarySource.ZHWIKI, release.copy(version = "v2")))
+        assertFalse(catalog.matchesRevision(DictionarySource.ZHWIKI, release.copy(id = "other")))
+        val direct = release.copy(id = "词", address = release.address.replace("fixture.", "%E8%AF%8D."))
+        assertTrue(catalog.matchesRevision(DictionarySource.ZHWIKI, direct))
+        assertFalse(direct.canAccelerate)
+    }
+
     @Test fun backAfterAnUnsuccessfulInstallRestoresTheCurrentDownloadPageBeforeItsParent() {
         val source = DictionarySource.QQ
         val rows = (1..90).map { CatalogItem("$it", "Word $it", "detail/$it", category = false) }

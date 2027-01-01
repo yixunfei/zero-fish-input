@@ -15,6 +15,7 @@ internal class GlideInputBinding(
     private val handler: Handler,
     private val identity: () -> GlideSessionIdentity?,
     private val controller: () -> InputSessionController?,
+    private val beforeTouch: () -> Unit,
     private val beforeAction: () -> Unit,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
@@ -32,7 +33,8 @@ internal class GlideInputBinding(
     fun bind(target: ZeroInputView) {
         invalidate()
         view = target
-        target.onGlideStarted = { if (view === target) beforeAction() }
+        // DOWN still belongs to an ordinary key until the tracker recognizes a stroke.
+        target.onGlideStarted = { if (view === target) beforeTouch() }
         target.onGlideInterrupted = { if (view === target) invalidate() }
         target.onGlideRequested = decode@{ request, letterCase ->
             if (view !== target) return@decode
